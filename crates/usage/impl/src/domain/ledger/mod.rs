@@ -40,6 +40,7 @@
 pub(crate) mod disk;
 pub mod ends;
 mod price_index;
+mod queue;
 mod readings;
 mod recent;
 pub mod repairs;
@@ -69,6 +70,7 @@ use super::repair::decided::{Correcting, Correction};
 use super::repair::SessionFile;
 use self::ends::{EndAnswer, Ends, UnreadEnd, PEACE};
 use self::price_index::PriceIndex;
+use self::queue::Queue;
 use self::recent::Recent;
 use self::readings::{Readings, Want};
 use self::repairs::{Answer, CallsFor, Job, Repairs};
@@ -395,25 +397,6 @@ impl Turn {
 }
 
 #[derive(Clone, Debug)]
-struct Waiting {
-    number: u64,
-    batch: Arc<Batch>,
-    turn: Turn,
-    /// It adds to a bucket that can be neither read nor set aside.
-    stuck: bool,
-    /// It waits, or waited, for longer than a booking takes.
-    late: bool,
-    /// The number of the end it was read from.
-    end: Option<u64>,
-}
-
-impl Waiting {
-    fn failed(&self) -> bool {
-        self.stuck || matches!(self.turn, Turn::Rest(_) | Turn::OnceMore | Turn::LastLook | Turn::Aside)
-    }
-}
-
-#[derive(Clone, Debug)]
 struct Flight {
     ticket: u64,
     step: Step,
@@ -465,7 +448,7 @@ pub struct State {
     /// may come to lie in this one's place.
     sights: Map<Session, f64>,
     unkept: Map<Session, f64>,
-    queue: VecDeque<Waiting>,
+    queue: Queue,
     flight: Option<Flight>,
     asked: Vec<Asked>,
     prices: Option<(Vec<PriceRow>, Looked)>,
@@ -500,7 +483,7 @@ impl Default for State {
             contents: None,
             sights: Map::default(),
             unkept: Map::default(),
-            queue: VecDeque::new(),
+            queue: Queue::default(),
             flight: None,
             asked: Vec::new(),
             prices: None,
@@ -642,28 +625,15 @@ impl State {
         Status {
             loading: self.contents.is_none(),
             trouble: self.trouble.clone(),
-            waiting: self.queue.len(),
-            delayed: self.queue.iter().filter(|waiting| waiting.late).count(),
+            waiting: self.queue.batches.size(),
+            delayed: self.queue.delayed(),
             held_back: self.contents.as_ref().map_or(0, |contents| contents.held_back),
         }
     }
 
     /// All that was heard is in the store, or cannot be at the moment.
     pub fn is_settled(&self) -> bool {
-        self.trouble.is_some() || (self.queue.is_empty() && self.ends_are_kept())
-    }
-
-    /// What is late now stays late until it has left the queue: once the way
-    /// is free again, the batches behind the first are not booked yet.
-    fn see_what_is_late(&mut self) {
-        if self.trouble.is_some() {
-            self.queue.iter_mut().for_each(|waiting| waiting.late = true);
-            return;
-        }
-        let failed: BTreeSet<Session> = self.queue.iter().filter(|waiting| waiting.failed()).map(|waiting| Session::of(&waiting.batch)).collect();
-        for waiting in &mut self.queue {
-            waiting.late |= failed.contains(&Session::of(&waiting.batch));
-        }
+        self.trouble.is_some() || (self.queue.batches.is_empty() && self.ends_are_kept())
     }
 
     fn ticket(&mut self) -> u64 {
@@ -745,40 +715,33 @@ impl State {
         if let Some(step) = self.next_repair(contents) {
             return Some(step);
         }
-        // The later batches of a session wait behind one that waits: each is
-        // decided on what the ones before it left.
-        let mut behind: BTreeSet<Session> = BTreeSet::new();
-        for waiting in &self.queue {
-            let session = Session::of(&waiting.batch);
-            if self.unkept.contains_key(&session) || behind.contains(&session) {
-                continue;
+        let waiting = self.queue.next()?;
+        let number = waiting.number;
+        match waiting.turn {
+            Turn::Try(_) | Turn::OnceMore | Turn::LastLook => {
+                let session = Session::of(&waiting.batch);
+                let held = contents.held(&session)?;
+                let needs = Arc::new(Needs::of(&waiting.batch, &held));
+                Some(Step::Facts { number, session, needs })
             }
-            match waiting.turn {
-                Turn::Try(_) | Turn::OnceMore | Turn::LastLook if !waiting.stuck => {
-                    let Some(held) = contents.held(&session) else { continue };
-                    let needs = Arc::new(Needs::of(&waiting.batch, &held));
-                    return Some(Step::Facts { number: waiting.number, session, needs });
-                }
-                Turn::Aside => {
-                    let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
-                    return Some(Step::Write { of: Origin::Batch(waiting.number), write });
-                }
-                Turn::Gathering(_) | Turn::Try(_) | Turn::OnceMore | Turn::LastLook | Turn::Rest(_) => {
-                    behind.insert(session);
-                }
+            Turn::Aside => {
+                let write = Arc::new(Write::SetBatchAside(waiting.batch.clone()));
+                Some(Step::Write { of: Origin::Batch(number), write })
             }
+            Turn::Gathering(_) | Turn::Rest(_) => None,
         }
-        None
     }
 
     /// Start the step that is due, and answer whoever waited for a store that
     /// is loaded, or cannot be.
     fn go_on(mut self) -> Next<State, Effect> {
         let mut effects = Vec::new();
-        self.see_what_is_late();
+        if self.trouble.is_some() {
+            self.queue.delay_all();
+        }
         self.turn_repairs_away();
         let waiting = &self.queue;
-        self.ends.settle(|number| waiting.iter().any(|waiting| waiting.end == Some(number)));
+        self.ends.settle(|number| waiting.holds_end(number));
         self.ask_the_page();
         if matches!(self.store, Store::Ready { .. }) && self.flight.is_none() {
             if let Some(step) = self.contents.as_ref().and_then(|contents| self.due(contents)) {
@@ -824,37 +787,32 @@ impl State {
         let booked_to = newest.map_or(since, |newest| since.max(newest - CATCH_UP_MS));
         // Not past a batch that still waits: were the app to end now, only
         // the file would have it.
-        self.queue
-            .iter()
-            .filter(|waiting| Session::of(&waiting.batch) == *session)
-            .flat_map(|waiting| &waiting.batch.calls)
-            .fold(booked_to, |from, call| from.min(call.at))
-            .max(since)
+        self.queue.read_from(session, booked_to).max(since)
     }
 
     /// Decide the batch `number` by `facts`, and write it unless it adds
     /// nothing.
     fn decided(&mut self, number: u64, facts: &Facts) {
-        let Some(at) = self.queue.iter().position(|waiting| waiting.number == number) else { return };
-        let batch = self.queue[at].batch.clone();
+        let Some(waiting) = self.queue.batches.get(&number) else { return };
+        let batch = waiting.batch.clone();
         let session = Session::of(&batch);
         let Some(contents) = &self.contents else { return };
         let Some(held) = contents.held(&session) else { return };
         let changes = decide(&batch, &held, facts, &contents.journal);
-        let last_look = self.queue[at].turn == Turn::LastLook;
+        let last_look = waiting.turn == Turn::LastLook;
         if last_look && changes.tell_something() {
-            self.queue[at].turn = Turn::Aside;
+            self.queue.retry(number, Turn::Aside);
             return;
         }
         if last_look || changes == Changes::default() {
-            self.queue.remove(at);
+            self.queue.remove(number);
             return;
         }
         let mut buckets: BTreeMap<Slot, Bucket> = BTreeMap::new();
         for entry in &changes.entries {
             let slot = Slot::of(entry);
             if contents.unreadable.contains(&(session.clone(), slot.clone())) {
-                self.queue[at].stuck = true;
+                self.queue.block(number);
                 return;
             }
             let bucket = Bucket::with(buckets.get(&slot).or_else(|| held.buckets.get(&slot)), entry, &batch.place);
@@ -868,7 +826,7 @@ impl State {
     /// The write landed: memory follows the store.
     fn landed(&mut self, of: Origin, write: &Write) {
         match of {
-            Origin::Batch(number) => self.queue.retain(|waiting| waiting.number != number),
+            Origin::Batch(number) => self.queue.remove(number),
             Origin::Chore(chore) => {
                 self.turns.remove(&chore);
             }
@@ -882,6 +840,7 @@ impl State {
                         contents.sessions.insert_mut(session.clone(), Arc::new(Spent::seen(*at)));
                     }
                     self.unkept.remove_mut(session);
+                    self.queue.refresh(session, true);
                 }
             }
             Write::Book(booking) => {
@@ -908,9 +867,7 @@ impl State {
                     contents.unreadable.remove_mut(at);
                 }
                 contents.held_back += slots.size() as u64;
-                for waiting in &mut self.queue {
-                    waiting.stuck = false;
-                }
+                self.queue.unstuck();
             }
             Write::Prices { rows, looked } => {
                 contents.journal = Arc::new(contents.journal.with(rows));
@@ -957,14 +914,12 @@ impl State {
     fn gather(&mut self, batch: Batch) {
         let session = Session::of(&batch);
         self.see(&session, batch.captured_at);
-        let of_the_pane = |held: &Batch| Session::of(held) == session && held.place.pane_id == batch.place.pane_id;
-        let gathering = self.queue.iter_mut().find(|waiting| matches!(waiting.turn, Turn::Gathering(_)) && of_the_pane(&waiting.batch));
-        if let Some(waiting) = gathering {
-            Arc::make_mut(&mut waiting.batch).calls.extend(batch.calls);
+        if let Some(number) = self.queue.gathering(&session, &batch) {
+            self.queue.join(number, batch.calls);
             return;
         }
         let (number, ticket) = (self.ticket(), self.ticket());
-        self.queue.push_back(Waiting { number, batch: Arc::new(batch), turn: Turn::Gathering(ticket), stuck: false, late: false, end: None });
+        self.queue.push(number, batch, Turn::Gathering(ticket), None, !self.unkept.contains_key(&session));
     }
 
     /// The step was tried and did not succeed, as far as is known: it counts
@@ -988,9 +943,8 @@ impl State {
             // It says itself how it ended.
             Step::Copy(_) => return,
         };
-        for waiting in self.queue.iter_mut().filter(|waiting| waiting.number == number) {
-            waiting.turn = waiting.turn.after_failure(wrote, true, ticket);
-        }
+        let turn = self.queue.batches[&number].turn.after_failure(wrote, true, ticket);
+        self.queue.retry(number, turn);
     }
 }
 
@@ -1010,9 +964,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
                     None => next.unkept.insert_mut(session.clone(), *at),
                 }
             }
-            for waiting in &mut next.queue {
-                waiting.stuck = false;
-            }
+            next.queue.loaded(&contents);
             next.fill(&contents);
             next.ends_loaded(&contents.ends);
             // A write that landed unheard is owed no more.
@@ -1036,11 +988,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             next.readings.now = batch.captured_at;
             next.gather(*batch);
         }
-        Event::Gathered(ticket) => {
-            for waiting in next.queue.iter_mut().filter(|waiting| waiting.turn == Turn::Gathering(ticket)) {
-                waiting.turn = Turn::Try(0);
-            }
-        }
+        Event::Gathered(ticket) => next.queue.wake(Turn::Gathering(ticket), &next.unkept),
         Event::Facts { ticket, facts } => {
             if let Some(Step::Facts { number, .. }) = next.ended(ticket) {
                 next.decided(number, &facts);
@@ -1074,7 +1022,8 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
             }
         }
         Event::RestOver(ticket) => {
-            let turns = next.queue.iter_mut().map(|waiting| &mut waiting.turn).chain(next.turns.values_mut()).chain([&mut next.repairs.turn]);
+            next.queue.wake(Turn::Rest(ticket), &next.unkept);
+            let turns = next.turns.values_mut().chain([&mut next.repairs.turn]);
             for turn in turns.filter(|turn| **turn == Turn::Rest(ticket)) {
                 *turn = Turn::OnceMore;
             }
@@ -1149,7 +1098,7 @@ pub fn update(state: &State, event: Event) -> Next<State, Effect> {
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
-    let turns = state.queue.iter().map(|waiting| &waiting.turn).chain(state.turns.values()).chain([&state.repairs.turn]);
+    let turns = state.queue.timers.values().chain(state.turns.values()).chain([&state.repairs.turn]);
     let read = state.readings.out().map(|(attempt, want)| match want {
         Want::Files(session) => Effect::ReadFiles { attempt: *attempt, session: session.clone() },
         Want::End(unread) => Effect::ReadEnd { attempt: *attempt, session: unread.session.clone(), file: unread.end.file.clone(), from: unread.from },

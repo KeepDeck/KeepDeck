@@ -231,7 +231,7 @@ fn an_end_is_no_part_of_what_a_pane_reports_at_that_moment() {
     // Still gathering, of the same session and pane.
     run.hear(batch("s", AT, vec![call("a", AT, 1.0)]));
     answer(&mut run, whole(vec![call("last", AT, 7.0)]));
-    assert_eq!(run.state.queue.iter().map(|waiting| waiting.batch.calls.len()).collect::<Vec<_>>(), [1, 1]);
+    assert_eq!(run.state.queue.batches.values().map(|waiting| waiting.batch.calls.len()).collect::<Vec<_>>(), [1, 1]);
     run.settle(&mut disk);
     assert!(run.timer());
     run.settle(&mut disk);

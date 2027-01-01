@@ -226,8 +226,9 @@ impl State {
             return;
         }
         self.see(&session, now);
-        let batch = Arc::new(Batch { agent: session.agent, session: session.id, place: end.place.clone(), captured_at: now, calls });
-        let waiting = Waiting { number: self.ticket(), batch, turn: Turn::Try(0), stuck: false, late: false, end: Some(number) };
-        self.queue.push_back(waiting);
+        let known = !self.unkept.contains_key(&session);
+        let batch = Batch { agent: session.agent, session: session.id, place: end.place.clone(), captured_at: now, calls };
+        let next = self.ticket();
+        self.queue.push(next, batch, Turn::Try(0), Some(number), known);
     }
 }
