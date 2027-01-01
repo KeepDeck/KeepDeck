@@ -31,14 +31,14 @@ import { livePaneSession } from "../ptyManager";
  * fires the hook that asks the deck what is waiting. The words then arrive
  * through the agent's own channel, labelled.
  *
- * The second sentence is the fallback and the reason this is not merely a
+ * The last sentence is the fallback and the reason this is not merely a
  * blank line: if the hook does not answer — the plugin is off, the round
  * trip timed out — the agent has still been told where to look. And it says
  * whose line this is, because everything typed into a terminal otherwise
  * reads as the user's.
  */
 const WAKE_LINE =
-  "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user — read what is waiting with the keepdeck mail.inbox tool.";
+  "[keepdeck] A teammate's message is waiting for you. This line is from KeepDeck, not from your user. If you do not see the message here, read it with the keepdeck mail.inbox tool.";
 
 /**
  * Nudge a pane into taking a turn, without saying anything that matters.

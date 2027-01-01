@@ -53,6 +53,9 @@ function sectionWords(section: Section, own: Charter): SectionWords {
           section.task
             ? 'Write to teammates with the keepdeck mail.send tool. Kind "task" assigns work.'
             : "You may write to any teammate with the keepdeck mail.send tool, as a question, an answer or a note. You do not assign work.",
+          // Core, so that the reminder repeats it: without it agents
+          // waited for a teammate with `sleep`.
+          "When a teammate's reply is all you are waiting for, end your turn. KeepDeck starts a new one when mail arrives. Do not sleep or check mail.inbox to wait for it.",
         ],
         details: [
           // The address, never the role's name: a role of the user's own
@@ -69,7 +72,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
           // otherwise check for outstanding work, see nothing, and conclude
           // it owes nobody. No id to quote back: the deck knows what this
           // pane was handed.
-          "Read what is new with mail.inbox; reading it is what marks it read, so a plain call will not show it again. Use all: true to read the most recent ones again, read or not — after your context was rebuilt. When you answer, say what you are answering — the subject, not an id.",
+          "New mail is added to your context by itself, when your next turn starts at the latest. Call mail.inbox only when you were told a message is waiting and you do not see it. Reading marks a message read, so a plain call will not show it again. Use all: true to read the most recent ones again, read or not — after your context was rebuilt. When you answer, say what you are answering — the subject, not an id.",
           // The sender's half of the same fact. A lead shown
           // `delivered: false` read it as failure and re-sent while three
           // good messages sat in the queue. It must not forbid looking at
