@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { useHost } from "../../testing/host/host";
+import { flushed } from "../../testing/host/stage";
 import { STUB_AGENT } from "../../testing/host/stubPlugin";
 
 describe("team target preview", () => {
@@ -113,13 +114,17 @@ describe("team target preview", () => {
     });
   });
 
-  it("keeps ownership of an older binding uncertain after closing the conflicting restored pane", async () => {
+  it("keeps both disputed checkouts uncertain after Close until a new bound", async () => {
     const h = host();
     const kernel = join(h.work, "kernel");
     const k0 = join(h.work, "k0");
     const uart = join(h.trees, "uart");
+    const gpio = join(h.trees, "gpio");
+    const alias = join(h.work, "uart-alias");
     init(kernel, "kernel-main");
     git(kernel, "worktree", "add", "-q", "-b", "review", uart);
+    git(kernel, "worktree", "add", "-q", "-b", "gpio", gpio);
+    symlinkSync(uart, alias);
     mkdirSync(k0);
 
     const old = "team-1";
@@ -138,11 +143,12 @@ describe("team target preview", () => {
         panes: [{
           id: pane, agentType: STUB_AGENT,
           team: { teamId: current, role: "lead" },
-          start: { kind: "fixed", cwd: kernel }, session: { id: sessionId, boundAt: "2" },
+          start: { kind: "fixed", cwd: alias }, session: { id: sessionId, boundAt: "2" },
         }],
       }],
     }));
-    writeFileSync(join(h.home, "journal.jsonl"), JSON.stringify({
+    const journal = join(h.home, "journal.jsonl");
+    writeFileSync(journal, JSON.stringify({
       v: 1, e: "bound", wsId,
       record: { agent: STUB_AGENT, sessionId, paneId: "pane-old", cwd: kernel, teamId: old, boundAt: "1" },
     }) + "\n");
@@ -152,23 +158,42 @@ describe("team target preview", () => {
     await restored.deckSaved();
     const workspace = restored.workspace();
     const main = () => restored.runtime.previewTeamTarget(workspace, "kernel", { kind: "main" }, old);
-    const linked = () => restored.runtime.previewTeamTarget(workspace, "kernel", { kind: "linked", path: uart }, old);
-    const disputed = {
+    const linked = (path: string) => restored.runtime.previewTeamTarget(workspace, "kernel", { kind: "linked", path }, old);
+    const disputed = (path: string) => ({
       kind: "usageUnknown",
       users: [{
         workspace: wsId, team: null,
-        user: { kind: "session", path: kernel, conversation: { agent: STUB_AGENT, session: sessionId } },
+        user: { kind: "session", path, conversation: { agent: STUB_AGENT, session: sessionId } },
       }],
-    };
+    });
     const free = { kind: "ready", requiresShare: false, users: [] };
-    expect(await main()).toEqual(disputed);
-    expect(await linked()).toMatchObject(free);
+    expect(await main()).toEqual(disputed(kernel));
+    expect(await linked(uart)).toMatchObject({
+      kind: "usageUnknown", users: [{ workspace: wsId, user: { path: alias } }],
+    });
+    expect(await linked(gpio)).toMatchObject(free);
 
     const closing = h.tape.length;
     await restored.closeAgent(pane);
     await restored.deckSaved();
     await h.until("Close has settled and the new facts are published", () => restored.over(closing) && restored.decided());
-    expect(await main()).toEqual(disputed);
-    expect(await linked()).toMatchObject(free);
+    expect(await main()).toEqual(disputed(kernel));
+    expect(await linked(uart)).toEqual(disputed(alias));
+    expect(await linked(gpio)).toMatchObject(free);
+
+    const fresh = await restored.addAgent({ role: "lead", team: current });
+    await h.until("the new pane is live", () => restored.slot(fresh) === "live");
+    expect(await restored.report(fresh, { type: "session.bound", payload: { sessionId } })).toBe(204);
+    expect(await restored.upAndBound(fresh)).toBe(sessionId);
+    await flushed(h, restored);
+    await h.until("the new binding facts are published", () => restored.decided());
+    const stored = readFileSync(journal, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+    expect(stored).toContainEqual(expect.objectContaining({
+      e: "bound", wsId,
+      record: expect.objectContaining({ paneId: fresh, sessionId, cwd: k0, teamId: current }),
+    }));
+    expect(await main()).toMatchObject(free);
+    expect(await linked(uart)).toMatchObject(free);
+    expect(await linked(gpio)).toMatchObject(free);
   });
 });

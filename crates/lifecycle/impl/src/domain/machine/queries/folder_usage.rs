@@ -346,15 +346,47 @@ pub(super) fn collect_users(
         let key = (workspace_id.clone(), conversation.clone());
         let included = includes(&path, None);
         let share = matches!(scope, UserScope::All { .. });
-        let disputed = share && state.usage.disputed(workspace_id, &conversation, record);
+        let disputes = if share {
+            state
+                .usage
+                .disputed_starts(workspace_id, &conversation, record)
+        } else {
+            None
+        };
+        let disputed = disputes.is_some();
+        let previous = starts.get(&key);
         // Closing the pane leaves its evidence for this binding intact.
         used.incomplete |= disputed && included != Some(false);
+        for start in disputes
+            .into_iter()
+            .flatten()
+            .filter(|start| *start != &path)
+        {
+            let included = includes(start, None);
+            used.incomplete |= included != Some(false);
+            let entry = LocationUser {
+                workspace: workspace_id.clone(),
+                team: None,
+                user: FolderUser::Session {
+                    conversation: conversation.clone(),
+                    path: start.clone(),
+                },
+            };
+            if let Some(index) = previous
+                .filter(|seen| &seen.path == start)
+                .and_then(|seen| seen.user_index)
+            {
+                used.users[index] = entry;
+            } else {
+                used.add(scope, included, entry);
+            }
+        }
         let owner = if disputed {
             None
         } else {
             record.team_id.as_ref()
         };
-        if let Some(previous) = starts.get(&key) {
+        if let Some(previous) = previous {
             if previous.path == path {
                 if share && (history_incomplete || disputed || previous.team.as_ref() != owner) {
                     // A persisted panel and a historical binding can disagree after a failed append.

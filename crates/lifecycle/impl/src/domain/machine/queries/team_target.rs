@@ -9,7 +9,7 @@ use crate::domain::{
     doors::{LinkedKey, Observations, Selected},
     ids::{TeamId, WorkspaceId},
     machine::{capture, create, managed, roots, snapshot::Reading, State},
-    model::Refusal,
+    model::{Refusal, SessionKey},
     world::{GitIdentity, ProjectFolder, TeamAt},
 };
 use serde::{Deserialize, Serialize};
@@ -150,6 +150,29 @@ impl TeamTargetRequest {
 }
 
 impl FolderUsageRead {
+    /// Saved pane starts that still disagree with the journal's current binding.
+    pub fn share_disputed_paths<'a>(&'a self, state: &'a State) -> impl Iterator<Item = &'a Dir> {
+        self.history
+            .records
+            .iter()
+            .flat_map(move |(workspace, records)| {
+                records
+                    .iter()
+                    .filter(|record| self.supports_resume.get(&record.agent) != Some(&false))
+                    .flat_map(move |record| {
+                        let source = SessionKey {
+                            agent: record.agent.clone(),
+                            session: record.session_id.clone(),
+                        };
+                        state
+                            .usage
+                            .disputed_starts(workspace, &source, record)
+                            .into_iter()
+                            .flatten()
+                    })
+            })
+    }
+
     pub fn target_request(
         &self,
         team: Option<TeamId>,
@@ -347,7 +370,7 @@ mod tests {
             start::{Slot, StartDirectory, StartFacts, StartPane, StartWorkspace},
             update, Event, Load,
         },
-        model::{SessionKey, StartIdle},
+        model::StartIdle,
         world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts},
     };
     use std::collections::BTreeMap;

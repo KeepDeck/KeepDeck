@@ -55,7 +55,7 @@ fn journal_paths(
             wanted
                 .entry((id.clone(), key))
                 .or_default()
-                .insert(record.cwd.as_str(), &record.team_id);
+                .insert(record.cwd.as_str(), (&record.team_id, &record.bound_at));
         }
     }
     for line in lines.into_iter().rev() {
@@ -76,6 +76,7 @@ fn journal_paths(
             session_id,
             cwd,
             team_id,
+            bound_at,
             ..
         } = start.record;
         let key = (
@@ -91,9 +92,9 @@ fn journal_paths(
         let matched = candidates.remove(cwd.as_str());
         let complete = candidates.is_empty();
         // Share needs the last durable binding for the key. An older line with
-        // the same cwd can't confirm the team from a newer binding.
+        // the same cwd can't confirm a newer owner or binding timestamp.
         if project.is_none() {
-            confirmed &= complete && matched == Some(&team_id);
+            confirmed &= complete && matched == Some((&team_id, &bound_at));
         }
         if project.is_none() || complete {
             wanted.remove(&key);
@@ -242,6 +243,9 @@ fn usage_disk(
         )
         .collect();
     let confirmed = journal_paths(read, project, &mut paths);
+    if project.is_none() {
+        paths.extend(read.share_disputed_paths(state).cloned());
+    }
     let resolved = paths
         .into_iter()
         .filter_map(|path| {

@@ -107,6 +107,39 @@ pub(super) struct Pending {
     pub candidates: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(untagged)]
+enum DisputedBinding {
+    WithPane {
+        workspace: WorkspaceId,
+        source: SessionKey,
+        bound_at: Option<String>,
+        start: Option<Dir>,
+    },
+    Legacy(WorkspaceId, SessionKey, Option<String>),
+}
+
+impl DisputedBinding {
+    fn epoch(&self) -> (&WorkspaceId, &SessionKey, Option<&str>) {
+        match self {
+            Self::WithPane {
+                workspace,
+                source,
+                bound_at,
+                ..
+            }
+            | Self::Legacy(workspace, source, bound_at) => (workspace, source, bound_at.as_deref()),
+        }
+    }
+
+    fn start(&self) -> Option<&Dir> {
+        match self {
+            Self::WithPane { start, .. } => start.as_ref(),
+            Self::Legacy(..) => None,
+        }
+    }
+}
+
 /// Missing lines may refer to any key. An old agentless event, on the
 /// other hand, names one project and id, but may belong to either agent.
 /// Neither proves a path free across projects (including filesystem aliases).
@@ -115,9 +148,9 @@ pub(super) struct Usage {
     #[serde(default)]
     pub history: BTreeSet<Dir>,
     // A cold pane contradicted this exact binding. Sealing the session
-    // does not repair it. A new bound has its own timestamp.
+    // does not repair it. Keep the saved pane's start after it closes.
     #[serde(default)]
-    disputed: BTreeSet<(WorkspaceId, SessionKey, Option<String>)>,
+    disputed: BTreeSet<DisputedBinding>,
     incomplete: bool,
     ambiguous: Vec<AmbiguousSession>,
     // Only unresolved starts must be cleared from the world at boot.
@@ -132,7 +165,24 @@ pub(super) struct Usage {
 
 impl Usage {
     pub(super) fn disputed(&self, workspace: &WorkspaceId, source: &SessionKey, row: &RecordedStart) -> bool {
-        self.disputed.contains(&(workspace.clone(), source.clone(), row.bound_at.clone()))
+        self.disputed_starts(workspace, source, row).is_some()
+    }
+
+    /// A dispute can have no saved start, including when read in its older form.
+    pub(super) fn disputed_starts(
+        &self,
+        workspace: &WorkspaceId,
+        source: &SessionKey,
+        row: &RecordedStart,
+    ) -> Option<Vec<&Dir>> {
+        let epoch = (workspace, source, row.bound_at.as_deref());
+        let mut matches = self
+            .disputed
+            .iter()
+            .filter(|binding| binding.epoch() == epoch)
+            .peekable();
+        matches.peek()?;
+        Some(matches.filter_map(DisputedBinding::start).collect())
     }
 
     pub fn unknown(&self) -> bool {
@@ -227,7 +277,12 @@ impl BindingFacts {
                     if row.team_id.as_ref().is_some_and(|id| id != &pane.team)
                         || pane.start.as_ref().is_some_and(|cwd| *cwd != Dir::new(&row.cwd))
                     {
-                        usage.disputed.insert((ws.id.clone(), key.clone(), row.bound_at.clone()));
+                        usage.disputed.insert(DisputedBinding::WithPane {
+                            workspace: ws.id.clone(),
+                            source: key.clone(),
+                            bound_at: row.bound_at.clone(),
+                            start: pane.start.clone(),
+                        });
                     }
                 }
                 if usage.unknown() {
@@ -336,5 +391,36 @@ impl BindingFacts {
             }
         }
         Ok(Some(plan))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_disputes_saved_before_the_pane_start_was_kept() {
+        let usage: Usage = serde_json::from_str(
+            r#"{"disputed":[["ws",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
+        )
+        .unwrap();
+        let workspace = WorkspaceId("ws".into());
+        let source = SessionKey {
+            agent: "cli".into(),
+            session: "lead".into(),
+        };
+        let mut row = RecordedStart {
+            session_id: source.session.clone(),
+            agent: source.agent.clone(),
+            cwd: "/kernel".into(),
+            branch: None,
+            team_id: None,
+            bound_at: Some("1".into()),
+        };
+        assert!(usage
+            .disputed_starts(&workspace, &source, &row)
+            .is_some_and(|starts| starts.is_empty()));
+        row.bound_at = Some("2".into());
+        assert!(!usage.disputed(&workspace, &source, &row));
     }
 }
