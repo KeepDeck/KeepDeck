@@ -470,16 +470,20 @@ fn checked_git(
     })
 }
 
-/// A named attachment takes precedence over a repository relationship.
-/// In particular, two different checkouts never match by branch name.
+/// A linked picker row names its source. Without one, prefer an exact
+/// attachment and otherwise require one unambiguous repository match.
 fn project_path<'a>(
     project: &'a Workspace,
+    request: &TeamTargetRequest,
     at: &'a Selected,
     disk: &'a Observations,
 ) -> Result<(&'a ProjectFolder, &'a Selected), Refusal> {
     let unavailable = || unavailable(&at.path);
     let ambiguous = || Refusal::AmbiguousDirectory { path: at.path.as_str().to_owned() };
-    let mut exact = project.folders.iter().filter(|folder| {
+    let candidates = project.folders.iter().filter(|folder| {
+        !matches!(request.target, ExistingTeamTarget::Linked { .. }) || folder.id == request.folder_id
+    });
+    let mut exact = candidates.clone().filter(|folder| {
         folder.path == at.path || disk.known_keys.get(&folder.path) == Some(&at.key)
     });
     if let Some(folder) = exact.next() {
@@ -495,7 +499,7 @@ fn project_path<'a>(
     let target = at.git.as_ref().filter(|git| at.linked && git.root == at.resolved)
         .ok_or_else(unavailable)?;
     let row_for = |folder: &ProjectFolder| disk.selected.iter().find(|row| row.path == folder.path);
-    let mut owners = project.folders.iter().filter(|folder| {
+    let mut owners = candidates.filter(|folder| {
         // A missing or replaced source cannot silently break a tie.
         folder.common.as_ref() == Some(&target.common)
             || folder.git_identity.as_ref().is_some_and(|git| git.common == target.common)
@@ -541,7 +545,7 @@ fn checked_target(
     };
     let (folder, row) = match attach.as_deref() {
         Some(folder) => (folder, at),
-        None => project_path(workspace, at, disk)?,
+        None => project_path(workspace, &request, at, disk)?,
     };
     let git = if let Some(git) = &at.git {
         if at.linked && at.resolved == git.root && !disk.linked_ids.get(&git.root)
@@ -564,7 +568,7 @@ fn checked_target(
         (resolved.clone(), Some(registration))
     };
     if let ExistingTeamTarget::Linked { registration: shown, .. } = &request.target {
-        if request.folder_id != folder.id || registration.is_none() || (shown.is_some() && *shown != registration) {
+        if registration.is_none() || (shown.is_some() && *shown != registration) {
             return Err(unavailable(path));
         }
     }

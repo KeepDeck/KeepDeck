@@ -2459,6 +2459,75 @@ fn a_linked_team_keeps_the_alias_for_rechecking_and_starts_at_the_registered_pat
 }
 
 #[test]
+fn an_explicit_linked_source_survives_reordering_but_never_falls_back_to_another_folder() {
+    use crate::domain::{doors::{CheckoutHead, LinkedIdentity}, world::GitIdentity};
+    use queries::{ExistingTeamTarget, TeamTargetPreview};
+
+    let mut sim = Sim::starting(root_facts());
+    sim.attach(ws(), "drivers", "/repo/drivers");
+    let uart = Dir::new("/wt/uart");
+    let path = ExistingTeamTarget::ProjectPath { path: uart.clone() };
+    let (mut read, mut disk) = sim.team_facts(&ws(), "root", &path);
+    let git = |root| GitIdentity { root, common: Dir::new("/repo/.git"), identity: None };
+    let inspection = disk.inspection.as_mut().unwrap();
+    let [main, drivers, linked] = inspection.selected.as_mut_slice() else { unreachable!() };
+    main.git = Some(git(main.path.clone()));
+    drivers.git = main.git.clone();
+    linked.linked = true;
+    linked.git = Some(git(uart.clone()));
+    let checkout = Directory { device: linked.key.0, inode: linked.key.1, created: None };
+    let admin = Directory { inode: 4, ..checkout };
+    let identity = LinkedIdentity { checkout, admin };
+    let pick = ExistingTeamTarget::Linked { path: uart.clone(), registration: Some(identity.key()) };
+    inspection.linked_ids.insert(uart.clone(), identity);
+    inspection.checkout_heads.insert(uart.clone(), CheckoutHead { branch: Some("uart".into()), head: None });
+    for _ in 0..2 {
+        assert!(matches!(read.target_preview(&sim.state, None, path.clone(), &disk),
+            TeamTargetPreview::Refused { refusal: Refusal::AmbiguousDirectory { .. } }));
+        let preview = read.target_preview(&sim.state, None, pick.clone(), &disk);
+        assert!(matches!(preview, TeamTargetPreview::Ready { checked, .. } if checked.source.folder_id == "root"));
+        sim.state.world.workspaces.get_mut(&ws()).unwrap().folders.reverse();
+        disk.inspection.as_mut().unwrap().selected.swap(0, 1);
+    }
+    // A legacy project also has the linked directory itself attached.
+    sim.attach(ws(), "direct", uart.as_str());
+    read.seq = sim.state.starts.facts.as_ref().unwrap().seq;
+    let direct = read.target_preview(&sim.state, None, path, &disk);
+    assert!(matches!(direct, TeamTargetPreview::Ready { checked, .. } if checked.source.folder_id == "direct"));
+    let preview = read.target_preview(&sim.state, Some(team("1")), pick, &disk);
+    let TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
+    assert_eq!(checked.source.folder_id, "root");
+    let change = Intent::ChangeTeamTarget {
+        workspace: ws(), team: team("1"), site: Site::Checked { checked, users, share: false }, previous: None,
+    };
+    let mut missing = disk.clone();
+    missing.inspection.as_mut().unwrap().selected.remove(0);
+    let mut replaced = disk.clone();
+    replaced.inspection.as_mut().unwrap().linked_ids.get_mut(&uart).unwrap().admin.inode += 1;
+    let begin = |sim: &mut Sim, fresh| {
+        let ask = sim.intent(change.clone());
+        let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. })).pop().unwrap();
+        let begin = sim.next_ask();
+        sim.send(Event::BeginTeam { ask: begin, id: due.id, read: Box::new(read.clone()), disk: Box::new(fresh) });
+        (ask, due, sim.answer(begin))
+    };
+    for fresh in [missing, replaced] {
+        let (ask, _, grant) = begin(&mut sim, fresh);
+        assert!(matches!(grant, Some(Answer::Refused { .. })));
+        assert!(matches!(sim.refusal(ask), Some(Refusal::FolderUnavailable { .. })));
+        assert_eq!(sim.state.world.team_cwd(&team("1")), Some(Dir::new("/wt/kd-app-1")));
+    }
+    let (ask, due, grant) = begin(&mut sim, disk);
+    let Some(Answer::TeamTarget { destination, .. }) = grant else { panic!("missing grant") };
+    assert_eq!(destination.source.unwrap().folder_id, "root");
+    let outcome = sim.outcome_for(due.id, &due.cmd);
+    sim.send(Event::Answered { id: due.id, outcome });
+    sim.save();
+    sim.accepted_op(ask);
+    assert_eq!(sim.state.world.team_cwd(&team("1")), Some(uart));
+}
+
+#[test]
 fn an_explicit_team_directory_never_defaults_or_chooses_between_aliases() {
     let mut sim = Sim::starting(root_facts());
     let target = queries::ExistingTeamTarget::ProjectPath { path: Dir::new("/alias") };
