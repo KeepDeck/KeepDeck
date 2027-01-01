@@ -37,6 +37,7 @@ import type { GitTagRequest } from "./generated/gitOperations/GitTagRequest";
 import type { tag as GitTagPlan } from "./generated/gitOperations/tag";
 import type { branch as GitBranchPlan } from "./generated/gitOperations/branch";
 import type { GitWorktree } from "./generated/gitOperations/GitWorktree";
+import type { GitProjectWorktrees } from "./generated/gitOperations/GitProjectWorktrees";
 import type { worktree as GitWorktreePlan } from "./generated/gitOperations/worktree";
 import type { GitWorktreeRequest } from "./generated/gitOperations/GitWorktreeRequest";
 import type { GitRemote } from "./generated/gitOperations/GitRemote";
@@ -182,6 +183,8 @@ export const gitOperations = {
     invoke<GitIntegrationPlan>("git_operations_plan_integration", { owner, scope, request }),
   worktrees: (owner: string, scope: string, opening?: string) =>
     invoke<GitWorktree[]>("git_operations_worktrees", { owner, scope, opening }),
+  projectWorktrees: (owner: string, scope: string) =>
+    invoke<GitProjectWorktrees>("git_operations_project_worktrees", { owner, scope }),
   planWorktree: (owner: string, scope: string, request: GitWorktreeRequest) =>
     invoke<GitWorktreePlan>("git_operations_plan_worktree", { owner, scope, request }),
   remotes: (owner: string, scope: string) =>

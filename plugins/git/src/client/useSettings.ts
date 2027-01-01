@@ -2,13 +2,13 @@ import { useLayoutEffect, useState } from "react";
 import type { GitResult } from "@keepdeck/plugin-api";
 
 interface Source<T> {
-  read(scope: string, wanted: () => boolean): Promise<GitResult<T[]>>;
+  read(scope: string, wanted: () => boolean): Promise<GitResult<T>>;
   scope: string;
   revision: number;
 }
 
 export function useSettings<T>(source?: Source<T>) {
-  const [list, setList] = useState<Source<T> & { result: GitResult<T[]> }>();
+  const [list, setList] = useState<Source<T> & { result: GitResult<T> }>();
   const read = source?.read;
   const scope = source?.scope;
   const revision = source?.revision;

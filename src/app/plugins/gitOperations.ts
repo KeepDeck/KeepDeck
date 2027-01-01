@@ -79,6 +79,7 @@ type Selection = {
   checkingTag?: symbol;
   checkingReflog?: symbol;
   checkingWorktrees?: symbol;
+  checkingProjectWorktrees?: symbol;
   openingWorktree?: boolean;
   pickingParent?: boolean;
   parent?: string;
@@ -595,7 +596,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
     }
 
-    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingDiscardPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees",
+    async function inspect<T>(scope: string, field: "checkingCommit" | "checkingSubmodules" | "checkingResetPoints" | "checkingDiscardPoints" | "checkingStashes" | "checkingTag" | "checkingReflog" | "checkingRemotes" | "checkingWorktrees" | "checkingProjectWorktrees",
       read: (owner: string, scope: string) => Promise<T>): Promise<GitResult<T>> {
       const selection = selected;
       if (!owner || !selection || !current(selection) || typeof scope !== "string" || selection.scope !== scope) {
@@ -617,7 +618,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!current(selection)) return failure("revoked");
         if (selection[field] !== request) return failure("stale");
         const result = failure(error);
-        if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+        if (field !== "checkingProjectWorktrees" && (result.error === "revoked" || result.error === "changed")) {
+          invalidate(selection, result.error);
+        }
         return result;
       } finally {
         if (selection[field] === request) selection[field] = undefined;
@@ -717,6 +720,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       commitRequirements: scope => inspect(scope, "checkingCommit", ipc.commitRequirements),
+      projectWorktrees: scope => inspect(scope, "checkingProjectWorktrees", ipc.projectWorktrees),
       async worktrees(scope) {
         const selection = selected;
         const result = await inspect(scope, "checkingWorktrees", ipc.worktrees);

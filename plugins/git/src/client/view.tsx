@@ -6,6 +6,7 @@ import type { StepChange } from "@keepdeck/ui-kit/DiffView";
 import { isEventNode } from "@keepdeck/ui-kit/useAwayClose";
 import { RepositorySetup } from "./RepositorySetup";
 import { Navigation } from "./Navigation";
+import { ProjectWorktreesContext } from "./ProjectWorktrees";
 import { useDirectoryFocus } from "./useDirectoryFocus";
 import { useSettings } from "./useSettings";
 import type { NavigationItem } from "./navigationModel";
@@ -392,6 +393,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const treeAction = form?.target.type === "worktree" ? form.target.action.kind : undefined;
   const trees = useSettings(visible && canBrowse && snapshot && (showTrees || treeAction === "create" || treeAction === "open")
     ? { read: session.worktrees, scope: snapshot.scope, revision: navigationRevision } : undefined);
+  const projectWorktrees = useSettings(visible && canBrowse && snapshot && showTrees && session.projectWorktrees
+    ? { read: session.projectWorktrees, scope: snapshot.scope, revision: navigationRevision + (state.projectFolderRevision ?? 0) }
+    : undefined);
   // Keep the navigation rows in place until the lists that were already
   // expanded have either loaded or failed. A collapsed group reads nothing.
   const [handoff, setHandoff] = useState<"switch" | "recheck">();
@@ -683,6 +687,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         }} />}
       {state.applying && !state.cancellingSync && <p className="kdg-note" role="status">Applying Git operation…</p>}
       <div className="kdg-workspace">
+        <ProjectWorktreesContext.Provider value={switching ? undefined : projectWorktrees}>
         <Hold paused={switching}>
         {visible && <Navigation workspace={workspace} teamId={teamId} scope={snapshot?.scope} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !navigationBusy ? action => openForm({ type: "branch", action }) : undefined}
@@ -711,6 +716,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
           } : undefined}
           onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
         </Hold>
+        </ProjectWorktreesContext.Provider>
         {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
           {(target, leaving) => target.type === "recovery"
             ? scope?.pendingPushes?.length ? <PushRecovery git={git} snapshot={snapshot} session={session}

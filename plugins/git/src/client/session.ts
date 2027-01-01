@@ -19,6 +19,7 @@ export interface SessionState extends Partial<ViewPreferences> {
   cancellingSync?: "available" | "requested" | "failed";
   settingsRevision?: number;
   worktreeRevision?: number;
+  projectFolderRevision?: number;
   facts: ViewFacts;
   teamId?: string;
   scope?: GitScope;
@@ -72,6 +73,7 @@ interface Selection {
   publication?: { scope: string; token: string; cancelling: boolean };
   readingRemotes?: Promise<unknown>;
   readingWorktrees?: Promise<unknown>;
+  readingProjectWorktrees?: Promise<unknown>;
   queued: boolean;
   waiting: boolean;
 }
@@ -406,20 +408,28 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     });
     if (again) void read(selection, scope);
     else if (active === selection) {
-      if (!selection.waiting && !state.watchLost) void wait(selection, scope);
+      if (!selection.waiting && (!state.watchLost || (git.projectWorktrees && scope.extent === "checkout"))) {
+        void wait(selection, scope);
+      }
       void checkDraft(selection);
       readSync();
     }
   }
 
   async function wait(selection: Selection, scope: GitScope) {
+    if (active !== selection || selection.waiting) return;
     selection.waiting = true;
     const result = await git.waitForChange(scope.scope).catch(unavailable);
     if (active !== selection) return;
     selection.waiting = false;
     if (!result.ok) return fail(selection, result.error);
-    if (result.value === "lost") publish({ watchLost: true });
-    else {
+    if (result.value === "projectFolders") {
+      publish({ projectFolderRevision: (state.projectFolderRevision ?? 0) + 1 });
+      void wait(selection, scope);
+    } else if (result.value === "lost") {
+      publish({ watchLost: true });
+      if (git.projectWorktrees && scope.extent === "checkout") void wait(selection, scope);
+    } else {
       // Registration and lock changes need not move any graph or index tip.
       publish({ worktreeRevision: (state.worktreeRevision ?? 0) + 1 });
       void read(selection, scope);
@@ -677,7 +687,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
 
   // Each list has a separate read slot. When a refresh overtakes a read,
   // wait for its slot and serve only the latest still-visible request.
-  function settings<T>(slot: "readingRemotes" | "readingWorktrees", read: (scope: string) => Promise<GitResult<T>>) {
+  function settings<T>(slot: "readingRemotes" | "readingWorktrees" | "readingProjectWorktrees", read: (scope: string) => Promise<GitResult<T>>) {
     return async (scope: string, wanted: () => boolean): Promise<GitResult<T>> => {
       const selection = active;
       while (selection?.[slot] && wanted()) await selection[slot];
@@ -692,6 +702,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     };
   }
 
+  const readProjectWorktrees = git.projectWorktrees;
   start(initial, defaultTeam(initial));
   return {
     commit,
@@ -734,6 +745,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     },
     cancelSync,
     worktrees: settings("readingWorktrees", scope => git.worktrees(scope)),
+    projectWorktrees: readProjectWorktrees && settings("readingProjectWorktrees", readProjectWorktrees),
     applyConflict(snapshot: GitSnapshot, action: GitConflictAction, token: string | null, click: MouseEvent) {
       return runOperation(snapshot, action, token, click);
     },

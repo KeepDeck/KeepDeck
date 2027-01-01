@@ -18,7 +18,7 @@ use keepdeck_git_operations::domain::wire::{
     GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
     GitLocalRequest, GitNotice, GitResolutionOutcome, GitResolutionRequest, GitScope, GitSearch,
     GitSnapshot, GitTarget, GitTreeDirectory, GitTracePage, GitTraceRequest, GitTreePage,
-    GitWorktree, GitWorktreePlan, GitWorktreeRequest,
+    GitProjectWorktrees, GitWorktree, GitWorktreePlan, GitWorktreeRequest,
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
@@ -371,6 +371,17 @@ pub async fn git_operations_worktrees<R: Runtime>(
 ) -> Result<Vec<GitWorktree>, GitFailure> {
     main_page(&webview)?;
     git.worktrees(owner, scope, opening).await
+}
+
+#[tauri::command]
+pub async fn git_operations_project_worktrees<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+) -> Result<GitProjectWorktrees, GitFailure> {
+    main_page(&webview)?;
+    git.project_worktrees(owner, scope).await
 }
 
 #[tauri::command]

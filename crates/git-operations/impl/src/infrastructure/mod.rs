@@ -873,9 +873,10 @@ impl Effects<Effect, Event> for Handler {
             Effect::StopCatalog(catalog) => {
                 self.catalogs.remove(&catalog);
             }
-            Effect::ReadCatalog { catalog, ask, key } => {
+            Effect::ReadCatalog { catalog, ask, key, project } => {
                 let slot = catalog.slot();
                 let journal = self.journal.clone();
+                let stamp = self.access.stamp;
                 let pending =
                     self.read_selected(
                         events,
@@ -897,6 +898,10 @@ impl Effects<Effect, Event> for Handler {
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
                             Catalog::Worktrees { opening } => {
                                 worktree::list(pin, opening.as_deref(), cancelled)
+                            }
+                            Catalog::ProjectWorktrees => {
+                                let project = project.ok_or(GitFailure::Stale)?;
+                                worktree::project(pin, &project, stamp, cancelled)
                             }
                             Catalog::Reflog(reference) => {
                                 reflog::list(pin, reference.as_deref(), cancelled)
@@ -1205,12 +1210,8 @@ fn probe(
         Err(_) => return Err(GitFailure::Unavailable),
     };
     if let Some(folder) = folder {
-        let layout = checkout.layout();
-        if checkout.selected() != layout.root
-            || layout.root != Path::new(&folder.root)
-            || layout.common != Path::new(&folder.common)
-            || (access.stamp)(checkout.selected()).as_ref() != Some(&folder.identity)
-            || (access.stamp)(&layout.common).as_ref() != Some(&folder.common_identity)
+        if checkout.selected() != checkout.layout().root
+            || !matches_folder(&checkout, &folder, access.stamp)
         {
             return Err(GitFailure::Changed);
         }
@@ -1298,6 +1299,18 @@ fn probe(
         pending_pushes,
         head,
     }))
+}
+
+fn matches_folder(
+    checkout: &Checkout,
+    folder: &keepdeck_lifecycle_api::LiveGitFolder,
+    stamp: fn(&Path) -> Option<String>,
+) -> bool {
+    let layout = checkout.layout();
+    layout.root == Path::new(&folder.root)
+        && layout.common == Path::new(&folder.common)
+        && stamp(checkout.selected()).as_ref() == Some(&folder.identity)
+        && stamp(&layout.common).as_ref() == Some(&folder.common_identity)
 }
 
 fn git_head(branch: Option<Box<[u8]>>, oid: Option<String>) -> Result<GitHead, GitFailure> {

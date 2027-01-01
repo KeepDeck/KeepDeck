@@ -136,6 +136,29 @@ export interface GitWorktree {
   prunable: boolean;
 }
 
+export interface GitProjectWorktrees {
+  repositories: GitProjectRepository[];
+  unavailable: string[];
+}
+
+export interface GitProjectRepository {
+  folderId: string | null;
+  folderPath: string;
+  current: boolean;
+  worktrees: GitProjectWorktree[];
+}
+
+export interface GitProjectWorktree {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  main: boolean;
+  locked: boolean;
+  available: boolean;
+  workspace: boolean;
+  teams: string[];
+}
+
 export type GitWorktreeAction =
   | { kind: "create"; path: string; branch: string; commit: string; newBranch: boolean }
   | { kind: "detach"; path: string; commit: string }
@@ -882,7 +905,7 @@ export interface GitCommitPlan {
 
 export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unknown" };
 
-export type GitNotice = "changed" | "lost";
+export type GitNotice = "changed" | "lost" | "projectFolders";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "worktreePathUnresolved" | "worktreeArchived"
@@ -1038,6 +1061,8 @@ export interface GitOperations {
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
   worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
+  /** Read registered checkouts of the current project for display. Rows have no operation IDs. */
+  projectWorktrees?(scope: string): Promise<GitResult<GitProjectWorktrees>>;
   /** Click a data-git-parent button. Only one new child of this folder may be planned. */
   pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;
   /** Click a data-git-open button bearing the worktree ID. */

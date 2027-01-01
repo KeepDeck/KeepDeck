@@ -1,12 +1,17 @@
-use super::{content, GitOperations, Pin, Reply};
+use super::{content, matches_folder, GitOperations, Pin, Reply};
 use crate::domain::wire::{GitConflictOutcome, GitTarget};
 use crate::domain::{
-    wire::{GitFailure, GitWorktree, GitWorktreeAction, GitWorktreePlan, GitWorktreeRequest},
+    wire::{GitFailure, GitProjectRepository, GitProjectWorktree, GitProjectWorktrees, GitWorktree,
+        GitWorktreeAction, GitWorktreePlan, GitWorktreeRequest},
     Approval, Event, Observed, Preview,
 };
-use keepdeck_git::checkout::Checkout;
+use keepdeck_git::checkout::{open_if_present, Checkout};
 use keepdeck_git::operation::worktree;
-use std::sync::{atomic::AtomicBool, Arc};
+use keepdeck_lifecycle_api::{LiveWorkspace, TeamId};
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use uuid::Uuid;
 
 pub(super) type Manage = Arc<
@@ -54,6 +59,19 @@ impl GitOperations {
             .await?
         {
             Observed::Approved(Approval::Worktree(plan)) => Ok(plan),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn project_worktrees(&self, owner: String, key: String) -> Result<GitProjectWorktrees, GitFailure> {
+        match self.request(|ask| Event::Catalog {
+            catalog: super::Catalog::ProjectWorktrees,
+            ask,
+            owner,
+            key,
+            roots: (self.latest)(),
+        }).await? {
+            Observed::ProjectWorktrees(catalog) => Ok(catalog),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -142,6 +160,97 @@ pub(super) fn list(pin: &Pin, opening: Option<&str>, cancelled: &AtomicBool) -> 
         })
         .collect::<Result<Vec<_>, GitFailure>>()?;
     Ok(Observed::Worktrees(rows))
+}
+
+fn physical_directory(path: &Path) -> Result<(u64, u64), GitFailure> {
+    path.metadata().ok().filter(|info| info.is_dir())
+        .map(|info| (info.dev(), info.ino())).ok_or(GitFailure::Unavailable)
+}
+
+pub(super) fn project(
+    pin: &Pin,
+    project: &LiveWorkspace,
+    stamp: fn(&Path) -> Option<String>,
+    cancelled: &AtomicBool,
+) -> Reply {
+    let active = pin.checkout.get().ok_or(GitFailure::Stale)?;
+    let catalog = content::checked(active, cancelled, || {
+        let current = physical_directory(&active.layout().common)?;
+        let first = Path::new(&project.directory.cwd).canonicalize().ok();
+        let mut teams = BTreeMap::<PathBuf, Vec<TeamId>>::new();
+        for (id, team) in &project.teams {
+            if let Ok(path) = Path::new(&team.cwd).canonicalize() {
+                teams.entry(path).or_default().push(id.clone());
+            }
+        }
+        let legacy = project.legacy_git_first.map(|_| (None, &project.directory.cwd, None));
+        let sources = legacy.into_iter().chain(project.git_folders.iter().map(|(id, folder)| {
+            (Some(id), &folder.directory.cwd, Some(folder))
+        }));
+        let mut seen = BTreeSet::new();
+        let mut catalog = GitProjectWorktrees { repositories: Vec::new(), unavailable: Vec::new() };
+        for (id, cwd, folder) in sources {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(GitFailure::Stale);
+            }
+            let result = (|| -> Result<Option<GitProjectRepository>, GitFailure> {
+                let requested = Path::new(cwd);
+                let source = if let Some(folder) = folder {
+                    let checkout = Checkout::open(requested).map_err(|_| GitFailure::Unavailable)?;
+                    if !matches_folder(&checkout, folder, stamp) {
+                        return Err(GitFailure::Unavailable);
+                    }
+                    checkout
+                } else {
+                    let Some(checkout) = open_if_present(requested).map_err(|_| GitFailure::Unavailable)? else {
+                        return Ok(None);
+                    };
+                    checkout
+                };
+                let common = physical_directory(&source.layout().common)?;
+                if !seen.insert(common) {
+                    return Ok(None);
+                }
+                let root = (source.selected() != source.layout().root)
+                    .then(|| Checkout::open(&source.layout().root).map_err(|_| GitFailure::Unavailable))
+                    .transpose()?;
+                let checkout = root.as_ref().unwrap_or(&source);
+                if checkout.layout() != source.layout() {
+                    return Err(GitFailure::Unavailable);
+                }
+                let rows = worktree::list(checkout).map_err(failure)?;
+                let mut worktrees = Vec::new();
+                for row in rows.into_iter().filter(|row| !row.bare) {
+                    if cancelled.load(Ordering::Acquire) {
+                        return Err(GitFailure::Stale);
+                    }
+                    let available = row.verify_registration(checkout).is_ok();
+                    worktrees.push(GitProjectWorktree {
+                        path: path(&row.path)?, head: row.head, branch: row.branch,
+                        main: row.main, locked: row.locked, available,
+                        workspace: available && first.as_ref() == Some(&row.path),
+                        teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
+                    });
+                }
+                content::verify(&source, cancelled)?;
+                Ok(Some(GitProjectRepository {
+                    folder_id: id.cloned(), folder_path: cwd.clone(), current: common == current, worktrees,
+                }))
+            })();
+            match result {
+                Ok(Some(repository)) => catalog.repositories.push(repository),
+                Ok(None) => (),
+                Err(_) if cancelled.load(Ordering::Acquire) => return Err(GitFailure::Stale),
+                Err(_) => catalog.unavailable.push(cwd.clone()),
+            }
+        }
+        Ok(catalog)
+    });
+    // A catalogue error does not retire the local scope or affect its operations.
+    catalog.map(Observed::ProjectWorktrees).map_err(|error| match error {
+        GitFailure::Changed => GitFailure::Stale,
+        error => error,
+    })
 }
 
 fn prepare(

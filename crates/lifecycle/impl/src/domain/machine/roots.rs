@@ -82,6 +82,16 @@ fn git_folders(read: &Reading, id: &WorkspaceId, workspace: &mut Arc<LiveWorkspa
     // World reserves an addition before Saved. A folder edit may also
     // reserve a second copy of the same ID while retiring the old one.
     let editing = project::detaching(state, id);
+    let first = &project.primary;
+    let legacy = !editing && first.id == ProjectFolder::LEGACY_ID
+        && first.identity.is_none() && first.git_identity.is_none();
+    if legacy != workspace.legacy_git_first.is_some() {
+        Arc::make_mut(workspace).legacy_git_first = legacy.then(|| {
+            let (generation, following) = next.next();
+            *next = following;
+            generation
+        });
+    }
     let adding = state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::AddFolder));
     let live = |folder: &ProjectFolder| {
         !(editing || adding && project.additional.last() == Some(folder))
@@ -160,6 +170,7 @@ pub(super) fn refresh(state: &mut State) {
                     directory: directory(&fact.cwd, fact.assigned_at.0, next),
                     teams: BTreeMap::new(),
                     git_folders: BTreeMap::new(),
+                    legacy_git_first: None,
                 }));
             git_folders(&read, id, &mut workspace, next);
             if workspace.teams.keys().any(|team| !fact.teams.contains_key(team)) {

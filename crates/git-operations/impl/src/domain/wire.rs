@@ -575,6 +575,7 @@ pub enum GitRebaseBackend {
 pub enum GitNotice {
     Changed,
     Lost,
+    ProjectFolders,
 }
 
 /// Only bounded regular text enters the code viewer.

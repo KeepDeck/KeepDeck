@@ -167,6 +167,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
     worktrees: vi.fn<typeof gitOperations.worktrees>(),
+    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>(),
     planWorktree: vi.fn<typeof gitOperations.planWorktree>(),
     remotes: vi.fn<typeof gitOperations.remotes>(),
     planRemote: vi.fn<typeof gitOperations.planRemote>(),

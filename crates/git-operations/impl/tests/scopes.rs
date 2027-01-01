@@ -54,6 +54,7 @@ fn roots(dir: &Path) -> Roots {
         },
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
+        legacy_git_first: None,
     };
     Roots {
         version: 1,
@@ -62,6 +63,110 @@ fn roots(dir: &Path) -> Roots {
             Arc::new(workspace),
         )]))),
     }
+}
+
+#[tokio::test]
+async fn project_worktrees_reads_verified_repositories_without_changing_the_local_scope() {
+    use keepdeck_git_operations::domain::wire::{
+        GitIndexAction, GitIndexDecision, GitIndexRequest, GitNotice,
+    };
+    use keepdeck_lifecycle_api::LiveGitFolder;
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    fn stamp(path: &Path) -> Option<String> {
+        let info = path.metadata().ok()?;
+        Some(format!("{}:{}", info.dev(), info.ino()))
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let [core, k0, occupied, free, notes] = ["core", "k0", "occupied", "free", "notes"].map(|name| root.join(name));
+    for path in [&core, &k0] {
+        fs::create_dir(path).unwrap();
+        git(path, &["init", "-q", "-b", "main"]);
+        git(path, &["commit", "-q", "--allow-empty", "-m", "initial"]);
+    }
+    fs::create_dir(&notes).unwrap();
+    git(&k0, &["worktree", "add", "-q", "-b", "uart", occupied.to_str().unwrap()]);
+    git(&k0, &["worktree", "add", "-q", "--detach", free.to_str().unwrap()]);
+    fs::write(core.join("change"), b"local to core").unwrap();
+
+    let mut before = roots(&core);
+    let project = Arc::make_mut(Arc::make_mut(&mut before.live.0).get_mut(&target().workspace).unwrap());
+    project.legacy_git_first = Some(2);
+    let common = k0.join(".git");
+    for (id, path, generation) in [("k0", &k0, 3), ("same-common", &occupied, 4)] {
+        project.git_folders.insert(id.into(), LiveGitFolder {
+            directory: LiveDirectory { cwd: path.to_str().unwrap().into(), assigned_at: 4, generation },
+            identity: stamp(path).unwrap(), root: path.to_str().unwrap().into(),
+            common: common.to_str().unwrap().into(), common_identity: stamp(&common).unwrap(),
+        });
+    }
+    let team = TeamId("team-uart".into());
+    project.teams.insert(team.clone(), LiveDirectory { cwd: occupied.to_str().unwrap().into(), assigned_at: 4, generation: 5 });
+    project.teams.insert(TeamId("notes".into()), LiveDirectory { cwd: notes.to_str().unwrap().into(), assigned_at: 4, generation: 6 });
+    let published = Arc::new(Mutex::new(before));
+    let latest = published.clone();
+    let service = GitOperations::start(
+        stamp, |_, _, _| unreachable!(), root.join("journal"), |_, _, _, publish| publish(),
+        move || latest.lock().unwrap().clone(), |_, _| None,
+    );
+    let owner = service.bind().unwrap();
+    let scope = service.discover(owner.clone(), target(), 1).await.unwrap().scope;
+    let local = service.worktrees(owner.clone(), scope.clone(), None).await.unwrap();
+    let catalog = || service.project_worktrees(owner.clone(), scope.clone());
+    let snapshot = || service.snapshot(owner.clone(), scope.clone());
+    let before = snapshot().await.unwrap();
+    let result = catalog().await.unwrap();
+    assert!(result.unavailable.is_empty());
+    assert_eq!(result.repositories.len(), 2);
+    assert!(result.repositories[0].current);
+    assert_eq!(result.repositories[0].folder_id, None);
+    assert_eq!(result.repositories[0].worktrees[0].branch.as_deref(), Some("main"));
+    let neighbor = &result.repositories[1];
+    assert_eq!(neighbor.folder_id.as_deref(), Some("k0"));
+    assert!(!neighbor.current);
+    assert_eq!(neighbor.worktrees.len(), 3);
+    let row = |path: &Path| neighbor.worktrees.iter().find(|tree| tree.path == path.to_str().unwrap()).unwrap();
+    assert_eq!(row(&k0).branch.as_deref(), Some("main"));
+    assert_eq!(row(&occupied).teams, [team]);
+    assert!(row(&occupied).available);
+    assert!(row(&free).available && row(&free).teams.is_empty() && row(&free).branch.is_none());
+    assert_eq!(service.worktrees(owner.clone(), scope.clone(), None).await.unwrap(), local);
+    assert_eq!(snapshot().await.unwrap().version, before.version);
+    let foreign_id = service.discover(owner.clone(), GitTarget { folder_id: Some("k0".into()), ..target() }, 2).await.unwrap().scope;
+    let trees = service.worktrees(owner.clone(), foreign_id, None).await.unwrap();
+    let foreign_id = trees.iter().find(|tree| tree.path == free.to_str().unwrap()).unwrap().id.clone();
+    let scope = service.discover(owner.clone(), target(), 3).await.unwrap().scope;
+    assert_eq!(service.worktrees(owner.clone(), scope.clone(), Some(foreign_id)).await, Err(GitFailure::Stale));
+    assert_eq!(service.snapshot(owner.clone(), scope.clone()).await.unwrap().version, before.version);
+    let index = service.prepare_index(owner.clone(), scope.clone(), GitIndexRequest {
+        version: before.version, attempt: 1, action: GitIndexAction::Stage,
+        selection: GitIndexSelection::Files { indices: vec![0] },
+    }).await.unwrap();
+    service.decide_index(owner.clone(), scope.clone(), index.id, GitIndexDecision::Apply).await.unwrap();
+    assert_eq!(command(&core).args(["show", ":change"]).output().unwrap().stdout, b"local to core");
+    assert!(command(&k0).args(["ls-files"]).output().unwrap().stdout.is_empty());
+
+    fs::rename(&common, root.join("old-common")).unwrap();
+    git(&k0, &["init", "-q", "-b", "main"]);
+    let result = service.project_worktrees(owner.clone(), scope.clone()).await.unwrap();
+    assert_eq!(result.repositories.len(), 1);
+    assert!(result.unavailable.iter().any(|source| source == k0.to_str().unwrap()));
+    assert_eq!(service.wait(owner.clone(), scope.clone()).await, Ok(GitNotice::Lost));
+    let updated = {
+        let mut next = published.lock().unwrap();
+        next.version += 1;
+        let project = Arc::make_mut(Arc::make_mut(&mut next.live.0).get_mut(&target().workspace).unwrap());
+        project.git_folders.clear();
+        next.clone()
+    };
+    assert!(service.refresh(updated));
+    assert_eq!(service.wait(owner.clone(), scope.clone()).await, Ok(GitNotice::ProjectFolders));
+    let result = service.project_worktrees(owner.clone(), scope.clone()).await.unwrap();
+    assert!(result.unavailable.is_empty());
+    assert_eq!(result.repositories.len(), 1);
+    assert!(service.snapshot(owner, scope).await.is_ok());
 }
 
 #[tokio::test]

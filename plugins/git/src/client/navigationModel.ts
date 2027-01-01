@@ -1,4 +1,4 @@
-import type { GitName, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import type { CommitTip } from "./commitTips";
 
@@ -132,21 +132,55 @@ export function canOpenWorktree(tree: GitWorktree, cwd?: string) {
   return !tree.bare && !tree.prunable && tree.path !== cwd;
 }
 
-export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = []) {
+function treeBranch(tree: Pick<GitWorktree, "branch" | "head">) {
+  return tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
+}
+
+export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: WorkspaceSnapshot, filter: string) {
+  const query = filter.trim().toLowerCase();
+  const visibleTeams = new Set(workspace.teams.filter(team => team.cwd).map(team => team.id));
+  const attached = new Map<string | undefined, { source: string; detail: string }>();
+  const repositories = project?.repositories.filter(repository => !repository.current).flatMap(repository => {
+    const source = gitName(repository.folderPath);
+    const name = source.slice(source.lastIndexOf("/") + 1) || source;
+    const worktrees = repository.worktrees.flatMap((tree: GitProjectWorktree) => {
+      const state = !tree.available ? "Unavailable" : tree.locked ? "Locked" : tree.main ? "Main" : "Linked";
+      const inUse = tree.workspace || tree.teams.length > 0;
+      const detail = [inUse ? "In use" : "", state, treeBranch(tree)].filter(Boolean).join(" · ");
+      const path = gitName(tree.path);
+      const primary = tree.workspace && !!workspace.cwd;
+      const teams = tree.teams.filter(team => visibleTeams.has(team));
+      if (primary || teams.length) {
+        const row = { source, detail: [name, "In use", tree.locked ? "Locked" : "", treeBranch(tree)].filter(Boolean).join(" · ") };
+        if (primary) attached.set(undefined, row);
+        for (const team of teams) attached.set(team, row);
+        return [];
+      }
+      if (query && ![source, path, detail].some(value => value.toLowerCase().includes(query))) return [];
+      return [{ path, detail }];
+    });
+    return worktrees.length ? [{ source, name, worktrees }] : [];
+  }) ?? [];
+  return { attached, repositories, unavailable: project?.unavailable.map(gitName) ?? [] };
+}
+
+export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = [],
+  project?: ReturnType<typeof projectDirectories>["attached"]) {
   const entries: Entry[] = [];
   const byPath = new Map(trees.map(tree => [tree.path, tree]));
   const assigned = new Set<string>();
   function detail(tree: GitWorktree) {
     const state = tree.bare ? "Bare" : tree.prunable ? "Missing" : tree.main ? "Main" : tree.locked ? "Locked" : "";
-    const branch = tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
-    return [state, branch].filter(Boolean).join(" · ");
+    return [state, treeBranch(tree)].filter(Boolean).join(" · ");
   }
   function add(name: string, cwd: string, id?: string, branch?: string) {
     const worktree = byPath.get(cwd);
+    const other = project?.get(id);
     assigned.add(cwd);
     entries.push({
       key: id === undefined ? "workspace" : "team/" + id, group: "directories", label: name,
-      detail: worktree ? detail(worktree) : branch, title: cwd, current: teamId === id,
+      detail: worktree ? detail(worktree) : other?.detail ?? branch,
+      title: other ? `${cwd}\n${other.source}` : cwd, current: teamId === id,
       item: worktree ? { teamId: id, worktree } : { teamId: id },
     });
   }
@@ -197,7 +231,7 @@ export function remoteEntry(remote: GitRemote): Entry {
 }
 
 export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>,
-  addBranch = false, showRemotes = false, addTag = false) {
+  addBranch = false, showRemotes = false, addTag = false, projectCount = 0) {
   const rows: NavigationRow[] = [];
   const headings: Heading[] = [];
   const query = filter.trim().toLowerCase();
@@ -206,9 +240,10 @@ export function navigationRows(entries: Record<Group, Entry[]>, filter: string, 
       entry.label.toLowerCase().includes(query) || entry.detail?.toLowerCase().includes(query)
       || entry.title.toLowerCase().includes(query)) : entries[group];
     const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes) || (group === "tags" && addTag);
-    if (!matches.length && (query || !keep)) continue;
+    const extra = group === "directories" ? projectCount : 0;
+    if (!matches.length && !extra && (query || !keep)) continue;
     const expanded = !folded.has(group);
-    const heading = { key: group, group, label, expanded, count: matches.length, offset: rows.length, entries: expanded ? matches : [] };
+    const heading = { key: group, group, label, expanded, count: matches.length + extra, offset: rows.length, entries: expanded ? matches : [] };
     headings.push(heading);
     rows.push(heading);
     if (expanded) for (const entry of matches) rows.push(entry);

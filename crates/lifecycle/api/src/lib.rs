@@ -84,6 +84,10 @@ pub struct LiveWorkspace {
     /// selections may use these verified project bindings.
     #[serde(default)]
     pub git_folders: std::collections::BTreeMap<String, LiveGitFolder>,
+    /// A confirmed old first folder may be probed for display before it has
+    /// a saved physical identity. This generation grants no checkout access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_git_first: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -17,6 +17,7 @@ fn roots(root: &Path) -> LiveRoots {
         directory: attachment(root, 1),
         teams: BTreeMap::new(),
         git_folders: BTreeMap::new(),
+        legacy_git_first: None,
     };
     LiveRoots(Arc::new(BTreeMap::from([(
         WorkspaceId("workspace".into()),
