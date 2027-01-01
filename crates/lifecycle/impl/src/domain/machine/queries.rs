@@ -11,10 +11,57 @@ use crate::domain::places;
 use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod folder_usage;
 pub use folder_usage::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
+
+/// One reading of the page's journal and agent contributions, at the same
+/// revision as the pane facts. Only the machine can locate the selection.
+#[derive(Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct FolderUsageRead {
+    #[ts(type = "number")]
+    pub page: u64,
+    pub seq: u32,
+    pub workspace: WorkspaceId,
+    pub instance: String,
+    pub folder_id: String,
+    pub history: super::migration::SessionHistory,
+    // Absent until the journal owner has read the file and all writes
+    // have been acknowledged, including any removals from the index.
+    pub journal_lines: Option<usize>,
+    pub supports_resume: BTreeMap<String, bool>,
+}
+
+impl FolderUsageRead {
+    pub fn current(&self, state: &State) -> bool {
+        state.page == self.page
+            && state.starts.facts.as_ref().is_some_and(|facts| facts.seq == self.seq)
+            && state.plugin_roots().0.get(&self.workspace).is_some_and(|root| root.instance == self.instance)
+    }
+
+    pub fn answer(
+        &self,
+        state: &State,
+        inspection: Option<&crate::domain::doors::Observations>,
+        resolved: &BTreeMap<Dir, Dir>,
+        journal_confirmed: bool,
+    ) -> FolderUsage {
+        let usage = folder_usage(state, &self.workspace, &self.folder_id, FolderUsageFacts {
+            history: Some(&self.history),
+            supports_resume: &self.supports_resume,
+            inspection,
+            resolved,
+        });
+        match usage {
+            FolderUsage::Free if !journal_confirmed => FolderUsage::Unknown { users: Vec::new() },
+            FolderUsage::InUse { users } if !journal_confirmed => FolderUsage::Unknown { users },
+            other => other,
+        }
+    }
+}
 
 /// The whole offer of a Close or archive dialog. The dialog shows it and
 /// freezes it as the consent; at the confirm the machine checks it again

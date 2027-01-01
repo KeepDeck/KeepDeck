@@ -69,6 +69,7 @@ import {
   bootHandshake,
   claimsOn,
   previewIntent,
+  readFolderUsage,
   releaseLease,
   reportApplied,
   reportDeckSaved,
@@ -84,7 +85,9 @@ import { createSizeMoves } from "./sizeMoves";
 import { createPlanInputs } from "./planInputs";
 import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
-import { connectLifecycle } from "./lifecycle/connection";
+import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
+import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { FolderUsage } from "../ipc/generated/lifecycle/FolderUsage";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
 import { createDeckCommands } from "./lifecycle/deckCommands";
 import { createMailOwner } from "./lifecycle/mail";
@@ -722,12 +725,13 @@ export function createAppRuntime(
     mcp: { socket: () => mcp.service.status().socket, subscribe: mcp.service.subscribe },
     library: mcp.library,
   });
+  const agents = agentCatalogPort(plugins);
   const orchestrator = createAgentOrchestrator({
     deck: deckStore,
     releaseTerminal: attribution.releaseTerminal,
     seatOf: assignments.observe,
     spawnContext,
-    agents: agentCatalogPort(plugins),
+    agents,
     sessions: {
       subscribe: subscribeSessions,
       state: paneSessionState,
@@ -905,6 +909,26 @@ export function createAppRuntime(
     shell,
     notificationPermission,
     directoryProbe,
+    async folderUsage({ id, instance }: WorkspaceRef, folderId: string): Promise<FolderUsage> {
+      const unknown: FolderUsage = { kind: "unknown", users: [] };
+      if (await lifecycleConnection.published() === null) return unknown;
+      const seq = orchestrator.startFacts.seq();
+      const { records, incomplete, journalLines } = journalPersistence.current();
+      const history = sessionHistory({ records: { [id]: records[id] ?? [] }, incomplete });
+      // Every deck transition, including a journal flush, advances the
+      // start facts. An agent declaration can change even without a pane.
+      let changed = false;
+      const stop = agents.subscribe(() => { changed = true; });
+      try {
+        const supportsResume = Object.fromEntries([...agents.entries()].map(([key, entry]) => [key, entry.supportsResume]));
+        const answer = await readFolderUsage({ page, seq, workspace: id, instance, folderId, history, journalLines, supportsResume });
+        return changed || lifecycleConnection.failed() || seq !== orchestrator.startFacts.seq() ? unknown : answer;
+      } catch {
+        return unknown;
+      } finally {
+        stop();
+      }
+    },
     windowPointer,
     /** Start the runtime on `page`: the document whose cascade holds the
      *  stage's chrome, and whose shell the window's phase lays. */

@@ -6,7 +6,7 @@ use super::Lifecycle;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, WorkspaceId};
-use keepdeck_lifecycle::domain::machine::queries::{self, Claim, Location, PlaceHeld, Preview};
+use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, FolderUsageRead, Location, PlaceHeld, Preview};
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
 use keepdeck_lifecycle::domain::machine::start::StartFacts;
@@ -177,6 +177,11 @@ pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent)
 #[tauri::command]
 pub fn lifecycle_claims(lifecycle: tauri::State<'_, Lifecycle>, path: Dir) -> Vec<Claim> {
     queries::claims(&state_now(&lifecycle), &path)
+}
+
+#[tauri::command(async)]
+pub fn lifecycle_folder_usage(lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead) -> FolderUsage {
+    super::folder_usage::read_usage(&lifecycle, read)
 }
 
 /// The place hint, or the verdict on a place typed by hand — the machine's

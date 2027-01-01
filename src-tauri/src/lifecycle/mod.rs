@@ -10,6 +10,7 @@
 
 mod commands;
 mod doors;
+mod folder_usage;
 mod forgetting;
 mod stores;
 #[cfg(test)]

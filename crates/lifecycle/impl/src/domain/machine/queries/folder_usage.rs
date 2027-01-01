@@ -21,7 +21,9 @@ pub struct FolderUsageFacts<'a> {
     pub resolved: &'a BTreeMap<Dir, Dir>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
 pub enum FolderUser {
     Team {
         team: TeamId,
@@ -40,7 +42,9 @@ pub enum FolderUser {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
 pub enum FolderUsage {
     Missing,
     Free,

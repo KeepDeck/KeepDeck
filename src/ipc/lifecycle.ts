@@ -16,6 +16,8 @@ import type { CommandId } from "./generated/lifecycle/CommandId";
 import type { DeckFacts } from "./generated/lifecycle/DeckFacts";
 import type { Dir } from "./generated/lifecycle/Dir";
 import type { ExitReport } from "./generated/lifecycle/ExitReport";
+import type { FolderUsage } from "./generated/lifecycle/FolderUsage";
+import type { FolderUsageRead } from "./generated/lifecycle/FolderUsageRead";
 import type { Heard } from "./generated/lifecycle/Heard";
 import type { Intent } from "./generated/lifecycle/Intent";
 import type { LeaseAsk } from "./generated/lifecycle/LeaseAsk";
@@ -86,6 +88,10 @@ export function reportDeckSaved(page: number, revision: Revision): Promise<void>
 
 export function previewIntent(intent: Intent): Promise<Preview> {
   return invoke<Preview>("lifecycle_preview", { intent });
+}
+
+export function readFolderUsage(read: FolderUsageRead): Promise<FolderUsage> {
+  return invoke<FolderUsage>("lifecycle_folder_usage", { read });
 }
 
 /** What holds a folder: the operations of the machine that name it. */

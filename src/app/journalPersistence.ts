@@ -25,6 +25,8 @@ interface LoadedJournal {
   records: JournalRecords;
   compact: boolean;
   complete: boolean;
+  lines: number | null;
+  incomplete?: StoredJournal["incomplete"];
 }
 
 /** What the journal's file held when the app started. */
@@ -46,6 +48,9 @@ export type LastModel = (agent: AgentType, sessionId: string) => Promise<ModelCh
 export interface JournalPersistence {
   /** The file as it was read; null when it could not be. */
   read: Promise<StoredJournal | null>;
+  /** The live index, including unflushed changes. The line count is a
+   * receipt for the index only once the entire outbox has landed. */
+  current(): Pick<StoredJournal, "records" | "incomplete"> & { journalLines: number | null };
   /** The model and the effort a conversation last ran on. It waits for the
    * file; one that cannot be read tells nothing. */
   lastModel: LastModel;
@@ -84,6 +89,7 @@ export function createJournalPersistence(
       () => {
         if (disposed) return;
         appending = false;
+        if (loaded && loaded.lines !== null) loaded.lines += count;
         actions.journalFlushed(count);
         drain();
       },
@@ -135,9 +141,9 @@ export function createJournalPersistence(
     actions.hydrateJournal(restored, loaded.complete);
     if (loaded.compact) {
       try {
-        await compactJournal(
-          snapshotJournal(loaded.records).map(encodeJournalEvent),
-        );
+        const lines = snapshotJournal(loaded.records).map(encodeJournalEvent);
+        await compactJournal(lines);
+        loaded.lines = lines.length;
       } catch (error) {
         log.warn(
           "web:journal",
@@ -171,6 +177,8 @@ export function createJournalPersistence(
       );
       loaded = {
         records,
+        lines: lines.length,
+        incomplete,
         complete: incomplete === undefined,
         compact: shouldCompactJournal(lines.length, recordCount, incomplete !== undefined),
       };
@@ -183,13 +191,21 @@ export function createJournalPersistence(
         "web:journal",
         `journal load failed: ${errorMessage(error)}`,
       );
-      loaded = { records: {}, compact: false, complete: false };
+      loaded = { records: {}, compact: false, complete: false, lines: null };
       drain();
       return null;
     });
 
   return {
     read,
+    current() {
+      const { records, tail } = deck.getSnapshot().journal;
+      return {
+        records,
+        incomplete: loaded?.incomplete,
+        journalLines: hydrated && loaded && !disposed && tail.length === 0 ? loaded.lines : null,
+      };
+    },
     async lastModel(agent, sessionId) {
       const stored = await read;
       const { records } = deck.getSnapshot().journal;
