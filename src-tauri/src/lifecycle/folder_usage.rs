@@ -6,16 +6,22 @@ use crate::{journal, worktree};
 use keepdeck_lifecycle::domain::{
     dir::Dir,
     doors::FolderCheck,
-    ids::WorkspaceId,
+    ids::{TeamId, WorkspaceId},
     machine::{
         migration::RecordedStart,
-        queries::{FolderChange, FolderUsage, FolderUsageDisk, FolderUsageRead},
+        queries::{
+            ExistingTeamTarget, FolderChange, FolderUsage, FolderUsageDisk, FolderUsageRead,
+            TeamTargetPreview,
+        },
         State,
     },
-    model::Refusal,
+    model::{Refusal, SessionKey},
     world::ProjectFolder,
 };
-use std::collections::BTreeSet;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,20 +33,32 @@ struct StoredStart {
 }
 
 /// Check provenance only. No replay of seals, deletes or other events here.
-fn journal_paths(read: &FolderUsageRead, paths: &mut BTreeSet<Dir>) -> bool {
+fn journal_paths(
+    read: &FolderUsageRead,
+    project: Option<&WorkspaceId>,
+    paths: &mut BTreeSet<Dir>,
+) -> bool {
     let Ok(lines) = journal::journal_load() else {
         return false;
     };
     let mut confirmed = read.journal_lines == Some(lines.len());
-    let mut wanted: BTreeSet<_> = read
-        .history
-        .records
-        .get(&read.workspace)
-        .into_iter()
-        .flatten()
-        .map(|r| (r.agent.clone(), r.session_id.clone(), r.cwd.clone()))
-        .collect();
-    for line in lines {
+    let mut wanted = BTreeMap::<_, BTreeMap<_, _>>::new();
+    for (id, records) in &read.history.records {
+        if project.is_some_and(|project| id != project) {
+            continue;
+        }
+        for record in records {
+            let key = SessionKey {
+                agent: record.agent.clone(),
+                session: record.session_id.clone(),
+            };
+            wanted
+                .entry((id.clone(), key))
+                .or_default()
+                .insert(record.cwd.as_str(), &record.team_id);
+        }
+    }
+    for line in lines.into_iter().rev() {
         if wanted.is_empty() {
             break;
         }
@@ -49,7 +67,7 @@ fn journal_paths(read: &FolderUsageRead, paths: &mut BTreeSet<Dir>) -> bool {
         };
         if start.v != 1
             || !matches!(start.e.as_str(), "bound" | "record")
-            || start.ws_id != read.workspace
+            || project.is_some_and(|id| id != &start.ws_id)
         {
             continue;
         }
@@ -57,11 +75,30 @@ fn journal_paths(read: &FolderUsageRead, paths: &mut BTreeSet<Dir>) -> bool {
             agent,
             session_id,
             cwd,
+            team_id,
             ..
         } = start.record;
-        let key = (agent, session_id, cwd);
-        if wanted.remove(&key) {
-            let (_, _, cwd) = key;
+        let key = (
+            start.ws_id,
+            SessionKey {
+                agent,
+                session: session_id,
+            },
+        );
+        let Some(candidates) = wanted.get_mut(&key) else {
+            continue;
+        };
+        let matched = candidates.remove(cwd.as_str());
+        let complete = candidates.is_empty();
+        // Share needs the last durable binding for the key. An older line with
+        // the same cwd can't confirm the team from a newer binding.
+        if project.is_none() {
+            confirmed &= complete && matched == Some(&team_id);
+        }
+        if project.is_none() || complete {
+            wanted.remove(&key);
+        }
+        if matched.is_some() {
             let path = Dir::new(&cwd);
             if path.as_str().trim_end_matches('/') == cwd.trim_end_matches('/') {
                 paths.insert(path);
@@ -80,7 +117,10 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> Folde
     if !read.current(state) {
         return FolderUsage::Unknown { users: Vec::new() };
     }
-    let answer = read.answer(state, &usage_disk(lifecycle, read, state));
+    let answer = read.answer(
+        state,
+        &usage_disk(lifecycle, read, state, Some(&read.workspace)),
+    );
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderUsage::Unknown { users: Vec::new() };
     }
@@ -97,7 +137,7 @@ pub(super) fn preview_change(
     let at = states.borrow().clone();
     let state = &at.value;
     let answer = read.change_check(state, from, path).and_then(|check| {
-        let disk = usage_disk(lifecycle, read, state);
+        let disk = usage_disk(lifecycle, read, state, Some(&read.workspace));
         let candidate = lifecycle.doors().inspect_project(check.candidate());
         check.answer(state, &disk, candidate)
     });
@@ -109,7 +149,39 @@ pub(super) fn preview_change(
     answer.unwrap_or_else(|refusal| FolderChange::Refused { refusal })
 }
 
-fn usage_disk(lifecycle: &Lifecycle, read: &FolderUsageRead, state: &State) -> FolderUsageDisk {
+pub(super) fn preview_target(
+    lifecycle: &Lifecycle,
+    read: &FolderUsageRead,
+    team: Option<TeamId>,
+    target: ExistingTeamTarget,
+) -> TeamTargetPreview {
+    let states = lifecycle.requester().machine().state();
+    let at = states.borrow().clone();
+    let state = &at.value;
+    let request = read.target_request(team.clone(), target.clone());
+    if let Err(refusal) = request.source(state) {
+        return TeamTargetPreview::Refused { refusal };
+    }
+    let stale = TeamTargetPreview::Refused {
+        refusal: Refusal::WorkspaceChanged,
+    };
+    if !read.current(state) {
+        return stale;
+    }
+    let disk = usage_disk(lifecycle, read, state, None);
+    let answer = read.target_preview(state, team, target, &disk);
+    if states.has_changed().is_err() || states.borrow().version != at.version {
+        return stale;
+    }
+    answer
+}
+
+fn usage_disk(
+    lifecycle: &Lifecycle,
+    read: &FolderUsageRead,
+    state: &State,
+    project: Option<&WorkspaceId>,
+) -> FolderUsageDisk {
     let world = &state.world;
     let folder = world
         .workspaces
@@ -118,20 +190,39 @@ fn usage_disk(lifecycle: &Lifecycle, read: &FolderUsageRead, state: &State) -> F
     let mut paths: BTreeSet<_> = world
         .teams
         .values()
-        .filter(|team| team.workspace == read.workspace)
+        .filter(|team| project.is_none_or(|id| id == &team.workspace))
         .filter_map(|team| team.at.folder().cloned())
         .chain(
             world
                 .panes
                 .values()
-                .filter(|pane| pane.workspace == read.workspace)
+                .filter(|pane| project.is_none_or(|id| id == &pane.workspace))
                 .filter_map(|pane| pane.start.clone()),
         )
         .collect();
-    let confirmed = journal_paths(read, &mut paths);
+    let confirmed = journal_paths(read, project, &mut paths);
     let resolved = paths
         .into_iter()
-        .filter_map(|path| worktree::resolved(&path).ok().map(|real| (path, real)))
+        .filter_map(|path| {
+            let real = if project.is_some() {
+                worktree::resolved(&path).ok()?
+            } else {
+                // A missing start can be on an offline disk. Share needs a
+                // physical path, including every component of an alias.
+                let at = Path::new(path.as_str());
+                if !at.is_absolute() {
+                    return None;
+                }
+                let resolved = at.canonicalize().ok()?;
+                let real = resolved.to_str()?;
+                let directory = Dir::new(real);
+                if directory.as_str() != real || !resolved.is_dir() {
+                    return None;
+                }
+                directory
+            };
+            Some((path, real))
+        })
         .collect();
     let inspection = folder.and_then(|folder| {
         lifecycle

@@ -15,6 +15,7 @@ import type { Claim } from "./generated/lifecycle/Claim";
 import type { CommandId } from "./generated/lifecycle/CommandId";
 import type { DeckFacts } from "./generated/lifecycle/DeckFacts";
 import type { Dir } from "./generated/lifecycle/Dir";
+import type { ExistingTeamTarget } from "./generated/lifecycle/ExistingTeamTarget";
 import type { ExitReport } from "./generated/lifecycle/ExitReport";
 import type { FolderChange } from "./generated/lifecycle/FolderChange";
 import type { FolderUsage } from "./generated/lifecycle/FolderUsage";
@@ -32,6 +33,8 @@ import type { Preview } from "./generated/lifecycle/Preview";
 import type { ProjectFolder } from "./generated/lifecycle/ProjectFolder";
 import type { Reply } from "./generated/lifecycle/Reply";
 import type { StartFacts } from "./generated/lifecycle/StartFacts";
+import type { TeamId } from "./generated/lifecycle/TeamId";
+import type { TeamTargetPreview } from "./generated/lifecycle/TeamTargetPreview";
 import type { Revision } from "./generated/lifecycle/Revision";
 import type { WorkspaceId } from "./generated/lifecycle/WorkspaceId";
 
@@ -102,6 +105,10 @@ export function readFolderUsage(read: FolderUsageRead): Promise<FolderUsage> {
 
 export function previewFolderChange(read: FolderUsageRead, from: ProjectFolder, path: string): Promise<FolderChange> {
   return invoke<FolderChange>("lifecycle_preview_folder_change", { read, from, path });
+}
+
+export function previewTeamTarget(read: FolderUsageRead, team: TeamId | null, target: ExistingTeamTarget): Promise<TeamTargetPreview> {
+  return invoke<TeamTargetPreview>("lifecycle_preview_team_target", { read, team, target });
 }
 
 /** What holds a folder: the operations of the machine that name it. */

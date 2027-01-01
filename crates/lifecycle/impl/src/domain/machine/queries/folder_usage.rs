@@ -1,7 +1,7 @@
 //! Project bindings, including closed conversations. Unlike worktree
 //! deletion, detaching a folder only concerns users in this project.
 use super::{Dir, PaneId, State, TeamAt, TeamId, WorkspaceId};
-use crate::domain::doors::Observations;
+use crate::domain::doors::{Observations, Selected};
 use crate::domain::machine::migration::SessionHistory;
 use crate::domain::model::SessionKey;
 use crate::domain::world::ProjectFolder;
@@ -35,7 +35,6 @@ pub enum FolderUser {
         path: Dir,
         conversation: Option<SessionKey>,
     },
-    /// A journal row has no stable team id. Never infer one from a name.
     Session {
         conversation: SessionKey,
         path: Dir,
@@ -52,6 +51,25 @@ pub enum FolderUsage {
     Unknown { users: Vec<FolderUser> },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct LocationUser {
+    pub workspace: WorkspaceId,
+    pub team: Option<TeamId>,
+    pub user: FolderUser,
+}
+
+pub(super) fn same_folder(folder: &ProjectFolder, row: &Selected) -> bool {
+    folder.path == row.path
+        && (folder.identity.is_none() || folder.identity == row.identity)
+        && (folder.git_identity.is_none() || folder.git_identity == row.git)
+        && folder
+            .common
+            .as_ref()
+            .is_none_or(|common| row.git.as_ref().is_some_and(|git| &git.common == common))
+}
+
 struct Locations<'a> {
     roots: Vec<&'a Dir>,
     resolved: &'a BTreeMap<Dir, Dir>,
@@ -60,16 +78,22 @@ struct Locations<'a> {
 
 impl<'a> Locations<'a> {
     fn new(folder: &'a ProjectFolder, facts: &FolderUsageFacts<'a>) -> Self {
-        let mut places = Self { roots: vec![&folder.path], resolved: facts.resolved, incomplete: true };
-        let Some(disk) = facts.inspection else { return places };
-        let [row] = disk.selected.as_slice() else { return places };
+        let mut places = Self {
+            roots: vec![&folder.path],
+            resolved: facts.resolved,
+            incomplete: true,
+        };
+        let Some(disk) = facts.inspection else {
+            return places;
+        };
+        let [row] = disk.selected.as_slice() else {
+            return places;
+        };
         if row.path != folder.path {
             return places;
         }
         places.roots.push(&row.resolved);
-        places.incomplete = folder.identity.is_some() && folder.identity != row.identity
-            || folder.git_identity.is_some() && folder.git_identity != row.git
-            || folder.common.as_ref().is_some_and(|common| row.git.as_ref().map(|git| &git.common) != Some(common));
+        places.incomplete = !same_folder(folder, row);
         if row.git.is_some() {
             places.roots.extend(&disk.linked);
         } else {
@@ -80,19 +104,16 @@ impl<'a> Locations<'a> {
         places
     }
 
-    fn includes(&mut self, path: &Dir) -> bool {
+    fn includes(&self, path: &Dir) -> Option<bool> {
         if !path.as_str().starts_with('/') {
-            self.incomplete = true;
-            return false;
+            return None;
         }
         if self.roots.iter().any(|root| root.contains(path)) {
-            return true;
+            return Some(true);
         }
-        let Some(real) = self.resolved.get(path) else {
-            self.incomplete = true;
-            return false;
-        };
-        self.roots.iter().any(|root| root.contains(real))
+        self.resolved
+            .get(path)
+            .map(|real| self.roots.iter().any(|root| root.contains(real)))
     }
 }
 
@@ -107,14 +128,22 @@ pub(in crate::domain::machine) fn folder_usage(
     moved: Option<&ProjectFolder>,
     facts: FolderUsageFacts<'_>,
 ) -> FolderUsage {
-    let Some(folder) = state.world.workspaces.get(workspace).and_then(|ws| ws.folder(Some(folder_id))) else {
-        return if state.boot.cleans() { FolderUsage::Missing } else { FolderUsage::Unknown { users: Vec::new() } };
+    let Some(folder) = state
+        .world
+        .workspaces
+        .get(workspace)
+        .and_then(|ws| ws.folder(Some(folder_id)))
+    else {
+        return if state.boot.cleans() {
+            FolderUsage::Missing
+        } else {
+            FolderUsage::Unknown { users: Vec::new() }
+        };
     };
     let mut places = Locations::new(moved.unwrap_or(folder), &facts);
     if moved.is_some() {
         places.roots.push(&folder.path);
     }
-    places.incomplete |= !state.boot.cleans() || state.facts_page != state.page;
     // Keep a known checkout even if the registration is no longer visible.
     for receipt in &state.receipts {
         if &receipt.workspace == workspace && receipt.ticket.repo == folder.path {
@@ -125,82 +154,243 @@ pub(in crate::domain::machine) fn folder_usage(
         }
     }
 
-    let mut users = Vec::new();
-    for (team, row) in &state.world.teams {
-        if &row.workspace != workspace {
-            continue;
-        }
-        let Some(path) = row.at.folder() else {
-            places.incomplete = true;
-            continue;
-        };
-        let requested = match &row.at {
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => ticket.repo == folder.path,
-            TeamAt::Unplaced { .. } => {
-                places.incomplete = true;
-                false
+    let used = collect_users(
+        state,
+        UserScope::Project(workspace),
+        &facts,
+        |path, team| {
+            let requested = matches!(team, Some(TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket }) if ticket.repo == folder.path);
+            if requested {
+                Some(true)
+            } else {
+                places.includes(path)
             }
-            TeamAt::Attached { .. } => false,
-        };
-        if requested || places.includes(path) {
-            users.push(FolderUser::Team { team: team.clone(), path: path.clone() });
-        }
-    }
-
-    let mut starts = BTreeMap::new();
-    for (&pane, row) in &state.world.panes {
-        if &row.workspace != workspace {
-            continue;
-        }
-        let Some(path) = &row.start else {
-            places.incomplete = true;
-            continue;
-        };
-        let fact = state.starts.facts.as_ref().and_then(|start| start.panes.get(&pane));
-        let conversation = fact
-            .filter(|f| f.workspace == *workspace && f.team == row.team && f.bound && !row.remote)
-            .and_then(|f| f.conversation.as_ref().filter(|key| key.agent == f.agent));
-        if let Some(key) = conversation {
-            places.incomplete |= starts.insert(key.clone(), path.clone()).is_some();
-        }
-        if places.includes(path) {
-            users.push(FolderUser::Pane {
-                pane,
-                team: row.team.clone(),
-                path: path.clone(),
-                conversation: conversation.cloned(),
-            });
-        }
-    }
-
-    let Some(history) = facts.history else { return FolderUsage::Unknown { users } };
-    places.incomplete |= history.garbage != 0
-        || history.foreign != 0
-        || history.ambiguous.iter().any(|session| &session.ws_id == workspace);
-    for record in history.records.get(workspace).into_iter().flatten() {
-        if facts.supports_resume.get(&record.agent) == Some(&false) {
-            continue;
-        }
-        let conversation = SessionKey { agent: record.agent.clone(), session: record.session_id.clone() };
-        let path = Dir::new(&record.cwd);
-        places.incomplete |= conversation.agent.trim().is_empty() || conversation.session.trim().is_empty();
-        if let Some(previous) = starts.insert(conversation.clone(), path.clone()) {
-            if previous == path {
-                continue;
-            }
-            // One key, two starts: retain both candidates, never choose by
-            // order or by the team's current working directory.
-            places.incomplete = true;
-        }
-        if places.includes(&path) {
-            users.push(FolderUser::Session { conversation, path });
-        }
-    }
-    if places.incomplete {
+        },
+    );
+    let users: Vec<_> = used.users.into_iter().map(|entry| entry.user).collect();
+    if places.incomplete || used.incomplete {
         FolderUsage::Unknown { users }
     } else if users.is_empty() {
         FolderUsage::Free
     } else {
         FolderUsage::InUse { users }
     }
+}
+
+pub(super) struct CollectedUsers {
+    pub users: Vec<LocationUser>,
+    pub incomplete: bool,
+}
+
+impl CollectedUsers {
+    fn add(
+        &mut self,
+        scope: UserScope<'_>,
+        included: Option<bool>,
+        entry: LocationUser,
+    ) -> Option<usize> {
+        self.incomplete |=
+            included.is_none() && !scope.excludes(&entry.workspace, entry.team.as_ref());
+        if included != Some(true) {
+            return None;
+        }
+        let index = self.users.len();
+        self.users.push(entry);
+        Some(index)
+    }
+}
+
+struct SeenStart {
+    path: Dir,
+    team: Option<TeamId>,
+    user_index: Option<usize>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum UserScope<'a> {
+    Project(&'a WorkspaceId),
+    All {
+        journal_confirmed: bool,
+        own_team: Option<(&'a WorkspaceId, &'a TeamId)>,
+    },
+}
+
+impl UserScope<'_> {
+    pub fn excludes(self, workspace: &WorkspaceId, team: Option<&TeamId>) -> bool {
+        matches!(self, UserScope::All { own_team: Some((own_workspace, own_team)), .. }
+            if workspace == own_workspace && team == Some(own_team))
+    }
+}
+
+pub(super) fn collect_users(
+    state: &State,
+    scope: UserScope<'_>,
+    facts: &FolderUsageFacts<'_>,
+    mut includes: impl FnMut(&Dir, Option<&TeamAt>) -> Option<bool>,
+) -> CollectedUsers {
+    let mut used = CollectedUsers {
+        users: Vec::new(),
+        incomplete: !state.boot.cleans() || state.facts_page != state.page,
+    };
+    let in_scope = |id: &WorkspaceId| match scope {
+        UserScope::Project(project) => id == project,
+        UserScope::All { .. } => true,
+    };
+    for (team, row) in &state.world.teams {
+        if !in_scope(&row.workspace) {
+            continue;
+        }
+        let Some(path) = row.at.folder() else {
+            used.incomplete |= !scope.excludes(&row.workspace, Some(team));
+            continue;
+        };
+        used.incomplete |= matches!(row.at, TeamAt::Unplaced { .. });
+        used.add(
+            scope,
+            includes(path, Some(&row.at)),
+            LocationUser {
+                workspace: row.workspace.clone(),
+                team: Some(team.clone()),
+                user: FolderUser::Team {
+                    team: team.clone(),
+                    path: path.clone(),
+                },
+            },
+        );
+    }
+
+    let mut starts = BTreeMap::new();
+    for (&pane, row) in &state.world.panes {
+        if !in_scope(&row.workspace) || (row.remote && matches!(scope, UserScope::All { .. })) {
+            continue;
+        }
+        let Some(path) = &row.start else {
+            used.incomplete |= !scope.excludes(&row.workspace, Some(&row.team));
+            continue;
+        };
+        let fact = state
+            .starts
+            .facts
+            .as_ref()
+            .and_then(|start| start.panes.get(&pane));
+        let conversation = fact
+            .filter(|f| {
+                f.workspace == row.workspace && f.team == row.team && f.bound && !row.remote
+            })
+            .and_then(|f| f.conversation.as_ref().filter(|key| key.agent == f.agent));
+        let user_index = used.add(
+            scope,
+            includes(path, None),
+            LocationUser {
+                workspace: row.workspace.clone(),
+                team: Some(row.team.clone()),
+                user: FolderUser::Pane {
+                    pane,
+                    team: row.team.clone(),
+                    path: path.clone(),
+                    conversation: conversation.cloned(),
+                },
+            },
+        );
+        if let Some(key) = conversation {
+            let previous = starts.insert(
+                (row.workspace.clone(), key.clone()),
+                SeenStart {
+                    path: path.clone(),
+                    team: Some(row.team.clone()),
+                    user_index,
+                },
+            );
+            used.incomplete |= previous.is_some_and(|previous| {
+                matches!(scope, UserScope::Project(_))
+                    || previous.user_index.is_some()
+                    || user_index.is_some()
+            });
+        }
+    }
+
+    let Some(history) = facts.history else {
+        used.incomplete = true;
+        return used;
+    };
+    let history_incomplete = history.garbage != 0
+        || history.foreign != 0
+        || history
+            .ambiguous
+            .iter()
+            .any(|session| in_scope(&session.ws_id))
+        || matches!(
+            scope,
+            UserScope::All {
+                journal_confirmed: false,
+                ..
+            }
+        );
+    used.incomplete |= history_incomplete;
+    for (workspace_id, record) in history
+        .records
+        .iter()
+        .filter(|(id, _)| in_scope(id))
+        .flat_map(|(id, records)| records.iter().map(move |record| (id, record)))
+    {
+        if facts.supports_resume.get(&record.agent) == Some(&false) {
+            continue;
+        }
+        let conversation = SessionKey {
+            agent: record.agent.clone(),
+            session: record.session_id.clone(),
+        };
+        let path = Dir::new(&record.cwd);
+        used.incomplete |=
+            conversation.agent.trim().is_empty() || conversation.session.trim().is_empty();
+        let key = (workspace_id.clone(), conversation.clone());
+        let included = includes(&path, None);
+        if let Some(previous) = starts.get(&key) {
+            if previous.path == path {
+                if matches!(scope, UserScope::All { .. })
+                    && (history_incomplete || previous.team != record.team_id)
+                {
+                    // A persisted panel and a historical binding can disagree after a failed append.
+                    used.incomplete |= included.is_none();
+                    if let Some(index) = previous.user_index {
+                        used.incomplete |= previous.team.is_some()
+                            && record.team_id.is_some()
+                            && previous.team != record.team_id;
+                        used.users[index] = LocationUser {
+                            workspace: workspace_id.clone(),
+                            team: None,
+                            user: FolderUser::Session { conversation, path },
+                        };
+                    }
+                }
+                continue;
+            }
+            // One key, two starts: retain both candidates, never choose by
+            // order or by the team's current working directory.
+            used.incomplete |= matches!(scope, UserScope::Project(_))
+                || previous.user_index.is_some()
+                || included == Some(true);
+        }
+        let user_index = used.add(
+            scope,
+            included,
+            LocationUser {
+                workspace: workspace_id.clone(),
+                team: record.team_id.clone(),
+                user: FolderUser::Session {
+                    conversation,
+                    path: path.clone(),
+                },
+            },
+        );
+        starts.insert(
+            key,
+            SeenStart {
+                path,
+                team: record.team_id.clone(),
+                user_index,
+            },
+        );
+    }
+    used
 }

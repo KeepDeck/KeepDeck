@@ -5,7 +5,7 @@
 use super::Lifecycle;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, TeamId, WorkspaceId};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, FolderUsageRead, Location, PlaceHeld, Preview};
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::machine::snapshot::{snapshot, Heard, Versioned};
@@ -189,6 +189,16 @@ pub fn lifecycle_preview_folder_change(
     lifecycle: tauri::State<'_, Lifecycle>, read: FolderUsageRead, from: ProjectFolder, path: String,
 ) -> queries::FolderChange {
     super::folder_usage::preview_change(&lifecycle, &read, from, path)
+}
+
+#[tauri::command(async)]
+pub fn lifecycle_preview_team_target(
+    lifecycle: tauri::State<'_, Lifecycle>,
+    read: FolderUsageRead,
+    team: Option<TeamId>,
+    target: queries::ExistingTeamTarget,
+) -> queries::TeamTargetPreview {
+    super::folder_usage::preview_target(&lifecycle, &read, team, target)
 }
 
 #[tauri::command]

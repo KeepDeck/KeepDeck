@@ -1,0 +1,568 @@
+//! A team's next start in an existing directory. The checked choice is a
+//! value the caller can compare with a fresh preview before applying it.
+use super::{
+    folder_usage::{collect_users, same_folder, LocationUser, UserScope},
+    FolderUsageDisk, FolderUsageFacts, FolderUsageRead, FolderUser,
+};
+use crate::domain::{
+    dir::Dir,
+    doors::{LinkedKey, Observations, Selected},
+    ids::{TeamId, WorkspaceId},
+    machine::{capture, create, managed, roots, snapshot::Reading, State},
+    model::Refusal,
+    world::{GitIdentity, ProjectFolder, TeamAt},
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum ExistingTeamTarget {
+    Main,
+    Linked { path: Dir },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamTargetRequest {
+    pub workspace: WorkspaceId,
+    pub instance: String,
+    pub team: Option<TeamId>,
+    pub folder_id: String,
+    pub target: ExistingTeamTarget,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct PreviousTeamTarget {
+    pub cwd: Dir,
+    pub branch: Option<String>,
+    #[ts(type = "number")]
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamTargetHead {
+    Branch { name: String },
+    Detached { commit: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamTargetCheckout {
+    pub root: Dir,
+    pub common: Dir,
+    pub common_identity: Option<String>,
+    pub registration: Option<LinkedKey>,
+    pub head: TeamTargetHead,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct CheckedTeamTarget {
+    pub request: TeamTargetRequest,
+    pub previous: Option<PreviousTeamTarget>,
+    pub folder: Dir,
+    pub resolved_folder: Dir,
+    pub folder_key: String,
+    pub folder_identity: Option<String>,
+    pub cwd: Dir,
+    pub resolved: Dir,
+    pub git: Option<TeamTargetCheckout>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum TeamTargetPreview {
+    Ready {
+        checked: Box<CheckedTeamTarget>,
+        users: Vec<LocationUser>,
+        #[serde(rename = "requiresShare")]
+        requires_share: bool,
+    },
+    UsageUnknown {
+        users: Vec<LocationUser>,
+    },
+    Refused {
+        refusal: Refusal,
+    },
+}
+
+fn unavailable(path: &Dir) -> Refusal {
+    Refusal::FolderUnavailable {
+        path: path.as_str().to_owned(),
+    }
+}
+
+impl TeamTargetRequest {
+    pub fn source<'a>(&self, state: &'a State) -> Result<&'a ProjectFolder, Refusal> {
+        if !state.open() {
+            return Err(Refusal::BarrierUp);
+        }
+        let reading = Reading::live(state);
+        if let Some(refusal) = capture::workspace_refusal(&reading, &self.workspace) {
+            return Err(refusal);
+        }
+        if !roots::live_binding(state, &self.workspace, &self.instance) {
+            return Err(Refusal::WorkspaceChanged);
+        }
+        state
+            .world
+            .workspaces
+            .get(&self.workspace)
+            .and_then(|workspace| workspace.folder(Some(&self.folder_id)))
+            .ok_or(Refusal::WorkspaceChanged)
+    }
+
+    fn previous(&self, state: &State) -> Result<Option<PreviousTeamTarget>, Refusal> {
+        let Some(team) = &self.team else {
+            return Ok(None);
+        };
+        let row = state
+            .world
+            .teams
+            .get(team)
+            .filter(|row| row.workspace == self.workspace)
+            .ok_or(Refusal::NotFound)?;
+        let TeamAt::Attached { cwd, branch } = &row.at else {
+            return Err(Refusal::Provisioning);
+        };
+        let bound = state
+            .live_roots()
+            .0
+            .get(&self.workspace)
+            .and_then(|workspace| workspace.teams.get(team))
+            .ok_or(Refusal::WorkspaceChanged)?;
+        Ok(Some(PreviousTeamTarget {
+            cwd: cwd.clone(),
+            branch: branch.clone(),
+            generation: bound.generation,
+        }))
+    }
+}
+
+impl FolderUsageRead {
+    pub fn target_request(
+        &self,
+        team: Option<TeamId>,
+        target: ExistingTeamTarget,
+    ) -> TeamTargetRequest {
+        TeamTargetRequest {
+            workspace: self.workspace.clone(),
+            instance: self.instance.clone(),
+            team,
+            folder_id: self.folder_id.clone(),
+            target,
+        }
+    }
+
+    pub fn target_preview(
+        &self,
+        state: &State,
+        team: Option<TeamId>,
+        target: ExistingTeamTarget,
+        disk: &FolderUsageDisk,
+    ) -> TeamTargetPreview {
+        if !self.same_revision(state) {
+            return TeamTargetPreview::Refused {
+                refusal: Refusal::WorkspaceChanged,
+            };
+        }
+        let request = self.target_request(team, target);
+        let Some(inspection) = &disk.inspection else {
+            let refusal = match request.source(state) {
+                Ok(folder) => unavailable(&folder.path),
+                Err(refusal) => refusal,
+            };
+            return TeamTargetPreview::Refused { refusal };
+        };
+        let checked = match checked_target(state, &request, inspection) {
+            Ok(checked) => checked,
+            Err(refusal) => return TeamTargetPreview::Refused { refusal },
+        };
+        let facts = FolderUsageFacts {
+            history: Some(&self.history),
+            supports_resume: &self.supports_resume,
+            inspection: Some(inspection),
+            resolved: &disk.resolved,
+        };
+        let scope = UserScope::All {
+            journal_confirmed: disk.journal_confirmed,
+            own_team: request.team.as_ref().map(|team| (&request.workspace, team)),
+        };
+        let used = collect_users(state, scope, &facts, |path, _| {
+            disk.resolved
+                .get(path)
+                .map(|path| uses_target(&checked, inspection, path))
+        });
+        let incomplete = used.incomplete;
+        let users: Vec<_> = used
+            .users
+            .into_iter()
+            .map(|mut user| {
+                if incomplete && matches!(user.user, FolderUser::Session { .. }) {
+                    user.team = None;
+                }
+                user
+            })
+            .filter(|user| !scope.excludes(&user.workspace, user.team.as_ref()))
+            .collect();
+        if incomplete {
+            return TeamTargetPreview::UsageUnknown { users };
+        }
+        TeamTargetPreview::Ready {
+            checked: Box::new(checked),
+            requires_share: !users.is_empty(),
+            users,
+        }
+    }
+}
+
+fn checked_git(
+    disk: &Observations,
+    git: &GitIdentity,
+    root: &Dir,
+    linked: bool,
+) -> Option<TeamTargetCheckout> {
+    let registration = if linked {
+        Some(disk.linked_ids.get(root)?.key())
+    } else {
+        None
+    };
+    let observed = disk.checkout_heads.get(root)?;
+    let head = match (&observed.branch, &observed.head) {
+        (Some(branch), _) if !branch.is_empty() => TeamTargetHead::Branch {
+            name: branch.clone(),
+        },
+        (None, Some(commit)) if !commit.is_empty() => TeamTargetHead::Detached {
+            commit: commit.clone(),
+        },
+        _ => return None,
+    };
+    Some(TeamTargetCheckout {
+        root: root.clone(),
+        common: git.common.clone(),
+        common_identity: git.identity.clone(),
+        registration,
+        head,
+    })
+}
+
+fn selected_folder<'a>(folder: &ProjectFolder, disk: &'a Observations) -> Option<&'a Selected> {
+    let [row] = disk.selected.as_slice() else {
+        return None;
+    };
+    (same_folder(folder, row) && row.resolved.as_str().starts_with('/')).then_some(row)
+}
+
+fn checked_target(
+    state: &State,
+    request: &TeamTargetRequest,
+    disk: &Observations,
+) -> Result<CheckedTeamTarget, Refusal> {
+    let folder = request.source(state)?;
+    let previous = request.previous(state)?;
+    let row = selected_folder(folder, disk).ok_or_else(|| unavailable(&folder.path))?;
+    let (cwd, resolved, git) = match &request.target {
+        ExistingTeamTarget::Main => {
+            let git = if let Some(git) = &row.git {
+                Some(
+                    checked_git(disk, git, &git.root, row.linked)
+                        .ok_or_else(|| unavailable(&row.path))?,
+                )
+            } else {
+                if disk.linked.iter().any(|tree| tree.overlaps(&row.resolved)) {
+                    return Err(unavailable(&row.path));
+                }
+                None
+            };
+            (row.path.clone(), row.resolved.clone(), git)
+        }
+        ExistingTeamTarget::Linked { path } => {
+            let git = row
+                .git
+                .as_ref()
+                .and_then(|git| checked_git(disk, git, path, true))
+                .ok_or_else(|| unavailable(path))?;
+            (path.clone(), path.clone(), Some(git))
+        }
+    };
+    let reading = Reading::live(state);
+    if reading.folder_leaving(&cwd)
+        || reading.folder_leaving(&resolved)
+        || managed::reserved(state, &resolved)
+        || create::reserved(state, &resolved)
+    {
+        return Err(Refusal::LocationHeld);
+    }
+    Ok(CheckedTeamTarget {
+        request: request.clone(),
+        previous,
+        folder: row.path.clone(),
+        resolved_folder: row.resolved.clone(),
+        folder_key: row.directory_key(),
+        folder_identity: row.identity.clone(),
+        cwd,
+        resolved,
+        git,
+    })
+}
+
+// These paths are canonical. Keep case distinctions present on disk.
+fn contains(root: &Dir, path: &Dir) -> bool {
+    path.as_str()
+        .strip_prefix(root.as_str().trim_end_matches('/'))
+        .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+}
+
+fn uses_target(checked: &CheckedTeamTarget, disk: &Observations, path: &Dir) -> bool {
+    let Some(git) = &checked.git else {
+        return contains(&checked.resolved, path);
+    };
+    let root = &git.root;
+    contains(root, path)
+        && !disk
+            .checkout_heads
+            .keys()
+            .any(|other| other != root && contains(root, other) && contains(other, path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{
+        command::Revision,
+        doors::CheckoutHead,
+        ids::{AskId, PaneId},
+        machine::{
+            migration::{RecordedStart, SessionHistory},
+            start::{Slot, StartDirectory, StartFacts, StartPane, StartWorkspace},
+            update, Event, Load,
+        },
+        model::{SessionKey, StartIdle},
+        world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts},
+    };
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn checkout_proof_tracks_a_branch_name_or_a_detached_commit() {
+        let git = GitIdentity {
+            root: Dir::new("/kernel"),
+            common: Dir::new("/kernel/.git"),
+            identity: None,
+        };
+        let mut disk = Observations::default();
+        let proof = |disk: &Observations| checked_git(disk, &git, &git.root, false);
+        assert!(proof(&disk).is_none());
+
+        let mut head = |branch: Option<&str>, commit: Option<&str>| {
+            disk.checkout_heads.insert(
+                git.root.clone(),
+                CheckoutHead {
+                    branch: branch.map(str::to_owned),
+                    head: commit.map(str::to_owned),
+                },
+            );
+            proof(&disk).unwrap()
+        };
+        let unborn = head(Some("main"), None);
+        assert_eq!(
+            unborn.head,
+            TeamTargetHead::Branch {
+                name: "main".into()
+            }
+        );
+        assert_eq!(unborn, head(Some("main"), Some("abc")));
+        assert_ne!(unborn, head(Some("other"), Some("abc")));
+        let detached = head(None, Some("abc"));
+        assert_eq!(
+            detached.head,
+            TeamTargetHead::Detached {
+                commit: "abc".into()
+            }
+        );
+        assert_ne!(detached, head(None, Some("def")));
+    }
+
+    #[test]
+    fn a_saved_panel_disputes_the_older_owner_at_the_same_path() {
+        let workspace = WorkspaceId("mi-pad".into());
+        let previous = TeamId("old".into());
+        let current = TeamId("current".into());
+        let pane = PaneId(1);
+        let folder = ProjectFolder::legacy(Dir::new("/kernel"), None);
+        let path = folder.path.clone();
+        let alias = path.as_str().to_owned();
+        let key = SessionKey {
+            agent: "cli".into(),
+            session: "lead".into(),
+        };
+        let deck = DeckFacts {
+            workspaces: vec![WorkspaceFacts {
+                id: workspace.clone(),
+                name: "Mi Pad".into(),
+                cwd: path.clone(),
+                folders: Some(vec![folder.clone()]),
+                worktree_base: None,
+                mark: None,
+                archived: false,
+                archiving: false,
+                repo: None,
+                teams: [(&previous, "/k0"), (&current, "/k0-new")]
+                    .into_iter()
+                    .map(|(id, cwd)| TeamFacts {
+                        id: id.clone(),
+                        at: TeamAtFacts::Attached {
+                            cwd: Dir::new(cwd),
+                            branch: None,
+                        },
+                    })
+                    .collect(),
+                panes: vec![PaneFacts {
+                    id: pane,
+                    team: current.clone(),
+                    start: Some(path.clone()),
+                    remote: false,
+                    suspended: true,
+                }],
+            }],
+        };
+        let starts = StartFacts {
+            seq: 1,
+            deck_rev: Revision(0),
+            active: Some(workspace.clone()),
+            catalog_ready: true,
+            context_ready: true,
+            workspaces: BTreeMap::from([(
+                workspace.clone(),
+                StartWorkspace {
+                    folder_id: Some(folder.id.clone()),
+                    archived: None,
+                    folder_assigned_at: None,
+                    cwd: alias.clone(),
+                    assigned_at: Revision(0),
+                    instance: "mi-pad#1".into(),
+                    teams: BTreeMap::from([(
+                        previous.clone(),
+                        StartDirectory {
+                            cwd: "/k0".into(),
+                            assigned_at: Revision(0),
+                        },
+                    )]),
+                },
+            )]),
+            panes: BTreeMap::from([(
+                pane,
+                StartPane {
+                    workspace: workspace.clone(),
+                    instance: "mi-pad#1".into(),
+                    team: current.clone(),
+                    assignment_uuid: None,
+                    agent: key.agent.clone(),
+                    available: true,
+                    supports_resume: true,
+                    remote: false,
+                    cwd: Some(path.clone()),
+                    idle: StartIdle::Ready,
+                    conversation: Some(key.clone()),
+                    bound: true,
+                    choice: None,
+                    input: 1,
+                    size_epoch: 1,
+                    plan: None,
+                    slot: Slot::Empty,
+                },
+            )]),
+        };
+        let state = update(
+            &State::start(vec![]),
+            Event::Handshake {
+                ask: AskId(1),
+                deck,
+                load: Load::Loaded,
+                starts: Some(starts),
+            },
+        )
+        .state
+        .unwrap();
+        let mut read = FolderUsageRead {
+            page: 0,
+            seq: 1,
+            workspace: workspace.clone(),
+            instance: "mi-pad#1".into(),
+            folder_id: folder.id,
+            journal_lines: Some(1),
+            supports_resume: BTreeMap::new(),
+            history: SessionHistory {
+                records: BTreeMap::from([(
+                    workspace.clone(),
+                    vec![RecordedStart {
+                        agent: key.agent.clone(),
+                        session_id: key.session.clone(),
+                        cwd: alias,
+                        branch: None,
+                        team_id: Some(previous.clone()),
+                        bound_at: None,
+                    }],
+                )]),
+                garbage: 0,
+                foreign: 0,
+                ambiguous: vec![],
+            },
+        };
+        let disk = FolderUsageDisk {
+            inspection: Some(Observations {
+                selected: vec![Selected {
+                    path: path.clone(),
+                    resolved: path.clone(),
+                    key: (1, 2),
+                    id: "selection".into(),
+                    identity: None,
+                    git: None,
+                    linked: false,
+                }],
+                ..Default::default()
+            }),
+            resolved: [path.clone(), Dir::new("/k0"), Dir::new("/k0-new")]
+                .into_iter()
+                .map(|dir| (dir.clone(), dir))
+                .collect(),
+            journal_confirmed: true,
+        };
+        let uncertain = read.target_preview(
+            &state,
+            Some(previous.clone()),
+            ExistingTeamTarget::Main,
+            &disk,
+        );
+        assert_eq!(
+            uncertain,
+            TeamTargetPreview::UsageUnknown {
+                users: vec![LocationUser {
+                    workspace: workspace.clone(),
+                    team: None,
+                    user: FolderUser::Session {
+                        conversation: key,
+                        path
+                    },
+                }]
+            }
+        );
+
+        read.history.records.get_mut(&workspace).unwrap()[0].team_id = Some(current.clone());
+        assert!(
+            matches!(read.target_preview(&state, Some(previous), ExistingTeamTarget::Main, &disk),
+                TeamTargetPreview::Ready { users, requires_share: true, .. }
+                if matches!(users.as_slice(), [LocationUser { team: Some(team), user: FolderUser::Pane { .. }, .. }] if team == &current)
+            )
+        );
+    }
+}

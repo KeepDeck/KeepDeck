@@ -610,6 +610,7 @@ fn compose<R: tauri::Runtime>(
             lifecycle::lifecycle_preview,
             lifecycle::lifecycle_folder_usage,
             lifecycle::lifecycle_preview_folder_change,
+            lifecycle::lifecycle_preview_team_target,
             lifecycle::lifecycle_begin_detach,
             lifecycle::lifecycle_claims,
             lifecycle::lifecycle_location,

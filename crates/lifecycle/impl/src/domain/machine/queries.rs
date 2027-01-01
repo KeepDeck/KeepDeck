@@ -18,7 +18,9 @@ mod folder_change;
 pub use folder_change::{ChangeCheck, FolderChange, FolderChangeAction, FolderChangePlan};
 mod folder_usage;
 pub(super) use folder_usage::{folder_usage, FolderUsageFacts};
-pub use folder_usage::{FolderUsage, FolderUser};
+pub use folder_usage::{FolderUsage, FolderUser, LocationUser};
+mod team_target;
+pub use team_target::{CheckedTeamTarget, ExistingTeamTarget, TeamTargetPreview, TeamTargetRequest};
 
 /// Host observations for one reading of the page's journal index.
 pub struct FolderUsageDisk {

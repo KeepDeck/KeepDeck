@@ -71,6 +71,7 @@ import {
   claimsOn,
   previewFolderChange,
   previewIntent,
+  previewTeamTarget,
   readFolderUsage,
   releaseLease,
   reportApplied,
@@ -89,8 +90,11 @@ import { claimingTeams, type DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";
 import type { FolderUsageRead } from "../ipc/generated/lifecycle/FolderUsageRead";
 import type { FolderChange } from "../ipc/generated/lifecycle/FolderChange";
+import type { TeamId } from "../ipc/generated/lifecycle/TeamId";
+import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import type { Outcome } from "../ipc/generated/lifecycle/Outcome";
 import type { FolderUsage } from "../ipc/generated/lifecycle/FolderUsage";
 import { createSavedDeckReporter } from "./lifecycle/savedDeck";
@@ -610,11 +614,12 @@ export function createAppRuntime(
   async function withFolderFacts<T>(
     { id, instance }: WorkspaceRef, folderId: string, unavailable: T,
     check: (read: FolderUsageRead, current: () => boolean) => Promise<T>,
+    scope: "project" | "all" = "project",
   ): Promise<T> {
     if (await lifecycleConnection.published() === null) return unavailable;
     const seq = orchestrator.startFacts.seq();
     const { records, incomplete, journalLines } = journalPersistence.current();
-    const history = sessionHistory({ records: { [id]: records[id] ?? [] }, incomplete });
+    const history = sessionHistory({ records: scope === "all" ? records : { [id]: records[id] ?? [] }, incomplete });
     let changed = false;
     const stop = agents.subscribe(() => { changed = true; });
     try {
@@ -943,6 +948,13 @@ export function createAppRuntime(
     shell,
     notificationPermission,
     directoryProbe,
+    async previewTeamTarget(workspace: WorkspaceRef, folderId: string, target: ExistingTeamTarget, team: TeamId | null = null): Promise<TeamTargetPreview> {
+      const stale: TeamTargetPreview = { kind: "refused", refusal: { kind: "workspaceChanged" } };
+      return withFolderFacts<TeamTargetPreview>(workspace, folderId, stale, async (read, current) => {
+        const answer = await previewTeamTarget(read, team, target);
+        return current() ? answer : stale;
+      }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
+    },
     async previewFolderChange(workspace: WorkspaceRef, from: ProjectFolder, path: string): Promise<FolderChange> {
       const stale: FolderChange = { kind: "refused", refusal: { kind: "workspaceChanged" } };
       return withFolderFacts<FolderChange>(workspace, from.id, stale, async (read, current) => {
