@@ -189,6 +189,7 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     let mut selected = target();
     let team = TeamId("team-a".into());
     selected.team = Some(GitTeam { id: team.clone(), assigned_at: 4 });
+    selected.folder_id = None;
     let row = Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&selected.workspace).unwrap());
     row.teams.insert(team.clone(), row.folders["root"].clone());
     let latest = state.clone();
@@ -612,6 +613,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
             id: team,
             assigned_at: 5,
         }),
+        folder_id: None,
         ..target()
     };
     let scope = service
@@ -3392,7 +3394,7 @@ async fn setup_only_writes_the_selected_live_root_and_consumes_approval_once() {
         .teams.insert(team.clone(), LiveDirectory {
             cwd: other.to_str().unwrap().into(), assigned_at: 5, generation: 2,
         });
-    let selected = GitTarget { team: Some(GitTeam { id: team, assigned_at: 5 }), ..target() };
+    let selected = GitTarget { team: Some(GitTeam { id: team, assigned_at: 5 }), folder_id: None, ..target() };
     let expected = selected.clone();
     let path = other.canonicalize().unwrap();
     let service = GitOperations::start(
