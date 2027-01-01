@@ -1,4 +1,4 @@
-import { errorMessage, type ViewContribution, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
+import { errorMessage, type ProjectPlace, type ViewContribution, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
 import type { Contribution, ContributionRegistry } from "../plugins/registries/contributions";
 import { createTerminalRetention, type TerminalRetention } from "./terminalRetention";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
@@ -34,6 +34,8 @@ export function createPluginViews(
   registry: ContributionRegistry<ViewContribution>,
   workspaceExists: (instance: string) => boolean,
   report: (pluginId: string, message: string) => void,
+  /** The project's places for a plugin that may start something in them. */
+  placesFor: (pluginId: string, instance: string) => readonly ProjectPlace[] | undefined,
 ) {
   const slots = new Set<Slot>();
   const listeners = new Set<() => void>();
@@ -101,7 +103,9 @@ export function createPluginViews(
     }
     // A hidden callback can retire the requested workspace or registration.
     if (!request || !workspace || !live(request)) return;
-    const { registration, facts, onOpenPreview } = request;
+    const { registration, onOpenPreview } = request;
+    const places = placesFor(registration.pluginId, workspace);
+    const facts = places ? { ...request.facts, places } : request.facts;
     // Compare the wire projection. Deck updates can replace its source
     // without changing any of the facts visible to a plugin.
     const delivered = JSON.stringify(facts);

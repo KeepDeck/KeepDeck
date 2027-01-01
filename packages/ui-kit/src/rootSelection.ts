@@ -80,3 +80,24 @@ export function workspaceRoots({ workspace, selectedPaneId }: {
     input: { selectedPaneId, panes: workspace.panes, fallback: workspace.cwd, roots: Array.from(labels.keys()) },
   };
 }
+
+/** The project's places in the host's order, chosen by id: a folder attached
+ * again is another choice. Only a project's single folder is fallen back on. */
+export function projectRoots({ places = [], workspace, selectedPaneId }: {
+  places?: ReadonlyArray<{ id: string; cwd: string; branch?: string }>;
+  workspace: { cwd?: string; panes: ReadonlyArray<{ id: string; cwd?: string }> };
+  selectedPaneId: string | null;
+}) {
+  const at = (cwd: string | undefined) => places.find((place) => place.cwd === cwd)?.id;
+  return {
+    targets: places.map(({ id, cwd, branch }) => ({
+      value: id, cwd, branch, label: cwd === workspace.cwd ? "Workspace folder" : branch ?? shortPath(cwd),
+    })),
+    input: {
+      selectedPaneId,
+      panes: workspace.panes.map(({ id, cwd }) => ({ id, cwd: at(cwd) })),
+      fallback: at(workspace.cwd),
+      roots: places.map(({ id }) => id),
+    },
+  };
+}

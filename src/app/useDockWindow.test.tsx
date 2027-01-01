@@ -159,7 +159,7 @@ it.each(["pending", "open", "select"])("keeps a temporary tool when the remember
   const { views } = createContributionRegistries();
   const create = () => ({ Component: Tool, update: vi.fn(), dispose: vi.fn() });
   views.add("p", { id: "files", label: "Files", detachable: true, create });
-  const owner = createPluginViews(views, () => true, vi.fn());
+  const owner = createPluginViews(views, () => true, vi.fn(), () => undefined);
   const select = vi.fn();
   const display = vi.fn();
   function Region() {
@@ -208,7 +208,7 @@ it("never delivers the previous window to a closed dock in the next workspace", 
   const update = vi.fn();
   const create = vi.fn(() => ({ Component: Tool, update, dispose: vi.fn() }));
   views.add("p", { id: "files", label: "Files", detachable: true, create });
-  const owner = createPluginViews(views, () => true, vi.fn());
+  const owner = createPluginViews(views, () => true, vi.fn(), () => undefined);
   const display = vi.fn();
   function Region({ instance }: { instance: string }) {
     const popup = useDockWindow(instance, false);
@@ -306,7 +306,7 @@ it("moves Files and Git by notification only after confirmed close, keeping one 
     new DownloadManager(tauriDownloadBackend),
     { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands, async () => [],
   );
-  manager.wireDeckAccess({ workspaces: () => state.workspaces, setPluginSlot: vi.fn() });
+  manager.wireDeckAccess({ workspaces: () => state.workspaces, roots: () => new Map(), setPluginSlot: vi.fn() });
   const { views } = manager.pluginRegistries;
   const toolOf = (label: string) => {
     const update = vi.fn();

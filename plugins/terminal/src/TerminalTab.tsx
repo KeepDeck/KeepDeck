@@ -4,7 +4,7 @@ import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { CloseIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
-import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { Shell, ShellManager } from "./manager";
 
 interface Panel {
@@ -12,7 +12,7 @@ interface Panel {
   visit: number;
   interaction: number;
   expanded: boolean;
-  targets: ReturnType<typeof workspaceRoots>["targets"];
+  targets: ReturnType<typeof projectRoots>["targets"];
   target: string | undefined;
 }
 
@@ -24,7 +24,7 @@ export function createTerminalView(
   TerminalView: ComponentType<TerminalViewProps>,
 ): ViewInstance {
   const listeners = new Set<() => void>();
-  let roots = workspaceRoots(initial);
+  let roots = projectRoots(initial);
   let selection = initialRootSelection(roots.input);
   let expanded = false;
   let visit = 0;
@@ -67,7 +67,7 @@ export function createTerminalView(
         return;
       }
       if (current?.facts.interactive && !facts.interactive) interaction++;
-      roots = workspaceRoots(facts);
+      roots = projectRoots(facts);
       selection = followRootSelection(selection, roots.input);
       publish(panel(facts));
     },
@@ -131,13 +131,13 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
   }
 
   function start() {
-    if (target === undefined) return;
+    const place = targets.find((option) => option.value === target);
+    if (!place) return;
     // WebKit does not focus a clicked button. Give pending focus an owner
     // so leaving the dock can cancel it before a slow shell opens.
     create.current?.focus({ preventScroll: true });
-    const label = targets.find((option) => option.value === target)?.label ?? target;
     setConfirm(false);
-    setFocus(manager.open(workspace, target, label));
+    setFocus(manager.open(workspace, { cwd: place.cwd, place: place.value }, place.label));
   }
 
   function close() {

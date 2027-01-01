@@ -139,6 +139,19 @@ describe("a plugin's terminal", () => {
     expect(handle.id).toBe("12");
   });
 
+  it("asks for the very place it was given, and never starts as an independent process instead", async () => {
+    const r = rig({ kind: "answered", answer: { kind: "refused", refusal: { kind: "notFound" } } });
+    r.claimIn();
+    const place = { instance: "lifetime-a", at: { kind: "folder", id: "b", assignedAt: 4 } };
+    const start = (given: string | undefined) => r.sessions.spawnTerminal("p.run", { ...OPTS, place: given }, () => {});
+    await expect(start(JSON.stringify(place))).rejects.toThrow(refusalText({ kind: "notFound" }));
+    expect(r.deps.lease.mock.calls).toEqual([[{ kind: "project", workspace: "ws-a", plugin: "p.run", place, dir: "/repo" }]]);
+    await expect(start("")).rejects.toThrow();
+    await expect(start(undefined)).rejects.toThrow();
+    expect(r.deps.lease).toHaveBeenCalledOnce();
+    expect(r.deps.open).not.toHaveBeenCalled();
+  });
+
   it("is opened for the window's terminals, its exit alone told to the plugin", async () => {
     const r = rig(LEASED);
     const exits: (number | null)[] = [];

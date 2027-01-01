@@ -34,7 +34,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
     void handle.close().catch((error) => log.warn(errorMessage(error)));
   };
 
-  function open(workspace: WorkspaceRef, cwd: string, label: string) {
+  function open(workspace: WorkspaceRef, { cwd, place }: { cwd: string; place: string }, label: string) {
     const { instance } = workspace;
     const group = groups.get(instance) ?? { state: empty, serial: 0, handles: new Map<number, PluginTerminalHandle>() };
     groups.set(instance, group);
@@ -52,7 +52,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
     }
 
     // Omitting command and args asks the host for the user's interactive shell.
-    void openPluginTerminal(spawn, workspace, { cwd, cols: 120, rows: 30 }, {
+    void openPluginTerminal(spawn, workspace, { cwd, place, cols: 120, rows: 30 }, {
       current: () => groups.get(instance) === group && group.state.shells.some((item) => item.id === id),
       retired: release,
       opened(handle) {

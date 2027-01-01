@@ -15,12 +15,12 @@ it("starts only on request, keeps selection by lifetime and releases each termin
   const manager = createShellManager(open, log);
   expect(manager.read(workspace).shells).toEqual([]);
   expect(open).not.toHaveBeenCalled();
-  const id = manager.open(workspace, "/repo", "Workspace folder");
-  const other = manager.open(workspace, "/wt", "branch");
+  const id = manager.open(workspace, { cwd: "/repo", place: "/repo#1" }, "Workspace folder");
+  const other = manager.open(workspace, { cwd: "/wt", place: "/wt#1" }, "branch");
   manager.select(workspace, id);
-  manager.open(reopened, "/repo", "Workspace folder");
+  manager.open(reopened, { cwd: "/repo", place: "/repo#1" }, "Workspace folder");
   await Promise.resolve();
-  expect(open.mock.calls[0][0]).toEqual({ cwd: "/repo", cols: 120, rows: 30, expectedWorkspace: workspace });
+  expect(open.mock.calls[0][0]).toEqual({ cwd: "/repo", place: "/repo#1", cols: 120, rows: 30, expectedWorkspace: workspace });
   expect(manager.read(workspace).selected).toBe(id);
   expect(manager.read(reopened).shells).toHaveLength(1);
   manager.close(workspace, id);
@@ -38,7 +38,7 @@ it("keeps the log when exit precedes the handle, even without an exit code", asy
     return handle("history");
   });
   const manager = createShellManager(open, log);
-  manager.open(workspace, "/repo", "main");
+  manager.open(workspace, { cwd: "/repo", place: "/repo#1" }, "main");
   await Promise.resolve();
   expect(manager.read(workspace).shells[0]).toMatchObject({
     terminal: "history", status: { kind: "exited", code: null },
@@ -49,7 +49,7 @@ it.each(["close", "closeWorkspace", "dispose"] as const)("releases a late handle
   let land!: (terminal: PluginTerminalHandle) => void;
   const open = spawn().mockReturnValue(new Promise((resolve) => { land = resolve; }));
   const manager = createShellManager(open, log);
-  const id = manager.open(workspace, "/repo", "main");
+  const id = manager.open(workspace, { cwd: "/repo", place: "/repo#1" }, "main");
   manager[action](workspace, id);
   const terminal = handle("late");
   land(terminal);
@@ -61,6 +61,6 @@ it.each(["close", "closeWorkspace", "dispose"] as const)("releases a late handle
 
 it("surfaces a synchronous host refusal without claiming a live terminal", () => {
   const manager = createShellManager(spawn().mockImplementation(() => { throw new Error("refused"); }), log);
-  manager.open(workspace, "/repo", "main");
+  manager.open(workspace, { cwd: "/repo", place: "/repo#1" }, "main");
   expect(manager.read(workspace).shells[0].status).toEqual({ kind: "failed", message: "refused" });
 });

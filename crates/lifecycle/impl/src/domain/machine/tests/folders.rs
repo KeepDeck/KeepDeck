@@ -49,6 +49,63 @@ fn the_order_of_folders_changes_no_access_team_place_or_pane_start() {
     assert_eq!(write_dir(&mut sim, "b"), Some(Dir::new("/b2")));
 }
 
+/// Only the attachment the page named lets a project's process in. The same
+/// path attached again is another one, and a permit does not outlive it.
+#[test]
+fn a_project_launch_needs_its_own_attachment_at_the_lease_and_at_the_admission() {
+    let mut sim = opened(&[("a", "/a"), ("b", "/b2")]);
+    let owner = || LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() };
+    let lease = |sim: &mut Sim, instance: &str, at: PlaceAt, dir: &str| {
+        let ask = sim.next_ask();
+        let place = LaunchPlace { instance: instance.into(), at };
+        sim.send(Event::Lease { ask, lease: LeaseAsk::Project { workspace: ws(), plugin: "run".into(), place, dir: Dir::new(dir) } });
+        sim.answer(ask).unwrap()
+    };
+    let folder = |id: &str, at: u64| PlaceAt::Folder { id: id.into(), assigned_at: Revision(at) };
+    let admit = |sim: &mut Sim, permit, dir: &str| {
+        let ask = sim.next_ask();
+        sim.send(Event::Admit { ask, permit, owner: owner(), dir: Some(Dir::new(dir)) });
+        sim.answer(ask).unwrap()
+    };
+    let gone = Answer::refused(Refusal::NotFound);
+    assert_eq!(lease(&mut sim, "ws-a#0", folder("a", 0), "/a"), gone, "another lifetime");
+    assert_eq!(lease(&mut sim, "ws-a#1", folder("a", 0), "/b2"), gone, "another folder's path");
+    let team_at = PlaceAt::Team { id: team("1"), assigned_at: Revision(0) };
+    assert!(matches!(lease(&mut sim, "ws-a#1", team_at, "/wt/kd-app-1"), Answer::Leased { .. }));
+
+    let Answer::Leased { permit: kept } = lease(&mut sim, "ws-a#1", folder("b", 0), "/b2") else { panic!("b") };
+    let Answer::Leased { permit: late } = lease(&mut sim, "ws-a#1", folder("a", 0), "/a") else { panic!("a") };
+    sim.intent(Intent::DetachFolder { workspace: ws(), page: 0, instance: "ws-a#1".into(), folder_id: "a".into() });
+    assert_eq!(lease(&mut sim, "ws-a#1", folder("a", 0), "/a"), Answer::refused(Refusal::Busy), "being detached");
+    let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::DetachFolder { .. })).pop().unwrap();
+    let read = queries::FolderUsageRead {
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: ws(), instance: "ws-a#1".into(), folder_id: "a".into(),
+        history: migration::SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
+        journal_lines: Some(0), supports_resume: BTreeMap::new(),
+    };
+    let ask = sim.next_ask();
+    sim.send(Event::BeginDetach { ask, id: due.id, read: Box::new(read), usage: queries::FolderUsage::Free });
+    sim.apply(|cmd| matches!(cmd, Cmd::DetachFolder { .. }));
+    sim.save();
+    sim.facts(|facts| { facts.workspaces.get_mut(&ws()).unwrap().folders.remove("a"); });
+    assert_eq!(admit(&mut sim, late, "/a"), gone);
+    assert_eq!(lease(&mut sim, "ws-a#1", folder("a", 0), "/a"), gone);
+    assert!(matches!(admit(&mut sim, kept, "/b2"), Answer::Admitted { .. }));
+
+    sim.state.world.workspaces.get_mut(&ws()).unwrap().folders.push(plain("a", "/a", Some("/repo/.git")));
+    let again = Revision(sim.revision);
+    sim.facts(|facts| {
+        facts.workspaces.get_mut(&ws()).unwrap().folders.insert("a".into(), start::StartFolder { cwd: "/a".into(), assigned_at: again });
+    });
+    assert_eq!(lease(&mut sim, "ws-a#1", folder("a", 0), "/a"), gone, "the attachment that ended");
+    assert!(matches!(lease(&mut sim, "ws-a#1", folder("a", again.0), "/a"), Answer::Leased { .. }));
+
+    // A launch that names no place is no project's: nothing of it changed.
+    let ask = sim.next_ask();
+    sim.send(Event::Lease { ask, lease: LeaseAsk::Launch { workspace: ws(), owner: owner(), dir: Some(Dir::new("/elsewhere")) } });
+    assert!(matches!(sim.answer(ask), Some(Answer::Leased { .. })));
+}
+
 #[test]
 fn a_project_without_folders_keeps_its_teams_and_chooses_no_directory() {
     let mut sim = opened(&[]);

@@ -21,8 +21,14 @@ const workspace: WorkspaceSnapshot = {
   teams: [],
 };
 
+const PLACES = [
+  { id: "a#1", cwd: "/wt/a", branch: "kd/a" },
+  { id: "b#1", cwd: "/wt/b", branch: "kd/b" },
+  { id: "repo#1", cwd: "/repo" },
+];
+
 const panel = (selectedPaneId = "pane-2"): VisibleView => ({
-  place: "panel", interactive: true, workspace, selectedPaneId,
+  place: "panel", interactive: true, workspace, selectedPaneId, places: PLACES,
 });
 let view: ViewInstance | undefined;
 
@@ -38,6 +44,7 @@ const running = (over: Partial<RunSession> = {}): RunSession => ({
   presetId: "run-1",
   command: "pnpm dev",
   worktree: "/wt/b",
+  place: "b#1",
   branch: "kd/b",
   port: 17_040,
   status: { kind: "running" },
@@ -138,7 +145,7 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Run: Dev"), "Run Dev").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
-      { worktree: "/wt/b", branch: "kd/b" },
+      { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
   });
@@ -172,7 +179,7 @@ describe("RunTab — the merged Commands list", () => {
 
   it("an instance in ANOTHER target indents as a child row with its own controls", async () => {
     manager.sessions = [
-      running({ worktree: "/wt/a", branch: "kd/a", status: { kind: "exited", code: 1 } }),
+      running({ worktree: "/wt/a", place: "a#1", branch: "kd/a", status: { kind: "exited", code: 1 } }),
     ];
     await mount(PRESETS); // current target = /wt/b
 
@@ -186,7 +193,7 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Run again: Dev (kd/a)"), "Run Dev again in kd/a").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
-      { worktree: "/wt/a", branch: "kd/a" },
+      { worktree: "/wt/a", place: "a#1", branch: "kd/a" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
     expect(manager.restartRun).not.toHaveBeenCalled();
@@ -204,7 +211,7 @@ describe("RunTab — the merged Commands list", () => {
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
       workspace,
-      { worktree: "/wt/b", branch: "kd/b" },
+      { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
     expect(manager.restartRun).not.toHaveBeenCalled();
@@ -273,7 +280,7 @@ describe("RunTab — the merged Commands list", () => {
 
   it("restarts the shown run in its own worktree with the latest preset", async () => {
     manager.sessions = [
-      running({ command: "pnpm dev --old", worktree: "/wt/a", branch: "kd/a" }),
+      running({ command: "pnpm dev --old", worktree: "/wt/a", place: "a#1", branch: "kd/a" }),
       running({ id: "s2", name: "Tests", presetId: "run-2" }),
     ];
     await mount(PRESETS);
@@ -281,6 +288,43 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Restart Dev"), "Restart Dev").click());
     expect(manager.restartRun).toHaveBeenCalledWith("s1", PRESETS[0]);
     expect(manager.launchRun).not.toHaveBeenCalled();
+  });
+
+  it("offers a detached folder's run only through a new choice of the folder", async () => {
+    const folders = { ...workspace, cwd: undefined, panes: [] };
+    const show = (...places: NonNullable<VisibleView["places"]>) => act(async () => {
+      present(view, "the Run view").update({ ...panel(), workspace: folders, selectedPaneId: null, places });
+    });
+    const a = { id: "A#1", cwd: "/A" }, b = { id: "B#1", cwd: "/B" };
+    const run = (name: string) => present(button(name), name);
+    const choose = async (path: string) => {
+      act(() => present(pickerNamed("Run in"), "the picker").click());
+      await act(async () => present(Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find((option) => option.textContent === path), path).click());
+    };
+    manager.sessions = [running({ worktree: "/A", place: a.id, branch: undefined, status: { kind: "exited", code: 0 } })];
+    await mount(PRESETS);
+
+    // Nothing is chosen for the person, in either order.
+    await show(b, a);
+    expect(document.querySelector(".run__cmds")).toBeNull();
+    await choose("B");
+    await show(a, b);
+    await act(async () => run("Run: Dev").click());
+    expect(manager.launchRun).toHaveBeenLastCalledWith(expect.anything(), { worktree: "/B", place: b.id }, expect.anything());
+    expect(run("Restart Dev").disabled).toBe(false);
+    expect(run("Run again: Dev (A)").disabled).toBe(false);
+
+    await show(b);
+    expect(run("Restart Dev").disabled).toBe(true);
+    expect(run("Run again: Dev (A)").disabled).toBe(true);
+    const again = { id: "A#2", cwd: "/A" };
+    await show(again, b);
+    expect(run("Restart Dev").disabled).toBe(true);
+    await choose("A");
+    await act(async () => run("Run again: Dev").click());
+    expect(manager.launchRun).toHaveBeenLastCalledWith(expect.anything(), { worktree: "/A", place: again.id }, expect.anything());
+    expect(manager.restartRun).not.toHaveBeenCalled();
   });
 
   it("restores the draft and the picked live terminal without taking focus", async () => {

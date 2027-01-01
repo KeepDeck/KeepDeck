@@ -13,6 +13,7 @@ const session = (over: Partial<RunSession>): RunSession => ({
   presetId: "run-1",
   command: "pnpm dev",
   worktree: "/wt/a",
+  place: "here",
   status: { kind: "running" },
   terminal: null,
   ...over,
@@ -63,6 +64,7 @@ describe("runSpawnOptions", () => {
       runSpawnOptions({
         command: "pnpm dev",
         worktree: "/wt/a",
+        place: "here",
         branch: "kd/a",
         port: 17_040,
       }),

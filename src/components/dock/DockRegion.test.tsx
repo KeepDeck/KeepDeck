@@ -84,7 +84,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   registry = createContributionRegistry();
   workspaces = new Set(["a", "b"]);
-  owner = createPluginViews(registry, (instance) => workspaces.has(instance), vi.fn());
+  owner = createPluginViews(registry, (instance) => workspaces.has(instance), vi.fn(), () => undefined);
   registry.add("p", tool);
   document.body.innerHTML = "<textarea></textarea><main></main>";
   root = createRoot(present(document.querySelector("main"), "app"));

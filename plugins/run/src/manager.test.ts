@@ -78,7 +78,7 @@ function heldSpawn() {
 }
 
 const DEV = { presetId: "run-1", command: "pnpm dev", name: "Dev" };
-const TARGET = { worktree: "/wt/1", branch: "kd/1" };
+const TARGET = { worktree: "/wt/1", place: "first", branch: "kd/1" };
 const WS1: WorkspaceRef = { id: "ws-1", instance: "instance-1" };
 const WS2: WorkspaceRef = { id: "ws-2", instance: "instance-2" };
 
@@ -210,7 +210,7 @@ describe("launchRun", () => {
 
   it("a spawn that fails lands in the status, with no terminal and the reason kept", async () => {
     host.spawnTerminal.mockRejectedValueOnce(new Error("No such file or directory (os error 2)"));
-    await manager.launchRun(WS1, { worktree: "/gone" }, DEV);
+    await manager.launchRun(WS1, { worktree: "/gone", place: "/gone" }, DEV);
     await vi.waitFor(() =>
       expect(manager.getSessions()[0]).toMatchObject({
         status: { kind: "failed", message: expect.stringContaining("No such file or directory") },
@@ -418,7 +418,7 @@ describe("stop / restart / remove", () => {
 
   it("stopWorkspaceRuns takes down exactly that workspace's runs", async () => {
     await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS2, { worktree: "/wt/2" }, { command: "go run .", name: "srv" });
+    await manager.launchRun(WS2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
 
     manager.stopWorkspaceRuns(WS1);
@@ -437,7 +437,7 @@ describe("stop / restart / remove", () => {
     await manager.launchRun(WS1, TARGET, DEV);
     await manager.launchRun(
       replacement,
-      { worktree: "/wt/replacement" },
+      { worktree: "/wt/replacement", place: "/wt/replacement" },
       { command: "pnpm preview", name: "Preview" },
     );
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
@@ -452,7 +452,7 @@ describe("stop / restart / remove", () => {
 
   it("stopAll closes every run's terminal — the deactivation reap", async () => {
     await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS2, { worktree: "/wt/2" }, { command: "go run .", name: "srv" });
+    await manager.launchRun(WS2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
 
     manager.stopAll();
@@ -481,8 +481,14 @@ describe("relaunch replaces, never piles", () => {
     });
     expect(host.spawned).toHaveLength(2);
     expect(host.spawned[1].opts.args).toEqual(["-c", "pnpm dev --host"]);
+    // Nor does its attachment: a folder attached again is another place.
+    host.spawned[1].exit(0);
+    await manager.launchRun(WS1, { ...TARGET, place: "attached again" }, DEV);
+    expect(host.spawnTerminal.mock.calls.map(([opts]) => opts)).toMatchObject([
+      { cwd: "/wt/1", place: "first" }, { cwd: "/wt/1", place: "first" }, { cwd: "/wt/1", place: "attached again" },
+    ]);
     // The dead run's log does not haunt the fresh one: its terminal is gone.
-    await vi.waitFor(() => expect(manager.getSessions()[0].terminal).toBe("t2"));
+    await vi.waitFor(() => expect(manager.getSessions()[0].terminal).toBe("t3"));
     expect(host.said).toContain("release t1");
   });
 
@@ -497,7 +503,7 @@ describe("relaunch replaces, never piles", () => {
 
   it("the same preset in ANOTHER target is a separate instance", async () => {
     await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS1, { worktree: "/wt/2" }, DEV);
+    await manager.launchRun(WS1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
     expect(manager.getSessions()).toHaveLength(2);
   });
 });
@@ -506,7 +512,7 @@ describe("removeDeadRunsFor", () => {
   it("sweeps the preset's dead sessions and leaves the running ones alone", async () => {
     await launched();
     host.spawned[0].exit(1);
-    const live = await manager.launchRun(WS1, { worktree: "/wt/2" }, DEV);
+    const live = await manager.launchRun(WS1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
     await vi.waitFor(() => expect(host.spawned).toHaveLength(2));
 
     manager.removeDeadRunsFor(WS1, "run-1");

@@ -343,6 +343,7 @@ export type {
   ViewContribution,
   ViewFacts,
   ViewInstance,
+  ProjectPlace,
   VisibleView,
   OverlayContribution,
   PaneActionContribution,

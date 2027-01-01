@@ -295,7 +295,12 @@ html[data-terminals="below"] .pane__body {
   cursor: pointer;
 }
 
-.kd-terminal-caption__action:hover {
+.kd-terminal-caption__action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kd-terminal-caption__action:hover:not(:disabled) {
   background-color: var(--kd-hover);
   color: var(--kd-text-2);
 }

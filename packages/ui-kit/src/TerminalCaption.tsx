@@ -31,13 +31,14 @@ interface ActionProps {
   ref?: Ref<HTMLButtonElement>;
   title: string;
   label?: string;
+  disabled?: boolean;
   onClick(): void;
   children: ReactNode;
 }
 
-export function TerminalAction({ ref, title, label, onClick, children }: ActionProps) {
+export function TerminalAction({ ref, title, label, disabled, onClick, children }: ActionProps) {
   return (
-    <button ref={ref} className="kd-terminal-caption__action" type="button" title={title} aria-label={label ?? title} onClick={onClick}>
+    <button ref={ref} className="kd-terminal-caption__action" type="button" title={title} aria-label={label ?? title} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   );

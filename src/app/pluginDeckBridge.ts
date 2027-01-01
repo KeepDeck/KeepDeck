@@ -39,6 +39,7 @@ export function createPluginDeckBridge(
 
   plugins.wireDeckAccess({
     workspaces: () => deck.getSnapshot().workspaces,
+    roots: () => deck.workspaceRoots(),
     setPluginSlot: (wsId, workspaceInstance, pluginId, value) =>
       actions.setWorkspacePluginSlot(
         wsId,
@@ -92,6 +93,7 @@ export function createPluginDeckBridge(
       unsubscribe();
       plugins.wireDeckAccess({
         workspaces: () => [],
+        roots: () => new Map(),
         setPluginSlot: () => {},
       });
     },

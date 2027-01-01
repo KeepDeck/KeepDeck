@@ -233,6 +233,10 @@ export interface PluginSessions {
       /** Refuse a launch prepared for a workspace that is no longer on
        * screen. This can only narrow the host's choice, never redirect it. */
       expectedWorkspace?: WorkspaceRef;
+      /** The `ProjectPlace.id` that `cwd` belongs to. With it the process is
+       * the project's: it starts only while that very place is attached, and
+       * is refused otherwise. Without it the process is the plugin's own. */
+      place?: string;
     },
     onExit: (code: number | null) => void,
   ): Promise<PluginTerminalHandle>;

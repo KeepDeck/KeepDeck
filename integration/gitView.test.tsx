@@ -131,7 +131,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const activation = createGitOperations(() => roots, ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
   const report = vi.fn();
-  const views = createPluginViews(registry, instance => roots.get("ws")?.instance === instance, report);
+  const views = createPluginViews(registry, instance => roots.get("ws")?.instance === instance, report, () => undefined);
   const writeText = vi.fn(async (_value: string) => {});
   const handle = registry.add("keepdeck.git", gitView(activation.service, { writeText }));
   const registration = present(registry.list()[0], "Git registration");

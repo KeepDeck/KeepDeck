@@ -19,11 +19,18 @@ import { runSpawnOptions, sameWorkspace, type RunPreset, type RunRequest, type R
  * `&`-children with it.
  */
 
+/** Where to run: the directory, and the attachment it was chosen as. */
+export interface RunTarget {
+  worktree: string;
+  place: string;
+  branch?: string;
+}
+
 /** The plugin-facing run manager: the panel drives everything through it. */
 export interface RunManager {
   launchRun(
     workspace: WorkspaceRef,
-    target: { worktree: string; branch?: string },
+    target: RunTarget,
     request: RunRequest,
   ): Promise<string>;
   stopRun(id: string): void;
@@ -153,7 +160,7 @@ export function createRunManager(
 
   async function launchRun(
     workspace: WorkspaceRef,
-    target: { worktree: string; branch?: string },
+    target: RunTarget,
     request: RunRequest,
   ): Promise<string> {
     if (request.presetId) {
@@ -170,6 +177,8 @@ export function createRunManager(
           ...existing.session,
           name: request.name,
           command: request.command,
+          // The folder may have been attached again since the last run.
+          place: target.place,
           ...(target.branch ? { branch: target.branch } : {}),
         };
         await restartRun(existing.session.id);
@@ -188,6 +197,7 @@ export function createRunManager(
         ...(request.presetId && { presetId: request.presetId }),
         command: request.command,
         worktree: target.worktree,
+        place: target.place,
         ...(target.branch && { branch: target.branch }),
         status: { kind: "running" },
         terminal: null,

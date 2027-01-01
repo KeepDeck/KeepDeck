@@ -7,6 +7,8 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   113 — Built-in views that run the user's shell receive the project's
+ *         `places`, and `sessions.spawnTerminal` takes one as `place`.
  *   112 — A workspace snapshot has `cwd` only while the project has exactly
  *         one folder. `workspace.list` answers `folders` instead of `cwd`.
  *   111 — Built-in Git can open a registered working tree in the current
@@ -85,7 +87,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 112;
+export const API_VERSION = 113;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

@@ -8981,7 +8981,7 @@ fn a_built_pane_is_let_in_by_its_first_size_and_opens_at_its_second() {
         sim.send(Event::Answered { id: first.id, outcome: grid(80, 24, 1) });
         let Some(Stage::Leased { plan: leased, mode: PlanMode::Fresh { choice: None }, permit }) = sim.stage(1).cloned() else { panic!("remote: {remote}: {:?}", sim.stage(1)) };
         assert_eq!(leased, plan);
-        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None, through: None }), "remote: {remote}: let in as the launch it is");
+        assert_eq!(sim.state.permits.get(&permit), Some(&Permit { workspace: ws(), owner: Some(owner.clone()), dir: dir.clone(), branches: vec![], space: None, nested: None, nested_resolved: None, through: None, place: None }), "remote: {remote}: let in as the launch it is");
         assert_eq!(permit_timers(&sim), vec![permit], "remote: {remote}: one lapse owed for it");
         let second = sim.steps(1);
         assert!(
@@ -9139,7 +9139,7 @@ fn a_launch_whose_plan_or_owner_changed_under_its_permit_gives_the_permit_back()
                 sim.facts(|_| {});
                 assert!(matches!(&sim.steps(1)[..], [due] if matches!(due.cmd, Cmd::Measure { pass: Pass::Before, .. })));
                 sim.apply(|cmd| is_measure(cmd) && for_pane(cmd, 1));
-                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None, through: None };
+                let remote = Permit { workspace: ws(), owner: Some(LaunchOwner::Remote { pane: PaneId(1) }), dir: None, branches: vec![], space: None, nested: None, nested_resolved: None, through: None, place: None };
                 assert_eq!(sim.state.permits.values().collect::<Vec<_>>(), vec![&remote], "{case}: let in anew as the launch it is now");
             }
             _ => assert!(next.is_empty(), "{case}: not placed where its team is: {next:?}"),

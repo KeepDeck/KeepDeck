@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "../domain/deck";
+import { initialDeckState, type Workspace } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { toWorkspaceSnapshot } from "./pluginSnapshots";
+import { createDeckStore } from "./deckStore";
+import { placeOf, toProjectPlaces, toWorkspaceSnapshot } from "./pluginSnapshots";
 
 const ws: Workspace = {
   id: "w1",
@@ -104,5 +105,31 @@ describe("toWorkspaceSnapshot", () => {
     expect(p1.name).toBe("p1");
     expect(p2.name).toBe("vitest --watch");
     expect(p3.name).toBe("Named");
+  });
+});
+
+describe("toProjectPlaces", () => {
+  const project: Workspace = {
+    ...ws,
+    folders: [{ id: "a", path: "/repo" }, { id: "b", path: "/b" }],
+    teams: ws.teams?.filter(({ id }) => id !== "team-2"),
+    panes: [...ws.panes, { ...ws.panes[1], id: "pane-9", start: { kind: "fixed", cwd: "/old", branch: "kd/old" } }],
+  };
+  const placesOf = (folders: Workspace["folders"]) => {
+    const deck = createDeckStore({ ...initialDeckState, workspaces: [project] });
+    const next = { ...project, folders };
+    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), workspaces: [next] } });
+    return toProjectPlaces(next, deck.workspaceRoots().get(ws.id));
+  };
+
+  it("offers each directory once by its own attachment, whatever the order of folders", () => {
+    const places = placesOf(project.folders);
+    expect(places.map(({ cwd, branch }) => [cwd, branch])).toEqual([["/repo/wt", "kd/x"], ["/old", "kd/old"], ["/repo", undefined], ["/b", undefined]]);
+    expect(places.map(({ id }) => placeOf(id))).toMatchObject([
+      { at: { kind: "team", id: "team-1" } }, { at: { kind: "pane", id: "pane-9" } },
+      { instance: ws.instance, at: { kind: "folder", id: "a" } }, { at: { kind: "folder", id: "b" } },
+    ]);
+    const ids = (list: typeof places) => new Map(list.map(({ cwd, id }) => [cwd, id]));
+    expect(ids(placesOf([...project.folders].reverse()))).toEqual(ids(places));
   });
 });

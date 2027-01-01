@@ -13,7 +13,8 @@ import { RunCommandRow } from "./RunCommandRow";
 
 interface RunCommandsProps {
   workspace: WorkspaceSnapshot;
-  target: string;
+  target: NonNullable<RunSnapshot["target"]>;
+  attached(session: RunSession): boolean;
   presets: RunPreset[];
   savePresets(next: RunPreset[]): void;
   sessions: RunSession[];
@@ -23,12 +24,12 @@ interface RunCommandsProps {
   ready: boolean;
 }
 
-export function RunCommands({ workspace, target, presets, savePresets, sessions, shownId, model, draft, ready }: RunCommandsProps) {
+export function RunCommands({ workspace, target, attached, presets, savePresets, sessions, shownId, model, draft, ready }: RunCommandsProps) {
   const { manager } = useRunRuntime();
   const { setDraft, pick } = model;
   const [focusDraft, setFocusDraft] = useState(false);
   // Until presets arrive we cannot tell an orphan from a saved command.
-  const rows = ready ? commandRows(presets, sessions, target) : [];
+  const rows = ready ? commandRows(presets, sessions, target.cwd) : [];
 
   function openDraft(preset?: RunPreset) {
     setFocusDraft(true);
@@ -54,11 +55,13 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
   }
 
   function launch(preset: RunPreset, elsewhere?: RunSession) {
-    const worktree = elsewhere?.worktree ?? target;
-    const branch = elsewhere ? elsewhere.branch : workspace.panes.find((pane) => pane.cwd === target)?.branch;
+    const { worktree, place, branch } = elsewhere ?? {
+      worktree: target.cwd, place: target.value,
+      branch: workspace.panes.find((pane) => pane.cwd === target.cwd)?.branch ?? target.branch,
+    };
     void manager.launchRun(
       workspace,
-      { worktree, ...(branch && { branch }) },
+      { worktree, place, ...(branch && { branch }) },
       { presetId: preset.id, name: preset.name, command: preset.command },
     ).then(model.afterLaunch());
   }
@@ -108,7 +111,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
                 title={preset ? preset.command : session.command}
                 shownId={shownId}
                 pick={pick}
-                run={preset ? () => launch(preset) : () => void manager.restartRun(session.id)}
+                run={preset ? () => launch(preset) : attached(session) ? () => void manager.restartRun(session.id) : undefined}
               >
                 {preset ? (
                   <>
@@ -134,7 +137,7 @@ export function RunCommands({ workspace, target, presets, savePresets, sessions,
                     title={other.worktree}
                     shownId={shownId}
                     pick={pick}
-                    run={() => preset ? launch(preset, other) : void manager.restartRun(other.id)}
+                    run={attached(other) ? () => preset ? launch(preset, other) : void manager.restartRun(other.id) : undefined}
                   >
                     <RemoveRun session={other} label={`${name} in ${label}`} />
                   </RunCommandRow>

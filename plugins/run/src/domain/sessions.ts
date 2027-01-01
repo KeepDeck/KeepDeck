@@ -33,6 +33,9 @@ export interface RunSession {
   command: string;
   /** The directory it runs in (a worktree, or the workspace folder). */
   worktree: string;
+  /** The attachment it was started in. Once the project no longer offers it,
+   * the run cannot be started again from here. */
+  place: string;
   branch?: string;
   /** KEEPDECK_PORT base; absent when allocation failed (the env then simply
    * lacks the variable — no invented default). */
@@ -100,6 +103,7 @@ export function commandRows(
 export function runSpawnOptions(session: {
   command: string;
   worktree: string;
+  place: string;
   branch?: string;
   port?: number;
 }): {
@@ -107,6 +111,7 @@ export function runSpawnOptions(session: {
   args: string[];
   env: [string, string][];
   cwd: string;
+  place: string;
   cols: number;
   rows: number;
 } {
@@ -119,6 +124,7 @@ export function runSpawnOptions(session: {
       port: session.port,
     }),
     cwd: session.worktree,
+    place: session.place,
     cols: 120,
     rows: 30,
   };

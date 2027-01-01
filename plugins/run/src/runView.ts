@@ -1,5 +1,5 @@
 import type { ViewFacts, VisibleView } from "@keepdeck/plugin-api";
-import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 
 interface Draft {
   presetId: string | null;
@@ -16,7 +16,7 @@ export function createRunModel(initial: VisibleView) {
   let visible: VisibleView | null = initial;
   let visit = 0;
   let ticket = 0;
-  const first = workspaceRoots(initial);
+  const first = projectRoots(initial);
   let targets = first.targets;
   let selection = initialRootSelection(first.input);
   let draft: Draft | null = null;
@@ -26,7 +26,7 @@ export function createRunModel(initial: VisibleView) {
   function read() {
     return visible && {
       visit, workspace: visible.workspace, interactive: visible.interactive, targets,
-      target: selection.target, draft, picked,
+      target: targets.find(({ value }) => value === selection.target), draft, picked,
       logOpen: layout !== "hidden", expanded: layout === "expanded",
     };
   }
@@ -57,7 +57,7 @@ export function createRunModel(initial: VisibleView) {
         visit++;
       } else {
         visible = facts;
-        const next = workspaceRoots(facts);
+        const next = projectRoots(facts);
         targets = next.targets;
         selection = followRootSelection(selection, next.input);
       }

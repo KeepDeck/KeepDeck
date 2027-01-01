@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest, type ViewContribution } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
 import { hydrateDeck, initialDeckState, type Workspace } from "../domain/deck";
@@ -23,6 +24,7 @@ import { domRealm } from "../plugins/external/realmPlugin";
 import { commands } from "./commandRegistry";
 import { DownloadManager, tauriDownloadBackend } from "./downloadManager";
 import { createPluginManager } from "./pluginManager";
+import { toWorkspaceSnapshot } from "./pluginSnapshots";
 import * as settings from "./settingsManager";
 
 vi.mock("../ipc/log", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -303,6 +305,26 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
   } });
   await expectRoots("/k0", ["/trees/debug", "/k0"]);
 
+  // Every folder is offered to a built-in that runs the shell, to start a
+  // terminal in. An external plugin with the same capability learns of none.
+  const shell = [{ kind: "exec" as const, commands: ["$SHELL"] }];
+  const offered = ([["keepdeck.run", "builtin", shell], ["keepdeck.notes", "builtin", []], ["dev.shell", "external", shell]] as const)
+    .map(([id, source, capabilities]) => {
+      manager.pluginHost.install({
+        manifest: { id, name: id, version: "1.0.0", minApiVersion: API_VERSION, category: "deck", contributes: {}, capabilities: [...capabilities] },
+        load: async () => ({ activate() {} }),
+      }, source);
+      const create = vi.fn<ViewContribution["create"]>(() => ({ Component: () => null, update() {}, dispose() {} }));
+      manager.pluginRegistries.views.add(id, { id: "main", label: id, create });
+      manager.pluginViews.present({
+        registration: present(manager.pluginRegistries.views.list().find(({ pluginId }) => pluginId === id), id),
+        facts: { place: "panel", interactive: true, workspace: toWorkspaceSnapshot(deck.getSnapshot().workspaces[0]), selectedPaneId: null },
+        onOpenPreview() {},
+      });
+      return create.mock.calls[0][0].places?.map(({ cwd }) => cwd);
+    });
+  expect(offered).toEqual([["/trees/debug", "/kernel", "/k0", "/notes"], undefined, undefined]);
+
   const closed = deck.dispatch({ type: "closeAgent", wsId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
   expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
   await expectRoots("/trees/debug", ["/k0"]);
@@ -375,7 +397,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     { capture: files.capture, selected: chain.supersede },
   );
   let open = true;
-  const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
+  const access = { workspaces: () => open ? [workspace] : [], roots: () => new Map(), setPluginSlot: vi.fn() };
   // Emulate the native owner at the IPC boundary. The intermediate
   // withdrawal never reaches the deck and the path stays the same.
   let generation = 1;
@@ -476,6 +498,7 @@ it("validates the workspace lifetime and view registration before submitting a r
   const ref = { id: "ws", instance: createWorkspaceInstance() };
   manager.wireDeckAccess({
     workspaces: () => [{ ...ref, folders: [], name: "ws", worktreeBaseDir: null, panes: [] }],
+    roots: () => new Map(),
     setPluginSlot: vi.fn(),
   });
   const reveal = vi.fn();

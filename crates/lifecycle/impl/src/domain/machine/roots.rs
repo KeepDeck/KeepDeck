@@ -32,7 +32,7 @@ impl State {
     }
 }
 
-fn matches_directory(cwd: &str, known: &Dir) -> bool {
+pub(super) fn matches_directory(cwd: &str, known: &Dir) -> bool {
     // Dir removes surrounding whitespace. Never grant a neighbouring
     // folder because its name happens to end in a space.
     cwd.starts_with('/') && known.as_str().starts_with('/') && !cwd.contains('\0')

@@ -47,7 +47,7 @@ pub use boot::Load;
 pub use page::PageEvent;
 pub use create::{check_team_share, Create, CreateStage, Fork, ForkStage, TeamShareCheck};
 pub use sessions::Sessions;
-pub use launch::{Attempt, LaunchOwner, LeaseAsk, Permit, Session, SessionOwner, SessionState, WriteTarget};
+pub use launch::{Attempt, LaunchOwner, LaunchPlace, LeaseAsk, Permit, PlaceAt, Session, SessionOwner, SessionState, WriteTarget};
 pub use teardown::{TearPhase, Teardown};
 
 /// How long a Close waits for the launch state to answer «retire».

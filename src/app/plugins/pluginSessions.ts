@@ -22,6 +22,7 @@ import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { SessionMode } from "../../ipc/generated/pty/SessionMode";
 import { log } from "../../ipc/log";
 import type { Session, SessionEvent, SpawnOptions } from "../../ipc/session";
+import { placeOf } from "../pluginSnapshots";
 import { noAnswerText, refusalText, terminalWorkspaceChanged } from "../../presentation/lifecycleWords";
 
 export interface PluginSessionsDeps {
@@ -70,6 +71,15 @@ export function pluginLaunch(pluginId: string, workspace: string, cwd: string | 
   return { kind: "launch", workspace, owner: { kind: "plugin", plugin: pluginId, workspace }, dir: cwd };
 }
 
+/** The same launch as the project's own, in a place that has to be attached
+ * still. One that names no place is refused here: it must not go on as a
+ * launch without one. */
+function projectLaunch(pluginId: string, workspace: string, cwd: string | null, id: string | undefined): Extract<LeaseAsk, { kind: "project" }> {
+  const place = id === undefined ? null : placeOf(id);
+  if (!place || cwd === null) throw new Error(refusalText({ kind: "notFound" }));
+  return { kind: "project", workspace, plugin: pluginId, place, dir: cwd };
+}
+
 export function createPluginSessions(
   deps: PluginSessionsDeps,
   releaseView?: (session: SessionId) => void,
@@ -89,12 +99,12 @@ export function createPluginSessions(
 
   /** Open `pluginId`'s process in `workspace` under the plugin's lease, its
    * output going where `mode` says. */
-  async function launch(pluginId: string, workspace: WorkspaceRef, opts: PluginSpawnOptions, mode: SessionMode, onEvent: (event: SessionEvent) => void): Promise<Session> {
+  async function launch(pluginId: string, workspace: WorkspaceRef, opts: PluginSpawnOptions & { place?: string }, mode: SessionMode, onEvent: (event: SessionEvent) => void): Promise<Session> {
     // One folder for the lease and the spawn: the door admits the process
     // only into the folder its lease names.
     const cwd = opts.cwd ?? null;
-    const ask = pluginLaunch(pluginId, workspace.id, cwd);
-    const reply = await deps.lease(ask);
+    const own = pluginLaunch(pluginId, workspace.id, cwd);
+    const reply = await deps.lease("place" in opts ? projectLaunch(pluginId, workspace.id, cwd, opts.place) : own);
     if (reply.kind !== "answered") throw new Error(noAnswerText(reply));
     if (reply.answer.kind === "refused") throw new Error(refusalText(reply.answer.refusal));
     if (reply.answer.kind !== "leased") throw new Error(`the lifecycle answered a launch lease with "${reply.answer.kind}"`);
@@ -102,7 +112,7 @@ export function createPluginSessions(
       { ...(opts.service && { service: { ...opts.service, plugin: pluginId } }),
         command: opts.command ?? null, args: opts.args ?? [], env: opts.env ?? [], cwd, cols: opts.cols, rows: opts.rows, mode },
       reply.answer.permit,
-      ask.owner,
+      own.owner,
       onEvent,
     );
   }

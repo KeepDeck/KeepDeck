@@ -19,13 +19,15 @@ import {
   pluginsFsWriteMove,
 } from "../ipc/pluginsFsWrite";
 import { pluginWorkspaceDir } from "../ipc/pluginWorkspaces";
-import { homeOf } from "./pluginSnapshots";
+import { homeOf, toProjectPlaces } from "./pluginSnapshots";
+import type { DeckStore } from "./deckStore";
 import { createPluginWorkspaceDirs } from "./pluginWorkspaceDirs";
 import { agentSummary } from "./agentSummary";
 import type { AgentFeature } from "../domain/agents";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "../ipc/clipboard";
 import {
   declaredAgentBins,
+  execCovers,
   mergeSectionValues,
   readManifest,
   satisfiesApiFloor,
@@ -146,6 +148,12 @@ type BuiltinCandidate = PluginInstall & {
 };
 export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
 
+/** The plugin side's view of the deck: the storage port, and what is attached
+ * to each project now. */
+interface PluginDeckAccess extends DeckAccess {
+  roots: DeckStore["workspaceRoots"];
+}
+
 export function createPluginManager(
   appDownloads: DownloadManager,
   /** How a plugin's own process is launched — see `createPluginSessions`. */
@@ -164,8 +172,9 @@ export function createPluginManager(
   /** Late-bound deck accessors (see `DeckAccess`). Until the bridge wires them
    * (first App render), workspace storage answers as an empty deck — plugins
    * only touch storage from interactions, which require a mounted App. */
-  let deckAccess: DeckAccess = {
+  let deckAccess: PluginDeckAccess = {
     workspaces: () => [],
+    roots: () => new Map(),
     setPluginSlot: () => {},
   };
 
@@ -173,9 +182,15 @@ export function createPluginManager(
     pluginRegistries.views,
     (instance) => deckAccess.workspaces().some((ws) => ws.instance === instance),
     (id, message) => loggerFor(id).error(message),
+    (pluginId, instance) => {
+      const plugin = pluginHost.getInstalled().find(({ manifest }) => manifest.id === pluginId);
+      if (plugin?.source !== "builtin" || !execCovers(plugin.manifest.capabilities, "$SHELL")) return undefined;
+      const ws = deckAccess.workspaces().find((ws) => ws.instance === instance);
+      return ws && toProjectPlaces(ws, deckAccess.roots().get(ws.id));
+    },
   );
 
-  function wireDeckAccess(access: DeckAccess): void {
+  function wireDeckAccess(access: PluginDeckAccess): void {
     deckAccess = access;
     refreshWatchRoots();
     pluginViews.removeStale();

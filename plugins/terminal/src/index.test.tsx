@@ -2,8 +2,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PluginSessions, ViewInstance, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { PluginSessions, ProjectPlace, ViewInstance, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { createFakeHost, fakeManifest } from "../../../packages/plugin-guest/src/fakeHost";
 import plugin from "./index";
 
@@ -15,6 +16,8 @@ const workspace: WorkspaceSnapshot = {
     { id: "r", name: "Main", agentType: "test", cwd: "/repo" },
   ],
 };
+
+const PLACES: ProjectPlace[] = [{ id: "branch#1", cwd: "/branch", branch: "feature" }, { id: "repo#1", cwd: "/repo" }];
 
 const button = (text: string) => present(
   Array.from(document.querySelectorAll("button")).find((item) =>
@@ -42,8 +45,8 @@ function mount() {
   const views = new Map<string, ViewInstance>();
   let current: ViewInstance | undefined;
   const hide = () => current?.update({ place: "hidden" });
-  const render = (ws = workspace, pane: string | null = "p", interactive = true) => act(() => {
-    const facts = { place: "panel" as const, workspace: ws, selectedPaneId: pane, interactive };
+  const render = (ws = workspace, pane: string | null = "p", interactive = true, places = PLACES) => act(() => {
+    const facts = { place: "panel" as const, workspace: ws, selectedPaneId: pane, interactive, places };
     const previous = views.get(ws.instance);
     if (previous !== current) hide();
     const view = previous ?? tab.create(facts);
@@ -168,4 +171,26 @@ it("retires the right lifetime on workspace close and releases the rest on disab
   expect(view()?.dataset.terminal).toBe("2");
   act(() => { void plugin.deactivate?.(); });
   expect(closed).toEqual(["1", "2"]);
+});
+
+it("starts only in a folder the person chose, and forgets the choice once it is detached", async () => {
+  const { spawn, render, hide } = mount();
+  const several = { ...workspace, instance: "several", cwd: undefined, panes: [] };
+  const a = { id: "A#1", cwd: "/A" }, b = { id: "B#1", cwd: "/B" };
+  const show = (...places: ProjectPlace[]) => render(several, null, true, places);
+  const start = () => button("New Terminal") as HTMLButtonElement;
+  show(a, b);
+  expect(start().disabled).toBe(true);
+  act(() => present(pickerNamed("Start in"), "the picker").click());
+  await act(async () => present(Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+    .find((option) => option.textContent === "B"), "B").click());
+  act(hide);
+  show(b, a);
+  await click("New Terminal");
+  expect(spawn.mock.calls.map(([options]) => options)).toMatchObject([{ cwd: "/B", place: "B#1" }]);
+  // Detached and attached again while the tab was hidden.
+  act(hide);
+  show(a, { ...b, id: "B#2" });
+  expect(start().disabled).toBe(true);
+  expect(spawn).toHaveBeenCalledOnce();
 });

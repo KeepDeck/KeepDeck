@@ -8,6 +8,7 @@ const run = (over: Partial<RunSession> = {}): RunSession => ({
   name: "Dev",
   command: "pnpm dev",
   worktree: "/wt",
+  place: "here",
   status: { kind: "running" },
   terminal: null,
   ...over,

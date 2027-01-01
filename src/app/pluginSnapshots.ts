@@ -1,4 +1,4 @@
-import type { TeamSnapshot, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import { isJsonRecord, type ProjectPlace, type TeamSnapshot, type WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import {
   membersOf,
   paneBranch,
@@ -10,6 +10,8 @@ import {
   type Team,
   type Workspace,
 } from "../domain/deck";
+import type { LaunchPlace } from "../ipc/generated/lifecycle/LaunchPlace";
+import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
 
 /**
  * Project a deck workspace into the serializable snapshot plugins see.
@@ -80,4 +82,46 @@ function toTeamSnapshot(team: Team): TeamSnapshot {
     ...(cwd !== undefined && { cwd }),
     ...(branch !== undefined && { branch }),
   };
+}
+
+/** Every directory of the project, each once: its folder's, else its team's,
+ * else its pane's. Folders come last, as the tabs list them. The id carries
+ * the attachment itself for the lifecycle to check (`placeOf`). */
+export function toProjectPlaces(ws: Workspace, attached: StartWorkspace | undefined): ProjectPlace[] {
+  if (attached?.instance !== ws.instance) return [];
+  const place = (cwd: string, at: LaunchPlace["at"], branch?: string): ProjectPlace => ({
+    id: JSON.stringify({ instance: ws.instance, at } satisfies LaunchPlace), cwd, ...(branch !== undefined && { branch }),
+  });
+  const folders = ws.folders.flatMap(({ id }) => {
+    const at = attached.folders[id];
+    return at ? [place(at.cwd, { kind: "folder", id, assignedAt: at.assignedAt })] : [];
+  });
+  const teams = teamsOf(ws).flatMap(({ id, location }) => {
+    const at = attached.teams[id];
+    return at && location.kind === "attached" ? [place(at.cwd, { kind: "team", id, assignedAt: at.assignedAt }, location.branch)] : [];
+  });
+  const panes = ws.panes.flatMap((pane) => {
+    const cwd = paneExecutionCwd(ws, pane);
+    return cwd === null ? [] : [place(cwd, { kind: "pane", id: pane.id }, paneBranch(ws, pane))];
+  });
+  const taken = new Set(folders.map(({ cwd }) => cwd));
+  const others = [...teams, ...panes].filter(({ cwd }) => !taken.has(cwd) && taken.add(cwd));
+  return [...others, ...folders];
+}
+
+/** The attachment a place's id names, or null when it names none. */
+export function placeOf(id: string): LaunchPlace | null {
+  let named: unknown;
+  try {
+    named = JSON.parse(id);
+  } catch {
+    return null;
+  }
+  return isPlace(named) ? named : null;
+}
+
+function isPlace(value: unknown): value is LaunchPlace {
+  if (!isJsonRecord(value) || typeof value.instance !== "string" || !isJsonRecord(value.at)) return false;
+  const { kind, id, assignedAt } = value.at;
+  return typeof id === "string" && (kind === "pane" || ((kind === "folder" || kind === "team") && typeof assignedAt === "number"));
 }

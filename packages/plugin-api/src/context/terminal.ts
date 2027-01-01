@@ -10,7 +10,8 @@ type Spawn = NonNullable<PluginSessions["spawnTerminal"]>;
 export async function openPluginTerminal(
   spawn: Spawn,
   { id, instance }: WorkspaceRef,
-  options: Parameters<Spawn>[0],
+  /** The place is not optional here: what a tab starts is the project's. */
+  options: Parameters<Spawn>[0] & { cwd: string; place: string },
   events: {
     current(): boolean;
     opened(handle: PluginTerminalHandle): void;

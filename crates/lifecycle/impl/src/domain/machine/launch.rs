@@ -9,7 +9,7 @@
 
 use super::snapshot::{PanePhase, Reading, TeamPhase};
 use super::{capture, create, Effect, Event, Fx, Kind, State, Timer, PERMIT_LIFE};
-use crate::domain::command::{Cmd, Pass};
+use crate::domain::command::{Cmd, Pass, Revision};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
 use crate::domain::model::{Answer, Refusal};
@@ -49,8 +49,32 @@ impl LaunchOwner {
 pub enum LeaseAsk {
     /// Permission to launch `owner` in `dir` (none for a remote pane).
     Launch { workspace: WorkspaceId, owner: LaunchOwner, dir: Option<Dir> },
+    /// Permission to launch `plugin`'s process in `dir` as the project's own.
+    /// It never stands in for a launch that names no place: without the place
+    /// there is no launch.
+    Project { workspace: WorkspaceId, plugin: String, place: LaunchPlace, dir: Dir },
     /// Permission to plant into `dir`, a folder a Close might delete.
     Arm { workspace: WorkspaceId, dir: Dir },
+}
+
+/// What a project's process is started in: one attachment of one directory,
+/// as the page showed it. The same path attached again is another place.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct LaunchPlace {
+    /// The workspace's lifetime on the page.
+    pub instance: String,
+    pub at: PlaceAt,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum PlaceAt {
+    Folder { id: String, assigned_at: Revision },
+    Team { id: TeamId, assigned_at: Revision },
+    /// Where a pane stayed when its team moved on.
+    Pane { id: PaneId },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +97,10 @@ pub struct Permit {
     /// keeps it until the writer is done, as it keeps a written folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub through: Option<String>,
+    /// Checked again when the permit is spent: the folder can be detached
+    /// in between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<LaunchPlace>,
 }
 
 impl Permit {
@@ -241,6 +269,41 @@ pub(super) fn lease_refusal(read: &Reading, workspace: &WorkspaceId, owner: Opti
     owner.is_some_and(|owner| pane_busy(state, owner)).then_some(Refusal::Busy)
 }
 
+/// Why nothing starts at this place now, if it may not. The page names the
+/// attachment, and the machine has to hold that very one at that path.
+fn place_refusal(state: &State, workspace: &WorkspaceId, place: &LaunchPlace, dir: &Dir) -> Option<Refusal> {
+    let Some(facts) = &state.starts.facts else { return Some(Refusal::NotFound) };
+    let Some(fact) = facts.workspaces.get(workspace).filter(|fact| fact.instance == place.instance) else {
+        return Some(Refusal::NotFound);
+    };
+    let here = |cwd: &str| super::roots::matches_directory(cwd, dir);
+    let live = state.live_roots().0.get(workspace).filter(|live| live.instance == place.instance);
+    let (named, held) = match &place.at {
+        PlaceAt::Folder { id, assigned_at } => (
+            fact.folders.get(id).is_some_and(|at| at.assigned_at == *assigned_at && here(&at.cwd)),
+            live.and_then(|live| live.folders.get(id)).is_some_and(|at| here(&at.cwd)),
+        ),
+        PlaceAt::Team { id, assigned_at } => (
+            fact.teams.get(id).is_some_and(|at| at.assigned_at == *assigned_at && here(&at.cwd)),
+            live.and_then(|live| live.teams.get(id)).is_some_and(|at| here(&at.cwd)),
+        ),
+        PlaceAt::Pane { id } => {
+            let pane = facts.panes.get(id).filter(|pane| &pane.workspace == workspace && pane.instance == place.instance);
+            (
+                pane.is_some_and(|pane| pane.cwd.as_ref() == Some(dir)),
+                live.is_some() && pane.is_some_and(|pane| super::start::placed_in(state, *id, pane) == Some(dir))
+                    && Reading::live(state).pane_phase(id) != Some(PanePhase::Leaving),
+            )
+        }
+    };
+    match (named, held) {
+        (true, true) => None,
+        // Not saved yet, or being detached.
+        (true, false) => Some(Refusal::Busy),
+        (false, _) => Some(Refusal::NotFound),
+    }
+}
+
 fn mint_permit(state: &mut State) -> PermitId {
     let (n, next) = state.next.permit.next();
     state.next.permit = next;
@@ -249,15 +312,22 @@ fn mint_permit(state: &mut State) -> PermitId {
 
 /// A permit for the lease, if its target may be let in now.
 pub(super) fn try_lease(state: &mut State, lease: LeaseAsk) -> Result<PermitId, Refusal> {
-    let (workspace, owner, dir) = match lease {
-        LeaseAsk::Launch { workspace, owner, dir } => (workspace, Some(owner), dir),
-        LeaseAsk::Arm { workspace, dir } => (workspace, None, Some(dir)),
+    let (workspace, owner, dir, place) = match lease {
+        LeaseAsk::Launch { workspace, owner, dir } => (workspace, Some(owner), dir, None),
+        LeaseAsk::Project { workspace, plugin, place, dir } => {
+            let owner = LaunchOwner::Plugin { plugin, workspace: workspace.clone() };
+            (workspace, Some(owner), Some(dir), Some(place))
+        }
+        LeaseAsk::Arm { workspace, dir } => (workspace, None, Some(dir), None),
     };
     if let Some(refusal) = lease_refusal(&Reading::live(state), &workspace, owner.as_ref(), dir.as_ref()) {
         return Err(refusal);
     }
+    if let Some(refusal) = place.as_ref().zip(dir.as_ref()).and_then(|(place, dir)| place_refusal(state, &workspace, place, dir)) {
+        return Err(refusal);
+    }
     let permit = mint_permit(state);
-    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None, through: None });
+    state.permits.insert(permit, Permit { workspace, owner, dir, branches: vec![], space: None, nested: None, nested_resolved: None, through: None, place });
     Ok(permit)
 }
 
@@ -425,7 +495,7 @@ pub(super) fn begin_root_write(state: &mut State, ask: AskId, workspace: Workspa
     } else {
         Answer::Leased { permit }
     };
-    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved, through });
+    state.writers.insert(permit, Permit { workspace, owner: None, dir: Some(dir), branches: claim.names, space, nested, nested_resolved, through, place: None });
     fx.answer(ask, answer);
 }
 
@@ -460,6 +530,7 @@ pub fn admit(state: &mut State, ask: AskId, permit: PermitId, owner: LaunchOwner
         Some(Refusal::TargetLeaving)
     } else {
         blocked(&Reading::live(state), &workspace, Some(&owner), dir.as_ref()).or_else(|| pane_busy(state, &owner).then_some(Refusal::Busy))
+            .or_else(|| given.place.as_ref().zip(dir.as_ref()).and_then(|(place, dir)| place_refusal(state, &workspace, place, dir)))
     };
     if let Some(refusal) = refusal {
         super::start::turned_away(state, permit);

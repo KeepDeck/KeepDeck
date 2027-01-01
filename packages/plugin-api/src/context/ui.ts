@@ -65,6 +65,16 @@ export interface TerminalViewProps {
   cwd: string;
 }
 
+/** A directory of the project a tab can offer: one of its folders, a team's
+ * directory, or the one a pane stayed in. `id` names this attachment, not the
+ * path: a folder detached and attached again has another. */
+export interface ProjectPlace {
+  readonly id: string;
+  readonly cwd: string;
+  /** The branch of a team's or a pane's directory. */
+  readonly branch?: string;
+}
+
 /** Initial facts are always visible, even when a modal holds input. */
 export interface VisibleView {
   place: "panel" | "window";
@@ -74,6 +84,10 @@ export interface VisibleView {
   /** The team open on the stage, or null at the team cards. Older hosts
    * omit this fact. Service access is determined by the host. */
   openTeamId?: string | null;
+  /** Where this plugin can start a terminal in the project. Given to
+   * built-in plugins that run the user's shell. None stands in for another:
+   * with several, the person chooses. */
+  places?: readonly ProjectPlace[];
 }
 
 export type ViewFacts = VisibleView | { place: "hidden" };
