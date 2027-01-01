@@ -141,11 +141,11 @@ describe("the session-file tail lane", () => {
       attribution.recordBinding("pane-1", "4242");
       attribution.recordCompanion("pane-1", "4242");
     };
-    const retirePlan = () => {
-      core.plan = undefined;
+    const setPlan = (token?: string) => {
+      core.plan = token === undefined ? undefined : { token };
       for (const listener of core.planListeners) listener();
     };
-    return { lane, bind, hello, retirePlan, deck };
+    return { lane, bind, hello, retirePlan: () => setPlan(), setPlan, deck };
   };
 
   it("replays the root and linked calls without stopping the tail and drops a late read after a rebind", async () => {
@@ -325,6 +325,8 @@ describe("the session-file tail lane", () => {
     await settle();
     bind("s-1", "/store/s-1.jsonl", 7);
     await settle();
+    bind("s-1", "/store/s-1.jsonl", 7);
+    await settle();
     expect(core.terminals).toEqual([null, 7]);
     lane.dispose();
   });
@@ -336,14 +338,42 @@ describe("the session-file tail lane", () => {
       { said: "s-1", replan: true, terminal: null },
     ]) {
       core.reset();
-      const { lane, bind } = mount({ dialect, session: "s-1" });
+      const { lane, bind, setPlan } = mount({ dialect, session: "s-1" });
       // The search for the store is still out.
       bind(said, undefined, 7);
-      if (replan) core.plan = { token: "tok-2" };
+      if (replan) setPlan("tok-2");
       await settle();
       expect(core.terminals).toEqual([terminal]);
       lane.dispose();
       await settle();
+    }
+  });
+
+  it("drops the old launch's file while the resumed conversation's new lookup is still out", async () => {
+    let attempts = 0;
+    const searching = {
+      ...dialect,
+      follow: async () => {
+        const path = `/store/lookup-${++attempts}.jsonl`;
+        core.hold("lookup");
+        await core.call("lookup");
+        return { path };
+      },
+    };
+    const { lane, setPlan, deck } = mount({ dialect: searching, session: "s-1" });
+    try {
+      await settle();
+      setPlan("tok-2");
+      await settle();
+      core.answer("lookup");
+      await settle();
+      expect(changes()).toEqual(["lookup", "lookup"]);
+      deck.renamePane("ws-1", "pane-1", "the pane");
+      core.answer("lookup");
+      await settle();
+      expect(changes()).toEqual(["lookup", "lookup", "watch /store/lookup-2.jsonl"]);
+    } finally {
+      lane.dispose();
     }
   });
 

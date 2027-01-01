@@ -47,6 +47,13 @@ interface Armed {
  * it gives up its place in the pane's turn at once. */
 type Arming = Armed & { terminalId: number | null; covered: boolean; ended: Promise<void>; end(): void };
 
+/** A recorded-session lookup belongs to one launch and one store request. */
+type StoreLookup = Omit<Armed, "path"> & {
+  cwd: string | null;
+  dialect: NonNullable<ReturnType<UsageLaneContext["tailOf"]>>;
+  pending: boolean;
+};
+
 /** Session-file watcher lane, including Codex's resume-without-binding fallback. */
 export function createUsageTailsLane({
   deck,
@@ -57,20 +64,9 @@ export function createUsageTailsLane({
   companionOf,
 }: UsageLaneContext): UsageTailsLane {
   let disposed = false;
-  /** Panes a native watcher is armed for, or is being armed for. */
-  const tailed = new Set<string>();
-  /**
-   * Panes whose store this lane is currently ASKING a dialect to find.
-   *
-   * Separate from `tailed`, and that separation is the whole point: a search
-   * is not an arm. Held in one set, a search that comes back empty releases
-   * the pane — and if a binding armed a real tail while the search was out,
-   * that release tears the tail down a moment after it was built. Which is
-   * exactly what happened: a claude pane bound, armed, and was unwatched
-   * within the same second, so nothing read its transcript and the card sat
-   * on "working" with no edge left to finish it.
-   */
-  const searching = new Set<string>();
+  /** Keep each miss or failure for the timer. A binding can arm a tail while
+   * a lookup is out and takes precedence over its answer. */
+  const lookups = new Map<string, StoreLookup>();
 
   /** Whether this pane's process states its status facts itself: its
    * companion said hello from the process the pane is pinned to, and the
@@ -176,10 +172,7 @@ export function createUsageTailsLane({
       if (!answered || armedWith.get(paneId) !== armed) return;
       await watchSessionFile(paneId, { ...arming, since: answered.value }, terminalId);
     }).catch((error: unknown) => {
-      if (armedWith.get(paneId) === armed) {
-        tailed.delete(paneId);
-        letGo(paneId);
-      }
+      if (armedWith.get(paneId) === armed) letGo(paneId);
       throw error;
     });
   };
@@ -232,131 +225,72 @@ export function createUsageTailsLane({
     });
   };
 
-  const desiredPanes = () => {
-    const desired = new Set<string>();
-    const usage = declarations.current();
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const pane of workspace.panes) {
-        if (
-          paneHasProcess(workspace, pane) &&
-          usage.get(pane.agentType)?.tail
-        ) {
-          desired.add(pane.id);
-        }
-      }
-    }
-    return desired;
+  const follow = (paneId: string, armed: Armed) => {
+    void arm(paneId, armed).catch((error: unknown) => {
+      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
+    });
   };
 
-  const armRecordedTails = () => {
-    if (disposed) return;
-    const usage = declarations.current();
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const pane of workspace.panes) {
-        if (!paneHasProcess(workspace, pane)) continue;
-        const sessionId = pane.session?.id;
-        if (!sessionId || tailed.has(pane.id) || searching.has(pane.id)) {
-          continue;
-        }
-        const paneId = pane.id;
-        const agentId = pane.agentType;
-        const tail = usage.get(agentId)?.tail;
-        if (!tail) continue;
-        // No secret, no tail to arm: nothing to search for yet.
-        if (!peekPaneSpawnSpec(paneId)?.token) continue;
-
-        const dialect = tailOf(agentId);
-        if (!dialect) {
-          // Nothing to ask. An agent whose plugin declares no dialect has no
-          // store this lane can find on its own — the host used to know
-          // where one CLI kept its files, and that knowledge went home.
-          //
-          // This used to be gated to ONE agent by name, which was the host
-          // saying out loud that it knew whose sessions could be resumed
-          // outside the deck. Asking whoever can be asked is the same
-          // behaviour: a dialect with nothing to find answers null.
-          continue;
-        }
-        searching.add(paneId);
+  const findStore = (paneId: string, lookup: StoreLookup) => {
+    lookups.set(paneId, lookup);
+    const { token, agentId, sessionId, cwd, dialect } = lookup;
+    const current = () => lookups.get(paneId) === lookup && peekPaneSpawnSpec(paneId)?.token === token;
+    // Let an accepted binding finish delivering its path after the deck
+    // tells us its session id, before asking the plugin to find the file.
+    void Promise.resolve().then(async () => {
+      try {
+        if (!current()) return;
         log.debug("web:usage", `${paneId}: asking ${agentId} to find ${sessionId}`);
-        void dialect
-          // The pane's OWN directory, or null: a bare pane hands the dialect
-          // nothing, not the workspace cwd — following the project root for
-          // a pane that never had a worktree is a search of somebody else's
-          // directory.
-          .follow({ sessionId, store: null, cwd: paneWorktree(workspace, pane)?.cwd ?? null })
-          .then((request) => {
-            // `delete` answers whether this search was still wanted: a pane
-            // that left the deck while the walk was out is dropped from the
-            // set by `reconcile`, and the answer then has nowhere to go.
-            const stillWanted = searching.delete(paneId);
-            // The pane moved to another session while the walk was out, and
-            // its binding named no file: that session is the one to look for.
-            const now = usageSeat(deck.getSnapshot().workspaces, paneId)?.pane.session?.id;
-            if (stillWanted && now !== undefined && now !== sessionId) {
-              armRecordedTails();
-              return;
-            }
-            const path = request?.path;
-            if (!path) {
-              log.debug(
-                "web:usage",
-                `${paneId}: ${agentId} has no store for ${sessionId} yet`,
-              );
-              return;
-            }
-            // A binding may have armed this pane while the search was out —
-            // its tail is the better one, built from a path the agent
-            // REPORTED rather than one found by walking. Leave it alone.
-            if (disposed || !stillWanted || tailed.has(paneId)) return;
-            // The secret, like the watches inside `arm`, is read after the
-            // search: finding a store is a walk, and a plan minted or a
-            // plugin toggled during it would leave this arming what no
-            // longer stands.
-            const secret = peekPaneSpawnSpec(paneId)?.token;
-            if (!secret) return;
-            tailed.add(paneId);
-            // Its failure is the arming's, not the search's: the arming
-            // ended itself, and the pane is armed again on the next round.
-            void arm(paneId, { path, token: secret, agentId, sessionId }).catch((error: unknown) => {
-              log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
-            });
-          })
-          .catch((error) => {
-            // Only the search is abandoned. A tail armed from a binding
-            // meanwhile is untouched — a failed WALK says nothing about a
-            // path the agent reported for itself.
-            searching.delete(paneId);
-            log.warn(
-              "web:usage",
-              `store lookup for ${paneId} failed: ${error}`,
-            );
-          });
+        const request = await dialect.follow({ sessionId, store: null, cwd });
+        if (!request?.path) {
+          log.debug("web:usage", `${paneId}: ${agentId} has no store for ${sessionId} yet`);
+          return;
+        }
+        if (!current()) return;
+        lookups.delete(paneId);
+        follow(paneId, { path: request.path, token, agentId, sessionId });
+      } catch (error) {
+        if (current()) log.warn("web:usage", `store lookup for ${paneId} failed: ${errorMessage(error)}`);
+      } finally {
+        lookup.pending = false;
       }
-    }
+    });
   };
 
-  const reconcile = () => {
+  const reconcile = (retry = false) => {
     if (disposed) return;
-    const desired = desiredPanes();
-    for (const paneId of [...tailed]) {
-      // A tail stands while the secret it was armed with is still the
-      // pane's. A plan retired, or another minted since, is another
-      // generation's — the next arm follows under the plan that stands then.
-      const armed = armedWith.get(paneId);
-      if (desired.has(paneId) && armed !== undefined && armed.token === peekPaneSpawnSpec(paneId)?.token) continue;
-      tailed.delete(paneId);
-      letGo(paneId);
+    const usage = declarations.current();
+    const active = new Set<string>();
+    for (const workspace of deck.getSnapshot().workspaces) {
+      for (const pane of workspace.panes) {
+        const { id: paneId, agentType: agentId, session } = pane;
+        if (!paneHasProcess(workspace, pane) || !usage.get(agentId)?.tail) continue;
+        const token = peekPaneSpawnSpec(paneId)?.token;
+        if (!token) continue;
+        active.add(paneId);
+        const armed = armedWith.get(paneId);
+        if (armed?.token === token) continue;
+        if (armed) letGo(paneId);
+
+        const sessionId = session?.id;
+        const dialect = sessionId ? tailOf(agentId) : undefined;
+        if (!sessionId || !dialect) {
+          lookups.delete(paneId);
+          continue;
+        }
+        // The pane's own directory, or null when it has no worktree.
+        const cwd = paneWorktree(workspace, pane)?.cwd ?? null;
+        const lookup = lookups.get(paneId);
+        if (lookup?.token === token && lookup.agentId === agentId && lookup.sessionId === sessionId
+          && lookup.cwd === cwd && lookup.dialect === dialect && (!retry || lookup.pending)) continue;
+        findStore(paneId, { token, agentId, sessionId, cwd, dialect, pending: true });
+      }
     }
-    // A pane that left the deck while its store was being looked for: the
-    // answer, when it comes, has nowhere to go.
-    for (const paneId of [...searching]) {
-      if (!desired.has(paneId)) searching.delete(paneId);
-    }
-    for (const [paneId, { token }] of [...vouched]) {
+    for (const paneId of armedWith.keys()) if (!active.has(paneId)) letGo(paneId);
+    for (const paneId of lookups.keys()) if (!active.has(paneId)) lookups.delete(paneId);
+    for (const [paneId, { token }] of vouched) {
       if (token !== peekPaneSpawnSpec(paneId)?.token) vouched.delete(paneId);
     }
-    armRecordedTails();
   };
 
   /** A binding that named no file, for a pane already followed. The same
@@ -367,15 +301,12 @@ export function createUsageTailsLane({
     const armed = armedWith.get(paneId);
     if (!armed) return;
     if (armed.sessionId !== sessionId) {
-      tailed.delete(paneId);
       letGo(paneId);
-      armRecordedTails();
+      reconcile();
       return;
     }
     if (terminalOf(paneId, armed) === armed.terminalId) return;
-    void arm(paneId, armed).catch((error: unknown) => {
-      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
-    });
+    follow(paneId, armed);
   };
 
   // ACCEPTED bindings, not raw reports. Judging the report a second time here
@@ -388,13 +319,21 @@ export function createUsageTailsLane({
     // Accepted only while the pane holds a plan that reports, so its secret
     // stands: a tail of this session is armed under it.
     const token = peekPaneSpawnSpec(paneId)?.token;
-    if (token) vouched.set(paneId, { token, sessionId, terminalId });
+    if (!token) return;
+    const previous = vouched.get(paneId);
+    vouched.set(paneId, { token, sessionId, terminalId });
     if (!transcriptPath) {
       log.debug(
         "web:usage",
         `${paneId}: binding carries no transcript — no tail of its own`,
       );
       heedBare(paneId, sessionId);
+      const lookup = lookups.get(paneId);
+      if (lookup?.token === token && lookup.sessionId === sessionId && !lookup.pending
+        && (previous?.token !== token || previous.sessionId !== sessionId || previous.terminalId !== terminalId)) {
+        lookups.delete(paneId);
+        reconcile();
+      }
       return;
     }
     const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
@@ -409,17 +348,18 @@ export function createUsageTailsLane({
       return;
     }
 
-    if (!token) return;
+    lookups.delete(paneId);
+    const armed = armedWith.get(paneId);
+    const covered = statusCovered(paneId, agentId);
+    if (armed?.token === token && armed.agentId === agentId && armed.sessionId === sessionId
+      && armed.path === transcriptPath && armed.terminalId === terminalOf(paneId, armed) && armed.covered === covered) return;
     // The agent's own declaration of which records to carry, handed through
     // verbatim: the backend applies it without reading it.
     log.debug(
       "web:usage",
-      `${paneId}: arming ${agentId} tail from binding${statusCovered(paneId, agentId) ? " — status stated by its companion, usage records only" : ""}`,
+      `${paneId}: arming ${agentId} tail from binding${covered ? " — status stated by its companion, usage records only" : ""}`,
     );
-    tailed.add(paneId);
-    void arm(paneId, { path: transcriptPath, token, agentId, sessionId }).catch((error: unknown) => {
-      log.warn("web:usage", `session-file tail for ${paneId} failed: ${errorMessage(error)}`);
-    });
+    follow(paneId, { path: transcriptPath, token, agentId, sessionId });
   });
 
   /** A companion now states the pane's status facts: the tail stops carrying
@@ -445,26 +385,23 @@ export function createUsageTailsLane({
   // whose retire drops the plan first — and the tail goes with the secret it
   // was armed under, so the next arm reads the store for the turns again.
   const unsubscribeCompanions = attribution.subscribeCompanions((paneId) => {
-    if (disposed || !tailed.has(paneId)) return;
+    if (disposed) return;
     const armed = armedWith.get(paneId);
     if (!armed || armed.covered || !statusCovered(paneId, armed.agentId)) return;
     log.debug("web:usage", `${paneId}: its companion states its turns — narrowing its tail`);
     void narrow(paneId, armed).catch((error: unknown) => {
       // Its own arming's failure, ended by that arming alone: a later one
       // the pane holds meanwhile is not this narrowing's to end.
-      if (armedWith.get(paneId) === armed) {
-        tailed.delete(paneId);
-        letGo(paneId);
-      }
+      if (armedWith.get(paneId) === armed) letGo(paneId);
       log.warn("web:usage", `session-file re-arm for ${paneId} failed: ${errorMessage(error)}`);
     });
   });
   const unsubscribeDeck = deck.subscribe(reconcile);
   const unsubscribeDeclarations = declarations.subscribe(reconcile);
   // A pane's secret is its plan's: told when a plan is dropped or lands.
-  const unsubscribePlans = subscribeSpawnSpecs(reconcile);
+  const unsubscribePlans = subscribeSpawnSpecs(() => reconcile());
   const retryTimer = globalThis.setInterval(
-    armRecordedTails,
+    () => reconcile(true),
     TAIL_RETRY_MS,
   );
   reconcile();
@@ -509,8 +446,7 @@ export function createUsageTailsLane({
       globalThis.clearInterval(retryTimer);
       unsubscribeBindings();
       for (const paneId of [...armedWith.keys()]) letGo(paneId);
-      tailed.clear();
-      searching.clear();
+      lookups.clear();
       links.clear();
     },
   };
