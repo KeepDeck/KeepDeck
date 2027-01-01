@@ -143,7 +143,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
      * or its root — up and bound, then suspended. */
     async function offScreen(d: Deck, site?: Site) {
       const one = await d.workspaceUp();
-      const two = await d.anotherWorkspace("two", host().trees);
+      const two = await d.anotherWorkspace("two", host().otherWork);
       const team = site ? await d.teamUp("api", site, two) : undefined;
       const paneId = await d.addAgent({ role: "lead", workspace: two, ...(team !== undefined && { team }) });
       const session = await d.upAndBound(paneId);
@@ -189,7 +189,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
 
     it("owes it no start once its wake gives up — asked again, it starts", async () => {
       const d = await open();
-      const folder = join(host().trees, "api");
+      const folder = join(host().otherWork, "api");
       mkdirSync(folder);
       const { two, paneId, launched } = await offScreen(d, { kind: "existing", cwd: folder });
       rmSync(folder, { recursive: true, force: true });
@@ -213,7 +213,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
         host(),
         async (d) => {
           const one = await d.workspaceUp();
-          const two = await d.anotherWorkspace("two", host().trees);
+          const two = await d.anotherWorkspace("two", host().otherWork);
           const pane = await d.addAgent({ role: "lead", workspace: two });
           const session = await d.upAndBound(pane);
           d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: one.id });

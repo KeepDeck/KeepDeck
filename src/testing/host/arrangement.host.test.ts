@@ -619,7 +619,7 @@ describe("a tile's size, on the host", () => {
   it("resumes a hidden workspace's agent at the full stage size even with its dock open", async () => {
     const d = (deck = await startDeck(host(), { sizes: true, dockView: true }, { stage: STAGE, lay: "tiles" }));
     const one = await d.workspaceUp();
-    const two = await d.anotherWorkspace("two", host().trees);
+    const two = await d.anotherWorkspace("two", host().otherWork);
     const onScreen = async (ws: WorkspaceRef) => {
       d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
       await host().until(`${ws.id} is on screen`, () => d.runtime.deckStore.getSnapshot().activeId === ws.id);

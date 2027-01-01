@@ -491,7 +491,7 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(await d.runtime.stageActions.enterTeam(ws.id, teamId)).toEqual({ kind: "done" });
     expect(await d.runtime.stageActions.flipMaximized(ws.id, impl)).toEqual({ kind: "done" });
     d.runtime.deckStore.dispatch({ type: "selectPane", wsId: ws.id, paneId: lead });
-    await d.anotherWorkspace("two", host().trees);
+    await d.anotherWorkspace("two", host().otherWork);
     const seen = () => {
       const { activeId, viewByWs } = d.runtime.deckStore.getSnapshot();
       return { activeId, view: viewByWs[ws.id] };
@@ -842,7 +842,7 @@ describe("the agents' lifecycle commands, on the host", () => {
       const d = await open();
       const { paneId: lead, ws: one } = await d.agentUp();
       const mine = d.pane(lead).team.teamId;
-      const two = await d.anotherWorkspace("two", host().trees);
+      const two = await d.anotherWorkspace("two", host().otherWork);
       const farLead = await d.addAgent({ role: "lead", workspace: two });
       await d.upAndBound(farLead);
       const far = d.pane(farLead).team.teamId;

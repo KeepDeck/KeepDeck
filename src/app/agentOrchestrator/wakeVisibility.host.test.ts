@@ -46,7 +46,7 @@ describe("which agents rise, and when, on the host", () => {
     const one = await d.workspaceUp();
     const here = await d.addAgent({ role: "lead" });
     await d.upAndBound(here);
-    const two = await d.anotherWorkspace("two", host().trees);
+    const two = await d.anotherWorkspace("two", host().otherWork);
     await select(d, one);
     const there = await d.addAgent({ role: "lead", workspace: two });
     await host().until(`${there} is on the deck`, () => d.runtime.deckStore.getSnapshot().workspaces.some((ws) => ws.panes.some((pane) => pane.id === there)));
@@ -61,7 +61,7 @@ describe("which agents rise, and when, on the host", () => {
         const one = await d.workspaceUp();
         const here = await d.addAgent({ role: "lead" });
         const hereSession = await d.upAndBound(here);
-        const two = await d.anotherWorkspace("two", host().trees);
+        const two = await d.anotherWorkspace("two", host().otherWork);
         const there = await d.addAgent({ role: "lead", workspace: two });
         const thereSession = await d.upAndBound(there);
         await select(d, one);
@@ -265,7 +265,7 @@ describe("which agents rise, and when, on the host", () => {
           await d.upAndBound(suspended);
           const lost = await d.addAgent({ role: "reviewer-1", team });
           await d.upAndBound(lost);
-          const two = await d.anotherWorkspace("two", host().trees);
+          const two = await d.anotherWorkspace("two", host().otherWork);
           const away = await d.addAgent({ role: "lead", workspace: two });
           const session = await d.upAndBound(away);
           await select(d, one);

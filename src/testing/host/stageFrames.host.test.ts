@@ -124,7 +124,7 @@ describe("the stage's frames, on the host", () => {
       return { ws: workspace.id, team, panes };
     };
     const first = await teamOf(await d.workspaceUp(), 2);
-    const second = await teamOf(await d.anotherWorkspace("two", host().trees), 1);
+    const second = await teamOf(await d.anotherWorkspace("two", host().otherWork), 1);
     return [first, second];
   }
 

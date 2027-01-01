@@ -181,7 +181,7 @@ describe("service pool with synthetic adapters", () => {
       const address = model.address();
       if (!address || typeof address === "string") throw new Error("Missing local model");
       const fleet: Fleet = {
-        work: h.work, other: h.trees, log, auto: [], forks: {},
+        work: h.work, other: h.otherWork, log, auto: [], forks: {},
         provider: "http://127.0.0.1:" + address.port + "/v1",
       };
       cpSync(resolve("plugins/opencode-common/resources/keepdeck-plugin"), join(h.work, "plugin"), { recursive: true });
@@ -200,7 +200,7 @@ describe("service pool with synthetic adapters", () => {
         fleet.socket = d.runtime.mcp.status().socket ?? undefined;
         const baseline = await d.agentUp();
         const offered = [...await d.tools(baseline.paneId), "library_list", "library_call"].sort();
-        const second = await d.anotherWorkspace("two", h.trees);
+        const second = await d.anotherWorkspace("two", fleet.other);
         await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(h.work, true)("global"), null);
         await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: second.id }, memoryFixture(h.work)("private"), null);
         const groups: string[][] = [];

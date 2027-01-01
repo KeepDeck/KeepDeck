@@ -94,7 +94,7 @@ describe("OpenCode service", () => {
       };
       const b = await d.addAgent({ role: "impl-1", team: d.pane(baseline.paneId).team.teamId, asker: "user" });
       await h.until("first TUI ready", () => d.output(b).includes("Synthetic"), 35000);
-      const workspace = await d.anotherWorkspace("two", h.trees);
+      const workspace = await d.anotherWorkspace("two", h.otherWork);
       await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: workspace.id }, entry("workspace-alpha"), null);
       const a = await d.addAgent({ role: "lead", workspace, asker: "user" });
       await h.until("second TUI ready", () => d.output(a).includes("Synthetic"), 35000);
