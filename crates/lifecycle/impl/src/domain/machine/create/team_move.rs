@@ -2,7 +2,7 @@
 //! row, its directory and the starts of its panes stay as they are until
 //! the deck has saved the new target. An outcome nobody can prove is kept
 //! on record and holds only the new place.
-use super::{create_mut, durable, made_source, place, work_create, Create, CreateStage};
+use super::{create_mut, durable, made_source, place, Create, CreateStage};
 use crate::domain::command::{Cmd, Outcome, TeamDestination};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{CreateError, Created};
@@ -64,7 +64,7 @@ impl TeamMove {
         if shown.as_deref() != Some(&current) || !matches!(site, Site::New { .. }) {
             return Err(Refusal::WorkspaceChanged);
         }
-        let create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), None, false);
+        let create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), false);
         create.check_source(state, &workspace)?;
         Ok(Op::new(workspace, ask, true, Kind::MoveTeam(Box::new(Self { create, from, stop: None, done: false }))))
     }
@@ -254,5 +254,5 @@ fn settle(state: &mut State, id: OpId, fx: &mut Fx) {
 }
 
 pub(in crate::domain::machine) fn work_move(state: &State, id: OpId, op: &Op, change: &TeamMove, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-    work_create(state, id, op, &change.create, owed)
+    super::work(state, id, op, &change.create, owed)
 }

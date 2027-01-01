@@ -473,9 +473,7 @@ impl Intent {
     pub fn journaled(&self) -> bool {
         match self {
             Intent::CreateTeam { site, .. } | Intent::ChangeTeamTarget { site, .. } => matches!(site, Site::New { .. }),
-            Intent::Continue { how, landing, .. } => {
-                *how == Continuation::Fork || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. })
-            }
+            Intent::Continue { how, .. } => *how == Continuation::Fork,
             Intent::Retry { .. }
             | Intent::CloseAgent { .. }
             | Intent::Disband { .. }
@@ -773,7 +771,7 @@ mod tests {
         assert!(continued(Continuation::Fork, Landing::Team { team: team() }).journaled(), "carrying a conversation cannot be undone");
         assert!(!continued(Continuation::Resume, Landing::Team { team: team() }).journaled());
         let new_worktree = Landing::NewTeam { team: team(), site: Site::New { place: None, base: None, source: picked() }, draft: draft() };
-        assert!(continued(Continuation::Resume, new_worktree).journaled(), "a resume into a new worktree creates one");
+        assert!(!continued(Continuation::Resume, new_worktree).journaled(), "a resume cannot make a team");
 
         assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
         assert!(Intent::RemoveUnheld { folder_id: "f-1".into(), selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());

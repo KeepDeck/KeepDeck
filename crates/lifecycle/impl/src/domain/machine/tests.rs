@@ -2104,6 +2104,33 @@ impl Away {
     }
 }
 
+fn history_landing(name: &str, cwd: &str) -> Landing {
+    Landing::History { team: team(name), read: Box::new(history::ResumeRead {
+        workspace: ws(), instance: "ws-a#1".into(), cwd: cwd.into(), records: vec![],
+        supports_resume: true, busy_outside: false, dir_present: true,
+    }) }
+}
+
+fn resume_history() -> Intent {
+    Intent::Continue {
+        workspace: ws(), landing: history_landing("1", "/wt/kd-app-1"), source: conversation(),
+        how: Continuation::Resume, member: draft(),
+    }
+}
+
+#[test]
+fn a_resume_without_a_saved_directory_neither_seats_a_member_nor_creates_a_team_or_worktree() {
+    let mut sim = Sim::starting(root_facts());
+    for landing in [
+        Landing::Team { team: team("1") },
+        Landing::NewTeam { team: team("n"), site: Site::New { place: None, base: None, source: from_root() }, draft: draft() },
+    ] {
+        let ask = sim.intent(Intent::Continue { workspace: ws(), landing, source: conversation(), how: Continuation::Resume, member: draft() });
+        assert_eq!(sim.refusal(ask), Some(Refusal::Changed));
+        assert!(sim.state.ops.is_empty() && sim.pending().is_empty() && sim.disk.is_empty());
+    }
+}
+
 /// Every intent that makes something in a workspace, or lands something
 /// there.
 fn making_intents() -> Vec<(&'static str, Intent)> {
@@ -2115,8 +2142,7 @@ fn making_intents() -> Vec<(&'static str, Intent)> {
         ("a team at the root", create(in_root())),
         ("a team in a new worktree", create(Site::New { place: None, base: None, source: from_root() })),
         ("a seat on a team", Intent::Seat { workspace: ws(), team: team("1"), member: draft() }),
-        ("a resume onto a team", continued(Landing::Team { team: team("1") }, Continuation::Resume)),
-        ("a resume onto a new team", continued(new_team("n2"), Continuation::Resume)),
+        ("a resume onto a team", resume_history()),
         ("a fork onto a team", continued(Landing::Team { team: team("1") }, Continuation::Fork)),
         ("a fork onto a new team", continued(new_team("n3"), Continuation::Fork)),
         ("a start fresh", Intent::Relocate { workspace: ws(), pane: PaneId(1), to: team("1"), role: None }),
@@ -3751,57 +3777,36 @@ fn a_resume_plan_that_never_comes_is_refused_by_its_deadline_and_holds_no_close(
         }
         panic!("the machine never went quiet");
     };
-    let landings = [Landing::Team { team: team("r") }, Landing::NewTeam { team: team("n"), site: in_root(), draft: draft() }];
-    for landing in landings {
-        for close in ["workspace", "team", "archive"] {
-            let mut sim = Sim::booted();
-            let ask = sim.intent(Intent::Continue {
-                workspace: ws(),
-                landing: landing.clone(),
-                source: SessionKey { agent: "claude".into(), session: "s1".into() },
-                how: Continuation::Resume,
-                member: draft(),
-            });
-            quiet(&mut sim);
-            assert_eq!(sim.refusal(ask), Some(Refusal::PlanExpired), "{landing:?}: the resume is refused by its deadline");
-            assert!(sim.state.ops.values().all(|op| !matches!(op.kind, Kind::Seat(_) | Kind::Create(_))), "{landing:?}: it ends once its plan is dropped");
-            let closing = match close {
-                "workspace" => sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() }),
-                "team" => sim.close(disband("r", Consent::default())),
-                _ => sim.intent(Intent::Archive { workspace: ws() }),
-            };
-            quiet(&mut sim);
-            assert!(matches!(sim.answer(closing), Some(Answer::Accepted { .. })), "{landing:?}, then {close}: {:?}", sim.answer(closing));
-        }
+    for close in ["workspace", "team", "archive"] {
+        let mut sim = Sim::starting(root_facts());
+        let ask = sim.intent(resume_history());
+        quiet(&mut sim);
+        assert_eq!(sim.refusal(ask), Some(Refusal::PlanExpired));
+        assert!(sim.state.ops.values().all(|op| !matches!(op.kind, Kind::Seat(_))), "it ends once its plan is dropped");
+        let closing = match close {
+            "workspace" => sim.close(Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() }),
+            "team" => sim.close(disband("1", Consent::default())),
+            _ => sim.intent(Intent::Archive { workspace: ws() }),
+        };
+        quiet(&mut sim);
+        assert!(matches!(sim.answer(closing), Some(Answer::Accepted { .. })), "{close}: {:?}", sim.answer(closing));
     }
 }
 
 #[test]
 fn a_resume_plan_that_comes_after_its_deadline_lands_nothing() {
-    // On a team that stands — a seat — and on a team made for the resume.
-    let landings = [Landing::Team { team: team("r") }, Landing::NewTeam { team: team("n"), site: in_root(), draft: draft() }];
-    for landing in landings {
-        let mut sim = Sim::booted();
-        let ask = sim.intent(Intent::Continue {
-            workspace: ws(),
-            landing: landing.clone(),
-            source: SessionKey { agent: "claude".into(), session: "s1".into() },
-            how: Continuation::Resume,
-            member: draft(),
-        });
-        let op = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. }))[0].id.op;
-        let (teams, panes) = (sim.state.world.teams.len(), sim.state.world.panes.len());
-        sim.send(Event::Timer(Timer::Plan { op }));
-        assert_eq!(sim.refusal(ask), Some(Refusal::PlanExpired), "{landing:?}");
-        // The page is told to drop what its hook builds late…
-        assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::DropBuild { .. })).len(), 1, "{landing:?}");
-        // …and the plan that comes after all lands no member, and no team.
-        sim.apply(|cmd| matches!(cmd, Cmd::PrepareResume { .. }));
-        assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. } | Cmd::AddTeam { .. })).is_empty(), "{landing:?}");
-        sim.drive();
-        assert_eq!((sim.state.world.teams.len(), sim.state.world.panes.len()), (teams, panes), "{landing:?}");
-        assert!(sim.state.ops.is_empty(), "{landing:?}: {:?}", sim.state.ops);
-    }
+    let mut sim = Sim::starting(root_facts());
+    let ask = sim.intent(resume_history());
+    let op = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. }))[0].id.op;
+    let panes = sim.state.world.panes.len();
+    sim.send(Event::Timer(Timer::Plan { op }));
+    assert_eq!(sim.refusal(ask), Some(Refusal::PlanExpired));
+    assert_eq!(sim.pending_matching(|cmd| matches!(cmd, Cmd::DropBuild { .. })).len(), 1);
+    sim.apply(|cmd| matches!(cmd, Cmd::PrepareResume { .. }));
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).is_empty());
+    sim.drive();
+    assert_eq!(sim.state.world.panes.len(), panes);
+    assert!(sim.state.ops.is_empty(), "{:?}", sim.state.ops);
 }
 
 fn edit_request(sim: &Sim, workspace: WorkspaceId, patch: model::WorkspacePatch) -> Intent {
@@ -4070,6 +4075,7 @@ fn a_lapsed_build_owes_no_deadline() {
         done: vec![],
     };
     let sim = Sim::booted_with(deck(), vec![entry]);
+    assert!(sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).is_empty());
     assert!(!sim.timers().contains(&Event::Timer(Timer::Plan { op: OpId(3) })), "{:?}", sim.timers());
 }
 
@@ -5417,42 +5423,27 @@ fn a_relocate_onto_a_team_being_closed_is_refused() {
 
 #[test]
 fn one_conversation_resumed_twice_is_taken_once() {
-    let mut sim = Sim::booted();
-    let resume = |sim: &mut Sim| {
-        sim.intent(Intent::Continue {
-            workspace: ws(),
-            landing: Landing::Team { team: team("r") },
-            source: SessionKey { agent: "claude".into(), session: "s9".into() },
-            how: Continuation::Resume,
-            member: draft(),
-        })
-    };
-    let first = resume(&mut sim);
-    let second = resume(&mut sim);
+    let mut sim = Sim::starting(root_facts());
+    let first = sim.intent(resume_history());
+    let second = sim.intent(resume_history());
     assert_eq!(sim.refusal(first), None);
     assert_eq!(sim.refusal(second), Some(Refusal::Busy));
     sim.drive();
     assert_eq!(sim.carried.iter().filter(|cmd| matches!(cmd, Cmd::AddPane { .. })).count(), 1, "one pane holds it");
 }
 
-/// Each continuation's plan is built from its own ask. Two forks and a
-/// resume of one conversation, and a resume onto a team made for it, each
-/// with its own draft: every command that asks the page to build a plan — the
-/// resume onto a team, the resume onto a new team, each fork — hands back the
-/// draft its own intent carried, and no other.
+/// A resume and two forks of the same session keep their own drafts.
 #[test]
 fn every_continuation_hands_its_own_draft_to_the_build_of_its_plan() {
-    let mut sim = Sim::booted();
+    let mut sim = Sim::starting(root_facts());
     let asks = [
-        ("s9", Landing::Team { team: team("r") }, Continuation::Resume, "resume onto r"),
-        ("s9", Landing::Team { team: team("r") }, Continuation::Fork, "first fork"),
-        ("s9", Landing::Team { team: team("r") }, Continuation::Fork, "second fork"),
-        ("s8", Landing::NewTeam { team: team("n"), site: Site::Existing { cwd: Dir::new("/repo") }, draft: draft() }, Continuation::Resume, "resume onto a new team"),
+        (history_landing("r", "/repo"), Continuation::Resume, "resume onto r"),
+        (Landing::Team { team: team("r") }, Continuation::Fork, "first fork"),
+        (Landing::Team { team: team("r") }, Continuation::Fork, "second fork"),
     ];
-    for (session, landing, how, name) in asks {
-        let source = SessionKey { agent: "claude".into(), session: session.into() };
+    for (landing, how, name) in asks {
         let member = Draft(json!({ "agentType": "cli-a", "name": name }));
-        let ask = sim.intent(Intent::Continue { workspace: ws(), landing, source, how, member });
+        let ask = sim.intent(Intent::Continue { workspace: ws(), landing, source: conversation(), how, member });
         assert_eq!(sim.refusal(ask), None, "{name}");
     }
     let builds = |cmd: &Cmd| matches!(cmd, Cmd::Fork { .. } | Cmd::PrepareResume { .. });
@@ -5472,7 +5463,7 @@ fn every_continuation_hands_its_own_draft_to_the_build_of_its_plan() {
         .collect();
     built.sort();
     let names: Vec<&str> = built.iter().map(|(_, name)| name.as_str()).collect();
-    assert_eq!(names, ["resume onto r", "first fork", "second fork", "resume onto a new team"]);
+    assert_eq!(names, ["resume onto r", "first fork", "second fork"]);
 }
 
 #[test]
@@ -8262,8 +8253,8 @@ fn a_wake_by_request_that_failed_puts_a_parked_pane_back_down_and_a_new_wake_sta
 
 #[test]
 fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_made() {
-    let mut sim = Sim::starting(start_facts());
-    let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+    let mut sim = Sim::starting(root_facts());
+    let ask = sim.intent(resume_history());
     let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
     sim.drive();
     let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
@@ -8295,8 +8286,8 @@ fn a_conversation_continued_onto_a_team_starts_from_the_plan_its_own_prepare_mad
 #[test]
 fn a_conversation_continued_by_name_is_not_carried_on_into_a_pane_that_has_another() {
     for later in [false, true] {
-        let mut sim = Sim::starting(start_facts());
-        let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+        let mut sim = Sim::starting(root_facts());
+        let ask = sim.intent(resume_history());
         let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
         sim.drive();
         let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
@@ -8329,8 +8320,8 @@ fn a_conversation_continued_by_name_is_not_carried_on_into_a_pane_that_has_anoth
 #[test]
 fn another_instance_of_a_pane_continued_by_name_waits_for_a_new_choice_whatever_conversation_it_has() {
     for same_conversation in [true, false] {
-        let mut sim = Sim::starting(start_facts());
-        let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+        let mut sim = Sim::starting(root_facts());
+        let ask = sim.intent(resume_history());
         let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
         sim.drive();
         let Some(Answer::Accepted { minted, .. }) = sim.answer(ask) else { panic!("{:?}", sim.answer(ask)) };
@@ -9242,8 +9233,8 @@ fn an_admitted_launch_is_its_sessions_to_follow_and_its_pane_is_not_opened_again
 
 #[test]
 fn a_seated_pane_is_owed_nothing_once_the_page_has_its_launch_and_neither_its_seat_said_again_nor_its_exit_opens_it_again() {
-    let mut sim = Sim::starting(start_facts());
-    let ask = sim.intent(Intent::Continue { workspace: ws(), landing: Landing::Team { team: team("1") }, source: conversation(), how: Continuation::Resume, member: draft() });
+    let mut sim = Sim::starting(root_facts());
+    let ask = sim.intent(resume_history());
     let plan = sim.pending_matching(|cmd| matches!(cmd, Cmd::PrepareResume { .. })).remove(0).id;
     sim.drive_leaving(&|cmd| matches!(cmd, Cmd::AddPane { .. }));
     let seat = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddPane { .. })).remove(0);

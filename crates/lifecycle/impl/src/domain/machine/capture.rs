@@ -82,7 +82,7 @@ impl Op {
                 }
             }
             Kind::Seat(seat) => {
-                scope.destination = seat.start.as_ref().map(|start| Dir::new(&start.cwd));
+                scope.destination = seat.resume.as_ref().map(|resume| Dir::new(&resume.start.cwd));
             }
             Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::Relocate(_) | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
         }
@@ -495,7 +495,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             let Some(members) = seated.collect::<Option<Vec<_>>>() else {
                 return refuse(fx, ask, Refusal::Busy);
             };
-            let mut create = create::Create::new(team, draft, site, members, None, false);
+            let mut create = create::Create::new(team, draft, site, members, false);
             if let Err(reason) = create.select_target(state, &workspace) {
                 return refuse(fx, ask, reason);
             }
@@ -530,10 +530,6 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
             if how == Continuation::Resume && state.resume_reserved(&source) {
                 return refuse(fx, ask, Refusal::Busy);
             }
-            let Some(pane) = state.mint_pane(&mut drawn) else {
-                return refuse(fx, ask, Refusal::Busy);
-            };
-            let id = state.mint_op();
             let read = Reading::live(state);
             let kind = match (how, landing) {
                 (Continuation::Resume, Landing::History { team, read: history }) => {
@@ -544,32 +540,13 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                         Ok(start) => start,
                         Err(reason) => return refuse(fx, ask, reason),
                     };
-                    let mut seat = Seat::new(team, pane, member, Some(source), ids.next());
-                    seat.start = Some(Box::new(start));
-                    Kind::Seat(seat)
-                }
-                (Continuation::Resume, Landing::Team { team }) => {
-                    if let Some(refusal) = landing_blocked(&read, &workspace, &team) {
-                        return refuse(fx, ask, refusal);
-                    }
-                    Kind::Seat(Seat::new(team, pane, member, Some(source), ids.next()))
-                }
-                (Continuation::Resume, Landing::NewTeam { team, site, draft }) => {
-                    if id_taken(state, &team) {
+                    let Some(pane) = state.mint_pane(&mut drawn) else {
                         return refuse(fx, ask, Refusal::Busy);
-                    }
-                    if let Some(refusal) = workspace_refusal(&read, &workspace) {
-                        return refuse(fx, ask, refusal);
-                    }
-                    let members = vec![crate::domain::command::Member { pane, draft: member, assignment_uuid: ids.next() }];
-                    let journaled = matches!(site, Site::New { .. });
-                    let create = create::Create::new(team, draft, site, members, Some(source), false);
-                    if let Err(reason) = create.check_source(state, &workspace) {
-                        return refuse(fx, ask, reason);
-                    }
-                    state.ops.insert(id, Op::new(workspace, ask, journaled, Kind::Create(Box::new(create))));
-                    return;
+                    };
+                    let resume = create::Resume { source, start };
+                    Kind::Seat(Seat::new(team, pane, member, Some(Box::new(resume)), ids.next()))
                 }
+                (Continuation::Resume, _) => return refuse(fx, ask, Refusal::Changed),
                 (Continuation::Fork, landing) => {
                     let new_team = match &landing {
                         Landing::History { .. } => return refuse(fx, ask, Refusal::Changed),
@@ -586,7 +563,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                             if let Some(refusal) = workspace_refusal(&read, &workspace) {
                                 return refuse(fx, ask, refusal);
                             }
-                            let create = create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), None, true);
+                            let create = create::Create::new(team.clone(), draft.clone(), site.clone(), Vec::new(), true);
                             if let Err(reason) = create.check_source(state, &workspace) {
                                 return refuse(fx, ask, reason);
                             }
@@ -596,9 +573,13 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                     let team = match &landing {
                         Landing::Team { team } | Landing::NewTeam { team, .. } | Landing::History { team, .. } => team.clone(),
                     };
+                    let Some(pane) = state.mint_pane(&mut drawn) else {
+                        return refuse(fx, ask, Refusal::Busy);
+                    };
                     Kind::Fork(Box::new(create::Fork::new(Some(team), pane, member, source, new_team, ids.next())))
                 }
             };
+            let id = state.mint_op();
             state.ops.insert(id, Op::new(workspace, ask, journaled, kind));
         }
         Intent::Relocate { workspace, pane, to, role } => {

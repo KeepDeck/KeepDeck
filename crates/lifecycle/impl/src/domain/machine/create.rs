@@ -54,11 +54,6 @@ pub struct Create {
     #[serde(default)]
     pub(super) selection: Option<Box<target::Selection>>,
     pub members: Vec<Member>,
-    /// The first member resumes this conversation.
-    pub resume: Option<SessionKey>,
-    /// That resume's plan did not come within the hook's deadline.
-    #[serde(default)]
-    pub plan_expired: bool,
     pub retry: bool,
     /// Part of a fork: the fork carries its conversation in once it exists.
     pub for_fork: bool,
@@ -86,8 +81,8 @@ pub struct Create {
 }
 
 impl Create {
-    pub fn new(team: TeamId, draft: Draft, site: Site, members: Vec<Member>, resume: Option<SessionKey>, for_fork: bool) -> Create {
-        Create { site: Some(site), members, resume, ..Create::taken_up(team, draft, None, for_fork) }
+    pub fn new(team: TeamId, draft: Draft, site: Site, members: Vec<Member>, for_fork: bool) -> Create {
+        Create { site: Some(site), members, ..Create::taken_up(team, draft, None, for_fork) }
     }
 
     /// A creation its ticket describes: a Retry, or one left in the journal.
@@ -103,8 +98,6 @@ impl Create {
             site: None,
             selection: None,
             members: Vec::new(),
-            resume: None,
-            plan_expired: false,
             retry: false,
             for_fork,
             ticket,
@@ -189,6 +182,13 @@ impl Create {
     }
 }
 
+/// A history seat always carries the start checked for its session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Resume {
+    pub source: SessionKey,
+    pub start: super::history::ResumeStart,
+}
+
 /// A pane added to a team — a seat, or a resume of a recorded conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seat {
@@ -197,17 +197,15 @@ pub struct Seat {
     pub team: TeamId,
     pub pane: PaneId,
     pub draft: Draft,
-    pub resume: Option<SessionKey>,
-    #[serde(default)]
-    pub start: Option<Box<super::history::ResumeStart>>,
+    pub resume: Option<Box<Resume>>,
     /// Its resume's plan did not come within the hook's deadline.
     #[serde(default)]
     pub plan_expired: bool,
 }
 
 impl Seat {
-    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>, assignment_uuid: Option<String>) -> Seat {
-        Seat { team, pane, draft, resume, assignment_uuid, start: None, plan_expired: false }
+    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<Box<Resume>>, assignment_uuid: Option<String>) -> Seat {
+        Seat { team, pane, draft, resume, assignment_uuid, plan_expired: false }
     }
 }
 
@@ -413,8 +411,7 @@ pub fn unbound_fork_makes(state: &State, team: &TeamId) -> bool {
 /// The conversation an operation holds for a resume, while it goes.
 pub fn reserves(op: &Op) -> Option<&SessionKey> {
     match &op.kind {
-        Kind::Seat(seat) => seat.resume.as_ref(),
-        Kind::Create(create) => create.resume.as_ref(),
+        Kind::Seat(seat) => seat.resume.as_ref().map(|resume| &resume.source),
         _ => None,
     }
 }
@@ -960,8 +957,7 @@ fn seat_pane(world: &mut World, workspace: WorkspaceId, team: TeamId, pane: Pane
     world.panes.insert(pane, Pane { start, workspace, team, remote, suspended: false });
 }
 
-/// The deck adds the team with its members — or shows a Retry as creating —
-/// after the resume plan, if the first member resumes.
+/// The deck adds the team with its members or shows a Retry as creating.
 fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = state.ops.get_mut(&id).expect("the op");
     let workspace = op.workspace.clone();
@@ -971,25 +967,6 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         answer_op(op, fx, Answer::refused(Refusal::TargetLeaving));
         finish(state, id);
         return;
-    }
-    if let (Some(source), Some(first)) = (&create.resume, create.members.first()) {
-        if create.plan_expired {
-            return plan_expired(state, id, fx);
-        }
-        match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
-            None => {
-                op.send(Cmd::PrepareResume { start: None, workspace, pane: first.pane, source: source.clone(), draft: first.draft.clone() });
-                return;
-            }
-            Some(None) => return,
-            Some(Some(outcome)) => {
-                if let Some(refusal) = refused(outcome) {
-                    answer_op(op, fx, Answer::refused(refusal));
-                    finish(state, id);
-                    return;
-                }
-            }
-        }
     }
     let is_add = |cmd: &Cmd| matches!(cmd, Cmd::AddTeam { .. } | Cmd::RetryTeam { .. });
     match outcome_of(&state.ops[&id], is_add) {
@@ -1110,10 +1087,6 @@ fn workspace_gone(state: &mut State, id: OpId, fx: &mut Fx) {
     op.owed = true;
 }
 
-pub fn work(state: &State, id: OpId, op: &Op, create: &Create, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-    owe_plan_deadline(id, op, create.plan_expired, work_create(state, id, op, create, owed))
-}
-
 /// Whether the operation's resume plan was asked of the page and has not
 /// come back.
 fn plan_outstanding(op: &Op) -> bool {
@@ -1137,15 +1110,11 @@ pub fn plan_deadline(state: &mut State, id: OpId) {
     if !plan_outstanding(op) {
         return;
     }
-    let expired = match &mut op.kind {
-        Kind::Seat(seat) => &mut seat.plan_expired,
-        Kind::Create(create) => &mut create.plan_expired,
-        _ => return,
-    };
-    if *expired {
+    let Kind::Seat(seat) = &mut op.kind else { return };
+    if seat.plan_expired {
         return;
     }
-    *expired = true;
+    seat.plan_expired = true;
     op.send(Cmd::DropBuild { op: id });
 }
 
@@ -1162,7 +1131,7 @@ fn plan_expired(state: &mut State, id: OpId, fx: &mut Fx) {
     }
 }
 
-fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+pub fn work(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some((path, branch)) = &create.probing {
         let repo = match &create.ticket {
             Some(ticket) => Some(ticket.repo.clone()),
@@ -1190,13 +1159,13 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     let workspace = op.workspace.clone();
     let Kind::Seat(seat) = &op.kind else { return };
     let seat = seat.clone();
-    if let Some(source) = &seat.resume {
+    if let Some(resume) = &seat.resume {
         if seat.plan_expired {
             return plan_expired(state, id, fx);
         }
         match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
             None => {
-                op.send(Cmd::PrepareResume { start: seat.start.clone(), workspace, pane: seat.pane, source: source.clone(), draft: seat.draft.clone() });
+                op.send(Cmd::PrepareResume { start: Some(Box::new(resume.start.clone())), workspace, pane: seat.pane, source: resume.source.clone(), draft: seat.draft.clone() });
                 return;
             }
             Some(None) => return,
@@ -1211,7 +1180,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })) {
         None => {
-            op.send(Cmd::AddPane { start: seat.start.clone(), workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
+            op.send(Cmd::AddPane { start: seat.resume.as_ref().map(|resume| Box::new(resume.start.clone())), workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1222,7 +1191,7 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                seat_pane(&mut state.world, workspace, seat.team.clone(), seat.pane, outcome, seat.start.as_deref());
+                seat_pane(&mut state.world, workspace, seat.team.clone(), seat.pane, outcome, seat.resume.as_ref().map(|resume| &resume.start));
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
             }
             if state.ops[&id].all_settled(saved) {
@@ -1828,7 +1797,7 @@ pub fn fork_alive_over(state: &State, except: OpId, panes: &[PaneId]) -> bool {
 
 pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some(create) = &fork.create {
-        owed = work_create(state, id, op, create, owed);
+        owed = work(state, id, op, create, owed);
     }
     match fork.stage {
         ForkStage::Forking if fork.hook_sent && !fork.expired => {

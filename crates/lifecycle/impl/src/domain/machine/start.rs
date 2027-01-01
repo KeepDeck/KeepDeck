@@ -1627,14 +1627,13 @@ fn plan_of(op: OpId, row: &Op, makes: impl Fn(&Cmd) -> bool) -> Option<CommandId
 /// out.
 fn prepared_by(state: &State, op: OpId, pane: PaneId) -> Option<Stage> {
     let row = state.ops.get(&op)?;
-    let resumes = |source: &Option<SessionKey>| {
-        let plan = plan_of(op, row, |cmd| matches!(cmd, Cmd::PrepareResume { .. }))?;
-        let mode = PlanMode::Resume { source: source.clone()?, origin: WakeOrigin::Manual, retry: false };
-        Some(Stage::AwaitPlan { plan, mode })
-    };
     match &row.kind {
-        Kind::Seat(seat) if seat.pane == pane => resumes(&seat.resume),
-        Kind::Create(create) if create.members.first().is_some_and(|member| member.pane == pane) => resumes(&create.resume),
+        Kind::Seat(seat) if seat.pane == pane => {
+            let source = seat.resume.as_ref()?.source.clone();
+            let plan = plan_of(op, row, |cmd| matches!(cmd, Cmd::PrepareResume { .. }))?;
+            let mode = PlanMode::Resume { source, origin: WakeOrigin::Manual, retry: false };
+            Some(Stage::AwaitPlan { plan, mode })
+        }
         Kind::Fork(fork) if fork.pane == pane => {
             plan_of(op, row, |cmd| matches!(cmd, Cmd::Fork { .. })).map(|plan| Stage::AwaitPlan { plan, mode: PlanMode::Fork })
         }

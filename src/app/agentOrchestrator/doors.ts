@@ -209,7 +209,6 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
     deps.continuations.expect(ws.id, source, {
       workspace: { id: ws.id, instance: ws.instance },
       cwd: record.cwd,
-      ...(record.branch !== undefined && { branch: record.branch }),
       ...(transcriptPath !== undefined && { transcriptPath }),
     });
     return send({
