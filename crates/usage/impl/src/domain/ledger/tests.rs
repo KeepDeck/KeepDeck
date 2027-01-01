@@ -896,8 +896,18 @@ fn looked_up_prices_are_kept_with_the_time_of_the_look() {
     run.send(Event::PricesLooked { entries: Some(entries), etag: Some("one".into()), at: AT });
     run.settle(&mut disk);
     assert_eq!(disk.journal.latest("anthropic/opus").map(|row| row.price.rates.output), Some(20.0));
-    run.send(Event::PricesLooked { entries: None, etag: None, at: AT + 1.0 });
-    run.settle(&mut disk);
+    // Even two identical answers in the same millisecond are separate writes.
+    for _ in 0..2 {
+        let before = run.state.contents().unwrap().clone();
+        let revision = disk.revision;
+        run.send(Event::PricesLooked { entries: None, etag: None, at: AT + 1.0 });
+        run.settle(&mut disk);
+        let after = run.state.contents().unwrap();
+        assert_eq!(run.state.revision(), Some(revision + 1));
+        assert!(!after.same_rows(&before), "readers hear each saved look");
+        assert!(Arc::ptr_eq(&before.journal, &after.journal), "the rates still hold");
+        assert_eq!(after.changes_since(&before), Some(Vec::new()));
+    }
     run.matches(&disk);
     assert_eq!(disk.looked, Looked { etag: Some("one".into()), at: Some(AT + 1.0) }, "unchanged since: its validator still holds");
 }

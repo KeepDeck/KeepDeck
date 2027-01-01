@@ -152,6 +152,8 @@ pub struct Contents {
     pub unreadable: Set<(Session, Slot)>,
     pub journal: Arc<Journal>,
     pub catalogue: Looked,
+    /// Every saved look is published, even at the same time and with no new rates.
+    pub(crate) catalogue_version: Arc<()>,
     /// Since when running totals are kept.
     pub totals_since: f64,
     /// How many rows and batches were set aside.
@@ -167,7 +169,7 @@ pub struct Contents {
     pub ends: Map<Session, Arc<UnreadEnd>>,
 }
 
-// A fresh load has its own change history even when the store is identical.
+// Change history and publication identity are local to a load.
 impl PartialEq for Contents {
     fn eq(&self, other: &Self) -> bool {
         self.sessions == other.sessions
@@ -252,9 +254,11 @@ impl Contents {
     }
 
     /// Whether every row reads the same in both, told without reading them:
-    /// a false may be wrong, as after a load.
+    /// a false may be wrong, as after a load or a fresh catalogue check.
     pub fn same_rows(&self, other: &Contents) -> bool {
-        Arc::ptr_eq(&self.journal, &other.journal) && self.sessions.ptr_eq(&other.sessions)
+        Arc::ptr_eq(&self.catalogue_version, &other.catalogue_version)
+            && Arc::ptr_eq(&self.journal, &other.journal)
+            && self.sessions.ptr_eq(&other.sessions)
     }
 
     /// Distinct buckets touched since a reader's last snapshot. None means
@@ -872,12 +876,13 @@ impl State {
                 self.queue.unstuck();
             }
             Write::Prices { rows, looked } => {
-                contents.journal = Arc::new(contents.journal.with(rows));
                 if !rows.is_empty() {
+                    contents.journal = Arc::new(contents.journal.with(rows));
                     contents.price_index.reprice(&contents.journal);
                     self.repairs.changed();
                 }
                 contents.catalogue = looked.clone();
+                contents.catalogue_version = Arc::new(());
                 self.prices = None;
             }
             Write::Teams(filling) => {
