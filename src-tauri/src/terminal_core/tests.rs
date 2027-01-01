@@ -965,7 +965,7 @@ async fn while_the_window_is_not_settled_its_program_hears_no_size_and_then_one(
 /// even though the window is still claimed and no stop remains to do.
 #[tokio::test]
 async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
-    use crate::session_machine::{open, tests::{rig_told, ws}};
+    use crate::session_machine::{open, tests::rig_told};
     use std::future::{poll_fn, Future};
     use std::task::Poll;
 
@@ -974,15 +974,15 @@ async fn an_unclaimed_open_releases_its_screen_on_a_live_page() {
     let (facts, heard) = sink();
     core.claim(theme(), TEXT, facts).unwrap();
     let lifecycle = rig.lifecycle();
-    let cwd = lifecycle.machine().state().borrow().value.world.workspaces[&ws()].primary.path.as_str().to_owned();
     let permit = rig.permit(1).await;
+    let dir = lifecycle.machine().state().borrow().value.permits[&permit].dir.clone();
     let spec = SpawnSpec {
         service: None,
         command: Some("/bin/sh".into()),
         args: vec!["-c".into(), "exit 0".into()],
         env: vec![],
         env_defaults: vec![],
-        cwd: Some(cwd),
+        cwd: dir.map(|dir| dir.as_str().to_owned()),
         cols: 80,
         rows: 24,
         secret: None,
