@@ -748,6 +748,7 @@ export function createAppRuntime(
     machine: {
       published: (): Promise<number | null> => lifecycleConnection.published(),
       send: sendIntent,
+      watchWorkspaceCreation: lifecycleSnapshot.watchWorkspaceCreation,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
@@ -871,7 +872,7 @@ export function createAppRuntime(
     spawnPlugins,
     deckStore,
     drags,
-    deckPersistence,
+    deckPersistence: { ...deckPersistence, savedRevision: savedDeck.revision, subscribeSaved: savedDeck.subscribe },
     reviewVisibility: reviews.visibility,
     spawnContext,
     worktrees,

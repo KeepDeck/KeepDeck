@@ -17,11 +17,14 @@ import type { DeckStore } from "../deckStore";
 import type { PaneRunState } from "../lifecycle/paneRunState";
 import type { StartFactsOwner } from "../lifecycle/startFacts";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
+import type { WorkspaceCreationObserver } from "../lifecycleSnapshot";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
 import type { StagedSkills } from "../worktrees";
 import { createAgentOrchestratorRuntime } from "./runtime";
+
+export type { WorkspaceCreationObserver, WorkspaceCreationReceipt } from "../lifecycleSnapshot";
 
 /**
  * The page's side of an agent pane's run. Whether a process should be behind
@@ -51,8 +54,12 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
-  /** Make a workspace, born empty. */
-  createWorkspace(config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null }): Promise<IntentOutcome>;
+  /** Make a workspace, born empty. The observer can hear application
+   * before the intent's final answer. */
+  createWorkspace(
+    config: SpawnConfig | { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
+    observer?: WorkspaceCreationObserver,
+  ): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
   retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */
@@ -283,6 +290,7 @@ export interface PaneLifecyclePort {
 export interface LifecycleMachinePort {
   published(): Promise<number | null>;
   send(intent: Intent): Promise<Reply>;
+  watchWorkspaceCreation(workspace: string, observer: WorkspaceCreationObserver): () => void;
   /** The newest snapshot, or null before the first. */
   snapshot(): Snapshot | null;
   subscribe(listener: () => void): () => void;

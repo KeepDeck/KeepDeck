@@ -265,6 +265,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   const doors = createLifecycleDoors({
     deck,
     send: machine.send,
+    watchWorkspaceCreation: machine.watchWorkspaceCreation,
     restartTarget: (pane) => startView(pane)?.actions.restart ?? null,
     startRun: (pane) => startView(pane)?.run ?? null,
     startPane: startFacts.pane,

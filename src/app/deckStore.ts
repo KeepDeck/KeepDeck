@@ -21,12 +21,13 @@ export interface DeckStore {
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
-  /** Apply `actions` in order as one change, and return its resulting state:
+  /** Apply `actions` in order as one change, and return the resulting state
+   * and the revision at which the batch landed:
    * the deck they make lands at one revision and listeners hear of it once,
    * so none sees a deck between them. The deck's one queue of writes lands a
    * step so — the frames it prepared are the last deck's, not those of the
    * decks on the way. */
-  dispatchAll(actions: readonly DeckAction[]): DeckState;
+  dispatchAll(actions: readonly DeckAction[]): { state: DeckState; revision: number };
   /** What naming a pane needs from the agent catalog, read now — the deck's
    * actions title a sealed journal record with it, as the header showed. */
   titleAgents(): readonly TitleAgent[];
@@ -96,15 +97,15 @@ export function createDeckStore(
   const listeners = new Set<() => void>();
 
   /** Hold `next`, if it is a change: one revision, and the listeners told. */
-  const land = (next: DeckState): DeckState => {
-    if (next === state) return state;
-    revision += 1;
+  const land = (next: DeckState): number => {
+    if (next === state) return revision;
+    const landed = ++revision;
     // A listener can dispatch again before other subscribers run. Record
     // every root change here, before either listeners or batched senders.
     if (next.workspaces !== state.workspaces) trackRoots(next);
     state = next;
     for (const listener of [...listeners]) listener();
-    return state;
+    return landed;
   };
 
   return {
@@ -117,7 +118,13 @@ export function createDeckStore(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispatch: (action) => land(deckTransition(state, action)),
-    dispatchAll: (actions) => land(actions.reduce(deckTransition, state)),
+    dispatch(action) {
+      land(deckTransition(state, action));
+      return state;
+    },
+    dispatchAll(actions) {
+      const next = actions.reduce(deckTransition, state);
+      return { state: next, revision: land(next) };
+    },
   };
 }

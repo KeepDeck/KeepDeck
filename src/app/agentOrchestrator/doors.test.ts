@@ -52,6 +52,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
     probe,
     deck: store,
     send,
+    watchWorkspaceCreation: () => () => {},
     published: () => Promise.resolve(1),
     continuations,
     transcripts: { locateTranscript: async () => null },

@@ -61,7 +61,7 @@ export type DeckDraft = AllDeckActions & {
 };
 
 /** How a write ended: written — `changed` when the plan changed the deck, at
- * the revision the deck stands at after it — or not written, for a door's
+ * the revision it landed at — or not written, for a door's
  * fault, or because the runtime went first. */
 export type Written<T> =
   | { kind: "written"; value: T; changed: boolean; revision: number }
@@ -168,8 +168,8 @@ export function createDeckWrites(
       if (store.revision() !== before) continue;
       if (kept.length === 0) return { kind: "written", value, changed: false, revision: before };
       for (const act of landings) act();
-      store.dispatchAll(kept);
-      return { kind: "written", value, changed: true, revision: store.revision() };
+      const { revision } = store.dispatchAll(kept);
+      return { kind: "written", value, changed: true, revision };
     }
   }
 

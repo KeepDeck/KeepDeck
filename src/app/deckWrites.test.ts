@@ -101,6 +101,19 @@ describe("the queue", () => {
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", members: ["pane-3"] })]]);
   });
 
+  it("acknowledges the revision that landed even when a listener dispatches another change", async () => {
+    const deck = await rig();
+    const stop = deck.store.subscribe(() => {
+      stop();
+      deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    });
+
+    const written = await deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+
+    expect(written).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(deck.store.revision()).toBe(2);
+  });
+
   it("plans a step again on the deck written past it while it waited, and the repeat's frame is already in", async () => {
     const deck = await rig();
     deck.door.hold();

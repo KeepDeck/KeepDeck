@@ -97,6 +97,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   const machine = {
     published: async () => 1,
     send: vi.fn(async (_intent: Intent): Promise<Reply> => ({ kind: "unavailable" })),
+    watchWorkspaceCreation: () => () => {},
     snapshot: () => OPEN,
     subscribe(listener: () => void) {
       told.add(listener);

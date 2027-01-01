@@ -39,6 +39,7 @@ import type {
   ContinueOptions,
   CreatePaneRequest,
   CreateTeamRequest,
+  LifecycleMachinePort,
   TranscriptLocatorPort,
   WorktreeProbePort,
 } from ".";
@@ -46,6 +47,7 @@ import type {
 export interface LifecycleDoorsDeps {
   deck: DeckStore;
   send(intent: Intent): Promise<Reply>;
+  watchWorkspaceCreation: LifecycleMachinePort["watchWorkspaceCreation"];
   restartTarget(paneId: string): RestartTarget | null;
   startRun(paneId: string): RunId | null;
   startPane(paneId: string): StartPane | undefined;
@@ -112,6 +114,7 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   const lifetime = (ref: WorkspaceRef) => findWorkspaceByRef(workspaces(), ref);
   // A dependent intent must not overtake an edit still crossing the IPC boundary.
   const edits = new Map<string, Promise<IntentOutcome>>();
+  const creatingWorkspaces = new Set<string>();
   const send = async (intent: Intent): Promise<IntentOutcome> => intentOutcomeOf(await deps.send(intent));
   const ask = async (intent: Intent): Promise<IntentOutcome> => {
     if (intent.kind === "archive" || intent.kind === "closeWorkspace" || intent.kind === "removeUnheld") {
@@ -250,14 +253,22 @@ export function createLifecycleDoors(deps: LifecycleDoorsDeps): LifecycleDoors {
   return {
     createPane,
     createTeam,
-    async createWorkspace(config) {
-      return ask({
-        kind: "createWorkspace",
-        workspace: mintWorkspaceId(new Set(workspaces().map((ws) => ws.id))),
-        name: config.name,
-        ...("folders" in config ? { folders: [...config.folders] } : { cwd: config.cwd }),
-        worktreeBase: config.worktreeBaseDir ?? null,
-      });
+    async createWorkspace(config, observer) {
+      const workspace = mintWorkspaceId(new Set([...creatingWorkspaces, ...workspaces().map((ws) => ws.id)]));
+      const stop = observer && deps.watchWorkspaceCreation(workspace, observer);
+      creatingWorkspaces.add(workspace);
+      try {
+        return await ask({
+          kind: "createWorkspace",
+          workspace,
+          name: config.name,
+          ...("folders" in config ? { folders: [...config.folders] } : { cwd: config.cwd }),
+          worktreeBase: config.worktreeBaseDir ?? null,
+        });
+      } finally {
+        creatingWorkspaces.delete(workspace);
+        stop?.();
+      }
     },
     retryProvisioning: (wsId, teamId) => ask({ kind: "retry", workspace: wsId, team: teamId }),
     /** The machine rechecks its offer when it takes the intent. */

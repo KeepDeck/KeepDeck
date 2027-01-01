@@ -95,13 +95,14 @@ describe("DeckStore", () => {
     const heard: string[][] = [];
     store.subscribe(() => heard.push(store.getSnapshot().workspaces.map((ws) => ws.id)));
 
-    const next = store.dispatchAll([
+    const { state: next, revision } = store.dispatchAll([
       { type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" },
       { type: "createWorkspace", workspace: workspace("ws-2"), at: "2026-01-01T00:00:00.000Z" },
     ]);
 
     expect(store.getSnapshot()).toBe(next);
     expect(next.workspaces.map((ws) => ws.id)).toEqual(["ws-1", "ws-2"]);
+    expect(revision).toBe(1);
     expect(store.revision()).toBe(1);
     expect(heard).toEqual([["ws-1", "ws-2"]]);
   });
@@ -113,8 +114,8 @@ describe("DeckStore", () => {
     store.subscribe(listener);
     const before = store.getSnapshot();
 
-    expect(store.dispatchAll([{ type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" }])).toBe(before);
-    expect(store.dispatchAll([])).toBe(before);
+    expect(store.dispatchAll([{ type: "createWorkspace", workspace: workspace("ws-1"), at: "2026-01-01T00:00:00.000Z" }]).state).toBe(before);
+    expect(store.dispatchAll([]).state).toBe(before);
 
     expect(store.revision()).toBe(1);
     expect(listener).not.toHaveBeenCalled();
