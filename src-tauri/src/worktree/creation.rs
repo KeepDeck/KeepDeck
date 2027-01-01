@@ -79,7 +79,7 @@ fn source(ticket: &Ticket, plan: &CreationPlan) -> Option<Checkout> {
 }
 
 // Git may silently omit broken administrative records from its listing.
-fn registrations(checkout: &Checkout) -> Option<Vec<worktree::Row>> {
+fn registrations(checkout: &Checkout, destination: Option<&Path>) -> Option<Vec<worktree::Row>> {
     let rows = worktree::list(checkout).ok()?;
     let count = match fs::read_dir(checkout.layout().common.join("worktrees")) {
         Ok(entries) => entries
@@ -93,12 +93,19 @@ fn registrations(checkout: &Checkout) -> Option<Vec<worktree::Row>> {
         return None;
     }
     for row in &rows {
-        row.verify_open(checkout).ok()?;
+        if destination.is_some_and(|at| row.path == checkout.selected() || row.path == at) {
+            row.verify_open(checkout).ok()?;
+        } else {
+            row.verify_registration(checkout).ok()?;
+        }
     }
-    Some(rows)
+    // Include branch, HEAD and directory identities in the stability check.
+    (worktree::list(checkout).ok()? == rows).then_some(rows)
 }
 
-fn available(source: &Checkout, at: &Dir, protected: &Protection) -> Option<()> {
+// Other projects must stay clear throughout add. In the source Git we
+// expect no overlap before add and exactly the new registration afterwards.
+fn intersecting(source: &Checkout, at: &Dir, protected: &Protection) -> Option<Vec<worktree::Row>> {
     for path in &protected.paths {
         if at.overlaps(&resolved(path).ok()?) {
             return None;
@@ -109,14 +116,12 @@ fn available(source: &Checkout, at: &Dir, protected: &Protection) -> Option<()> 
             return None;
         }
     }
-    let mut checked = BTreeSet::new();
-    for repo in std::iter::once(source.selected())
-        .chain(protected.repositories.iter().map(|p| Path::new(p.as_str())))
-    {
-        let project = Checkout::open(repo).ok()?;
+    let mut checked = BTreeSet::from([source.layout().common.clone()]);
+    for repo in &protected.repositories {
+        let project = Checkout::open(Path::new(repo.as_str())).ok()?;
         if checked.insert(project.layout().common.clone()) {
             let root = Checkout::open(&project.layout().root).ok()?;
-            for row in registrations(&root)? {
+            for row in registrations(&root, None)? {
                 if at.overlaps(&dir(&row.path)?) {
                     return None;
                 }
@@ -124,7 +129,13 @@ fn available(source: &Checkout, at: &Dir, protected: &Protection) -> Option<()> 
         }
         project.verify().ok()?;
     }
-    Some(())
+    let mut found = Vec::new();
+    for row in registrations(source, Some(Path::new(at.as_str())))? {
+        if at.overlaps(&dir(&row.path)?) {
+            found.push(row);
+        }
+    }
+    Some(found)
 }
 
 fn confirm(
@@ -132,14 +143,18 @@ fn confirm(
     plan: &CreationPlan,
     before: Directory,
     made_directory: bool,
+    protected: &Protection,
 ) -> Option<Box<Birth>> {
     let checkout = source(ticket, plan)?;
     let root = checkout.selected();
     let path = Path::new(plan.destination.as_str());
-    let row = registrations(&checkout)?
-        .into_iter()
-        .find(|row| row.path == path && !row.main)?;
-    if row.head.as_deref() != Some(&plan.commit) || row.branch.as_deref() != Some(&ticket.branch) {
+    let rows = intersecting(&checkout, &plan.destination, protected)?;
+    let [row] = rows.as_slice() else { return None };
+    if row.main
+        || row.path != path
+        || row.head.as_deref() != Some(&plan.commit)
+        || row.branch.as_deref() != Some(&ticket.branch)
+    {
         return None;
     }
     let linked = Checkout::open(path).ok()?;
@@ -193,7 +208,12 @@ pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
             .into(),
         )
     })?;
-    available(&checkout, &plan.destination, protected).ok_or_else(changed)?;
+    if !intersecting(&checkout, &plan.destination, protected)
+        .ok_or_else(changed)?
+        .is_empty()
+    {
+        return Err(changed());
+    }
     fs::create_dir_all(path.parent().ok_or_else(changed)?).map_err(|e| Refused(e.to_string()))?;
     let made_directory = match fs::create_dir(path) {
         Ok(()) => true,
@@ -214,8 +234,55 @@ pub(crate) fn create(locks: &RepoLocks, ticket: &Ticket, protected: &Protection)
         &plan.commit,
         plan.base_ref.as_deref(),
     )?;
-    confirm(ticket, plan, before, made_directory).ok_or_else(|| CreateError::Uncertain {
+    confirm(ticket, plan, before, made_directory, protected).ok_or_else(|| CreateError::Uncertain {
         issue: CreationIssue::Verification,
         reason: "git_worktree_changed".into(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::worktree::tests::{git, git_at, plan, project_repo};
+
+    #[test]
+    fn confirmation_needs_matching_reflogs_only_for_the_branch_observation() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = project_repo(home.path(), "repo");
+        let protected = Protection::default();
+        let path = home.path().join("without");
+        git(&repo, &["config", "core.logAllRefUpdates", "false"]);
+        let ticket = plan(&repo, &path, "without", None).unwrap();
+        let birth = create(&RepoLocks::default(), &ticket, &protected).unwrap();
+        assert!(birth.branch_observation.is_none());
+        assert!(keepdeck_git::repo::branch_exists(&repo, "without").unwrap());
+
+        // Pin both ref writes to the same second. A normal add can cross a
+        // second boundary, in which case provenance deliberately returns None.
+        git(&repo, &["config", "core.logAllRefUpdates", "true"]);
+        let path = home.path().join("with");
+        let ticket = plan(&repo, &path, "with", None).unwrap();
+        let pinned = ticket.plan.as_deref().unwrap();
+        fs::create_dir(&path).unwrap();
+        let before = stamp(&path).unwrap();
+        git_at(
+            &repo,
+            1_700_000_000,
+            &[
+                "worktree",
+                "add",
+                "--no-track",
+                "-b",
+                "with",
+                "--",
+                path.to_str().unwrap(),
+                &pinned.commit,
+            ],
+        );
+        let birth = confirm(&ticket, pinned, before, true, &protected).unwrap();
+        let expected =
+            provenance::observation(&Checkout::open(&repo).unwrap(), "with", &pinned.commit)
+                .unwrap();
+        assert_eq!(birth.branch_observation, Some(expected));
+    }
 }

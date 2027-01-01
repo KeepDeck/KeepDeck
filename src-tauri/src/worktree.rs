@@ -645,7 +645,7 @@ mod tests {
 
     use keepdeck_lifecycle::domain::{dir::Dir, doors::Protection, journal::Ticket};
 
-    fn plan(repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<Ticket, CreateError> {
+    pub(super) fn plan(repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<Ticket, CreateError> {
         let repo = Dir::new(repo.to_str().unwrap());
         let path = Dir::new(path.to_str().unwrap());
         let plan = creation::probe(&repo, &path, branch, base).map_err(|e| CreateError::Refused(format!("{e:?}")))?;
@@ -696,7 +696,7 @@ mod tests {
     }
 
     /// Run a git command in `dir`, asserting it succeeds (test setup helper).
-    fn git(dir: &Path, args: &[&str]) {
+    pub(super) fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -991,7 +991,7 @@ mod tests {
     /// elsewhere" out of the same second as "checked out here": unpinned,
     /// this whole setup runs inside one second and manufactures the exact
     /// collision the attribution declines to resolve.
-    fn git_at(dir: &Path, ts: u64, args: &[&str]) {
+    pub(super) fn git_at(dir: &Path, ts: u64, args: &[&str]) {
         let status = std::process::Command::new("git")
             .env("GIT_COMMITTER_DATE", format!("{ts} +0000"))
             .arg("-C")
@@ -1757,6 +1757,8 @@ mod tests {
         let other = folder.join("other");
         configure_repo(&other);
         git(&other, &["worktree", "add", "-qb", "review", real.to_str().unwrap()]);
+        let lock = other.join(".git/worktrees/base/index.lock");
+        std::fs::write(&lock, "busy").unwrap();
         let projects = Protection { repositories: vec![path(&other)], ..Default::default() };
         assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
         assert!(!at.exists());
@@ -1768,9 +1770,139 @@ mod tests {
         git(&repo, &["commit", "--allow-empty", "-qm", "move source"]);
         let birth = creation::create(&locks, &same_name, &projects).unwrap();
         assert_eq!(repo::resolve_commit(&outside, "HEAD").unwrap(), base);
-        assert!(birth.made_directory && birth.branch_observation.is_some());
+        assert!(birth.made_directory);
+        assert_eq!(std::fs::read(lock).unwrap(), b"busy");
         assert!(repo::branch_exists(&other, "review").unwrap());
         assert!(matches!(plan(&outside, &folder.join("second"), "review", None), Err(CreateError::Refused(_))));
+    }
+
+    pub(super) fn project_repo(folder: &Path, name: &str) -> PathBuf {
+        git(folder, &["-c", "init.defaultRefFormat=files", "init", "-qb", "main", name]);
+        let repo = folder.join(name);
+        configure_repo(&repo);
+        repo
+    }
+
+    fn bisect_history(repo: &Path, link: &Path) {
+        git(repo, &["worktree", "add", "-qb", "neighbor", link.to_str().unwrap()]);
+        for message in ["second", "third"] {
+            git(link, &["commit", "--allow-empty", "-qm", message]);
+        }
+    }
+
+    #[test]
+    fn ticket_creates_outside_a_bisect_but_requires_a_complete_inventory() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        let other = project_repo(folder, "other");
+        let parent = folder.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&parent, &alias).unwrap();
+        let enclosing = plan(&repo, &alias, "independent", None).unwrap();
+        let link = parent.join("link");
+        bisect_history(&other, &link);
+        git(&link, &["bisect", "start", "HEAD", "HEAD~2"]);
+        let head = repo::resolve_commit(&link, "HEAD").unwrap();
+        let listing = git_out(&other, &["worktree", "list", "--porcelain"]);
+        let marker = other.join(".git/worktrees/link/BISECT_START");
+        let state = std::fs::read(&marker).unwrap();
+        std::fs::write(link.join("unsaved"), "keep").unwrap();
+        let locks = RepoLocks::default();
+        let projects = Protection {
+            repositories: vec![Dir::new(other.to_str().unwrap())],
+            ..Default::default()
+        };
+        let at = folder.join("outside");
+        let ticket = plan(&repo, &at, "independent", None).unwrap();
+        let broken = other.join(".git/worktrees/broken");
+        std::fs::create_dir(&broken).unwrap();
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        std::fs::remove_dir(&broken).unwrap();
+        let moved = folder.join("moved");
+        std::fs::rename(&link, &moved).unwrap();
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        std::fs::rename(&moved, &link).unwrap();
+        assert!(!at.exists() && !repo::branch_exists(&repo, "independent").unwrap());
+        assert!(matches!(creation::create(&locks, &enclosing, &projects), Err(CreateError::Refused(_))));
+        let inside = plan(&repo, &alias.join("link/inside"), "independent", None).unwrap();
+        assert!(matches!(creation::create(&locks, &inside, &projects), Err(CreateError::Refused(_))));
+        assert!(!link.join("inside").exists());
+        creation::create(&locks, &ticket, &projects).unwrap();
+        assert_eq!(repo::current_branch(&at).unwrap().as_deref(), Some("independent"));
+        assert_eq!(repo::resolve_commit(&at, "HEAD").unwrap(), repo::resolve_commit(&repo, "HEAD").unwrap());
+        assert_eq!(repo::resolve_commit(&link, "HEAD").unwrap(), head);
+        assert_eq!(git_out(&other, &["worktree", "list", "--porcelain"]), listing);
+        assert_eq!(std::fs::read(marker).unwrap(), state);
+        assert_eq!(std::fs::read(link.join("unsaved")).unwrap(), b"keep");
+        let busy = plan(&link, &folder.join("from-bisect"), "from-bisect", None).unwrap();
+        assert!(matches!(creation::create(&locks, &busy, &projects), Err(CreateError::Refused(_))));
+        assert!(!repo::branch_exists(&other, "from-bisect").unwrap());
+    }
+
+    #[test]
+    fn ticket_accepts_a_checkout_from_a_bare_repository_but_never_the_bare_root() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        git(folder, &["clone", "-q", "--bare", "repo", "bare.git"]);
+        let bare = folder.join("bare.git");
+        let primary = folder.join("primary");
+        git(&bare, &["worktree", "add", "-q", primary.to_str().unwrap(), "main"]);
+        let locks = RepoLocks::default();
+        let projects = Protection {
+            repositories: vec![Dir::new(primary.to_str().unwrap())],
+            ..Default::default()
+        };
+        assert!(plan(&bare, &folder.join("bad"), "unused", None).is_err());
+        for (root, name) in [(&primary, "linked"), (&repo, "independent")] {
+            let path = folder.join(name);
+            let ticket = plan(root, &path, "review", None).unwrap();
+            creation::create(&locks, &ticket, &projects).unwrap();
+            assert_eq!(repo::current_branch(&path).unwrap().as_deref(), Some("review"));
+        }
+    }
+
+    #[test]
+    fn ticket_confirms_the_new_checkout_when_a_sibling_starts_a_bisect_during_add() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        let link = folder.join("link");
+        bisect_history(&repo, &link);
+        install_post_checkout(&repo, r#"unset $(git rev-parse --local-env-vars)
+git -C ../link -c core.hooksPath=/dev/null bisect start HEAD HEAD~2"#);
+        let path = folder.join("new");
+        create_by_ticket(&RepoLocks::default(), &repo, &path, "review", None).unwrap();
+        assert!(repo.join(".git/worktrees/link/BISECT_START").is_file());
+        assert_eq!(repo::current_branch(&path).unwrap().as_deref(), Some("review"));
+    }
+
+    #[test]
+    fn ticket_rechecks_target_and_other_registrations_after_add() {
+        for hook in [
+            r#"unset $(git rev-parse --local-env-vars)
+git -C ../other worktree add -qb neighbor "$PWD/nested""#,
+            "mkdir -p ../other/.git/worktrees/missing",
+            r#"touch "$(git rev-parse --git-path index.lock)""#,
+            "git update-ref --no-deref HEAD HEAD",
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path();
+            let repo = project_repo(folder, "repo");
+            let other = project_repo(folder, "other");
+            install_post_checkout(&repo, hook);
+            let path = folder.join("new");
+            let ticket = plan(&repo, &path, "review", None).unwrap();
+            let projects = Protection {
+                repositories: vec![Dir::new(other.to_str().unwrap())],
+                ..Default::default()
+            };
+            let result = creation::create(&RepoLocks::default(), &ticket, &projects);
+            assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Verification, .. })), "{hook}: {result:?}");
+            assert!(path.join(".git").is_file() && repo::branch_exists(&repo, "review").unwrap());
+        }
     }
 
     #[test]

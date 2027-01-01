@@ -225,31 +225,60 @@ pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
     Ok(read(checkout)?.0)
 }
 
+enum Verification {
+    Open,
+    Registration,
+}
+
 impl Row {
-    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+    fn registered_link(&self, common: &Path) -> Result<(Identity, Identity, File), Error> {
         let (source, admin, dir) = registration(common, &self.path)?;
         if self.source != Some(source) || self.admin != Some(admin) {
             return Err(Changed);
         }
+        Ok((source.0, admin.0, dir))
+    }
+
+    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+        let (source, admin, dir) = self.registered_link(common)?;
         for file in ["HEAD.lock", "index.lock", "BISECT_START"] {
             if exists(&dir, file, Kind::File)? {
                 return Err(Busy);
             }
         }
-        Ok((source.0, admin.0))
+        Ok((source, admin))
     }
 
     /// A locked registration can outlive its volume, or name a directory
     /// now occupied by an unrelated repository.
     pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
-        if self.bare || self.prunable || self.source != Some(directory_stamp(&self.path)?) {
+        self.verify(checkout, Verification::Open)
+    }
+
+    /// For path reservations only. A busy neighbor still occupies its root.
+    /// The bare entry names the common directory, never a checkout to open.
+    pub fn verify_registration(&self, checkout: &Checkout) -> Result<(), Error> {
+        self.verify(checkout, Verification::Registration)
+    }
+
+    fn verify(&self, checkout: &Checkout, purpose: Verification) -> Result<(), Error> {
+        if self.prunable || self.source != Some(directory_stamp(&self.path)?) {
             return Err(Changed);
         }
         let common = &checkout.layout().common;
+        if self.bare {
+            if matches!(purpose, Verification::Open) || !self.main || self.path != *common {
+                return Err(Changed);
+            }
+            return checkout.verify().map_err(|_| Changed);
+        }
         let admin = if self.main {
             identity(common)?
         } else {
-            self.linked(common)?.1
+            match purpose {
+                Verification::Open => self.linked(common)?.1,
+                Verification::Registration => self.registered_link(common)?.1,
+            }
         };
         let target = Checkout::open(&self.path).map_err(|_| Changed)?;
         let layout = target.layout();
