@@ -132,12 +132,12 @@ function WorktreesForSources({
                 </td>
                 {table.acts && (
                   <td className="worktrees__act">
-                    {row.startable && (
+                    {row.start && (
                       <Button
                         size="sm"
                         variant="ghost"
                         label={WORKTREE_WORDS.newTeamLabel(row.checkout.path)}
-                        onClick={(event) => onNewTeam({ folderId: row.source.id, tree: row.checkout.path }, event.currentTarget)}
+                        onClick={(event) => onNewTeam({ folderId: row.source.id, tree: row.start }, event.currentTarget)}
                       >
                         {WORKTREE_WORDS.newTeam}
                       </Button>

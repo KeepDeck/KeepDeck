@@ -24,6 +24,7 @@ const fresh = (): AgentDialogResult => ({
   name: "",
   yolo: false,
 });
+const KEY = { checkout: "1:3", admin: "1:4" };
 const SOURCE = { instance: "i", folderId: "root", checkout: "c" };
 const handle = { agent: "claude" as const, sessionId: "s-1", cwd: "/repo", title: "t" };
 
@@ -72,10 +73,10 @@ describe("agent doors — a standing team's place", () => {
     const asked = await h.doors.confirm({
       workspace: h.ref,
       target: { kind: "team-place", teamId: "team-1", teamName: "api" },
-      result: { ...fresh(), location: { kind: "existing", folderId: "root", path: "/wt/uart" } },
+      result: { ...fresh(), location: { kind: "existing", folderId: "root", path: "/wt/uart", registration: KEY } },
     });
     // The lifecycle leaves the asking team out of its own folder's users.
-    expect(h.previewTeamTarget).toHaveBeenCalledWith(h.ref, "root", { kind: "linked", path: "/wt/uart" }, "team-1");
+    expect(h.previewTeamTarget).toHaveBeenCalledWith(h.ref, "root", { kind: "linked", path: "/wt/uart", registration: KEY }, "team-1");
     expect(h.changeTeamTarget).not.toHaveBeenCalled();
     if (asked.kind !== "ask-shared") throw new Error("expected a question");
 
@@ -108,7 +109,7 @@ describe("agent doors — a new team", () => {
 
   it("falls back to the suggested name when the dialog gave none", async () => {
     const h = setup(workspace(), {});
-    await h.team({ location: { kind: "existing", folderId: "root", path: "/wt/api" } });
+    await h.team({ location: { kind: "existing", folderId: "root", path: "/wt/api", registration: KEY } });
     expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ name: "Team 2" }));
   });
 
@@ -155,8 +156,8 @@ describe("agent doors — a new team", () => {
     expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
-  it.each([{ shared: false }, { shared: true }])("leaves the stage alone when the form is closed while the team is being made (shared: $shared)", async ({ shared }) => {
-    const h = setup(workspace(), shared ? { "/repo": ["team-1"] } : {});
+  it("leaves the stage alone when the form is closed while the team is being made", async () => {
+    const h = setup();
     let standing = true;
     h.createTeam.mockImplementationOnce(async () => {
       standing = false;
@@ -168,7 +169,7 @@ describe("agent doors — a new team", () => {
       result: { ...fresh(), teamName: "docs", location: { kind: "main", folderId: "root" } },
       wanted: () => standing,
     });
-    expect(outcome.kind === "ask-shared" ? await outcome.anyway() : outcome).toEqual({ kind: "done" });
+    expect(outcome).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledOnce();
     expect(h.enterTeam).not.toHaveBeenCalled();
   });

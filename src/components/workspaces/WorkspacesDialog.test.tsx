@@ -35,6 +35,7 @@ const inspected = { workspaces: [DECK[0], project], focus: project.id };
 const checkout: RepoCheckout = {
   path: "/worktrees/kernel-review", branch: "review", head: "abcd",
   detached: false, locked: false, prunable: false, changed: 0,
+  registration: { checkout: "1:3", admin: "1:4" },
 };
 
 function deferred<T>() {
@@ -221,19 +222,19 @@ describe("WorkspacesDialog", () => {
     expect(acts.onClose).toHaveBeenCalledOnce();
   });
 
-  it("opens a new team's form on the inspected project's row, and comes back to that row", async () => {
+  it("opens a new team's form on the inspected project's worktree, and comes back to its row", async () => {
     const shown = { ...inspected, listWorktrees: vi.fn(async (path: string) => path === k0.path ? [checkout] : []) };
     await render(shown);
-    const ref = { id: project.id, instance: project.instance };
-    const team = (path: string) => present(document.querySelector<HTMLButtonElement>(`[aria-label="+ Team (${path})"]`), `+ Team of ${path}`);
-    act(() => team(k0.path).click());
-    expect(acts.onNewTeam).toHaveBeenLastCalledWith(ref, { folderId: k0.id, tree: null });
-    act(() => team(checkout.path).click());
-    expect(acts.onNewTeam).toHaveBeenLastCalledWith(ref, { folderId: k0.id, tree: checkout.path });
+    const opener = () => present(document.querySelector<HTMLButtonElement>(`[aria-label="+ Team (${checkout.path})"]`), "+ Team of the worktree");
+    act(() => opener().click());
+    expect(acts.onNewTeam).toHaveBeenCalledExactlyOnceWith(
+      { id: project.id, instance: project.instance },
+      { folderId: k0.id, tree: { path: checkout.path, registration: checkout.registration } },
+    );
 
     await render({ ...shown, teamFormOpen: true });
     await render(shown);
-    expect(document.activeElement).toBe(team(checkout.path));
+    expect(document.activeElement).toBe(opener());
   });
 
   it("returns focus after cancellation and lets the user retry a refused addition", async () => {

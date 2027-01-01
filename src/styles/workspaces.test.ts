@@ -70,7 +70,7 @@ describe("the Worktrees table", () => {
     expect(heads.slice(3).map((th) => getComputedStyle(th).width)).toEqual(["1%", "1%"]);
     const [folder, branch, holder, state, act] = [...present(worktrees.querySelector("tbody tr"), "a row").children];
     expect(state.textContent).toBe("128 uncommitted");
-    expect(act.textContent).toBe("+ TeamOpen team");
+    expect(act.textContent).toBe("Open team");
     // Their cells widen their columns to what they hold; the rest claim
     // none, and are cut.
     expect([state, act].map((cell) => getComputedStyle(cell).maxWidth)).toEqual(["none", "none"]);

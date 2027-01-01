@@ -13,6 +13,7 @@ import {
   selectFolder,
   type FolderFacts,
   type FolderHolders,
+  type PickedTree,
   type PlaceCheck,
   type PlaceDraft,
   type PlaceKind,
@@ -45,7 +46,7 @@ export interface NewTeamPlace {
   view: PlaceView;
   selectFolder(id: string): void;
   setKind(kind: PlaceKind): void;
-  pickTree(path: string): void;
+  pickTree(tree: PickedTree): void;
   setPath(path: string): void;
   setBranch(branch: string): void;
   setBase(base: string): void;

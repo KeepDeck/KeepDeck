@@ -1,7 +1,7 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import { startingYolo, type AgentType } from "./agents";
 import type { SessionHandle } from "../journal";
-import type { PreviousTeamTarget, TreeSource } from "../lifecycle";
+import type { LinkedKey, PreviousTeamTarget, TreeSource } from "../lifecycle";
 
 /** Backend probe of a candidate worktree path (mirrors the Rust `PathProbe`). */
 export interface PathProbe {
@@ -34,7 +34,7 @@ export function isKnownBaseBranch(
  * one of its repository's worktrees, or a new worktree made from it. */
 export type AgentLocation =
   | { kind: "main"; folderId: string }
-  | { kind: "existing"; folderId: string; path: string }
+  | { kind: "existing"; folderId: string; path: string; registration: LinkedKey }
   | {
       kind: "new";
       path: string;

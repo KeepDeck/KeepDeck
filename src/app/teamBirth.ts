@@ -29,7 +29,9 @@ export async function placeSite(ws: WorkspaceRef, location: AgentLocation, previ
     const { path, branch, baseBranch, source } = location;
     return { kind: "ready", site: { kind: "new", place: { path, branch }, base: baseBranch ?? null, source } };
   }
-  const target: ExistingTeamTarget = location.kind === "main" ? { kind: "main" } : { kind: "linked", path: location.path };
+  const target: ExistingTeamTarget = location.kind === "main"
+    ? { kind: "main" }
+    : { kind: "linked", path: location.path, registration: location.registration };
   const result = await preview(ws, location.folderId, target, team);
   if (result.kind !== "ready") return result;
   return { kind: "ready", site: { kind: "checked", checked: result.checked, users: result.users, share: false } };

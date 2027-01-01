@@ -85,7 +85,7 @@ const form = (folders: NewTeamAsk["folders"], over: Partial<NewTeamAsk> = {}): N
 /** Two repositories, each with a worktree and a free place of its own. */
 const REPOS: PlaceReads = {
   inspect: async (path) => ({ isRepo: true, branch: path === KERNEL.path ? "mainline" : "main" }),
-  trees: async (path) => [{ path: `${path}-uart`, branch: "uart", head: null, detached: false, locked: false, prunable: false, changed: 0 }],
+  trees: async (path) => [{ path: `${path}-uart`, registration: { checkout: "1:3", admin: "1:4" }, branch: "uart", head: null, detached: false, locked: false, prunable: false, changed: 0 }],
   branches: async () => ["main", "mainline", "stable"],
   holders: async () => ({ words: null, available: true }),
   place: async (folderId, candidate) => ({

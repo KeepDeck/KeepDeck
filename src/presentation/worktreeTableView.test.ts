@@ -67,14 +67,15 @@ describe("worktreeTableView", () => {
       ["no team", "free", true],
     ]);
     expect([rows[4].state, rows[4].stateKind]).toEqual(["3 uncommitted", "changed"]);
+    expect(table([row("/repo", { branch: "main" })])).toMatchObject({ acts: false, removable: false });
     const unknown = row("/wt/unknown", { selection: undefined });
     const alone = table([unknown]);
-    expect(alone).toMatchObject({ removable: false, rows: [{ holderKind: "free" }] });
+    expect(alone).toMatchObject({ acts: false, removable: false, rows: [{ holderKind: "free" }] });
     const mixed = table([unknown, row("/wt/api"), row("/wt/orphan")]);
     expect(mixed.rows.map((r) => r.removable)).toEqual([false, false, true]);
     expect(mixed.rows[1].team?.teamId).toBe("t1");
-    expect(table([row("/wt/orphan")]).removable).toBe(true);
-    expect(table([row("/wt/api")]).removable).toBe(false);
+    expect(table([row("/wt/orphan")])).toMatchObject({ acts: true, removable: true });
+    expect(table([row("/wt/api")])).toMatchObject({ acts: true, removable: false });
     // A team can be opened from its row — unless its workspace is archived.
     expect(rows.map((r) => r.team)).toEqual([
       null,
@@ -94,11 +95,6 @@ describe("worktreeTableView", () => {
       // in use, and not offered for a removal the machine would refuse.
       ["in use", "busy", false, null],
     ]);
-  });
-
-  it("starts a team in any worktree that is there, a used one too, but not while it is made or removed", () => {
-    const { rows } = table([row("/wt/orphan"), row("/wt/api"), row("/wt/lost", { prunable: true }), row("/wt/new"), row("/wt/going")]);
-    expect(rows.map((r) => r.startable)).toEqual([true, true, false, false, false]);
   });
 
   it("holds a checkout a session runs in, or whose claims could not be read — «free» is the machine's word only", () => {

@@ -21,7 +21,7 @@ import {
 import { claimingTeams, type Claim, type IntentOutcome } from "../domain/lifecycle";
 import { byCount, counted } from "./countWords";
 import { intentOutcomeText } from "./lifecycleWords";
-import { folderHolders } from "./newTeamPlace";
+import { folderHolders, pickable, type PickedTree } from "./newTeamPlace";
 
 export const WORKTREE_WORDS = {
   title: "Worktrees",
@@ -76,8 +76,8 @@ export interface WorktreeRowView extends SourcedWorktree {
   /** What is in it, in words, and what kind of state that is. */
   state: string;
   stateKind: "clean" | "changed" | "unknown" | "gone";
-  /** A new team can be started there: asked for its place again by its form. */
-  startable: boolean;
+  /** What a new team's form opens on, where one can be started. */
+  start: PickedTree | null;
   /** Offered only for a checkout nobody holds, whose folder is there. */
   removable: boolean;
 }
@@ -180,13 +180,13 @@ export function worktreeTableView(
       detached: checkout.branch === null,
       ...holder,
       ...stateOf(checkout),
-      startable: !workspace.archived && !checkout.prunable && folderHolders(claims ?? [], workspace.id, workspaces).available,
+      start: !workspace.archived && folderHolders(claims ?? [], workspace.id, workspaces).available ? pickable(checkout) : null,
       removable: holder.holderKind === "free" && !!checkout.selection && !checkout.prunable && !checkout.locked,
     };
   });
   return {
     rows,
-    acts: rows.some((row) => row.team !== null || row.startable || row.removable),
+    acts: rows.some((row) => row.team !== null || row.start !== null || row.removable),
     removable: rows.some((row) => row.removable),
   };
 }

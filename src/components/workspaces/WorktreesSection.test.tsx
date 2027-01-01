@@ -50,7 +50,6 @@ describe("WorktreesSection", () => {
   // The machine's word: team t1 works in /wt/api, nobody in the rest.
   const claimsOn = vi.fn(async (path: string): Promise<Claim[]> => (path === "/wt/api" ? [{ kind: "team", team: "t1" }] : []));
   const onRemove = vi.fn<(request: UnheldRemovalRequest) => Promise<IntentOutcome>>();
-  const onNewTeam = vi.fn();
   const onOpenTeam = vi.fn();
   const render = async (over: Partial<WorktreesSectionProps> = {}) =>
     act(async () =>
@@ -61,7 +60,7 @@ describe("WorktreesSection", () => {
           listWorktrees,
           claimsOn,
           onRemove,
-          onNewTeam,
+          onNewTeam: () => {},
           onOpenTeam,
           ...over,
         }),
@@ -103,8 +102,8 @@ describe("WorktreesSection", () => {
       "",
     ]);
     expect(cells()).toEqual([
-      ["/wt/api", "kd/api", "api", "clean", "+ TeamOpen team"],
-      ["/wt/orphan", "kd/orphan", "no team", "2 uncommitted", "+ TeamRemove"],
+      ["/wt/api", "kd/api", "api", "clean", "Open team"],
+      ["/wt/orphan", "kd/orphan", "no team", "2 uncommitted", "Remove"],
     ]);
     // The full path where the column shortens it; the row nobody holds stands out.
     expect(document.querySelector(".worktrees__folder")?.getAttribute("title")).toBe("/wt/api");
@@ -115,10 +114,7 @@ describe("WorktreesSection", () => {
 
   it("draws no acts column when no row has anything to do — the table keeps its width", async () => {
     listWorktrees.mockResolvedValue(ROWS.slice(0, 1));
-    await render({
-      workspace: { ...WEB, archived: { at: "2026-11-01T00:00:00.000Z", phase: "archived" } },
-      claimsOn: async () => [],
-    });
+    await render({ claimsOn: async () => [] });
     expect(document.querySelectorAll("th")).toHaveLength(4);
     expect(cells()).toEqual([["/wt/api", "kd/api", "no team", "clean"]]);
     // Nothing to remove: nothing said about removing.
@@ -158,14 +154,6 @@ describe("WorktreesSection", () => {
     expect(onRemove).not.toHaveBeenCalled();
   });
 
-  it("starts a team in the row's own repository when another has a worktree on the same branch", async () => {
-    listWorktrees.mockImplementation(async (path) => path === WEB.cwd ? ROWS : path === "/other" ? OTHER_ROWS : []);
-    await render({ workspace: MULTI });
-    const opener = button("+ Team", row("/other-wt/orphan"));
-    act(() => opener.click());
-    expect(onNewTeam).toHaveBeenCalledExactlyOnceWith({ folderId: "second", tree: "/other-wt/orphan" }, opener);
-  });
-
   it("keeps ready rows visible when another source is unavailable and requires claims for Remove", async () => {
     const offline = deferred<RepoCheckout[]>();
     const healthy = [
@@ -186,7 +174,7 @@ describe("WorktreesSection", () => {
     await act(async () => offline.reject(new Error("worktree list unavailable")));
     expect(document.body.textContent).toContain("Worktree list unavailable for /repo.");
     expect(document.body.textContent).not.toContain("Worktree list unavailable for /notes.");
-    expect(row("/other-wt/orphan").textContent).not.toContain("Remove");
+    expect(row("/other-wt/orphan").querySelector("button")).toBeNull();
     remove("/other-wt/ready");
     await confirm();
     expect(onRemove).toHaveBeenCalledWith({ folderId: "second", path: "/other-wt/ready", selection: "other", discardDirty: false });

@@ -4,6 +4,7 @@ import type {
   WorkspaceRef,
 } from "../workspaceInstance";
 import { sameModelChoice } from "../agents";
+import type { LinkedKey } from "../lifecycle";
 import { appendPane, removePane, type Pane } from "./panes";
 import { suspendedAt } from "./panes/stamp";
 import { normalizePath } from "./teams/claims";
@@ -195,6 +196,9 @@ export function closeWorkspace(workspaces: Workspace[], id: string): Workspace[]
 export interface RepoCheckout {
   /** Opaque evidence for this registration and its displayed changes. */
   selection?: string | null;
+  /** Its registration when it was listed. Absent when it could not be proved:
+   * no team can be started there. */
+  registration?: LinkedKey | null;
   path: string;
   branch: string | null;
   head: string | null;

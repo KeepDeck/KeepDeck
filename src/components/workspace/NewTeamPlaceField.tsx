@@ -66,7 +66,7 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
               className="team-place__row team-place__row--choice"
               aria-pressed={row.picked}
               disabled={!row.available}
-              onClick={() => place.pickTree(row.path)}
+              onClick={() => row.tree && place.pickTree(row.tree)}
             >
               <PlaceSummary row={row} />
             </button>

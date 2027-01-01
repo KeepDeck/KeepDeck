@@ -145,6 +145,12 @@ export interface TreeSource {
   checkout: string;
 }
 
+/** Tells a linked worktree's registration from a later one at the same path. */
+export interface LinkedKey {
+  checkout: string;
+  admin: string;
+}
+
 /** Where a team's new sessions started when its next place was chosen. The
  * lifecycle moves the team only while this still holds. */
 export interface PreviousTeamTarget {

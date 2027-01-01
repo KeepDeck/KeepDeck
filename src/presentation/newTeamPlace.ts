@@ -23,7 +23,7 @@ import {
   type Team,
   type Workspace,
 } from "../domain/deck";
-import { claimingTeams, type Claim, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
+import { claimingTeams, type Claim, type LinkedKey, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
 import type { Location } from "../ipc/generated/lifecycle/Location";
 import type { PlaceHeld } from "../ipc/generated/lifecycle/PlaceHeld";
 import { counted } from "./countWords";
@@ -51,6 +51,7 @@ export const PLACE_WORDS = {
   readingTrees: "Reading worktrees…",
   treesUnavailable: "Could not list the worktrees of this repository.",
   treeGone: "The selected worktree is no longer in this repository. Choose another place.",
+  treeUnknown: "Could not verify this worktree",
   noTrees: (folder: string) => `No other worktrees found for ${folder}. Choose New worktree to create one.`,
   detached: (head: string | null) => `detached${head ? ` · ${head.slice(0, 7)}` : ""}`,
   branchRequired: "Branch is required",
@@ -99,11 +100,27 @@ export function folderHolders(claims: readonly Claim[], workspace: string, works
   return { words: claims.length && !own ? "In use" : null, available: true };
 }
 
+/** A worktree as it was listed. Another one made at its path is not it. */
+export interface PickedTree {
+  path: string;
+  registration: LinkedKey;
+}
+
+/** Null for a worktree no team can be started in: its folder is gone, or its
+ * registration could not be proved. */
+export function pickable({ path, registration, prunable }: RepoCheckout): PickedTree | null {
+  return registration && !prunable ? { path, registration } : null;
+}
+
+const sameTree = (a: PickedTree | null, b: PickedTree | null) =>
+  a !== null && b !== null && a.path === b.path
+  && a.registration.checkout === b.registration.checkout && a.registration.admin === b.registration.admin;
+
 /** The place a form opens on: a project folder, or a worktree listed from it. */
 export interface PlaceStart {
   folderId: string;
-  /** The worktree's path as it was listed. Null for the folder itself. */
-  tree: string | null;
+  /** Null for the folder itself. */
+  tree: PickedTree | null;
 }
 
 /** Where a standing team's new sessions start now, over the form that changes
@@ -140,7 +157,7 @@ export function startOfTeam(team: Pick<Team, "target">, folders: readonly Projec
   const { target } = team;
   if (target?.kind !== "main" && target?.kind !== "linked") return undefined;
   if (!folders.some(({ id }) => id === target.folderId)) return undefined;
-  return { folderId: target.folderId, tree: target.kind === "linked" ? target.path : null };
+  return { folderId: target.folderId, tree: target.kind === "linked" ? { path: target.path, registration: target.registration } : null };
 }
 
 /** The form of a new team, or of a standing team's next place, while it
@@ -164,7 +181,7 @@ export interface PlaceDraft {
   selection: number;
   folderId: string | null;
   kind: PlaceKind;
-  tree: string | null;
+  tree: PickedTree | null;
   path: string | null;
   branch: string | null;
   base: string | null;
@@ -292,7 +309,7 @@ export interface PlaceView {
   kinds: boolean;
   kind: PlaceKind;
   main: PlaceRow | null;
-  trees: { rows: (PlaceRow & { picked: boolean })[]; note: string | null } | null;
+  trees: { rows: (PlaceRow & { tree: PickedTree | null; picked: boolean })[]; note: string | null } | null;
   tree: NewTreeView | null;
   submit: string;
   /** What to send. Null while there is nothing to create from. */
@@ -342,30 +359,31 @@ export function placeView(
     }
     case "existing": {
       // A record whose folder is gone is nothing to start in.
-      const trees = facts.trees?.filter(({ checkout }) => !checkout.prunable) ?? [];
-      const picked = trees.find(({ checkout, holders }) => checkout.path === draft.tree && holders.available);
+      const rows = facts.trees?.filter(({ checkout }) => !checkout.prunable).map(({ checkout, holders }) => {
+        const tree = pickable(checkout);
+        return {
+          tree,
+          path: checkout.path,
+          branch: checkout.branch ?? PLACE_WORDS.detached(checkout.head),
+          holders: tree ? holders.words : PLACE_WORDS.treeUnknown,
+          available: tree !== null && holders.available,
+          picked: holders.available && sameTree(tree, draft.tree),
+        };
+      }) ?? [];
+      const picked = rows.find((row) => row.picked)?.tree;
+      // One that could not be verified says so on its own row.
+      const gone = draft.tree !== null && !rows.some(({ tree, path }) => tree ? sameTree(tree, draft.tree) : path === draft.tree?.path);
       const note = facts.trees === undefined
         ? PLACE_WORDS.readingTrees
         : facts.trees === null
           ? PLACE_WORDS.treesUnavailable
-          : draft.tree !== null && !trees.some(({ checkout }) => checkout.path === draft.tree)
+          : gone
             ? PLACE_WORDS.treeGone
-            : trees.length ? null : PLACE_WORDS.noTrees(baseName(folder.path) || folder.path);
+            : rows.length ? null : PLACE_WORDS.noTrees(baseName(folder.path) || folder.path);
       return {
         ...shown,
-        trees: {
-          note,
-          rows: trees.map(({ checkout, holders }) => ({
-            path: checkout.path,
-            branch: checkout.branch ?? PLACE_WORDS.detached(checkout.head),
-            holders: holders.words,
-            available: holders.available,
-            picked: checkout.path === picked?.checkout.path,
-          })),
-        },
-        location: picked && !stays(picked.checkout.path)
-          ? { kind: "existing", folderId: folder.id, path: picked.checkout.path }
-          : null,
+        trees: { note, rows },
+        location: picked && !stays(picked.path) ? { kind: "existing", folderId: folder.id, ...picked } : null,
       };
     }
     case "new": {
