@@ -249,29 +249,54 @@ describe("the agents' lifecycle commands, on the host", () => {
     };
     const gitState = (repo: string) => [git(repo, "show-ref"), git(repo, "worktree", "list", "--porcelain")];
     const beforeK0 = gitState(k0);
-    const made = answered(await create("default"));
+    const offline = join(h.work, "kernel-offline");
+    renameSync(kernel, offline);
+    try {
+      await cwd(answered(await create("k0", k0)), k0, { kind: "main", folderId: "k0" });
+    } finally {
+      renameSync(offline, kernel);
+    }
+
+    const k0Team = teamNamed(d.workspace(), "k0");
+    if (!k0Team) throw new Error("the k0 team is missing");
+    const preview = h.hold({ reply: "lifecycle_preview_mcp_team" });
+    const first = create("default");
+    try {
+      await preview.caught;
+      await d.memberUp(k0Team.id, "impl-1");
+      await savedBindings(d);
+    } finally {
+      preview.release();
+    }
+    const made = answered(await first);
+    const next = answered(await create("another default"));
     const worktree = worktreeIn(made);
+    const nextTree = worktreeIn(next);
     expect(worktree.path.startsWith(`${h.trees}/`)).toBe(true);
+    expect(nextTree.path).not.toBe(worktree.path);
+    expect(nextTree.branch).not.toBe(worktree.branch);
     await cwd(made, worktree.path, { kind: "linked", folderId: "kernel" });
+    await cwd(next, nextTree.path, { kind: "linked", folderId: "kernel" });
     expect(git(kernel, "rev-parse", worktree.branch)).toBe(git(kernel, "rev-parse", "HEAD"));
+    expect(git(kernel, "rev-parse", nextTree.branch)).toBe(git(kernel, "rev-parse", "HEAD"));
     expect(git(kernel, "worktree", "list", "--porcelain")).toContain(`worktree ${worktree.path}`);
+    expect(git(kernel, "worktree", "list", "--porcelain")).toContain(`worktree ${nextTree.path}`);
     const afterDefault = gitState(kernel);
     expect(gitState(k0)).toEqual(beforeK0);
 
     await cwd(answered(await create("root", "root")), kernel, { kind: "main", folderId: "kernel" });
     const begin = h.hold({ request: "lifecycle_begin_detach" });
-    const stale = create("stale", k0);
+    const stale = create("stale", k0Tree);
     await begin.caught;
-    git(k0, "switch", "-q", "-c", "moved");
+    git(k0Tree, "switch", "-q", "-c", "moved");
     begin.release();
     refused(await stale);
     expect(teamNamed(d.workspace(), "stale")).toBeUndefined();
-    expect(d.workspace().panes).toHaveLength(2);
+    expect(d.workspace().panes).toHaveLength(5);
     refused(await create("outside", driverFolder));
     expect(teamNamed(d.workspace(), "outside")).toBeUndefined();
 
     const afterSwitch = gitState(k0);
-    await cwd(answered(await create("k0", k0)), k0, { kind: "main", folderId: "k0" });
     await cwd(answered(await create("review", k0Tree)), k0Tree, { kind: "linked", folderId: "k0" });
     expect(gitState(kernel)).toEqual(afterDefault);
     expect(gitState(k0)).toEqual(afterSwitch);

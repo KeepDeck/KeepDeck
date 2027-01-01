@@ -250,16 +250,39 @@ pub(super) fn preview_mcp_team(
 ) -> McpTeamSite {
     let states = lifecycle.requester().machine().state();
     let at = states.borrow().clone();
-    let request = match read.mcp_team_request(&at.value, folders, base, directory) {
+    let request_at = |state: &State| read.mcp_team_request(state, folders, base, directory);
+    let stale = || McpTeamSite::Refused { refusal: Refusal::WorkspaceChanged };
+    let request = match request_at(&at.value) {
         Ok(request) => request,
         Err(refusal) => return McpTeamSite::Refused { refusal },
     };
-    let disk = usage_disk(lifecycle, read, &at.value, None, Some(&request));
+    if let Some(path) = &request.tree_source {
+        match worktree::project::inspect_tree_source(path) {
+            Ok(Some(disk)) => {
+                let current = states.borrow().clone();
+                if states.has_changed().is_err() {
+                    return stale();
+                }
+                return match request_at(&current.value) {
+                    Ok(request) => request.target.mcp_tree_site(&current.value, disk),
+                    Err(refusal) => McpTeamSite::Refused { refusal },
+                };
+            }
+            Ok(None) => {}
+            Err(_) => return McpTeamSite::Refused {
+                refusal: Refusal::FolderUnavailable { path: path.as_str().to_owned() },
+            },
+        }
+    }
+    if !read.current(&at.value) {
+        return stale();
+    }
+    let disk = usage_disk(lifecycle, read, &at.value, None, Some(&request.target));
     let current = states.borrow().clone();
     if states.has_changed().is_err() || !read.same_target_inputs(&at.value, &current.value) {
-        return McpTeamSite::Refused { refusal: Refusal::WorkspaceChanged };
+        return stale();
     }
-    read.mcp_team_site(&current.value, request, directory.is_none(), &disk)
+    read.mcp_team_site(&current.value, request.target, &disk)
 }
 
 fn usage_disk(

@@ -1,12 +1,12 @@
 //! A team's next start in an existing directory. The checked choice is a
 //! value the caller can compare with a fresh preview before applying it.
 use super::{
-    folder_usage::{collect_users, same_folder, LocationUser, UserScope, UserSource},
+    folder_usage::{collect_users, same_folder, same_folder_identity, LocationUser, UserScope, UserSource},
     FolderUsageDisk, FolderUsageFacts, FolderUsageRead, FolderUser,
 };
 use crate::domain::{
     dir::Dir,
-    doors::{LinkedKey, Observations, Selected},
+    doors::{LinkedKey, Observations, Selected, TreeSourceDisk},
     ids::{TeamId, WorkspaceId},
     machine::{capture, create, managed, roots, snapshot::Reading, State},
     model::{Refusal, SessionKey, Site, TreeSource},
@@ -119,6 +119,11 @@ pub enum McpTeamSite {
     Refused { refusal: Refusal },
 }
 
+pub struct McpTeamRequest {
+    pub target: TeamTargetRequest,
+    pub tree_source: Option<Dir>,
+}
+
 fn unavailable(path: &Dir) -> Refusal {
     Refusal::FolderUnavailable {
         path: path.as_str().to_owned(),
@@ -160,6 +165,28 @@ impl TeamTargetRequest {
             ExistingTeamTarget::Directory { path } if path != &folder.path => vec![folder.path.clone(), path.clone()],
             _ => vec![folder.path.clone()],
         })
+    }
+
+    pub fn mcp_tree_site(&self, state: &State, disk: TreeSourceDisk) -> McpTeamSite {
+        let site = (|| {
+            let folder = self.source(state)?;
+            if !same_folder_identity(folder, disk.folder_identity.as_deref(), Some(&disk.git)) {
+                return Err(unavailable(&folder.path));
+            }
+            Ok(McpTeamSite::Ready {
+                cwd: folder.path.clone(),
+                site: Site::New {
+                    place: None,
+                    base: None,
+                    source: Some(TreeSource {
+                        instance: self.instance.clone(),
+                        folder_id: folder.id.clone(),
+                        checkout: disk.checkout,
+                    }),
+                },
+            })
+        })();
+        site.unwrap_or_else(|refusal| McpTeamSite::Refused { refusal })
     }
 
     fn previous(&self, state: &State) -> Result<Option<PreviousTeamTarget>, Refusal> {
@@ -240,31 +267,43 @@ impl FolderUsageRead {
         folders: &[ProjectFolder],
         base: Option<&Dir>,
         directory: Option<&str>,
-    ) -> Result<TeamTargetRequest, Refusal> {
+    ) -> Result<McpTeamRequest, Refusal> {
         let ws = state.world.workspaces.get(&self.workspace).ok_or(Refusal::WorkspaceChanged)?;
-        if !self.current(state) || (directory.is_none() && ws.base.as_ref() != base) || !ws.folders().map(|folder| {
+        if self.page != state.page || (directory.is_none() && ws.base.as_ref() != base) || !ws.folders().map(|folder| {
             (&folder.id, &folder.path, &folder.identity, &folder.git_identity)
         }).eq(folders.iter().map(|folder| {
             (&folder.id, &folder.path, &folder.identity, &folder.git_identity)
         })) {
             return Err(Refusal::WorkspaceChanged);
         }
-        let target = match directory {
-            None | Some("root") => ExistingTeamTarget::Main,
-            Some(path) if ws.additional.is_empty() => ExistingTeamTarget::Directory { path: Dir::new(path) },
-            Some(path) => ExistingTeamTarget::ProjectPath { path: Dir::new(path) },
+        let (folder, target) = match directory {
+            None | Some("root") => (&ws.primary, ExistingTeamTarget::Main),
+            Some(path) if ws.additional.is_empty() => {
+                (&ws.primary, ExistingTeamTarget::Directory { path: Dir::new(path) })
+            }
+            Some(path) => {
+                let path = Dir::new(path);
+                let mut attached = ws.folders().filter(|folder| folder.path == path);
+                match (attached.next(), attached.next()) {
+                    (Some(folder), None) => (folder, ExistingTeamTarget::Main),
+                    (None, _) => (&ws.primary, ExistingTeamTarget::ProjectPath { path }),
+                    _ => return Err(Refusal::WorkspaceChanged),
+                }
+            }
         };
         let mut request = self.target_request(None, target);
-        request.folder_id.clone_from(&ws.primary.id);
+        request.folder_id.clone_from(&folder.id);
         request.source(state)?;
-        Ok(request)
+        Ok(McpTeamRequest {
+            target: request,
+            tree_source: (directory.is_none() && ws.base.is_some()).then(|| folder.path.clone()),
+        })
     }
 
     pub fn mcp_team_site(
         &self,
         state: &State,
         mut request: TeamTargetRequest,
-        default_directory: bool,
         disk: &FolderUsageDisk,
     ) -> McpTeamSite {
         let ready = || -> Result<_, Refusal> {
@@ -276,19 +315,6 @@ impl FolderUsageRead {
             if let ExistingTeamTarget::ProjectPath { path } = &request.target {
                 let (id, _, _) = project_path(&state.world.workspaces[&request.workspace], path, inspection)?;
                 request.folder_id = id.to_owned();
-            } else if default_directory && state.world.workspaces[&request.workspace].base.is_some() {
-                let row = selected_folder(folder, inspection).ok_or_else(|| unavailable(&folder.path))?;
-                if row.git.is_some() {
-                    let checkout = inspection.checkout_keys.get(&folder.path).ok_or_else(|| unavailable(&folder.path))?;
-                    return Ok(McpTeamSite::Ready {
-                        cwd: folder.path.clone(),
-                        site: Site::New {
-                            place: None, base: None, source: Some(TreeSource {
-                                instance: request.instance.clone(), folder_id: folder.id.clone(), checkout: checkout.clone(),
-                            }),
-                        },
-                    });
-                }
             }
             Ok(match self.target_preview_request(state, request, disk) {
                 TeamTargetPreview::Ready { checked, users, .. } => McpTeamSite::Ready {

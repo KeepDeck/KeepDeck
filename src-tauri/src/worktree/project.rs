@@ -6,7 +6,7 @@ use super::{
 };
 use crate::fs_beneath::{identity_of, open_dir};
 use keepdeck_git::{
-    checkout::{read_facts, Checkout, Facts, Kind},
+    checkout::{open_if_present, read_facts, Checkout, Facts, Kind},
     operation::worktree,
 };
 use keepdeck_lifecycle::domain::{
@@ -14,7 +14,7 @@ use keepdeck_lifecycle::domain::{
     doors::{
         CheckoutHead, FolderCheck, Inspection,
         InspectionError::{self, Busy, Unavailable},
-        LinkedIdentity, Observations, Selected,
+        LinkedIdentity, Observations, Selected, TreeSourceDisk,
     },
     journal::checkout_key,
     world::GitIdentity,
@@ -61,16 +61,52 @@ pub(crate) fn folder_stamp(path: &Path) -> Option<String> {
     Pin::open(path)?.stamp().ok().flatten()
 }
 
+/// Prove the source directory without reading sibling registrations that
+/// another creation may be writing. The creation door still checks the
+/// destination and the full inventory when it holds the repository lock.
+pub(crate) fn inspect_tree_source(path: &Dir) -> Result<Option<TreeSourceDisk>, InspectionError> {
+    let unavailable = || Unavailable(path.clone());
+    let requested = Path::new(path.as_str());
+    let selected = Pin::open(requested).ok_or_else(unavailable)?;
+    let Some(checkout) = open_if_present(requested).map_err(|_| unavailable())? else {
+        return selected.current(requested).then_some(None).ok_or_else(unavailable);
+    };
+    let layout = checkout.layout();
+    let common = Pin::open(&layout.common).ok_or_else(unavailable)?;
+    let root = Pin::open(&layout.root).ok_or_else(unavailable)?;
+    let linked = (layout.private != layout.common)
+        .then(|| worktree::Linked::read(&layout.common, &layout.root))
+        .transpose()
+        .map_err(|_| unavailable())?;
+    let git = GitIdentity {
+        root: dir(&root.path).ok_or_else(unavailable)?,
+        common: dir(&common.path).ok_or_else(unavailable)?,
+        identity: common.stamp()?,
+    };
+    let key = |pin: &Pin| (pin.key.device, pin.key.inode);
+    let source = TreeSourceDisk {
+        folder_identity: selected.stamp()?,
+        checkout: checkout_key(path, &git.common, key(&common), key(&root)),
+        git,
+    };
+    checkout.verify().map_err(|_| unavailable())?;
+    if let Some(linked) = linked {
+        linked.verify().map_err(|_| unavailable())?;
+    }
+    if checkout.selected() != selected.path.as_path()
+        || !selected.current(requested)
+        || !common.current(&layout.common)
+        || !root.current(&layout.root)
+    {
+        return Err(unavailable());
+    }
+    Ok(Some(source))
+}
+
 struct Folder<'a> {
     path: &'a Dir,
     selected: Pin,
-    git: Option<Repository>,
-}
-
-struct Repository {
-    facts: Facts,
-    common: Pin,
-    root: Pin,
+    git: Option<(Facts, Pin)>,
 }
 
 impl<'a> Folder<'a> {
@@ -82,8 +118,7 @@ impl<'a> Folder<'a> {
             None => None,
             Some(facts) => {
                 let common = Pin::open(&facts.layout.common).ok_or_else(unavailable)?;
-                let root = Pin::open(&facts.layout.root).ok_or_else(unavailable)?;
-                Some(Repository { facts, common, root })
+                Some((facts, common))
             }
         };
         Ok(Self {
@@ -99,11 +134,8 @@ impl<'a> Folder<'a> {
         if !self.selected.current(requested) {
             return Err(unavailable());
         }
-        let git = if let Some(Repository { facts, common, root }) = &self.git {
-            if facts.selected != self.selected.path
-                || !common.current(&facts.layout.common)
-                || !root.current(&facts.layout.root)
-            {
+        let git = if let Some((facts, common)) = &self.git {
+            if facts.selected != self.selected.path || !common.current(&facts.layout.common) {
                 return Err(unavailable());
             }
             Some(GitIdentity {
@@ -124,14 +156,8 @@ impl<'a> Folder<'a> {
             linked: self
                 .git
                 .as_ref()
-                .is_some_and(|repo| repo.facts.kind == Kind::Linked),
+                .is_some_and(|(facts, _)| facts.kind == Kind::Linked),
         })
-    }
-
-    fn checkout_key(&self) -> Option<String> {
-        let Repository { common, root, .. } = self.git.as_ref()?;
-        let key = |pin: &Pin| (pin.key.device, pin.key.inode);
-        Some(checkout_key(self.path, &dir(&common.path)?, key(common), key(root)))
     }
 }
 
@@ -147,7 +173,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     let mut linked = Vec::new();
     let mut linked_ids = BTreeMap::new();
     let mut checkout_heads = BTreeMap::new();
-    for Repository { facts, common, .. } in folders.iter().filter_map(|f| f.git.as_ref()) {
+    for (facts, common) in folders.iter().filter_map(|f| f.git.as_ref()) {
         repos.insert(common.key, None);
         for row in facts.registrations.iter().filter(|row| !row.main) {
             linked.push(dir(&row.path).ok_or(Busy)?);
@@ -198,7 +224,7 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
     for folder in &folders {
         let current = read_facts(Path::new(folder.path.as_str()))
             .map_err(|_| Unavailable(folder.path.clone()))?;
-        if current.as_ref() != folder.git.as_ref().map(|repo| &repo.facts) {
+        if current.as_ref() != folder.git.as_ref().map(|(facts, _)| facts) {
             return Err(Unavailable(folder.path.clone()));
         }
         for row in current
@@ -241,9 +267,6 @@ pub(crate) fn inspect(locks: &RepoLocks, check: &FolderCheck) -> Inspection {
         linked,
         linked_ids,
         checkout_heads,
-        checkout_keys: folders.iter()
-            .filter_map(|folder| folder.checkout_key().map(|key| (folder.path.clone(), key)))
-            .collect(),
         bases,
     })
 }
@@ -305,6 +328,11 @@ mod tests {
         let lock = locks.for_repo(&first).unwrap();
         let guard = lock.write().unwrap();
         assert_eq!(inspect(&locks, &check), Err(Busy));
+        let first = dir(&first).unwrap();
+        let source = inspect_tree_source(&first).unwrap().unwrap();
+        let destination = dir(&base.join("next")).unwrap();
+        let plan = super::super::creation::probe(&first, &destination, "next", None).unwrap();
+        assert_eq!(source.checkout, plan.checkout_key(&first));
         drop(guard);
 
         let old = Folder::read(&check.paths[3]).unwrap();

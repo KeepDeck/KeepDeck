@@ -1,4 +1,4 @@
-import { paneFolders, remoteEndpointOf, type Pane, type ProjectFolder, type Workspace } from "../domain/deck";
+import { findWorkspaceByRef, paneFolders, remoteEndpointOf, type Pane, type ProjectFolder, type Workspace } from "../domain/deck";
 import { listApplications, openPath, openUrl, resolveLinkPath } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -905,6 +905,13 @@ export function createAppRuntime(
       const stale = { kind: "refused", refusal: { kind: "workspaceChanged" } } as const;
       return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(workspace, folders[0].id, stale, async (read, current) => {
         const answer = await previewMcpTeam(read, folders, workspace.worktreeBaseDir, directory);
+        if (answer.kind === "ready" && answer.site.kind === "new") {
+          // Other team starts advance the usage snapshot without changing this source.
+          const live = findWorkspaceByRef(deckStore.getSnapshot().workspaces, workspace);
+          return live && !live.archived && !lifecycleConnection.failed() &&
+            live.folders === workspace.folders && live.cwd === workspace.cwd &&
+            live.worktreeBaseDir === workspace.worktreeBaseDir ? answer : stale;
+        }
         return current() ? answer : stale;
       }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
     },

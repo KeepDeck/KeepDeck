@@ -81,13 +81,20 @@ pub struct LocationUser {
 }
 
 pub(super) fn same_folder(folder: &ProjectFolder, row: &Selected) -> bool {
-    folder.path == row.path
-        && (folder.identity.is_none() || folder.identity == row.identity)
-        && (folder.git_identity.is_none() || folder.git_identity == row.git)
+    folder.path == row.path && same_folder_identity(folder, row.identity.as_deref(), row.git.as_ref())
+}
+
+pub(super) fn same_folder_identity(
+    folder: &ProjectFolder,
+    identity: Option<&str>,
+    git: Option<&crate::domain::world::GitIdentity>,
+) -> bool {
+    folder.identity.as_deref().is_none_or(|saved| Some(saved) == identity)
+        && folder.git_identity.as_ref().is_none_or(|saved| Some(saved) == git)
         && folder
             .common
             .as_ref()
-            .is_none_or(|common| row.git.as_ref().is_some_and(|git| &git.common == common))
+            .is_none_or(|common| git.is_some_and(|git| &git.common == common))
 }
 
 struct Locations<'a> {

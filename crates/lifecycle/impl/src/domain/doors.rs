@@ -116,10 +116,14 @@ pub struct Observations {
     /// HEAD of each verified checkout, keyed by its canonical root.
     #[serde(default)]
     pub checkout_heads: std::collections::BTreeMap<Dir, CheckoutHead>,
-    /// Source fingerprints for the selected project directories.
-    #[serde(default)]
-    pub checkout_keys: std::collections::BTreeMap<Dir, String>,
     pub bases: Vec<Dir>,
+}
+
+/// Identity of one checkout, independently of other worktree registrations.
+pub struct TreeSourceDisk {
+    pub folder_identity: Option<String>,
+    pub git: super::world::GitIdentity,
+    pub checkout: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
