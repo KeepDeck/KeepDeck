@@ -551,6 +551,8 @@ describe("createVoiceController", () => {
     ["create a lead using codex from folder ap", ["/work/app"]],
     ["create a lead using codex from folder app", ["/work/app", "/other/app"]],
     ["create a lead using codex from folder app", []],
+    ["create a lead using codex in keep deck to copy files from folder app", ["/work/app"]],
+    ["создай лида через codex в keepdeck чтобы проверил тесты в папке app", ["/work/app"]],
   ])("starts nothing for “%s” with the folders %j", async (text, paths) => {
     const { host, controller } = setup(speechTranscript({ text }));
     host.commandResults.set("workspace.list", projectOf(paths));
@@ -560,7 +562,11 @@ describe("createVoiceController", () => {
     expect(texts(controller)[0][0]).toBe("error");
   });
 
-  it.each(["create an agent using codex in keep deck", "create a lead in keep deck", "запусти пира"])(
+  it.each([
+    "create an agent using codex in keep deck from folder app",
+    "create a lead in keep deck from folder app",
+    "запусти пира из папки app",
+  ])(
     "asks for both a role and an agent id before starting a team for %s", async (text) => {
       const { host, controller } = setup(speechTranscript({ text }));
       await controller.start("command");

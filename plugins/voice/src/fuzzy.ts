@@ -33,6 +33,19 @@ function score(candidate: string, spoken: string): number {
   return hit > 0 ? Math.round((hit / Math.max(ct.size, st.length)) * 40) : 0;
 }
 
+/** Whether `spoken` says this name and nothing after it: the same letters
+ * however they are spaced, or word for word with an ending added or dropped.
+ * For a caller that must not take a name with other words trailing it. */
+export function saysNameAlone(candidate: string, spoken: string): boolean {
+  if (packed(candidate) === packed(spoken)) return true;
+  const name = canon(candidate).split(" ");
+  const said = canon(spoken).split(" ");
+  return (
+    name.length === said.length &&
+    said.every((word, i) => word.startsWith(name[i]) || name[i].startsWith(word))
+  );
+}
+
 const FLOOR = 40;
 
 /** The unique best candidate for `spoken`, or null (unknown or ambiguous). */

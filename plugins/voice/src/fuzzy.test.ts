@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bestMatch } from "./fuzzy";
+import { bestMatch, saysNameAlone } from "./fuzzy";
 
 const NAMES = ["KeepDeck", "Website", "mnemo"];
 
@@ -32,5 +32,14 @@ describe("bestMatch", () => {
 
   it("matches a name with an apostrophe the grammar stripped from speech", () => {
     expect(bestMatch(["O'Brien", "Website"], "obrien")).toBe("O'Brien");
+  });
+});
+
+describe("saysNameAlone", () => {
+  it("takes the name however spaced or inflected, never with words after it", () => {
+    expect(saysNameAlone("KeepDeck", "keep deck")).toBe(true);
+    expect(saysNameAlone("вебсайт", "вебсайте")).toBe(true);
+    expect(saysNameAlone("KeepDeck", "keepdeck чтобы")).toBe(false);
+    expect(saysNameAlone("Keep Deck", "keepdeck now")).toBe(false);
   });
 });

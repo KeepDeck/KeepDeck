@@ -6,7 +6,7 @@ import type {
   SpeechTranscript,
 } from "@keepdeck/plugin-api";
 import { SPAWN_HINT } from "./commandList";
-import { bestMatch } from "./fuzzy";
+import { bestMatch, saysNameAlone } from "./fuzzy";
 import { commandVocabulary, normalize, parseCommand, type Intent } from "./grammar";
 import { createVoiceAlerts } from "./alerts";
 import { activeModel, readModelPick } from "./modelChoice";
@@ -296,10 +296,9 @@ export function createVoiceController(
   async function runIntent(intent: Intent, stillWanted: () => boolean): Promise<void> {
     const rows = await workspaces();
     if (!stillWanted()) return;
-    const wsNames = rows.map((w) => w.name);
-    const resolveWs = (spoken: string): WorkspaceRow | null => {
-      const name = bestMatch(wsNames, spoken);
-      return rows.find((w) => w.name === name) ?? null;
+    const resolveWs = (spoken: string, among = rows): WorkspaceRow | null => {
+      const name = bestMatch(among.map((w) => w.name), spoken);
+      return among.find((w) => w.name === name) ?? null;
     };
     const activeWs = () => rows.find((w) => w.active) ?? null;
 
@@ -311,7 +310,13 @@ export function createVoiceController(
       }
       case "spawn": {
         if (!intent.role || !intent.agentType || !intent.folder) return push("error", SPAWN_HINT);
-        const ws = intent.workspace ? resolveWs(intent.workspace) : activeWs();
+        const spoken = intent.workspace;
+        // The grammar reads task words it does not know as part of the
+        // project's name, and any folder named among them as the folder: a
+        // name with words trailing it starts nothing.
+        const ws = spoken
+          ? resolveWs(spoken, rows.filter((w) => saysNameAlone(w.name, spoken)))
+          : activeWs();
         if (!ws)
           return push(
             "error",
