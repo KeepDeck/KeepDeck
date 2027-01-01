@@ -663,10 +663,16 @@ describe("Git activation and scope", () => {
 
   it("uses a vacant project's inventory to open an attached checkout without giving the plain folder Git access", async () => {
     const { service, ipc, root } = fixture();
-    Object.assign(root.folders, { k0: { cwd: "/k0", assignedAt: 4 } });
+    Object.assign(root, { teams: {}, folders: { root: { cwd: "/private", assignedAt: 4 }, k0: { cwd: "/k0", assignedAt: 5 } } });
+    // Two folders and no team: the project alone opens neither.
+    expect(await service.discover(workspace)).toEqual(revoked);
+    expect(ipc.discover).not.toHaveBeenCalled();
+    const place = (id: string, assignedAt: number) => JSON.stringify({ instance: workspace.instance, at: { kind: "folder", id, assignedAt } });
+    expect(service.folder?.(workspace, place("k0", 4))).toBeNull();
     ipc.discover.mockRejectedValueOnce("notCheckout");
-    const discovery = await service.discover(workspace, "review");
-    const scope = !discovery.ok && discovery.setup?.projectScope;
+    const discovery = await service.folder?.(workspace, place("root", 4))?.reopen(new AbortController().signal);
+    expect(ipc.discover.mock.lastCall?.slice(1)).toEqual([expect.objectContaining({ folderId: "root" }), 1, "/private"]);
+    const scope = discovery && !discovery.ok && discovery.setup?.projectScope;
     if (!scope) throw new Error("Missing vacant project catalog");
     expect(await service.snapshot(scope)).toEqual(revoked);
     ipc.projectWorktrees.mockResolvedValue({ unavailable: [], repositories: [{

@@ -329,7 +329,10 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       if (!item.commit) return;
       if (!targetOnly && gitName(item.name).startsWith("refs/tags/")) graph.openTags(tagRef(item));
       else graph.openTip(item.commit);
-    } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
+    } else if (!("remote" in item) && !item.standalone) {
+      if (item.folder) session.openFolder(item.folder.id);
+      else session.select(item.teamId);
+    }
   }
   const copy = useCallback(async (value: string) => {
     setCopyFailed(false);
@@ -444,7 +447,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
     return detach;
   }, [firstDisplay, ready]);
   if (facts.place === "hidden") return null;
-  const { workspace } = facts;
+  const { workspace, places } = facts;
   const head = snapshot?.head ?? scope?.head;
   const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
   const name = head && branchLabel(head);
@@ -675,8 +678,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
       </p>}
       {failure ? <p className="kdg-note" role="status">{!unchosen ? problems[failure]
-        : workspace.teams.some(team => team.cwd) ? "Choose a working directory in Git navigation."
-        : "Git opens a team’s working directory. This project has no team with one yet."}</p>
+        : places?.length || workspace.teams.some(team => team.cwd) ? "Choose a working directory in Git navigation."
+        : "This project has no folder for Git to open yet."}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {state.worktreeFailure && state.worktreeFailure !== failure &&
         <p className="kdg-note" role="status">Couldn’t open worktree. {problems[state.worktreeFailure]}</p>}
@@ -709,7 +712,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       <div className="kdg-workspace">
         <ProjectWorktreesContext.Provider value={switching ? undefined : projectWorktrees}>
         <Hold paused={switching}>
-        {visible && <Navigation workspace={workspace} teamId={teamId} scope={catalogScope} selectedPath={selectedPath}
+        {visible && <Navigation workspace={workspace} folders={places} teamId={teamId} scope={catalogScope} selectedPath={selectedPath}
           openProjectWorktree={catalogScope && !navigationBusy ? openWorktree : undefined} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !navigationBusy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
@@ -735,7 +738,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             list: remotes, visible: setShowRemotes,
             edit: remote => openForm({ type: "remote", action: { kind: "setUrl", remote } }),
           } : undefined}
-          onTarget={teamId => activate({ teamId })} onReference={activate} onMenu={openMenu} />}
+          onTarget={teamId => activate({ teamId })} onFolder={folder => activate({ folder })} onReference={activate} onMenu={openMenu} />}
         </Hold>
         </ProjectWorktreesContext.Provider>
         {visible && snapshot && (!form || canShow(form.target)) && <NavigationForm key={activeKey} target={form?.target}>
@@ -960,7 +963,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             </div>
           </div>
         ) : state.setup ? (
-          <RepositorySetup key={directoryKey} workspace={workspace} teamId={teamId}
+          <RepositorySetup key={directoryKey} workspace={workspace} folders={places} selectedPath={selectedPath} teamId={teamId}
             cwd={state.setup.cwd} status={state.setupStatus} session={session} />
         ) : null}
         </Hold>

@@ -1,9 +1,9 @@
-import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, ProjectPlace, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import type { CommitTip } from "./commitTips";
 
 export type NavigationItem = GitReference | { remote: GitRemote }
-  | { teamId?: string; worktree?: GitWorktree; standalone?: false }
+  | { teamId?: string; folder?: ProjectPlace; worktree?: GitWorktree; standalone?: false }
   | { worktree: GitWorktree; standalone: true };
 
 const sections = [
@@ -136,9 +136,11 @@ function treeBranch(tree: Pick<GitWorktree, "branch" | "head">) {
   return tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
 }
 
-export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: WorkspaceSnapshot, filter: string) {
+export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: WorkspaceSnapshot, filter: string,
+  folders: readonly ProjectPlace[] = []) {
   const query = filter.trim().toLowerCase();
   const visibleTeams = new Set(workspace.teams.filter(team => team.cwd).map(team => team.id));
+  // By team, or by the folder's path, which no team's id can be.
   const attached = new Map<string | undefined, { source: string; detail: string }>();
   const repositories = project?.repositories.filter(repository => !repository.current).flatMap(repository => {
     const source = gitName(repository.folderPath);
@@ -150,9 +152,11 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
       const path = gitName(tree.path);
       const primary = tree.workspace && !!workspace.cwd;
       const teams = tree.teams.filter(team => visibleTeams.has(team));
-      if (primary || teams.length) {
+      const folder = folders.some(({ cwd }) => cwd === tree.path);
+      if (primary || folder || teams.length) {
         const row = { source, detail: [name, "In use", tree.locked ? "Locked" : "", treeBranch(tree)].filter(Boolean).join(" · ") };
         if (primary) attached.set(undefined, row);
+        if (folder) attached.set(tree.path, row);
         for (const team of teams) attached.set(team, row);
         return [];
       }
@@ -165,7 +169,7 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
 }
 
 export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = [],
-  project?: ReturnType<typeof projectDirectories>["attached"], selectedPath?: string) {
+  project?: ReturnType<typeof projectDirectories>["attached"], selectedPath?: string, folders: readonly ProjectPlace[] = []) {
   const entries: Entry[] = [];
   const byPath = new Map(trees.map(tree => [tree.path, tree]));
   const assigned = new Set<string>();
@@ -187,6 +191,19 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
   if (workspace.cwd) add(workspace.name, workspace.cwd);
   for (const team of workspace.teams) {
     if (team.cwd) add(team.name, team.cwd, team.id, team.branch);
+  }
+  // The project's folders that neither the project itself nor a team opens.
+  for (const folder of folders) {
+    const { cwd } = folder;
+    if (assigned.has(cwd)) continue;
+    assigned.add(cwd);
+    const worktree = byPath.get(cwd);
+    const other = project?.get(cwd);
+    entries.push({
+      key: "folder/" + cwd, group: "directories", label: cwd.slice(cwd.lastIndexOf("/") + 1) || cwd,
+      detail: worktree ? detail(worktree) : other?.detail, title: cwd, current: cwd === selectedPath,
+      item: worktree ? { folder, worktree } : { folder },
+    });
   }
   for (const tree of trees) {
     if (assigned.has(tree.path)) continue;

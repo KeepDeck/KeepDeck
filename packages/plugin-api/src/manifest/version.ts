@@ -10,7 +10,8 @@
  *   113 — Built-in views that run the user's shell or read project files
  *         receive the project's `places`, and `sessions.spawnTerminal` takes
  *         one as `place`. Built-in `fs` with the workspace scope reads each
- *         of the project's folders.
+ *         of the project's folders. The Git view receives the folders as
+ *         `places`, and `gitOperations.folder` opens the one chosen.
  *   112 — A workspace snapshot has `cwd` only while the project has exactly
  *         one folder. The `workspace.list` command always returns `folders`
  *         with no project `cwd`. Pass `worktrees` with a project id or name

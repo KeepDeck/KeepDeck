@@ -203,6 +203,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   }
   const tree = item.worktree;
   const cwd = item.standalone ? item.worktree.path
+    : item.folder ? item.folder.cwd
     : item.teamId === undefined ? workspace.cwd : workspace.teams.find(t => t.id === item.teamId)?.cwd;
   if (!cwd) return [];
   const actions: MenuAction[] = [];

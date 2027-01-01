@@ -301,7 +301,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       selection.discovery = undefined;
       if (active !== selection) {
         if (result.ok) git.close(result.value.scope);
+        else if ("setup" in result) result.setup?.close();
       } else if (result.ok) acceptOpening(selection, result.value);
+      else if ("setup" in result && result.setup) offerSetup(selection, result.setup, worktree.path);
       else stop(result.error);
       return;
     }
@@ -325,18 +327,21 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     }
     if (!result.ok) {
       if ("setup" in result && result.setup) {
-        const path = teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd;
-        if (result.setup.cwd !== path) {
-          result.setup.close();
-          return fail(selection, "revoked");
-        }
-        if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = undefined;
-        publish({ setup: result.setup, loading: false, switching: false, rechecking: undefined, unsettled: false, recent: activity.forTarget(selection.target) });
-        return;
+        return offerSetup(selection, result.setup,
+          teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd);
       }
       return fail(selection, result.error);
     }
     acceptOpening(selection, result.value);
+  }
+
+  function offerSetup(selection: Selection, setup: GitSetupAccess, path: string | undefined) {
+    if (setup.cwd !== path) {
+      setup.close();
+      return fail(selection, "revoked");
+    }
+    if (chosenFolder?.target === selection.target) chosenFolder.checkoutId = undefined;
+    publish({ setup, loading: false, switching: false, rechecking: undefined, unsettled: false, recent: activity.forTarget(selection.target) });
   }
 
   function acceptOpening(selection: Selection, scope: GitScope) {
@@ -918,7 +923,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
             return;
           }
           if (reply.ok && reply.value === "completed" && active && !state.scope) {
-            start(state.facts, state.teamId);
+            start(state.facts, state.teamId, 0, { worktree: state.worktree });
             return;
           }
           publish({ setupStatus: reply.ok && reply.value === "completed" ? undefined : status,
@@ -929,7 +934,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         return;
       }
       if (reply.ok && reply.value === "completed") {
-        start(state.facts, state.teamId);
+        start(state.facts, state.teamId, 0, { worktree: state.worktree });
       } else {
         publish({ setupStatus: status });
       }
@@ -949,6 +954,16 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
       if (state.setup || state.worktree || active?.openingWorktree || teamId !== state.teamId || (!active && state.failure && target)) {
         start(state.facts, teamId);
       }
+    },
+    /** Opens the project folder the person picked among its places. */
+    openFolder(place: string) {
+      const { facts } = state;
+      if (disposed || facts.place === "hidden" || active?.setup) return;
+      const { id, instance } = facts.workspace;
+      const worktree = git.folder?.({ id, instance }, place);
+      if (!worktree) return publish({ worktreeFailure: "revoked" });
+      chosenFolder = undefined;
+      start(facts, undefined, 0, { worktree });
     },
     invalidate(scope: string, cause: "changed" | "revoked") {
       if (active && !active.openingWorktree && state.scope?.scope === scope) fail(active, cause);

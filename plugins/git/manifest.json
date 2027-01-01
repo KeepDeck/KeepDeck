@@ -2,7 +2,7 @@
   "id": "keepdeck.git",
   "name": "Git",
   "version": "0.2.0",
-  "minApiVersion": 111,
+  "minApiVersion": 113,
   "category": "deck",
   "description": "Browse Git history, inspect changes and compare files in the workspace and team worktrees.",
   "capabilities": [{ "kind": "clipboardWrite" }],

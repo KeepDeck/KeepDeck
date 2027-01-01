@@ -85,7 +85,7 @@ export interface VisibleView {
    * omit this fact. Service access is determined by the host. */
   openTeamId?: string | null;
   /** The directories this plugin can offer in the project. Given to built-in
-   * plugins that run the user's shell or read project files. None stands in
+   * plugins that run the user's shell or read project files, and to Git. None stands in
    * for another: with several, the person chooses. */
   places?: readonly ProjectPlace[];
 }

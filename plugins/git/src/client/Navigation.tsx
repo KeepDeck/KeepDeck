@@ -1,5 +1,5 @@
 import { Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { GitReference, GitRemote, GitResult, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitReference, GitRemote, GitResult, GitWorktree, ProjectPlace, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { Button, CheckIcon, ChevronDownIcon, ChevronUpIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { branchCheckout, type BranchTarget } from "./objectMenu";
@@ -20,6 +20,8 @@ interface AddControl {
 
 interface Props {
   workspace: WorkspaceSnapshot;
+  /** The project's folders, each to be opened as the person's own choice. */
+  folders?: readonly ProjectPlace[];
   scope?: string;
   teamId?: string;
   selectedPath?: string;
@@ -32,6 +34,7 @@ interface Props {
   onGroupHeights?(heights: GroupHeights): void;
   onFold(folded: ReadonlySet<Group>): void;
   onTarget(teamId?: string): void;
+  onFolder?(folder: ProjectPlace): void;
   onReference(ref: GitReference): void;
   onCheckout?(target: BranchTarget): void;
   onMenu(point: { x: number; y: number }, item: NavigationItem): void;
@@ -76,8 +79,8 @@ function useDisplayRows<T>(scope: string | undefined, list?: GitResult<T[]>) {
   return rows ?? (shown && shown.scope === scope ? shown.rows : undefined);
 }
 
-export function Navigation({ workspace, scope, teamId, selectedPath, openProjectWorktree, referenceGroups, initialFolded, groupHeights = defaults, onGroupHeights,
-  tagOrder = readTagOrder(), onTagOrder, onFold, onTarget, onReference, onCheckout, onMenu,
+export function Navigation({ workspace, folders, scope, teamId, selectedPath, openProjectWorktree, referenceGroups, initialFolded, groupHeights = defaults, onGroupHeights,
+  tagOrder = readTagOrder(), onTagOrder, onFold, onTarget, onFolder, onReference, onCheckout, onMenu,
   addBranch, addRemote, addWorktree, addTag, remotes, worktrees, covered, dismissForm }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
@@ -109,21 +112,21 @@ export function Navigation({ workspace, scope, teamId, selectedPath, openProject
   const remoteRows = useDisplayRows(needRemotes ? scope : undefined, list);
   const treeRows = useDisplayRows(showTrees ? scope : undefined, trees);
   const project = useContext(ProjectWorktreesContext);
-  const projectRows = useMemo(() => projectDirectories(project?.ok ? project.value : undefined, workspace, filter), [project, workspace, filter]);
+  const projectRows = useMemo(() => projectDirectories(project?.ok ? project.value : undefined, workspace, filter, folders), [project, workspace, filter, folders]);
   const projectCount = projectRows.repositories.reduce((total, repo) => total + repo.worktrees.length, 0);
   const tags = useMemo(() => sortedTags(referenceGroups.tags, tagOrder), [referenceGroups.tags, tagOrder]);
   const newestFirst = tagOrder === "newest";
   const { rows, headings } = useMemo(() => navigationRows({
-    directories: directories(workspace, teamId, treeRows, projectRows.attached, selectedPath), ...referenceGroups, tags,
+    directories: directories(workspace, teamId, treeRows, projectRows.attached, selectedPath, folders), ...referenceGroups, tags,
     remotes: remoteRows?.map(remoteEntry) ?? [],
   }, filter, folded, canAdd, showRemotes, canTag, projectCount),
-  [workspace, teamId, selectedPath, referenceGroups, tags, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows, projectRows, projectCount]);
+  [workspace, folders, teamId, selectedPath, referenceGroups, tags, filter, folded, canAdd, showRemotes, canTag, remoteRows, treeRows, projectRows, projectCount]);
   const resize = useGroupResize(headings, groupHeights, onGroupHeights,
     JSON.stringify([workspace.id, workspace.instance, scope, filter]), !!filter);
 
   function available(item: NavigationItem): NavigationItem | undefined {
     if ("remote" in item) return list?.ok ? item : undefined;
-    if ("worktree" in item && !trees?.ok) return item.standalone ? undefined : { teamId: item.teamId };
+    if ("worktree" in item && !trees?.ok) return item.standalone ? undefined : { teamId: item.teamId, folder: item.folder };
     return item;
   }
 
@@ -153,7 +156,8 @@ export function Navigation({ workspace, scope, teamId, selectedPath, openProject
       if (item.remote.url !== null) remotes?.edit(item.remote);
     } else if (item.standalone) {
       if (canOpenWorktree(item.worktree, worktrees?.cwd)) worktrees?.open(item.worktree);
-    } else onTarget(item.teamId);
+    } else if (item.folder) onFolder?.(item.folder);
+    else onTarget(item.teamId);
   }
 
   function select(button: HTMLButtonElement, row: Entry) {

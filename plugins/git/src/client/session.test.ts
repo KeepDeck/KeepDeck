@@ -80,6 +80,20 @@ it("blocks navigation during setup and keeps a late partial result with the orig
   session.dispose();
 });
 
+it("opens the repository created in the folder that was picked", async () => {
+  const setup = { cwd: "/code", run: vi.fn(async () => ok("completed" as const)), close: vi.fn() };
+  const reopen = vi.fn().mockResolvedValueOnce({ ok: false, error: "notCheckout", setup }).mockResolvedValue(ok(scope("code")));
+  const git = { ...fixture(), folder: vi.fn(() => ({ path: "/code", reopen })) };
+  const session = createSession(git, { ...panel, workspace: { ...panel.workspace, cwd: undefined, teams: [] } });
+  session.openFolder("place");
+  await until(session, s => !!s.setup);
+  await session.setup({ kind: "init" }, new MouseEvent("click"));
+  await until(session, s => s.snapshot?.scope === "code");
+  expect(session.getSnapshot().worktree?.path).toBe("/code");
+  expect(git.discover).not.toHaveBeenCalled();
+  session.dispose();
+});
+
 it.each([true, false])("binds a setup reply received while hidden only to an identified checkout (checkoutId present: %s)", async identified => {
   const git = fixture();
   const reply = deferred<GitResult<"partial">>();

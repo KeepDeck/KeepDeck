@@ -20,7 +20,7 @@ import {
 } from "../ipc/pluginsFsWrite";
 import { pluginWorkspaceDir } from "../ipc/pluginWorkspaces";
 import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
-import { homeOf, toProjectPlaces } from "./pluginSnapshots";
+import { homeOf, placeOf, toProjectPlaces } from "./pluginSnapshots";
 import type { DeckStore } from "./deckStore";
 import { createPluginWorkspaceDirs } from "./pluginWorkspaceDirs";
 import { agentSummary } from "./agentSummary";
@@ -152,9 +152,11 @@ export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
 
 /** What a built-in plugin's views offer of the project: every directory to
  * start the user's shell in, or only those its file reads are let into. A
- * team's worktree with nobody in it is not one of these. */
-function placesOf({ capabilities }: PluginManifest, ws: Workspace, attached: StartWorkspace | undefined): ProjectPlace[] | undefined {
+ * team's worktree with nobody in it is not one of these. Git lists the teams
+ * itself and is offered the folders. */
+function placesOf({ id, capabilities }: PluginManifest, ws: Workspace, attached: StartWorkspace | undefined): ProjectPlace[] | undefined {
   if (execCovers(capabilities, "$SHELL")) return toProjectPlaces(ws, attached);
+  if (id === "keepdeck.git") return toProjectPlaces(ws, attached).filter((place) => placeOf(place.id)?.at.kind === "folder");
   if (!capabilities.some((has) => has.kind === "fs" && has.scope === "workspace")) return undefined;
   const readable = new Set([...ws.folders.map(({ path }) => path), ...ws.panes.map((pane) => paneExecutionCwd(ws, pane))]);
   return toProjectPlaces(ws, attached).filter(({ cwd }) => readable.has(cwd));

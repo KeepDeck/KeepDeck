@@ -317,7 +317,7 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
   // that nobody works in.
   const reads = [{ kind: "fs" as const, scope: "workspace" as const }];
   const offered = ([
-    ["keepdeck.run", "builtin", shell], ["keepdeck.tree", "builtin", reads], ["keepdeck.notes", "builtin", []],
+    ["keepdeck.run", "builtin", shell], ["keepdeck.tree", "builtin", reads], ["keepdeck.git", "builtin", []], ["keepdeck.notes", "builtin", []],
     ["dev.shell", "external", shell], ["dev.tree", "external", reads],
   ] as const)
     .map(([id, source, capabilities]) => {
@@ -335,7 +335,7 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
       return create.mock.calls[0][0].places?.map(({ cwd }) => cwd);
     });
   const readable = ["/trees/debug", "/kernel", "/k0", "/notes"];
-  expect(offered).toEqual([["/trees/review", ...readable], readable, undefined, undefined, undefined]);
+  expect(offered).toEqual([["/trees/review", ...readable], readable, ["/kernel", "/k0", "/notes"], undefined, undefined, undefined]);
 
   // The app's own file browser asks for each folder, in either tier's turn.
   const browser = vi.fn<(ctx: PluginContext) => void>();

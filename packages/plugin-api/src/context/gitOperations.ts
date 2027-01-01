@@ -168,7 +168,8 @@ export interface GitOpenedWorktree {
   /** Only present for a selection independent of the project's teams. */
   worktree?: {
     path: string;
-    reopen(signal: AbortSignal): Promise<GitResult<GitScope>>;
+    /** An attached folder with no repository in it offers its setup. */
+    reopen(signal: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
   };
 }
 
@@ -972,6 +973,10 @@ export interface GitOperations {
    * available. An already aborted signal leaves the current selection intact.
    * After success, release the scope with close(scope). */
   discover(workspace: WorkspaceRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
+  /** The project folder a view's `places` entry names, to open as the person's
+   * own choice. Null once it is detached, even if it is attached again. Nothing
+   * is read before reopen, and each reopen supersedes the last selection. */
+  folder?(workspace: WorkspaceRef, place: string): NonNullable<GitOpenedWorktree["worktree"]> | null;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
   /** Check the selected checkout without invoking hooks or a signing program.
    * Recheck at write time. An unsuccessful read leaves the requirements unknown. */

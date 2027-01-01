@@ -13,6 +13,7 @@ import type { GitProjectRepository } from "../../ipc/generated/gitOperations/Git
 import type { ReviewSelection, ReviewSource } from "../../ipc/gitReview";
 import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
+import { placeOf } from "../pluginSnapshots";
 
 type Roots = DeckStore["workspaceRoots"];
 export interface GitRootPublication {
@@ -843,32 +844,55 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       return choice ? { ok: true, value: choice } : failure("stale");
     }
 
+    /** Opens what the person looks at now. Without a target nothing is open. */
+    async function openTarget(target: GitTarget | null, signal?: AbortSignal, folder?: WorktreeChoice):
+      Promise<GitResult<GitScope> & { setup?: GitSetupAccess }> {
+      if (revoked || !active() || signal?.aborted) return failure("revoked");
+      if (!target) {
+        clearSelection();
+        retireOwner();
+        return failure("revoked");
+      }
+      const selection = replace(target, folder);
+      const result = await discoverSelection(selection, signal);
+      if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
+        if (selected === selection) invalidate(selection, "revoked");
+        return failure("revoked");
+      }
+      if (!result.ok && result.error === "notCheckout" && owner && current(selection)) {
+        const cwd = directoryOf(roots, target)?.cwd;
+        if (!cwd) {
+          invalidate(selection, "revoked");
+          return failure("revoked");
+        }
+        return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
+      }
+      if (result.ok) acceptOpening(selection, result.value);
+      return result;
+    }
+
+    /** The folder a place names, while that attachment of it lasts. */
+    function folderChoice(workspace: WorkspaceRef, id: string): WorktreeChoice | null {
+      const place = placeOf(id);
+      const project = projectOf(roots, workspace);
+      if (!project || place?.at.kind !== "folder" || place.instance !== project.instance) return null;
+      const target = { ...project, folderId: place.at.id };
+      const stay = directoryOf(roots, target);
+      return stay?.assignedAt === place.at.assignedAt ? { target, path: stay.cwd, expectedFolderPath: stay.cwd } : null;
+    }
+
     let writeAttempt = 0;
     const service: GitOperations = {
-      async discover(workspace, teamId, signal) {
-        if (revoked || !active() || signal?.aborted) return failure("revoked");
-        const target = targetOf(roots, workspace, teamId);
-        if (!target) {
-          clearSelection();
-          retireOwner();
-          return failure("revoked");
-        }
-        const selection = replace(target);
-        const result = await discoverSelection(selection, signal);
-        if (signal?.aborted || (result.ok ? !current(selection) : result.error === "revoked")) {
-          if (selected === selection) invalidate(selection, "revoked");
-          return failure("revoked");
-        }
-        if (!result.ok && result.error === "notCheckout" && owner && current(selection)) {
-          const cwd = directoryOf(roots, target)?.cwd;
-          if (!cwd) {
-            invalidate(selection, "revoked");
-            return failure("revoked");
-          }
-          return { ...result, setup: setupAccess(selection, owner, sequence, cwd) };
-        }
-        if (result.ok) acceptOpening(selection, result.value);
-        return result;
+      discover: (workspace, teamId, signal) => openTarget(targetOf(roots, workspace, teamId), signal),
+      folder({ id, instance }, place) {
+        const picked = revoked || !active() ? null : folderChoice({ id, instance }, place);
+        return picked && {
+          path: picked.path,
+          reopen(signal) {
+            const now = folderChoice({ id, instance }, place);
+            return openTarget(now?.target ?? null, signal, now ?? undefined);
+          },
+        };
       },
       snapshot: (scope) => read(scope, "reading", ipc.snapshot),
       commitRequirements: scope => inspect(scope, "checkingCommit", ipc.commitRequirements),
