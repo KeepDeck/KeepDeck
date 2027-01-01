@@ -113,6 +113,7 @@ function readRecordBase(value: unknown): SessionRecordBase | null {
     boundAt,
     ...(ran && { ran }),
     ...(typeof value.branch === "string" && { branch: value.branch }),
+    ...(typeof value.teamId === "string" && value.teamId && { teamId: value.teamId }),
     ...(typeof value.team === "string" && value.team && { team: value.team }),
     ...(value.yolo === true && { yolo: true }),
     ...(typeof value.title === "string" && { title: value.title }),

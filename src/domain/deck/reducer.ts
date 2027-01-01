@@ -36,7 +36,7 @@ import {
   suspendPanes,
 } from "./panes";
 import { paneBranch, paneExecutionCwd } from "./roots";
-import { findTeam, teamIdsOf, teamNameOf, teamsOf } from "./teams/collection";
+import { findTeam, teamIdsOf, teamOfPane, teamsOf } from "./teams/collection";
 import {
   createTeam,
   dissolveTeam,
@@ -111,8 +111,7 @@ export function bindSession(
   const cwd = paneExecutionCwd(ws, pane);
   if (cwd === null) return journal;
   const branch = paneBranch(ws, pane);
-  // The team's NAME, for the row alone: a resume goes by the directory.
-  const team = teamNameOf(ws, pane);
+  const team = teamOfPane(ws, pane);
   return withJournalEvent(journal, {
     e: "bound",
     v: 1,
@@ -122,7 +121,8 @@ export function bindSession(
       sessionId: session.id,
       cwd,
       ...(branch !== undefined && { branch }),
-      team,
+      teamId: team.id,
+      team: team.name,
       ...(pane.yolo && { yolo: true }),
       ...(transcriptPath !== undefined && { transcriptPath }),
       boundAt: session.boundAt,

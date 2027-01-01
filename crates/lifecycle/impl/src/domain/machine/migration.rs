@@ -51,6 +51,9 @@ pub struct RecordedStart {
     pub cwd: String,
     #[ts(optional)]
     pub branch: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub team_id: Option<TeamId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

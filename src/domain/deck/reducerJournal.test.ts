@@ -56,7 +56,7 @@ describe("deckReducer journal", () => {
         boundAt: AT,
         state: "live",
         paneId: "pane-1",
-        // The root team's name, as any team's.
+        teamId: "team-r",
         team: "ws-1",
       },
     ]);
@@ -100,8 +100,8 @@ describe("deckReducer journal", () => {
       type: "closeAgent", wsId: "ws-1", paneId: "pane-2", at: AT, sealTitle: "review",
     });
     expect(closed.journal.records["ws-1"]).toMatchObject([
-      { agent: "codex", state: "live", cwd: "/repo", ran: { choice: word.choice } },
-      { agent: "claude", state: "closed", cwd: "/repo/wt", ran: { choice: word.choice }, title: "review" },
+      { agent: "codex", teamId: "team-r", state: "live", cwd: "/repo", ran: { choice: word.choice } },
+      { agent: "claude", teamId: "team-1", state: "closed", cwd: "/repo/wt", ran: { choice: word.choice }, title: "review" },
     ]);
   });
 
@@ -120,8 +120,6 @@ describe("deckReducer journal", () => {
       agent: "claude",
       cwd: "/repo/wt",
       branch: "kd/ws/2",
-      // The team's NAME rides along for the row — never a key a resume
-      // goes by, which is the directory.
       team: "wt",
     });
   });
@@ -324,7 +322,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
     });
   });
 
-  it("preserves frozen metadata when reclaiming a sealed record", () => {
+  it("keeps frozen metadata and records the new team when reclaiming a sealed record", () => {
     const start = state({
       workspaces: [
         {
@@ -340,6 +338,8 @@ describe("deckReducer journal claims on addAgentPane", () => {
               agent: "kimi",
               sessionId: "s-res",
               cwd: "/repo/wt",
+              team: "x",
+              teamId: "team-old",
               title: "polish pass",
               transcriptPath: "/t/s-res",
               boundAt: "2026-07-18T00:00:00.000Z",
@@ -363,6 +363,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
     });
     expect(added.journal.records["ws-1"][0]).toMatchObject({
       state: "live",
+      teamId: "team-1",
       title: "polish pass",
       transcriptPath: "/t/s-res",
       boundAt: AT,

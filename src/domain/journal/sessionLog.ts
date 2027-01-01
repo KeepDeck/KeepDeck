@@ -20,11 +20,10 @@ export interface SessionRecordBase {
   cwd: string;
   /** The pane's owned worktree branch, when it ran in one. */
   branch?: string;
-  /** The NAME of the team the pane was on when the session was bound — for
-   * the row to show, and nothing else: a resume goes by `cwd`, never by
-   * this, since a team can be renamed, dissolved, or spelled the same in
-   * two workspaces. Always written now that every agent is on a team;
-   * absent only on a record from before teams, which still reads. */
+  /** Team of the latest binding in this workspace. Older bindings may
+   * have only the display name, which can change or be reused. */
+  teamId?: string;
+  /** Name at binding time, for display only. */
   team?: string;
   /** The pane ran with permission prompts disabled — a resume must too. */
   yolo?: boolean;
@@ -235,6 +234,7 @@ function recordsEqual(a: SessionRecord, b: SessionRecord): boolean {
     sameSession(a, b) &&
     a.cwd === b.cwd &&
     a.branch === b.branch &&
+    a.teamId === b.teamId &&
     a.yolo === b.yolo &&
     a.title === b.title &&
     a.transcriptPath === b.transcriptPath &&

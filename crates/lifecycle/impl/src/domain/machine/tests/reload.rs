@@ -291,8 +291,8 @@ fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> As
         sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "missing".into())]),
         history: Some(SessionHistory {
             records: BTreeMap::from([(ws(), vec![
-                RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None },
-                RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()) },
+                RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None, team_id: None },
+                RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()), team_id: None },
             ])]),
             garbage: u32::from(incomplete), foreign: 0, ambiguous: vec![],
         }),
@@ -400,7 +400,7 @@ fn same_id_on_two_agents() -> StartFacts {
 #[test]
 fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only_their_starts() {
     let record = |agent: &str, cwd: &str| RecordedStart {
-        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None,
+        agent: agent.into(), session_id: "same".into(), cwd: cwd.into(), branch: None, team_id: None,
     };
     let facts = same_id_on_two_agents();
     let mut history = SessionHistory {
@@ -464,7 +464,7 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
             unresolved: (!legacy).then(BTreeMap::new),
             history: Some(SessionHistory {
                 records: BTreeMap::from([(ws(), vec![RecordedStart {
-                    agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None,
+                    agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None, team_id: None,
                 }])]),
                 garbage: u32::from(!legacy), foreign: 0,
                 ambiguous: if legacy { vec![AmbiguousSession { ws_id: elsewhere(), session_id: "other".into() }] } else { vec![] },
@@ -517,7 +517,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
         (PaneId(2), start_pane("1", "/k0")),
     ]);
     let record = |agent: &str, cwd: &str| RecordedStart {
-        agent: agent.into(), session_id: "s-1".into(), cwd: cwd.into(), branch: Some("review".into()),
+        agent: agent.into(), session_id: "s-1".into(), cwd: cwd.into(), branch: Some("review".into()), team_id: None,
     };
     let mut history = SessionHistory {
         records: BTreeMap::from([

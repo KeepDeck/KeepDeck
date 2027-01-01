@@ -247,15 +247,23 @@ describe("withJournalEvent", () => {
     // demoted to `closed` at boot and re-bound live by a resumed pane — has
     // to reach disk, which is the whole reason the same-id rebind stopped
     // being skipped.
-    const closed = applyJournalEvent({}, bound("ws-1", "s-1"));
+    const old = bound("ws-1", "s-1", { team: "auth" });
+    const closed = applyJournalEvent({}, old);
     const sealed = withJournalEvent(
       { records: closed, tail: [] },
       { e: "sealed", agent: "claude", v: 1, wsId: "ws-1", sessionId: "s-1", at: T1 },
     );
-    const relive = withJournalEvent(sealed, bound("ws-1", "s-1"));
+    const relive = withJournalEvent(sealed, old);
 
     expect(relive).not.toBe(sealed);
     expect(relive.records["ws-1"][0].state).toBe("live");
+
+    // Only the team ID changes. A later old-format binding must also clear it.
+    const identified = bound("ws-1", "s-1", { team: "auth", teamId: "team-1" });
+    const journal = withJournalEvent(relive, identified);
+    expect(journal.tail).toEqual([...relive.tail, identified]);
+    expect(journal.records["ws-1"][0].teamId).toBe("team-1");
+    expect(withJournalEvent(journal, old).records["ws-1"][0]).not.toHaveProperty("teamId");
   });
 });
 

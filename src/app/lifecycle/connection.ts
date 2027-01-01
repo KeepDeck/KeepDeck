@@ -37,7 +37,7 @@ interface LoadedDeck {
 export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete">): SessionHistory {
   return {
     records: Object.fromEntries(Object.entries(read.records).map(([id, records]) =>
-      [id, records.map(({ agent, sessionId, cwd, branch }) => ({ agent, sessionId, cwd, branch }))])),
+      [id, records.map(({ agent, sessionId, cwd, branch, teamId }) => ({ agent, sessionId, cwd, branch, teamId }))])),
     garbage: read.incomplete?.garbage ?? 0,
     foreign: read.incomplete?.foreign ?? 0,
     ambiguous: read.incomplete?.ambiguous ?? [],
