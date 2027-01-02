@@ -202,6 +202,10 @@ pub(super) fn inspect(
         Request::DiscussionsAt { threads } => {
             discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
         }
+        Request::DiscussionPlaces { of, since, after } => {
+            discussions::places(tx, &resource.workspace, &source, of, *since, *after)
+                .map_err(unavailable)
+        }
         Request::OpenDiscussions { of } => {
             discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
         }
@@ -623,7 +627,12 @@ pub(super) fn apply(
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
-            for table in ["review_pairs", "discussion_reviews", "discussion_threads"] {
+            for table in [
+                "review_pairs",
+                "discussion_reviews",
+                "discussion_threads",
+                "discussion_departures",
+            ] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE workspace=?1"),
                     [workspace],

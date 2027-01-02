@@ -11,8 +11,9 @@ use crate::domain::thread::{describe, Role, Standing};
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
     Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion, DiscussionAt,
-    DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, DiscussionsAt,
-    ListedDiscussion, ReviewRound, ReviewSummary,
+    DiscussionPage, DiscussionPlace, DiscussionPlaces, DiscussionScope, DiscussionTotals,
+    Discussions, DiscussionsAt, ListedDiscussion, PlacedReview, PlacedThread, ReviewRound,
+    ReviewSummary,
 };
 use rusqlite::{params, Result, Row, Transaction};
 use std::collections::BTreeSet;
@@ -305,6 +306,142 @@ pub(super) fn page(
     }))
 }
 
+/// A page of places, and the rows one may pass over to fill it. Those of a
+/// change come fewer at a time.
+const PLACES: usize = 1024;
+const PASSED: usize = 4096;
+const CHANGES: usize = 128;
+
+pub(super) fn places(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    of: &DiscussionScope,
+    since: Option<i64>,
+    after: Option<DiscussionPlace>,
+) -> Result<Facts> {
+    let Some(found) = find(tx, workspace, source, of)? else {
+        return Ok(Facts::Missing);
+    };
+    let revision = found.totals.revision;
+    let mut left = Vec::new();
+    if let Some(since) = since {
+        // Not a state of this pair: nothing can be said of what came after it.
+        if since > revision {
+            return Ok(Facts::DiscussionsMoved);
+        }
+        if after.is_none() {
+            let mut query = tx.prepare(
+                "SELECT rank FROM discussion_departures
+                  WHERE workspace=?1 AND pair=?2 AND revision>?3 ORDER BY revision LIMIT ?4",
+            )?;
+            left = query
+                .query_map(
+                    params![workspace, found.pair, since, CHANGES as i64 + 1],
+                    |row| number(row.get(0)?),
+                )?
+                .collect::<Result<Vec<_>>>()?;
+            // Reading everything again costs less than following so many.
+            if left.len() > CHANGES {
+                return Ok(Facts::DiscussionsMoved);
+            }
+        }
+    }
+    let columns = "rank,at,review,thread,presentation,place,closed,placed";
+    let (query, full, passed) = match since {
+        None => (
+            merged(
+                columns,
+                "discussion_threads",
+                "closed",
+                "(rank,at)>(?3,?4)",
+                "rank,at",
+                false,
+            ),
+            PLACES,
+            PASSED,
+        ),
+        Some(_) => (
+            format!(
+                "SELECT {columns} FROM discussion_threads INDEXED BY discussion_places
+                  WHERE workspace=?1 AND pair=?2 AND place IS NOT NULL AND (placed,rank,at)>(?5,?3,?4)
+                  ORDER BY placed,rank,at"
+            ),
+            CHANGES,
+            CHANGES,
+        ),
+    };
+    // Past every row of the state asked about, or before the first one.
+    let (rank, at, placed) = match (since, after) {
+        (None, None) => (i64::MIN, 0, 0),
+        (None, Some(place)) => (-i64::from(place.review), place.message, 0),
+        (Some(since), None) => (i64::MAX, 0, since),
+        (Some(_), Some(place)) => (-i64::from(place.review), place.message, place.revision),
+    };
+    let mut query = tx.prepare(&format!("{query} LIMIT ?6"))?;
+    let mut rows = query.query(params![
+        workspace,
+        found.pair,
+        rank,
+        at,
+        placed,
+        passed as i64 + 1
+    ])?;
+    let mut reviews: Vec<PlacedReview> = Vec::new();
+    let mut from: Option<(i64, String)> = None;
+    let mut next = None;
+    let (mut seen, mut count) = (0, 0);
+    let mut last = None;
+    while let Some(row) = rows.next()? {
+        if seen == passed || count == full {
+            next = last;
+            break;
+        }
+        seen += 1;
+        let (rank, at): (i64, i64) = (row.get("rank")?, row.get("at")?);
+        last = Some(DiscussionPlace {
+            revision: if since.is_some() {
+                row.get("placed")?
+            } else {
+                revision
+            },
+            review: number(rank)?,
+            message: at,
+        });
+        let Some(place) = row.get::<_, Option<String>>("place")? else {
+            continue;
+        };
+        count += 1;
+        let of: String = row.get("presentation")?;
+        if from
+            .as_ref()
+            .is_none_or(|(known, started)| *known != rank || *started != of)
+        {
+            reviews.push(PlacedReview {
+                review_uid: row.get("review")?,
+                number: number(rank)?,
+                presentation: presentation(row)?,
+                threads: Vec::new(),
+            });
+            from = Some((rank, of));
+        }
+        if let Some(review) = reviews.last_mut() {
+            review.threads.push(PlacedThread {
+                thread_id: row.get("thread")?,
+                at,
+                open: !row.get::<_, bool>("closed")?,
+                span: serde_json::from_str(&place).map_err(|_| damaged(0))?,
+            });
+        }
+    }
+    Ok(Facts::DiscussionPlaces(DiscussionPlaces {
+        totals: found.totals,
+        left,
+        reviews,
+        next,
+    }))
+}
+
 /// Each is sought by itself: they stand anywhere in the list. Everything about
 /// all of them comes with two statements, however many reviews they are of.
 pub(super) fn at(
@@ -320,7 +457,7 @@ pub(super) fn at(
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                t.closure,t.ready,t.version AS decided,t.replies
+                t.closure,t.ready,t.version AS decided,t.replies,t.last_reply
            FROM json_each(?3) named
           CROSS JOIN public_reviews n ON n.review=json_extract(named.value,'$[0]')
           CROSS JOIN reviews r ON r.uid=n.review
@@ -343,7 +480,10 @@ pub(super) fn at(
             standing(row)?,
             row.get::<_, u32>("decided")?,
             row.get::<_, i64>("visible_at")?,
-            row.get::<_, u32>("replies")?,
+            (
+                row.get::<_, u32>("replies")?,
+                row.get::<_, u32>("last_reply")?,
+            ),
             original,
         ));
     }
@@ -368,19 +508,22 @@ pub(super) fn at(
     let mut current = of.next();
     let threads = roots
         .into_iter()
-        .map(|(root, standing, version, at, replies, presentation)| {
-            let uid = &root.revision.message.review_uid;
-            while current.is_some_and(|current| current.review_uid != *uid) {
-                current = of.next();
-            }
-            let round = current.ok_or(rusqlite::Error::InvalidQuery)?.number;
-            Ok(Discussion {
-                thread: describe(root, round, standing, version, Role::Reader, false),
-                at,
-                replies,
-                presentation,
-            })
-        })
+        .map(
+            |(root, standing, version, at, (replies, last_reply), presentation)| {
+                let uid = &root.revision.message.review_uid;
+                while current.is_some_and(|current| current.review_uid != *uid) {
+                    current = of.next();
+                }
+                let round = current.ok_or(rusqlite::Error::InvalidQuery)?.number;
+                Ok(Discussion {
+                    thread: describe(root, round, standing, version, Role::Reader, false),
+                    at,
+                    replies,
+                    last_reply,
+                    presentation,
+                })
+            },
+        )
         .collect::<Result<_>>()?;
     Ok(Facts::DiscussionsAt(DiscussionsAt { reviews, threads }))
 }

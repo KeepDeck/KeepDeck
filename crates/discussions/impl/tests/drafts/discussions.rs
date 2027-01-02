@@ -1,12 +1,13 @@
 use super::anchors::{anchored, git, selection};
+use std::collections::BTreeMap;
 use super::publication::{publish, receipt};
 use super::rounds::{assign, assigned, history, present, reply, revised, transition};
 use super::*;
 use keepdeck_discussions_api::{
     DiscussedReviewPlace, DiscussedReviews, DiscussionAt, DiscussionPage, DiscussionPlace,
-    DiscussionScope, DiscussionTotals, Discussions, DiscussionsAt, GitComparisonKind,
-    GitReviewBase, ListedDiscussion, ReplySpan, Review, ReviewItems, ReviewPage, ReviewRound,
-    ThreadAction, ThreadStatus,
+    DiscussionPlaces, DiscussionScope, DiscussionTotals, Discussions, DiscussionsAt,
+    GitComparisonKind, GitReviewBase, ListedDiscussion, ReplySpan, Review, ReviewItems, ReviewPage,
+    ReviewRound, ThreadAction, ThreadStatus,
 };
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
@@ -562,7 +563,7 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
             let names: Vec<_> = query.column_names().iter().map(|n| n.to_string()).collect();
             let rows = query.query_map([], |row| {
                 (0..names.len())
-                    .filter(|&n| names[n] != "revision")
+                    .filter(|&n| names[n] != "revision" && names[n] != "placed")
                     .map(|n| row.get::<_, rusqlite::types::Value>(n))
                     .collect::<Result<Vec<_>, _>>()
             });
@@ -586,4 +587,127 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
     };
     owner.run(&mut store, Subject::Lifecycle, forget).unwrap();
     assert_eq!(totals(&mut store, next()), DiscussionTotals::default());
+}
+
+#[test]
+fn places_held_by_a_reader_follow_every_change_of_a_pair_and_back() {
+    type Places = BTreeMap<(u32, i64), (String, bool, u32)>;
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let main = of(branch("b", b"refs/heads/main"));
+    let next = of(branch("b", b"refs/heads/next"));
+    let to = |owner: &Owner, base: &[u8]| {
+        owner.round_source(Some(branch("b", base)), Some(true));
+    };
+    let mut run = |t: &Target, r| owner.run(&mut store, Subject::User, on(t, r));
+    to(&owner, b"refs/heads/main");
+
+    // More in one change than a page of changes holds.
+    let first = draft(run(&git(), anchored(None, "0", selection(b"a.rs", 0))));
+    let uid = first.message.review_uid.clone();
+    let mut batch = vec![first];
+    for line in 1..130 {
+        let request = anchored(Some(&uid), &line.to_string(), selection(b"a.rs", line));
+        batch.push(draft(run(&git(), request)));
+    }
+    let empty = draft(run(&git(), create(None, "other", "other")));
+    let other = &empty.message.review_uid;
+    receipt(run(&git(), publish(other, "other", &[&empty])));
+
+    let take = |held: &mut Places, page: &DiscussionPlaces| {
+        held.retain(|(number, _), _| !page.left.contains(number));
+        for review in &page.reviews {
+            for thread in &review.threads {
+                let place = (
+                    thread.thread_id.clone(),
+                    thread.open,
+                    thread.span.lines.start,
+                );
+                held.insert((review.number, thread.at), place);
+            }
+        }
+    };
+    let mut read = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
+                    of: &DiscussionScope,
+                    held: &mut Places,
+                    since: Option<i64>| {
+        let (mut revision, mut after, mut count) = (None, None, 0);
+        loop {
+            let request = Request::DiscussionPlaces {
+                of: of.clone(),
+                since,
+                after,
+            };
+            let Ok(Reply::DiscussionPlaces(page)) = run(&stored(), request) else {
+                panic!()
+            };
+            take(held, &page);
+            count += page.reviews.iter().map(|r| r.threads.len()).sum::<usize>();
+            revision.get_or_insert(page.totals.revision);
+            after = page.next;
+            if after.is_none() {
+                return (revision.unwrap(), count);
+            }
+        }
+    };
+    let mut held = Places::new();
+    let (mut known, count) = read(&mut run, &main, &mut held, None);
+    assert_eq!(count, 0);
+    let mut follow = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>, changed| {
+        let (now, count) = read(run, &main, &mut held, Some(known));
+        assert_eq!(count, changed);
+        known = now;
+        let mut fresh = Places::new();
+        read(run, &main, &mut fresh, None);
+        assert_eq!(held, fresh);
+        held.len()
+    };
+
+    receipt(run(
+        &git(),
+        publish(&uid, "all", &batch.iter().collect::<Vec<_>>()),
+    ));
+    assert_eq!(follow(&mut run, 130), 130);
+    let close = transition(&batch[7], 1, 0, "close", ThreadAction::Resolve, "");
+    run(&stored(), close).unwrap();
+    assert_eq!(follow(&mut run, 1), 130);
+    // A reply moves nothing, and is not told of here.
+    let answer = draft(run(&git(), reply(&batch[3], 1, "answer")));
+    receipt(run(&git(), publish(&uid, "answer", &[&answer])));
+    assert_eq!(follow(&mut run, 0), 130);
+
+    let mut present = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
+                       t: &Target,
+                       round,
+                       base: &[u8]| {
+        to(&owner, base);
+        let request = Request::Present {
+            current: ReviewRound {
+                review_uid: uid.clone(),
+                number: round,
+            },
+            assignment_epoch: None,
+            confirmed: true,
+            key: format!("round {round}"),
+        };
+        run(t, request).unwrap();
+    };
+    present(&mut run, &revised(), 1, b"refs/heads/next");
+    assert_eq!(follow(&mut run, 0), 0);
+    let mut moved = Places::new();
+    assert_eq!(read(&mut run, &next, &mut moved, None).1, 130);
+    // Closed while it was away, and back again.
+    let close = transition(&batch[9], 2, 0, "away", ThreadAction::Resolve, "");
+    run(&stored(), close).unwrap();
+    present(&mut run, &git(), 2, b"refs/heads/main");
+    assert_eq!(follow(&mut run, 130), 130);
+
+    // A state this pair never had says nothing of what came since.
+    let request = Request::DiscussionPlaces {
+        of: main.clone(),
+        since: Some(1_000),
+        after: None,
+    };
+    assert_eq!(run(&stored(), request), Err(Failure::Conflict));
 }

@@ -90,9 +90,26 @@ fn totals(row: &Row<'_>) -> Result<DiscussionTotals> {
     })
 }
 
-/// A public review has something new, and so many more open threads. Its
-/// latest round says which pair lists them from now on.
-pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result<Home> {
+/// The number of the change this transaction makes to a public review.
+fn next_revision(tx: &Transaction<'_>, review: &str) -> Result<i64> {
+    tx.query_row(
+        "UPDATE review_counters SET revision=revision+1
+          WHERE workspace=(SELECT workspace FROM public_reviews WHERE review=?1)
+         RETURNING revision",
+        [review],
+        |row| row.get(0),
+    )
+}
+
+/// A public review has something new, and so many more open threads. Answers
+/// where it is listed, and the number of the change.
+pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result<(Home, i64)> {
+    let revision = next_revision(tx, review)?;
+    Ok((list(tx, review, opened, revision)?, revision))
+}
+
+/// Its latest round says which pair lists the review from now on.
+fn list(tx: &Transaction<'_>, review: &str, opened: i64, revision: i64) -> Result<Home> {
     let (workspace, source, old, rank, provenance) = tx.query_row(
         "SELECT n.workspace,r.source,n.pair,-n.number,c.provenance
            FROM public_reviews n JOIN reviews r ON r.uid=n.review
@@ -138,12 +155,13 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
         )?;
         entered = old.pair != pair;
         if entered {
-            shift(tx, &old, &source, -i64::from(before.open))?;
-            threads::moved(tx, &old, &pair)?;
+            shift(tx, &old, &source, -i64::from(before.open), revision)?;
+            threads::moved(tx, &old, revision, &pair)?;
         }
     }
     let open = i64::from(before.open) + opened;
-    shift(tx, &home, &source, if entered { open } else { opened })?;
+    let more = if entered { open } else { opened };
+    shift(tx, &home, &source, more, revision)?;
     tx.execute(
         "INSERT INTO discussion_reviews(workspace,pair,done,rank,review,round,presentation,provenance,
                                         author,assignment_uuid,epoch,open,revision)
@@ -158,7 +176,7 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
             home.pair,
             home.rank,
             open,
-            before.revision + 1
+            revision
         ],
     )?;
     tx.execute(
@@ -168,15 +186,21 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
     Ok(home)
 }
 
-fn shift(tx: &Transaction<'_>, home: &Home, source: &str, opened: i64) -> Result<()> {
+fn shift(
+    tx: &Transaction<'_>,
+    home: &Home,
+    source: &str,
+    opened: i64,
+    revision: i64,
+) -> Result<()> {
     let known = tx.execute(
-        "UPDATE review_pairs SET open=open+?3,revision=revision+1 WHERE workspace=?1 AND pair=?2",
-        params![home.workspace, home.pair, opened],
+        "UPDATE review_pairs SET open=open+?3,revision=?4 WHERE workspace=?1 AND pair=?2",
+        params![home.workspace, home.pair, opened, revision],
     )?;
     if known == 0 {
         tx.execute(
-            "INSERT INTO review_pairs(workspace,pair,source,open,revision) VALUES(?1,?2,?3,?4,1)",
-            params![home.workspace, home.pair, source, opened],
+            "INSERT INTO review_pairs(workspace,pair,source,open,revision) VALUES(?1,?2,?3,?4,?5)",
+            params![home.workspace, home.pair, source, opened, revision],
         )?;
     }
     Ok(())
@@ -195,8 +219,9 @@ pub(super) fn decided(tx: &Transaction<'_>, last: &Decision) -> Result<()> {
             })
         },
     )?;
-    let opened = threads::decided(tx, &home, last)?;
-    changed(tx, review, opened)?;
+    let revision = next_revision(tx, review)?;
+    let opened = threads::decided(tx, &home, revision, last)?;
+    list(tx, review, opened, revision)?;
     Ok(())
 }
 
@@ -213,9 +238,9 @@ pub(in crate::infrastructure) fn index_pairs(tx: &Transaction<'_>) -> Result<()>
         .query_row([&review], |row| row.get::<_, String>(0))
         .optional()?
     {
-        let home = changed(tx, &found, 0)?;
-        let open = threads::build(tx, &home, &found)?;
-        changed(tx, &found, open)?;
+        let (home, revision) = changed(tx, &found, 0)?;
+        let open = threads::build(tx, &home, revision, &found)?;
+        list(tx, &found, open, revision)?;
         review = found;
     }
     Ok(())

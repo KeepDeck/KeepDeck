@@ -189,6 +189,7 @@ pub(crate) enum Facts {
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     Discussions(keepdeck_discussions_api::Discussions),
     DiscussionsAt(keepdeck_discussions_api::DiscussionsAt),
+    DiscussionPlaces(keepdeck_discussions_api::DiscussionPlaces),
     /// The page before was read from another state.
     DiscussionsMoved,
     OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
@@ -314,6 +315,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                     Request::Input(_)
                         | Request::Discussions { .. }
                         | Request::DiscussionsAt { .. }
+                        | Request::DiscussionPlaces { .. }
                         | Request::OpenDiscussions { .. }
                         | Request::DiscussedReviews { .. }
                         | Request::Assign { .. }
@@ -447,6 +449,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::Reviews { .. }
             | Request::Discussions { .. }
             | Request::DiscussionsAt { .. }
+            | Request::DiscussionPlaces { .. }
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
@@ -631,6 +634,13 @@ fn valid(operation: &Operation) -> bool {
             Request::DiscussionsAt { threads } => {
                 target.presentation == Presentation::Unavailable && valid_threads(threads)
             }
+            Request::DiscussionPlaces { of, since, after } => {
+                target.presentation == Presentation::Unavailable
+                    && !matches!(of, DiscussionScope::Review(_))
+                    && valid_scope(of)
+                    && since.is_none_or(|revision| revision >= 0)
+                    && after.is_none_or(|place| place.review > 0 && place.message > 0)
+            }
             Request::OpenDiscussions { of } => {
                 target.presentation == Presentation::Unavailable && valid_scope(of)
             }
@@ -733,11 +743,16 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::DiscussionsAt { .. }, Facts::DiscussionsAt(found)) => {
             Answer(Ok(Reply::DiscussionsAt(found)))
         }
+        (Request::DiscussionPlaces { .. }, Facts::DiscussionPlaces(page)) => {
+            Answer(Ok(Reply::DiscussionPlaces(page)))
+        }
         (Request::DiscussedReviews { .. }, Facts::DiscussedReviews(page)) => {
             Answer(Ok(Reply::DiscussedReviews(page)))
         }
         (
-            Request::Discussions { .. } | Request::DiscussedReviews { .. },
+            Request::Discussions { .. }
+            | Request::DiscussionPlaces { .. }
+            | Request::DiscussedReviews { .. },
             Facts::DiscussionsMoved,
         ) => Answer(Err(Failure::Conflict)),
         (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(totals)) => {
