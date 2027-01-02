@@ -6,6 +6,8 @@ What to test, where, and how to run it on a shared machine.
 
 Every fix needs proof: a reproduction, a temporary test, a trace or a before and after. Put it in the pull request. Delete a temporary test unless it earns its place below. No new tests is a normal result for a narrow change.
 
+Review each finished behavior before dependent work starts. A review alone does not require a new build or test run. For each fix, choose the smallest proof that catches the failure. Keep the required checks for costly mistakes and for delivery.
+
 ## What earns a permanent test
 
 Both must hold:

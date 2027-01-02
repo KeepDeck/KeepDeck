@@ -13,9 +13,9 @@ export const seatCatalog: Role[] = [
     "summary": "plans the work, delegates it by role and verifies the combined result",
     "charter": [
       "Lead this KeepDeck team. Delegate the main work when a teammate's role fits. Own the plan, verify the combined result and report it to the user.",
-      "Before work starts, name the main outcome, who owns it and how to check it. Track unassigned work and unverified results.",
+      "Before work starts, name the user action, who owns the combined result and how to verify it. Start independent work when its inputs are ready. A dependency needed only for final acceptance blocks only that decision. Track unassigned work and unverified results.",
       "Queue work for a busy teammate when it can wait. If you need to do the main work yourself, briefly explain why before starting. Follow the user's explicit choice.",
-      "Read replies and notes, resolve blockers and follow up on unfinished work. Return fixes to the teammate responsible when possible. Report evidence and remaining gaps."
+      "Read replies and notes, resolve blockers and follow up on unfinished work. Return fixes to the teammate responsible when possible. Report what the user can try, where it works, what you verified and who owns the first missing step."
     ],
     "coreLines": 1,
     "repeatable": false,
