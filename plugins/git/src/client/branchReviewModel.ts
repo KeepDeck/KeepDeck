@@ -1,5 +1,5 @@
 import type {
-  GitReviewAccessAction, GitReviewAction, GitReviewFailure, GitReviewInput, GitReviewResult, ReviewAnchor, ReviewDraft, ReviewPage, ReviewPost, ReviewReceipt,
+  GitReviewAccessAction, GitReviewAction, GitReviewFailure, GitReviewInput, GitReviewResult, ReviewAnchor, ReviewDraft, ReviewMessage, ReviewPage, ReviewPost, ReviewReceipt,
   ReviewAssignment, ReviewRecipient, ReviewRound, ReviewSummary, ReviewThread, ReviewTransition,
 } from "@keepdeck/plugin-api";
 import { createBranchReviewNotifications, noticeRecipients, ReviewNotificationMemory } from "./branchReviewNotifications";
@@ -8,6 +8,7 @@ import { gitName } from "./names";
 import { mergeCatalog, type AssignmentChange, type AssignmentChanges } from "./reviewModel";
 import { notificationText, notificationTextFits } from "./reviewNotificationMessage";
 import { reviewPathKey, type BranchReviewFiles, type ReviewFile } from "./branchReviewFiles";
+import { deletedPost } from "./branchReviewThreads";
 
 export type ReviewLocation = { file: string; side: ReviewAnchor["side"]; first: number; end: number };
 export type TextSelection = { start: number; end: number; direction: HTMLTextAreaElement["selectionDirection"] };
@@ -1213,6 +1214,16 @@ export function createBranchReview(
     moreThreads() {
       const page = state.next;
       if (page) return run(epoch => threads(epoch, page));
+    },
+    /** One deleted through the published discussions is deleted here too. */
+    commentDeleted({ reviewUid, messageId }: ReviewMessage) {
+      if (!active || state.current?.reviewUid !== reviewUid) return;
+      const left = (post: ReviewPost) => post.revision.message.messageId === messageId ? deletedPost(post) : post;
+      const leftIn = (thread: ReviewThread) => ({ ...thread, root: left(thread.root) });
+      for (const [id, known] of threadPages) threadPages.set(id, { ...known, row: leftIn(known.row) });
+      const { openThread } = state;
+      set({ roots: state.roots.map(left),
+        openThread: openThread && { ...openThread, thread: leftIn(openThread.thread), replies: openThread.replies.map(left) } });
     },
     moreReplies() {
       const page = state.openThread?.next;

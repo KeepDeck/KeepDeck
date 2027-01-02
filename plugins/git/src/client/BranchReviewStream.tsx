@@ -33,7 +33,7 @@ import {
   type InlineNote, type ReviewContext, type ReviewMode, type StreamRow,
 } from "./branchReviewRows";
 import {
-  keepRecent, noDiscussions, noticeThread, readThread, threadKey, withOpen, type DiscussedThread, type InlineDiscussions, type ReplyStop,
+  keepRecent, lastReplyOf, noDiscussions, noticeThread, readThread, threadKey, withOpen, type DeleteComment, type DiscussedThread, type InlineDiscussions, type ReplyStop,
   type ThreadKey, type ThreadLayout, type ThreadReading,
 } from "./branchReviewThreads";
 import "./branchReview.css";
@@ -140,6 +140,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const [drawer, setDrawer] = useState(false);
   const [discussions, setDiscussions] = useState(false);
   // All discussions of this branch and base, not those of the chosen review.
+  const { remove: removeComment } = published;
+  const remove = useMemo<DeleteComment | undefined>(() => removeComment && (async post => {
+    const failure = await removeComment(post);
+    if (!failure) model.commentDeleted(post.revision.message);
+    return failure;
+  }), [removeComment, model]);
   const all = "readReviews" in published ? { store: published, view: published.getSnapshot() } : undefined;
   const [chosenOnly, setChosenOnly] = useState(false);
   const [quoted, setQuoted] = useState<{ open?: ThreadKey; last?: ThreadKey }>({});
@@ -519,7 +525,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const number = typeof point?.at === "number" ? point.at : point?.page?.first;
     const held = talk.replies(key);
     const here = !!held?.rows.length && (number === undefined || (number >= held.first && number < held.first + held.rows.length));
-    if (talk.thread(key)?.replies && !here) published.openReplies(key, number, point?.page);
+    const item = talk.thread(key);
+    if (item && lastReplyOf(item) > 0 && !here) published.openReplies(key, number, point?.page);
   }
 
   // The panel takes the focus to its heading as it opens. Then it goes back to
@@ -732,7 +739,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const wanted = stop?.number;
     const here = !!held?.rows.length && (wanted === undefined || (wanted >= held.first && wanted < held.first + held.rows.length));
     // Its text may not be here yet to say that it has none.
-    if (talk.thread(key)?.replies !== 0 && !here) published.openReplies(key, wanted);
+    const item = talk.thread(key);
+    if (!(item && lastReplyOf(item) === 0) && !here) published.openReplies(key, wanted);
   }
 
   /** Go to a discussion under its line. False when it has no line in this
@@ -756,7 +764,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (openThread(key)) return setQuoted({ last: key });
     setQuoted({ open: key, last: key });
     if (!list) openList(all);
-    if (talk.thread(key)?.replies !== 0 && !talk.replies(key)?.rows.length) published.openReplies(key);
+    const item = talk.thread(key);
+    if (!(item && lastReplyOf(item) === 0) && !talk.replies(key)?.rows.length) published.openReplies(key);
   }
 
   /** To the discussion before or after the one shown last, in the order of the
@@ -781,7 +790,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   function answered(key: ThreadKey) {
     const item = talk.thread(key);
     // One's own reply is not news.
-    if (item) readThread(threadReading.seen, key, item.replies + 1);
+    if (item) readThread(threadReading.seen, key, lastReplyOf(item) + 1);
     setFocusAnswer(undefined);
     published.changed(key);
   }
@@ -1033,10 +1042,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       const input = answers.get(thread);
       return <div data-thread={thread} data-review-editor={input && key} tabIndex={-1}>
         <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
-          seen={threadReading.seen.get(thread) ?? item.replies} input={input}
+          seen={threadReading.seen.get(thread) ?? lastReplyOf(item)} input={input}
           focusInput={!destination && !!input && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} canReadEnd={!!published.latestReplies}
           layout={threadLayouts.current.get(thread)} room={reading.settling(thread)} keepLayout={layout => keepRecent(threadLayouts.current, thread, layout)}
-          model={model} seats={review.seats} panes={panes} copy={copy}
+          model={model} seats={review.seats} panes={panes} copy={copy} remove={remove}
           toggle={() => toggleThread(thread, location)} load={where => loadReplies(thread, where)}
           go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}
           steps={threadSteps(thread, item)}>
@@ -1301,7 +1310,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           })}
         </div>
       </div>
-      {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
+      {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy} remove={remove}
         actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}</>}
         quotation={{ panel: quotePanel, onScroll: () => { quote.scrolled(); quote.note(); tellShown(); }, load: loadReplies, room: quotedKey !== undefined && quote.settling(quotedKey),
           layout: quoted.open === undefined ? undefined : threadLayouts.current.get(quoted.open),
@@ -1311,7 +1320,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           if (!openThread(key)) return false;
           setQuoted({ last: key });
           return true;
-        }} /> : showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy}
+        }} /> : showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy} remove={remove}
         assign={assignButton} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar discussed={discussed} files={visible} listing={listing} viewed={viewed} active={active} filter={filter}

@@ -10,9 +10,11 @@ const key = (thread: number) => threadKey("review", `thread-${thread}`);
 
 /** A review with so many threads, the newest last, each with so many replies. */
 function host(threads: number, replies: number) {
-  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), denied: false, asked: [] as GitReviewAccessAction[] };
+  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), deleted: new Set<string>(), denied: false, asked: [] as GitReviewAccessAction[] };
   const post = (thread: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
-    message: { reviewUid: "review", messageId }, threadId: thread, anchor: null, version: 1, round: 1, body: messageId } });
+    message: { reviewUid: "review", messageId }, threadId: thread, anchor: null, version: 1, round: 1, body: state.deleted.has(messageId) ? "" : messageId },
+    ...(state.deleted.has(messageId) && { deleted: true }) });
+  const live = () => state.replies - [...state.deleted].filter(id => id.startsWith("reply-")).length;
   const review = { number: 1, snapshot: "tip", current: { reviewUid: "review", number: 1 } };
   const access = async (action: GitReviewAccessAction): Promise<GitReviewAccessAnswer> => {
     state.asked.push(action);
@@ -36,11 +38,11 @@ function host(threads: number, replies: number) {
       const edge = before ? numbers[0] : numbers[numbers.length - 1];
       return { ...ok, result: { kind: "discussions", ...totals, reviews,
         items: numbers.map(at => ({ reviewUid: "review", threadId: `thread-${at}`, snapshot: "tip", at, author: { kind: "user" }, round: 1, status: status(at),
-          version: 1, replies: state.replies, lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: `root-${at}`, cut: false })),
+          version: 1, replies: live(), lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: `root-${at}`, cut: false })),
         next: left.length > 16 && edge ? { revision: state.revision, review: 1, message: edge } : null } };
     }
     if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews,
-      items: action.threads.map(({ at }) => ({ snapshot: "tip", at, replies: state.replies, lastReply: state.replies, thread: { root: post(`thread-${at}`, `root-${at}`),
+      items: action.threads.map(({ at }) => ({ snapshot: "tip", at, replies: live(), lastReply: state.replies, thread: { root: post(`thread-${at}`, `root-${at}`),
         status: status(at), version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })) } };
     if (action.kind === "discussionPlaces") {
       const { since, after } = action;
@@ -49,6 +51,11 @@ function host(threads: number, replies: number) {
       return { ...ok, result: { kind: "discussionPlaces", ...totals, left: [], next: left.length > 50 ? { revision: state.revision, review: 1, message: page[49] } : null,
         items: [{ reviewUid: "review", number: 1, snapshot: "tip",
           threads: page.map(at => ({ threadId: `thread-${at}`, at, open: status(at) === "open", span: { path: "a.ts", side: "after", lines } })) }] } };
+    }
+    if (action.kind === "deleteComment") {
+      state.deleted.add(action.message.messageId);
+      state.revision++;
+      return { ...ok, result: { kind: "commentDeleted" } };
     }
     if (action.kind !== "review" || action.page.kind === "rounds") return { ok: false, error: "invalid" };
     const { page } = action;
@@ -215,6 +222,37 @@ it("keeps a bounded part of long threads and returns to the page a person was at
   expect(held).toHaveLength(8);
   expect(held).toContain(key(1));
   expect(held).toContain(key(10));
+  stop();
+});
+
+it("keeps every other reply in its place when one is deleted, here or in another window", async () => {
+  const { state, access } = host(2, 40);
+  const store = createBranchDiscussions(access, branch);
+  const stop = store.start();
+  await store.refresh();
+  store.retainReplies([{ key: key(1), first: 25, last: 40 }]);
+  store.openReplies(key(1));
+  await settle();
+  store.moreReplies(key(1), "earlier");
+  await settle();
+  const shown = () => present(store.getSnapshot().replies(key(1)), "replies");
+  const texts = () => shown().rows.map(post => post.revision.body);
+  const without = (...numbers: number[]) => Array.from({ length: 32 }, (_, index) => numbers.includes(index + 9) ? "" : `reply-${index + 9}`);
+  expect(texts()).toEqual(without());
+
+  expect(await present(store.remove, "remove")(shown().rows[20])).toBeUndefined();
+  expect(texts()).toEqual(without(29));
+  await settle();
+  expect(shown()).toMatchObject({ first: 9, more: false });
+  expect(store.getSnapshot().thread(key(1))).toMatchObject({ replies: 39, lastReply: 40 });
+
+  state.deleted.add("reply-12").add("root-1");
+  state.revision++;
+  await store.refresh();
+  await settle();
+  expect(texts()).toEqual(without(12, 29));
+  expect(shown()).toMatchObject({ first: 9, more: false });
+  expect(store.getSnapshot().thread(key(1))?.thread.root).toMatchObject({ deleted: true, revision: { body: "" } });
   stop();
 });
 

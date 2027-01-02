@@ -206,6 +206,10 @@ To remove one of your saved drafts, choose **Discard saved draft** and **Confirm
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
+### Delete a published comment
+
+To delete a comment or a reply of yours, open its discussion, choose **Delete** beside your name and confirm **Delete comment**. Its text is removed for good, and **Comment deleted** stands in its place for everyone, agents included. The other replies, the decisions and the status of the discussion stay. An agent that has already read the text may still have it in its conversation.
+
 ### Decide on a discussion
 
 Open the comparison for the review's current round. In **Discussions**, choose a thread to act under its line or beside its quotation. If **Choose review #… to decide** appears, use it to load the actions for that review.

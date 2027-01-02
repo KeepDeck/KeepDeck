@@ -972,7 +972,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   const discussions: InlineDiscussions = {
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getSnapshot: () => current,
-    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(), changed: vi.fn(),
+    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(), changed: vi.fn(), remove: vi.fn(async () => undefined),
   };
   const arrive = (next: ThreadReplies) => act(async () => {
     replies = new Map([[secondKey, next]]);
@@ -1005,6 +1005,18 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
     expect(discussions.retainReplies).toHaveBeenLastCalledWith([{ key: secondKey }]);
     await arrive(run(25, 40));
     expect(second().querySelectorAll("[data-reply]")).toHaveLength(16);
+
+    // Deleting asks first, and keeps the focus whatever the answer.
+    const last = () => present(second().querySelector<HTMLElement>('[data-reply="40"]'), "last reply");
+    await click("Delete", last());
+    expect(document.activeElement?.textContent).toBe("Cancel");
+    await click("Cancel", last());
+    expect(document.activeElement?.textContent).toBe("Delete");
+    expect(discussions.remove).not.toHaveBeenCalled();
+    await click("Delete", last());
+    await click("Delete comment", last());
+    expect(discussions.remove).toHaveBeenCalledExactlyOnceWith(replies.get(secondKey)?.rows[15]);
+    expect(last().contains(document.activeElement)).toBe(true);
 
     await click("Reply", second());
     expect(document.activeElement).toBe(field());

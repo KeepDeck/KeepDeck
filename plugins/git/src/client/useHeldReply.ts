@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { stopInside, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
+import { lastReplyOf, stopInside, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
 
 /** A point in an open discussion, and where it stands in the view. */
 export type HeldPoint = {
@@ -233,7 +233,8 @@ export function useHeldReply(input: Input) {
     if (point.at !== "field" && point.at !== undefined) {
       const replies = talk.replies(key);
       if (!replies?.rows.length) {
-        const ask = point.ask && !replies && !!talk.thread(key)?.replies;
+        const item = talk.thread(key);
+        const ask = point.ask && !replies && !!item && lastReplyOf(item) > 0;
         // The room kept for the replies already has a place for this one.
         const thread = threadNode(node, key);
         const off = thread ? gap(thread, null, point) : undefined;

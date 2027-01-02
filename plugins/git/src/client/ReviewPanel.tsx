@@ -145,10 +145,10 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
     return (
       <div className="kdg-post" key={revision.message.messageId}>
         <strong>{name(author)}</strong> · Round {revision.round}
-        <Button size="sm" variant="ghost" onClick={() => void copy(revision.body)}>Copy</Button>
+        {!item.deleted && <Button size="sm" variant="ghost" onClick={() => void copy(revision.body)}>Copy</Button>}
         {publicationId && publicationId !== state.delivery?.publicationId &&
           <Button size="sm" variant="ghost" disabled={loading} onClick={() => void model.check(item)}>Check delivery</Button>}
-        {message(revision.body)}
+        {item.deleted ? <div><small>Comment deleted</small></div> : message(revision.body)}
         {active && report()}
       </div>
     );

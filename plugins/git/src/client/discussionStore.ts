@@ -4,7 +4,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadIdOf, threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  deletedPost, lastReplyOf, threadIdOf, threadKey, type DeleteComment, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
 import { readPlaces, type HeldPlaces, type ThreadSpot } from "./discussionPlaces";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
@@ -104,7 +104,9 @@ type List = {
   failure?: GitReviewFailure;
 };
 type ReplyPage = ReplySpan & { rows: ReviewPost[]; characters: number };
-type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; full?: ThreadReplies["full"]; view?: ThreadReplies };
+/** `gone` is how many replies of the thread were deleted when the first of the
+ * pages was asked for. */
+type Replies = { pages: ReplyPage[]; ended: boolean; gone?: number; reading?: boolean; failure?: GitReviewFailure; full?: ThreadReplies["full"]; view?: ThreadReplies };
 type Group = { of: ReviewDiscussionScope; items: ReviewChoice[]; revision?: number; next?: { revision: number; review: number } | null };
 
 const unavailable = { ok: false, error: "unavailable" } as const;
@@ -236,7 +238,7 @@ export function createBranchDiscussions(
     const { pages, ended, reading, failure, full } = value;
     const first = pages[0]?.first ?? 1;
     const last = first + pages.reduce((count, page) => count + page.rows.length, 0) - 1;
-    const more = !ended || (item?.lastReply ?? item?.replies ?? 0) > last;
+    const more = !ended || (item ? lastReplyOf(item) : 0) > last;
     const old = value.view;
     if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure, full };
     return value.view;
@@ -583,6 +585,7 @@ export function createBranchDiscussions(
     refused.clear();
     changedView();
     void readMissing();
+    incoming = incoming.then(readDeleted);
     if (pair.revision !== undefined && (placed?.revision ?? -1) < pair.revision) {
       const now = await readPlaces(ask, of, placed, pair.revision);
       if (lost()) return;
@@ -695,7 +698,7 @@ export function createBranchDiscussions(
     const old = replies.get(key);
     if (!epoch || !spot(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
     const started = epoch;
-    put(key, { reading: true, failure: undefined, full: undefined });
+    put(key, { reading: true, failure: undefined, full: undefined, gone: old?.pages.length ? old.gone : goneFrom(key) });
     changedView();
     incoming = incoming.then(() => epoch === started ? readPage(key, where, near, page) : undefined);
     return incoming;
@@ -734,7 +737,7 @@ export function createBranchDiscussions(
     const ended = from !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
     if (!arrived) return done({ ended });
     mark(key, arrived);
-    const pages = where === "latest" ? [arrived] : where === "earlier" ? [arrived, ...held] : [...held, arrived];
+    const pages = where === "latest" ? [arrived] : where === "earlier" ? [arrived, ...now.pages] : [...now.pages, arrived];
     const side = where === "latest" ? before === undefined ? "later" : "earlier" : where;
     done(makeRoom(key, pages, ended, arrived, side) ? {} : { full: side });
   }
@@ -757,6 +760,57 @@ export function createBranchDiscussions(
       return "thread" in item ? { ...item, thread } : { ...item, status, closure, version };
     });
   }
+
+  function goneFrom(key: ThreadKey) {
+    const item = kept.get(key) ?? listedThread(key);
+    return item?.lastReply === undefined ? undefined : item.lastReply - item.replies;
+  }
+
+  /** Let go of deleted texts wherever they are held. Nothing moves, and the
+   * counts come with the next reading. */
+  function erase(key: ThreadKey, messages: ReadonlySet<string>) {
+    const left = (post: ReviewPost) => messages.has(post.revision.message.messageId) ? deletedPost(post) : post;
+    const held = replies.get(key);
+    if (held?.pages.length) put(key, { pages: held.pages.map(page => {
+      const rows = page.rows.map(left);
+      return { ...page, rows, characters: sum(rows.map(post => ({ characters: characters(post) }))) };
+    }) });
+    kept = new Map([...kept].map(([other, item]) =>
+      [other, other === key ? { ...item, thread: { ...item.thread, root: left(item.thread.root) } } : item]));
+    changedView();
+  }
+
+  /** Replies that are held are not read again, and some of them may have been
+   * deleted elsewhere. Only a thread that lost any is asked about. */
+  async function readDeleted() {
+    for (const [key, { pages, gone }] of [...replies]) {
+      const now = goneFrom(key);
+      const known = spot(key);
+      if (!pages.length || !known || now === undefined || now === gone) continue;
+      const deleted = new Set<string>();
+      const { end } = pages[pages.length - 1];
+      let after = pages[0].start - 1;
+      while (after < end) {
+        const answer = await ask({ kind: "review", reviewUid: known.reviewUid, page: { kind: "replies", threadId: threadIdOf(key), after } });
+        if (!answer) return;
+        const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
+        // Asked again with the next reading.
+        if (!result?.span || result.items.kind !== "replies" || result.span.end <= after) break;
+        for (const post of result.items.rows) if (post.deleted) deleted.add(post.revision.message.messageId);
+        after = result.span.end;
+      }
+      if (deleted.size) erase(key, deleted);
+      if (after >= end && replies.has(key)) put(key, { gone: now });
+    }
+  }
+
+  const remove: DeleteComment = async ({ revision: { message, threadId } }) => {
+    const answer = await ask({ kind: "deleteComment", message });
+    if (!answer) return "denied";
+    if (!answer.ok) return answer.error;
+    erase(threadKey(message.reviewUid, threadId), new Set([message.messageId]));
+    void refresh();
+  };
 
   const assigned: AssignmentChange = ({ reviewUid }: ReviewRound, assignment) => {
     if (!epoch) return;
@@ -837,10 +891,12 @@ export function createBranchDiscussions(
       changedView();
       void readKept().then(changedView);
     },
+    remove: access && remove,
     changed(key, thread) {
       if (thread) decided(key, thread);
       const known = view.replies(key);
-      const atEnd = known ? !known.more : view.thread(key)?.replies === 0;
+      const item = view.thread(key);
+      const atEnd = known ? !known.more : !!item && lastReplyOf(item) === 0;
       void refresh().then(() => atEnd ? readReplies(key, replies.get(key)?.pages.length ? "later" : "latest") : undefined);
     },
   };

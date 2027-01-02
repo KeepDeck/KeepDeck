@@ -27,6 +27,8 @@ export interface ReviewChoice {
 export interface ReviewPost {
   id: string;
   body: string;
+  /** Its author deleted it, and the body is empty. */
+  deleted?: boolean;
   round: number;
 }
 

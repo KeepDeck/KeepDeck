@@ -1,10 +1,11 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewRound, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
+import type { GitReviewFailure, ReviewDraft, ReviewPost, ReviewRecipient, ReviewRound, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { authorName, reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
+import type { DeleteComment } from "./branchReviewThreads";
 import { gitName } from "./names";
 import { transferThread, type BranchInput, type BranchReviewModel, type ReviewLocation, type TransferDestination, type TransferSource } from "./branchReviewModel";
 
@@ -63,7 +64,7 @@ export function BranchDraftTransfer({ source, destination, thread, round, enable
       : busy ? "Loading discussion…" : "Discussion unavailable" : destination
       ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
       : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>
-    {thread && <div className="kd-selectable">{thread.root.revision.body}</div>}
+    {thread && <div className="kd-selectable">{thread.root.deleted ? commentDeleted : thread.root.revision.body}</div>}
     {selectedQuote && (!reply || selectedQuote !== quote) && <div className="kdg-quote">
       <pre className="kd-selectable">{selectedQuote}</pre>
     </div>}
@@ -183,11 +184,46 @@ export function SavedBranchDraft({ item, location, copy, edit, enabled }: {
   </article>;
 }
 
-export function BranchPost({ post, seats, panes, copy }: {
-  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText;
+export const commentDeleted = "Comment deleted";
+
+export function BranchPost({ post, seats, panes, copy, remove }: {
+  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText; remove?: DeleteComment;
 }) {
-  return <div className="kdg-post">
-    <strong>{authorName(post.author, seats, panes)}</strong>
-    <ReviewText text={post.revision.body} copy={copy} />
+  const place = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
+  const own = !!remove && !post.deleted && post.author.kind === "user";
+  const what = post.revision.isReply ? "reply" : "comment";
+  return <div ref={place} className="kdg-post" tabIndex={-1}>
+    <div className="kdg-review-row">
+      <strong>{authorName(post.author, seats, panes)}</strong>
+      {own && <Button ref={opener} size="sm" variant="ghost" className="kdg-post-delete" label={`Delete your ${what}`} expanded={asking}
+        onClick={() => setAsking(!asking)}>Delete</Button>}
+    </div>
+    {post.deleted ? <small>{commentDeleted}</small> : <ReviewText text={post.revision.body} copy={copy} />}
+    {own && asking && <ConfirmDelete what={what} cancel={() => {
+      opener.current?.focus({ preventScroll: true });
+      setAsking(false);
+    }} confirm={() => {
+      // The question goes with the text, and the focus must not go with it.
+      place.current?.focus({ preventScroll: true });
+      return remove(post);
+    }} />}
+  </div>;
+}
+
+function ConfirmDelete({ what, cancel, confirm }: { what: string; cancel(): void; confirm(): ReturnType<DeleteComment> }) {
+  const safe = useRef<HTMLButtonElement>(null);
+  const [state, setState] = useState<{ deleting?: boolean; failure?: GitReviewFailure }>({});
+  useLayoutEffect(() => { safe.current?.focus({ preventScroll: true }); }, []);
+  return <div className="kdg-review-row" role="alert">
+    <strong>Delete your {what}?</strong>
+    <small>Other replies will stay.</small>
+    <Button ref={safe} size="sm" disabled={state.deleting} onClick={cancel}>Cancel</Button>
+    <Button size="sm" className="kdg-post-confirm" disabled={state.deleting} onClick={() => {
+      setState({ deleting: true });
+      void confirm().then(failure => setState({ failure }));
+    }}>{state.deleting ? "Deleting…" : "Delete comment"}</Button>
+    {state.failure && <span>{reviewErrors[state.failure]}</span>}
   </div>;
 }
