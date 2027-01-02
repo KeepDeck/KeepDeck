@@ -218,6 +218,13 @@ export function createBranchDiscussions(
     replies.set(key, next);
   }
 
+  /** Without a reply it takes none of the room there is for them, so it is
+   * never let go for another. It stays only while it is read or open. */
+  function dropEmpty(key: ThreadKey) {
+    const value = replies.get(key);
+    if (value && !value.pages.length && !value.reading && key !== brought && !retained.some(item => item.key === key)) replies.delete(key);
+  }
+
   function clear(failure?: GitReviewFailure) {
     pair = { ...list(of, false), failure };
     narrowed = undefined;
@@ -585,6 +592,7 @@ export function createBranchDiscussions(
     const held = replies.get(key)?.pages;
     const done = (patch: Partial<Replies>) => {
       put(key, { ...patch, reading: false });
+      dropEmpty(key);
       changedView();
     };
     if (!held) return;
@@ -670,10 +678,12 @@ export function createBranchDiscussions(
     moreReviews: name => readGroup(name, true),
     retainReplies(shown) {
       const same = shown.length === retained.length && shown.every(({ key }, index) => key === retained[index].key);
+      const left = same ? [] : retained;
       retained = shown;
       // Scrolling within the same threads asks nothing more of their roots.
       if (same) return;
       if (shown.some(({ key }) => key === brought)) brought = undefined;
+      for (const { key } of left) dropEmpty(key);
       keep();
     },
     openReplies(key, near, page) { void readReplies(key, "latest", near, page); },
@@ -683,7 +693,9 @@ export function createBranchDiscussions(
     bring(key, item) {
       const { at } = item;
       if (!epoch || at === undefined) return;
+      const before = brought;
       brought = key;
+      if (before) dropEmpty(before);
       kept = new Map(kept).set(key, listed({ ...item, at }));
       changedView();
       void readKept().then(changedView);
