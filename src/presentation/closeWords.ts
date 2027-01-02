@@ -48,7 +48,7 @@ export function closeTitleFor(closing: CloseTitleTarget): string {
 /** What closing a project erases, whether or not it has agents. Worktrees
  * are not named here: the dialog's checkbox decides about them. */
 const PROJECT_ERASED =
-  "Closing permanently deletes this project’s teams, task board, artifacts, MCP servers and other project data. Global resources are only disconnected.";
+  "KeepDeck permanently deletes this project’s teams, task board, artifacts, skills and MCP servers. Global resources are disconnected. Project folders stay on disk.";
 
 /** The sentence about the sessions a close of `count` agents ends, of
  * which `running` still hold one. Only the agents that actually HOLD a
