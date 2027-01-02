@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import type { GitName, GitSnapshot, PaneSnapshot, ReviewProvenance, TeamSnapshot } from "@keepdeck/plugin-api";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import type { GitHead, GitName, GitReference, GitSnapshot, PaneSnapshot, ReviewProvenance, TeamSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
 import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
@@ -63,22 +63,37 @@ function pairFor(branch: BranchHistoryState, snapshot: GitSnapshot): Pair | unde
   };
 }
 
-const encoder = new TextEncoder();
-function named(name: GitName, bytes: readonly number[]) {
-  const own = typeof name === "string" ? encoder.encode(name) : name.bytes;
-  return own.length === bytes.length && bytes.every((byte, index) => byte === own[index]);
+const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+/** One key for a name, whether Git's reader sent it as text or as bytes. No
+ * name of Git's holds a NUL, so the two kinds never meet. */
+function nameKey(name: GitName) {
+  if (typeof name === "string") return name;
+  try {
+    return decoder.decode(Uint8Array.from(name.bytes));
+  } catch {
+    return "\0" + name.bytes.join();
+  }
+}
+
+/** Refs by name. The list is gone through once, when first asked. */
+function refLookup(refs: readonly GitReference[] = []) {
+  let byName: Map<string, GitReference> | undefined;
+  return (name: GitName) => {
+    byName ??= new Map(refs.map(ref => [nameKey(ref.name), ref]));
+    return byName.get(nameKey(name));
+  };
 }
 
 /** The comparison a round recorded, while this checkout still stands where
  * the round was made. Git opens it for a review only then, and no decision
  * on it is taken from anywhere else. */
-function pairOf(round: ReviewProvenance, { head, repository }: GitSnapshot): Pair | undefined {
+function pairOf(round: ReviewProvenance, head: GitHead, refNamed: ReturnType<typeof refLookup>): Pair | undefined {
   const { kind, before, after, base, branch } = round;
   if (kind !== "branch" || !before || !after || !base || head.kind === "unborn" || head.oid !== after) return;
-  if (head.kind === "branch" ? !branch || !named(head.branch, branch) : branch) return;
+  if (head.kind === "branch" ? !branch || nameKey(head.branch) !== nameKey({ bytes: branch }) : branch) return;
   const { reference } = base;
-  const ref = reference && repository?.refs.find(({ name, oid }) => oid === base.oid && named(name, reference));
-  if (reference && !ref) return;
+  const ref = reference ? refNamed({ bytes: reference }) : undefined;
+  if (reference && ref?.oid !== base.oid) return;
   return {
     choice: { kind: "branch", left: before, right: after, base: ref ? { kind: "ref", name: ref.name, oid: ref.oid } : { kind: "commit", oid: base.oid } },
     label: ref ? gitName(ref.name) : base.oid.slice(0, 8),
@@ -122,6 +137,9 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
   const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
   const [reload, setReload] = useState(0);
   const pair = pinned ?? live;
+  // Each discussion drawn asks whether its round can be opened.
+  const refs = snapshot.repository?.refs;
+  const refNamed = useMemo(() => refLookup(refs), [refs]);
   const backButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
@@ -158,7 +176,7 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
     }}>Review latest</Button>}
   </>;
   function openRound(round: ReviewProvenance) {
-    const found = pairOf(round, snapshot);
+    const found = pairOf(round, snapshot.head, refNamed);
     const wanted = found && comparisonKey(identity, found.choice);
     if (!wanted || wanted === key) return;
     return (arrive: NonNullable<ReviewView["arrive"]>) => {
