@@ -49,9 +49,11 @@ export type InlineDiscussions = {
   /** A new object after every change, the same one in between. */
   getSnapshot(): DiscussionsView;
   /** The threads whose replies must stay, the most needed first. It reads
-   * nothing: a thread that lost its replies waits for `openReplies`. */
+   * nothing: a thread that lost its replies waits for `openReplies`. Its
+   * `near` is the number of the reply last read there. A source that cannot
+   * start at it reads from the first one. */
   retainReplies(keys: readonly ThreadKey[]): void;
-  openReplies(key: ThreadKey): void;
+  openReplies(key: ThreadKey, near?: number): void;
   moreReplies(key: ThreadKey, where: "earlier" | "later"): void;
   /** Read the end of a thread alone. Absent while the host cannot. */
   latestReplies?(key: ThreadKey): void;
@@ -72,6 +74,15 @@ export const noDiscussions: InlineDiscussions = {
 /** What a person opened and had read, by thread. No text is kept here. */
 export type ThreadReading = { open: ReadonlySet<ThreadKey>; seen: Map<ThreadKey, number> };
 const seenLimit = 1024;
+const openLimit = 128;
+
+/** Open a thread, and fold the one opened longest ago past the limit. */
+export function withOpen(open: ReadonlySet<ThreadKey>, key: ThreadKey) {
+  const next = new Set(open).add(key);
+  const oldest = next.size > openLimit ? next.keys().next() : undefined;
+  if (oldest && !oldest.done) next.delete(oldest.value);
+  return next;
+}
 
 export function readThread(seen: ThreadReading["seen"], key: ThreadKey, replies: number) {
   seen.delete(key);

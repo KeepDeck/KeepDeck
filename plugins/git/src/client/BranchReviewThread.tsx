@@ -119,9 +119,11 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
         {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
       </div>}
       {input ? <div ref={editor}>
-        {moved && <div role="alert">This review has moved to round {review.current.number}. Your reply was not sent and is kept here.</div>}
+        {moved && <div role="alert">This review has moved to round {review.current.number}. {" "}
+          {input.posting ? `It isn’t known whether your reply was posted in round ${input.round.number}. Try again to find out. It will not go to the new round.`
+            : "Your reply was not sent and is kept here."}</div>}
         <BranchEditor input={input} model={model} copy={people.copy} done={() => {}}
-          post={{ enabled: !moved && model.canPost(input), done: posted }} />
+          post={{ latest: review.current, done: posted }} />
       </div> : loaded && answer}
     </>}
   </article>;
