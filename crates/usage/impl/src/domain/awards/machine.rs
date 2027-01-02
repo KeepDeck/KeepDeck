@@ -10,10 +10,10 @@
 //!   listens anew or another award is won, and what it gave no answer to, at
 //!   the next measuring as well: never in a loop.
 //! - WHAT ONLY A CHANGE OF OURS WINS COMES QUIETLY. The first measuring after
-//!   an update, and after the file was lost, records what is new without a
-//!   notice, and that is written before anything is told. The version then
-//!   says that it was done. What only days of UTC earn is won all the same:
-//!   it was, by the builds that counted so.
+//!   an update that changed the measures, and after the file was lost, records
+//!   what is new without a notice, and that is written before anything is
+//!   told. The version then says that it was done. What only days of UTC earn
+//!   is won all the same: it was, by the builds that counted so.
 //! - A FILE THAT CANNOT BE READ IS NO MISSING ONE. Until it can be, nothing
 //!   is told and nothing written.
 //! - THE FILE HAS A COPY WITH THE SAME CONTENT, written just before it, and
@@ -33,7 +33,7 @@ use keepdeck_fsm::{stay, to, Next, Owed};
 use serde_json::{Map, Value};
 
 use super::catalogue::{Ladder, LADDERS};
-use super::filed::{Filed, LOCAL_DAYS, VERSION};
+use super::filed::{Filed, LOCAL_DAYS, TODAYS_MEASURES, VERSION};
 use super::measures::OF_A_DAY;
 use crate::domain::asks::{Asks, ANSWER};
 use crate::domain::files::{Read, Trouble, Turns};
@@ -270,7 +270,7 @@ impl State {
         let version = file.version.max(copy.as_ref().map_or(0, |copy| copy.version));
         self.way_back = (file.version < VERSION).then_some(file.version);
         self.take_over(Some(file), copy);
-        self.stage = if version < VERSION { Stage::Read(First::Update { from: version }) } else { Stage::Settled };
+        self.stage = if version < TODAYS_MEASURES { Stage::Read(First::Update { from: version }) } else { Stage::Settled };
         self.asks.is_worth(true);
     }
 

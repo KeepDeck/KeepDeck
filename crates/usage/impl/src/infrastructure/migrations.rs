@@ -1,6 +1,7 @@
-//! The way from every older schema to schema 5, one step after the other. A
+//! The way from every older schema to schema 6, one step after the other. A
 //! new store takes it too: there is one way to every column.
 
+mod projects;
 #[cfg(test)]
 mod tests;
 
@@ -112,7 +113,7 @@ const TABLES: [(&str, &str); 5] = [
     ),
 ];
 
-/// Bring a store of schema `from` to schema 5, inside `tx`. `now` is when
+/// Bring a store of schema `from` to schema 6, inside `tx`. `now` is when
 /// that happens, for what counts from then on.
 pub(super) fn to_current(tx: &Transaction<'_>, from: i64, now: f64) -> Result<()> {
     if from < 1 {
@@ -129,6 +130,9 @@ pub(super) fn to_current(tx: &Transaction<'_>, from: i64, now: f64) -> Result<()
     }
     if from < 5 {
         migrate_to_5(tx)?;
+    }
+    if from < 6 {
+        migrate_to_6(tx)?;
     }
     Ok(())
 }
@@ -613,6 +617,13 @@ fn shorten_calls(tx: &Transaction<'_>) -> Result<()> {
         let [key, session, at, model] = [row.get::<_, Value>(0)?, row.get(1)?, row.get(2)?, row.get(3)?];
         short.execute(params![key, session, at, model, input, output, cache_read, cache_write, cache_write_1h, reasoning, total, unread])?;
     }
+    Ok(())
+}
+
+/// Schema 6: the keys of every stored place name a project (see [`projects`]).
+fn migrate_to_6(tx: &Transaction<'_>) -> Result<()> {
+    projects::migrate(tx)?;
+    tx.execute_batch("PRAGMA user_version = 6;")?;
     Ok(())
 }
 

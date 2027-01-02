@@ -229,14 +229,21 @@ fn calls_of(store: &Store, contents: &Contents) -> Vec<Remembered> {
 const OF_NO_MODEL: &str = "UPDATE call SET model = NULL WHERE at = 4000001860000;";
 const TORN: &str = "UPDATE call SET tokens = '{torn' WHERE at = 4000001980000; UPDATE bucket SET tokens = '{torn' WHERE session = 2 AND start = 4000000500000;";
 
+/// The places of an old store as today's code reads them.
+const RENAMED: &str = r#"UPDATE bucket SET place = replace(replace(replace(place,
+    '"workspaceId":', '"projectId":'), '"workspaceName":', '"projectName":'), '"workspaceCwd":', '"projectCwd":');
+UPDATE unread_end SET place = replace(replace(replace(place,
+    '"workspaceId":', '"projectId":'), '"workspaceName":', '"projectName":'), '"workspaceCwd":', '"projectCwd":');"#;
+
 #[test]
 fn a_change_of_the_schema_changes_nothing_that_is_known() {
     for changes in ["", OF_NO_MODEL, TORN, "UPDATE call SET tokens = '{}' WHERE at = 4000001980000;", "UPDATE call SET tokens = '{\"output\":0.1}';"] {
         let dir = tempfile::tempdir().unwrap();
         let path = path_in(&dir);
-        let older = Store::on(of_schema_4(&path, changes), 1);
-        let (before, calls) = (older.load().unwrap().1, calls_of_schema_4(&older.conn));
-        drop(older);
+        // Read from a twin: this build knows places by their new keys only.
+        let twin = tempfile::tempdir().unwrap();
+        let before = Store::on(of_schema_4(&path_in(&twin), &format!("{changes}{RENAMED}")), 1).load().unwrap().1;
+        let calls = calls_of_schema_4(&of_schema_4(&path, changes));
         let store = open(&path);
         let after = store.load().unwrap().1;
         assert_eq!((&after, calls.len()), (&before, 7), "{changes}");
@@ -297,7 +304,14 @@ fn a_store_from_before_the_accounts_gets_all_tables_and_keeps_its_figures() {
         let rows = rows.query_map([], |r| r.get(0)).unwrap().map(rusqlite::Result::unwrap).collect();
         rows
     };
-    let before = buckets(&older);
+    // Only the keys of each place are renamed.
+    let renamed = |mut row: String| {
+        for (then, now) in [("\"workspaceId\":", "\"projectId\":"), ("\"workspaceName\":", "\"projectName\":"), ("\"workspaceCwd\":", "\"projectCwd\":")] {
+            row = row.replace(then, now);
+        }
+        row
+    };
+    let before: Vec<String> = buckets(&older).into_iter().map(renamed).collect();
     drop(older);
     let store = open(&path);
     let contents = store.load().unwrap().1;
@@ -319,7 +333,7 @@ fn a_copy_from_before_a_repair_is_none_from_before_an_update() {
     assert_eq!(copy_before_a_repair(&path), Ok("usage.sqlite.before-repair.bak".into()), "it is the same still");
     book(&mut store, vec![call("a", AT, 1.0)]);
     assert_eq!(copy_before_a_repair(&path), Ok("usage.sqlite.before-repair.2.bak".into()));
-    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v5.bak".into()));
+    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v6.bak".into()));
 }
 
 /// Killed between its name and the end: the copy lies there twice.
@@ -418,9 +432,9 @@ fn a_copy_is_made_only_where_there_is_none_of_ours() {
     drop(seen(&path));
     // What a restore put aside is none.
     fs::write(dir.path().join("usage.sqlite.1.bak"), "put aside").unwrap();
-    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v5.bak".into()));
-    let copy = dir.path().join("usage.sqlite.v5.bak");
-    assert_eq!((copies(&dir), compare(&path, &copy)), (vec!["usage.sqlite.1.bak".into(), "usage.sqlite.v5.bak".into()], Ok(None)));
+    assert_eq!(see_to_a_copy(&path), Ok("usage.sqlite.v6.bak".into()));
+    let copy = dir.path().join("usage.sqlite.v6.bak");
+    assert_eq!((copies(&dir), compare(&path, &copy)), (vec!["usage.sqlite.1.bak".into(), "usage.sqlite.v6.bak".into()], Ok(None)));
     // Any age will do, of an older schema too.
     fs::rename(&copy, dir.path().join("usage.sqlite.v3.bak")).unwrap();
     book(&mut open(&path), vec![call("a", AT, 1.0)]);

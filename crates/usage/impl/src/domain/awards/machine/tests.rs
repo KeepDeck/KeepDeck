@@ -185,7 +185,7 @@ fn held(version: u64, notified: &[&str], kept: &[&str]) -> Read<Filed> {
 /// An app of this version that was told of `notified`, and won `kept`.
 fn settled(notified: &[&str], kept: &[&str]) -> Run {
     let kept = [notified, kept].concat();
-    let mut run = Run::on(held(4, notified, &kept), held(4, notified, &kept));
+    let mut run = Run::on(held(VERSION, notified, &kept), held(VERSION, notified, &kept));
     run.start();
     run
 }
@@ -197,7 +197,7 @@ fn an_award_is_told_once_over_a_restart_too() {
     let mut run = settled(&[SESSIONS], &[]);
     run.measure(&[SESSIONS, TOKENS]);
     assert_eq!(run.heard(), [TOKENS]);
-    assert_eq!(run.saved(), filed(4, &[SESSIONS, TOKENS], &[SESSIONS, TOKENS]));
+    assert_eq!(run.saved(), filed(VERSION, &[SESSIONS, TOKENS], &[SESSIONS, TOKENS]));
     run.measure(&[SESSIONS, TOKENS]).start().measure(&[SESSIONS, TOKENS]);
     assert_eq!((run.heard(), run.kept.len()), (vec![], 0));
     assert!(!run.done.iter().any(|effect| matches!(effect, Effect::Write { .. })), "a start with nothing new writes nothing");
@@ -220,7 +220,7 @@ fn awards_won_at_once_are_told_in_the_order_of_the_ladders_and_one_of_a_newer_bu
 
 #[test]
 fn nothing_is_asked_while_nobody_listens_and_all_of_it_is_told_once_somebody_does() {
-    let mut run = Run::on(held(4, &[], &[]), held(4, &[], &[]));
+    let mut run = Run::on(held(VERSION, &[], &[]), held(VERSION, &[], &[]));
     run.start_unheard();
     for _ in 0..10 {
         run.measure(&[TOKENS, SPEND]);
@@ -288,12 +288,12 @@ fn an_award_the_page_was_never_asked_of_does_not_count_as_told() {
 // A file of an older version, and what only our own change wins.
 
 #[test]
-fn a_file_of_version_3_becomes_one_of_4_even_if_nothing_is_new() {
+fn a_file_of_version_3_becomes_one_of_today_even_if_nothing_is_new() {
     let mut run = Run::on(held(3, &[SESSIONS], &[SESSIONS]), Read::Missing);
     run.start();
     assert_eq!(run.file, held(3, &[SESSIONS], &[SESSIONS]), "not before it is measured");
     run.measure(&[SESSIONS]);
-    assert_eq!((run.saved(), run.kept.clone()), (filed(4, &[SESSIONS], &[SESSIONS]), vec!["v3".to_string()]));
+    assert_eq!((run.saved(), run.kept.clone()), (filed(VERSION, &[SESSIONS], &[SESSIONS]), vec!["v3".to_string()]));
     assert_eq!(run.heard(), [""; 0]);
 }
 
@@ -313,7 +313,7 @@ fn what_the_update_wins_comes_quietly_and_what_is_won_after_it_is_told() {
 fn what_was_won_before_the_update_and_not_told_is_told() {
     let mut run = Run::on(held(3, &[], &[TOKENS]), Read::Missing);
     run.start();
-    assert_eq!(run.heard(), [""; 0], "not before the file says 4");
+    assert_eq!(run.heard(), [""; 0], "not before the update is written");
     run.measure(&[TOKENS, HOURS]);
     assert_eq!(run.heard(), [TOKENS]);
 }
@@ -323,7 +323,7 @@ fn a_day_award_of_the_old_calendar_is_won_and_told_and_one_of_the_new_calendar_a
     let mut run = Run::on(held(2, &[], &[]), Read::Missing);
     let first = Earning { by_utc: ids(&[DAY]), ..earning(&[LATER_DAY, HOURS]) };
     run.start().send(Event::Measured(first.clone()));
-    assert_eq!((run.heard(), run.saved()), (vec![DAY.to_string()], filed(4, &[DAY, LATER_DAY, HOURS], &[DAY, LATER_DAY, HOURS])));
+    assert_eq!((run.heard(), run.saved()), (vec![DAY.to_string()], filed(VERSION, &[DAY, LATER_DAY, HOURS], &[DAY, LATER_DAY, HOURS])));
     // From version 3 on it was on the reader's days already.
     let mut run = Run::on(held(3, &[], &[]), Read::Missing);
     run.start().send(Event::Measured(first));
@@ -341,9 +341,9 @@ fn an_old_id_moves_one_step_and_stays_won_though_the_ledger_does_not_earn_it() {
 
 #[test]
 fn each_of_the_two_is_carried_over_by_its_own_version_and_the_higher_one_counts() {
-    let mut run = Run::on(held(1, &["spendUsd-1"], &[]), held(4, &["spendUsd-10"], &["spendUsd-10"]));
+    let mut run = Run::on(held(1, &["spendUsd-1"], &[]), held(VERSION, &["spendUsd-10"], &["spendUsd-10"]));
     run.start();
-    assert_eq!((run.saved(), run.kept.clone()), (filed(4, &["spendUsd-10"], &["spendUsd-10"]), vec!["v1".to_string()]));
+    assert_eq!((run.saved(), run.kept.clone()), (filed(VERSION, &["spendUsd-10"], &["spendUsd-10"]), vec!["v1".to_string()]));
     run.measure(&["spendUsd-10", HOURS]);
     assert_eq!(run.heard(), [HOURS], "the quiet part ran before");
 }
@@ -352,7 +352,7 @@ fn each_of_the_two_is_carried_over_by_its_own_version_and_the_higher_one_counts(
 fn day_awards_stay_quiet_while_usage_is_late_after_the_move_of_the_days_and_no_others() {
     let mut run = Run::on(held(2, &[], &[]), Read::Missing);
     run.start().measure_delayed(&[SESSIONS]);
-    assert_eq!(run.saved().version, 4);
+    assert_eq!(run.saved().version, VERSION);
     run.measure_delayed(&[SESSIONS, DAY, TOKENS]);
     assert_eq!((run.heard(), run.saved().notified), (vec![TOKENS.to_string()], ids(&[SESSIONS, DAY, TOKENS])));
     let mut run = Run::on(held(3, &[], &[]), Read::Missing);
@@ -397,14 +397,14 @@ fn a_new_user_is_told_all_but_what_only_the_new_calendar_earns_and_gets_a_file()
     assert_eq!(run.saved().notified, ids(&[DAY, LATER_DAY, TOKENS]));
     let mut run = Run::on(Read::Missing, Read::Missing);
     run.start().measure(&[]);
-    assert_eq!((run.saved(), run.kept.len()), (filed(4, &[], &[]), 0));
+    assert_eq!((run.saved(), run.kept.len()), (filed(VERSION, &[], &[]), 0));
 }
 
 #[test]
 fn a_file_that_is_gone_is_taken_up_from_its_copy_without_a_notice() {
-    let mut run = Run::on(Read::Missing, held(4, &[SESSIONS], &[SESSIONS, SPEND]));
+    let mut run = Run::on(Read::Missing, held(VERSION, &[SESSIONS], &[SESSIONS, SPEND]));
     run.start().measure(&[SESSIONS, TOKENS]);
-    assert_eq!((run.heard(), run.saved()), (vec![SPEND.to_string()], filed(4, &[SESSIONS, SPEND, TOKENS], &[SESSIONS, SPEND, TOKENS])));
+    assert_eq!((run.heard(), run.saved()), (vec![SPEND.to_string()], filed(VERSION, &[SESSIONS, SPEND, TOKENS], &[SESSIONS, SPEND, TOKENS])));
     // A copy that says nothing still says that this is no new user.
     let mut run = Run::on(Read::Missing, Read::Missing);
     run.older = Some(Older { any: true, understood: Vec::new() });
@@ -414,7 +414,7 @@ fn a_file_that_is_gone_is_taken_up_from_its_copy_without_a_notice() {
 
 #[test]
 fn a_damaged_file_costs_no_award_and_brings_no_notice() {
-    let mut run = Run::on(Read::NotUnderstood, held(4, &[SESSIONS, "models-3"], &[SESSIONS, "models-3"]));
+    let mut run = Run::on(Read::NotUnderstood, held(VERSION, &[SESSIONS, "models-3"], &[SESSIONS, "models-3"]));
     run.start().measure(&[SESSIONS, TOKENS]);
     assert_eq!((run.heard(), run.saved().kept), (vec![], ids(&[SESSIONS, TOKENS, "models-3"])));
     assert_eq!(run.state.trouble(), Some(Trouble::Damaged { kept_as: "File unreadable 0".into() }));
@@ -441,13 +441,13 @@ fn without_a_file_what_only_days_of_utc_earn_is_won_without_a_notice() {
     for (file, told) in [(Read::NotUnderstood, vec![]), (Read::Missing, vec![DAY.to_string()])] {
         let mut run = Run::on(file, Read::Missing);
         run.start().send(Event::Measured(first.clone()));
-        assert_eq!((run.heard(), run.saved()), (told, filed(4, &[DAY, LATER_DAY], &[DAY, LATER_DAY])));
+        assert_eq!((run.heard(), run.saved()), (told, filed(VERSION, &[DAY, LATER_DAY], &[DAY, LATER_DAY])));
     }
 }
 
 #[test]
 fn a_damaged_file_that_cannot_be_kept_stays_and_holds_up_no_notice() {
-    let mut run = Run::on(Read::NotUnderstood, held(4, &[SESSIONS], &[SESSIONS, TOKENS]));
+    let mut run = Run::on(Read::NotUnderstood, held(VERSION, &[SESSIONS], &[SESSIONS, TOKENS]));
     run.keeps = false;
     run.start().measure(&[SESSIONS]).wait();
     assert_eq!((run.heard(), run.asks), (vec![TOKENS.to_string()], 1), "the copy says all of it");
@@ -456,7 +456,7 @@ fn a_damaged_file_that_cannot_be_kept_stays_and_holds_up_no_notice() {
 
 #[test]
 fn older_copies_bring_back_what_only_they_hold_and_silence_nothing_that_is_owed() {
-    let mut run = Run::on(Read::NotUnderstood, held(4, &[SESSIONS], &[SESSIONS, TOKENS]));
+    let mut run = Run::on(Read::NotUnderstood, held(VERSION, &[SESSIONS], &[SESSIONS, TOKENS]));
     run.older = Some(Older { any: true, understood: vec![filed(1, &["spendUsd-1"], &[]), filed(2, &["models-3"], &[]), filed(3, &[], &[TOKENS, "models-10"])] });
     run.start().measure(&[]);
     assert_eq!(run.won(), ids(&[SESSIONS, TOKENS, "spendUsd-10", "models-3", "models-10"]));
@@ -465,7 +465,7 @@ fn older_copies_bring_back_what_only_they_hold_and_silence_nothing_that_is_owed(
 
 #[test]
 fn a_good_file_asks_no_older_copy() {
-    let mut run = Run::on(held(4, &[], &[]), Read::NotUnderstood);
+    let mut run = Run::on(held(VERSION, &[], &[]), Read::NotUnderstood);
     run.older = None;
     run.start().measure(&[TOKENS]);
     assert_eq!((run.heard(), run.state.trouble()), (vec![TOKENS.to_string()], None));
@@ -473,14 +473,14 @@ fn a_good_file_asks_no_older_copy() {
 
 #[test]
 fn a_damaged_copy_beside_a_good_file_is_kept_and_written_anew_and_nobody_has_to_know() {
-    let mut run = Run::on(held(4, &[SESSIONS], &[SESSIONS]), Read::NotUnderstood);
+    let mut run = Run::on(held(VERSION, &[SESSIONS], &[SESSIONS]), Read::NotUnderstood);
     run.start();
-    assert_eq!((run.saved(), run.kept.clone(), run.state.trouble()), (filed(4, &[SESSIONS], &[SESSIONS]), vec!["Copy unreadable 0".to_string()], None));
+    assert_eq!((run.saved(), run.kept.clone(), run.state.trouble()), (filed(VERSION, &[SESSIONS], &[SESSIONS]), vec!["Copy unreadable 0".to_string()], None));
     // One that cannot be kept is not written over; the file is written.
-    let mut run = Run::on(held(4, &[], &[]), Read::NotUnderstood);
+    let mut run = Run::on(held(VERSION, &[], &[]), Read::NotUnderstood);
     run.keeps = false;
     run.start().measure(&[TOKENS]);
-    assert_eq!((run.file.clone(), run.copy.clone()), (held(4, &[TOKENS], &[TOKENS]), Read::NotUnderstood));
+    assert_eq!((run.file.clone(), run.copy.clone()), (held(VERSION, &[TOKENS], &[TOKENS]), Read::NotUnderstood));
     assert_eq!(run.state.trouble(), Some(Trouble::NoCopy));
     // It is named where it was all there was.
     let mut run = Run::on(Read::Missing, Read::NotUnderstood);
@@ -490,12 +490,12 @@ fn a_damaged_copy_beside_a_good_file_is_kept_and_written_anew_and_nobody_has_to_
 
 #[test]
 fn what_one_of_the_two_lacks_the_other_brings_and_both_have_it_then() {
-    let mut run = Run::on(held(3, &[SESSIONS], &[SESSIONS]), held(4, &[SESSIONS, "models-3"], &[SESSIONS, "models-3", TOKENS]));
+    let mut run = Run::on(held(3, &[SESSIONS], &[SESSIONS]), held(VERSION, &[SESSIONS, "models-3"], &[SESSIONS, "models-3", TOKENS]));
     run.start();
     assert_eq!(run.heard(), [TOKENS]);
     assert_eq!(run.saved().kept, ids(&[SESSIONS, "models-3", TOKENS]));
     // An older build added one to the file alone.
-    run.file = held(4, &[SESSIONS, "models-3", TOKENS, SPEND], &[SESSIONS, "models-3", TOKENS, SPEND]);
+    run.file = held(VERSION, &[SESSIONS, "models-3", TOKENS, SPEND], &[SESSIONS, "models-3", TOKENS, SPEND]);
     run.start();
     assert_eq!((run.saved().notified.contains(SPEND), run.heard()), (true, vec![]));
 }
@@ -505,7 +505,7 @@ fn what_one_of_the_two_lacks_the_other_brings_and_both_have_it_then() {
 #[test]
 fn a_file_that_cannot_be_read_is_waited_for_and_what_was_won_meanwhile_joins() {
     for unreadable in ["the file", "its copy"] {
-        let (file, copy) = (held(4, &[SESSIONS], &[SESSIONS]), held(4, &[SESSIONS], &[SESSIONS]));
+        let (file, copy) = (held(VERSION, &[SESSIONS], &[SESSIONS]), held(VERSION, &[SESSIONS], &[SESSIONS]));
         let mut run = match unreadable {
             "the file" => Run::on(Read::Refused, copy.clone()),
             _ => Run::on(file.clone(), Read::Refused),
@@ -524,7 +524,7 @@ fn beside_a_damaged_file_a_copy_that_cannot_be_read_is_waited_for() {
     let mut run = Run::on(Read::NotUnderstood, Read::Refused);
     run.start().measure(&[SESSIONS]).wait();
     assert_eq!((run.state.trouble(), run.file.clone(), run.kept.len()), (Some(Trouble::Unreadable), Read::NotUnderstood, 0));
-    run.copy = held(4, &["models-3"], &["models-3"]);
+    run.copy = held(VERSION, &["models-3"], &["models-3"]);
     run.wait();
     assert_eq!((run.saved().kept, run.heard()), (ids(&[SESSIONS, "models-3"]), vec![]));
 }
@@ -534,7 +534,7 @@ fn beside_a_damaged_file_a_copy_that_cannot_be_read_is_waited_for() {
 fn a_file_that_only_says_what_was_told_costs_no_award() {
     let mut run = Run::on(held(2, &["models-3"], &[]), Read::Missing);
     run.start().measure(&[]);
-    assert_eq!((run.saved(), run.heard()), (filed(4, &["models-3"], &["models-3"]), vec![]));
+    assert_eq!((run.saved(), run.heard()), (filed(VERSION, &["models-3"], &["models-3"]), vec![]));
 }
 
 #[test]
@@ -560,7 +560,7 @@ fn the_quiet_part_takes_the_first_measuring_though_the_file_was_read_later() {
     run.start().measure(&[HOURS]);
     run.file = held(3, &[], &[]);
     run.wait();
-    assert_eq!((run.saved().version, run.heard()), (4, vec![]));
+    assert_eq!((run.saved().version, run.heard()), (VERSION, vec![]));
 }
 
 #[test]
@@ -568,7 +568,7 @@ fn without_a_way_back_the_file_stays_as_it_was_and_the_copy_holds_what_is_new() 
     let mut run = Run::on(held(3, &[SESSIONS], &[SESSIONS]), Read::Missing);
     run.keeps = false;
     run.start().measure(&[SESSIONS, HOURS]);
-    assert_eq!((run.file.clone(), run.copy.clone()), (held(3, &[SESSIONS], &[SESSIONS]), held(4, &[SESSIONS, HOURS], &[SESSIONS, HOURS])));
+    assert_eq!((run.file.clone(), run.copy.clone()), (held(3, &[SESSIONS], &[SESSIONS]), held(VERSION, &[SESSIONS, HOURS], &[SESSIONS, HOURS])));
     assert_eq!(run.state.trouble(), Some(Trouble::NotWritten));
     run.measure(&[SESSIONS, HOURS, TOKENS]);
     assert_eq!(run.heard(), [TOKENS], "the copy is enough to tell of it");
@@ -582,7 +582,7 @@ fn without_a_way_back_the_file_stays_as_it_was_and_the_copy_holds_what_is_new() 
     // The version of the copy is not taken for that of the file.
     run.keeps = true;
     run.wait();
-    assert_eq!((run.kept.clone(), run.saved().version, run.state.trouble()), (vec!["v3".to_string()], 4, None));
+    assert_eq!((run.kept.clone(), run.saved().version, run.state.trouble()), (vec!["v3".to_string()], VERSION, None));
 }
 
 #[test]
@@ -612,10 +612,10 @@ fn a_copy_that_cannot_be_written_does_not_hold_up_the_file() {
     let mut run = settled(&[], &[]);
     run.copy_is_writable = false;
     run.measure(&[TOKENS]);
-    assert_eq!((run.file.clone(), run.state.trouble()), (held(4, &[TOKENS], &[TOKENS]), Some(Trouble::NoCopy)));
+    assert_eq!((run.file.clone(), run.state.trouble()), (held(VERSION, &[TOKENS], &[TOKENS]), Some(Trouble::NoCopy)));
     // Not even while the pause before the next try is on.
     run.measure(&[TOKENS, SPEND]);
-    assert_eq!(run.file, held(4, &[TOKENS, SPEND], &[TOKENS, SPEND]));
+    assert_eq!(run.file, held(VERSION, &[TOKENS, SPEND], &[TOKENS, SPEND]));
     run.copy_is_writable = true;
     run.wait();
     assert_eq!((run.saved().kept, run.state.trouble()), (ids(&[TOKENS, SPEND]), None));
@@ -624,10 +624,10 @@ fn a_copy_that_cannot_be_written_does_not_hold_up_the_file() {
 #[test]
 fn a_newer_build_keeps_its_version_and_what_it_wrote_beside_the_ids() {
     let beside = Map::from_iter([("colours".to_string(), Value::from(7))]);
-    let newer = Filed { beside: beside.clone(), ..filed(5, &[], &[]) };
-    for (file, copy) in [(newer.clone(), newer.clone()), (filed(4, &[], &[]), newer.clone()), (newer.clone(), filed(4, &[], &[]))] {
+    let newer = Filed { beside: beside.clone(), ..filed(VERSION + 1, &[], &[]) };
+    for (file, copy) in [(newer.clone(), newer.clone()), (filed(VERSION, &[], &[]), newer.clone()), (newer.clone(), filed(VERSION, &[], &[]))] {
         let mut run = Run::on(Read::Held(file), Read::Held(copy));
         run.start().measure(&[TOKENS]);
-        assert_eq!(run.saved(), Filed { version: 5, beside: beside.clone(), ..filed(5, &[TOKENS], &[TOKENS]) });
+        assert_eq!(run.saved(), Filed { beside: beside.clone(), ..filed(VERSION + 1, &[TOKENS], &[TOKENS]) });
     }
 }

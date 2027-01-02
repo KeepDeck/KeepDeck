@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_place_stored_before_teams_reads_back_with_none_and_is_not_on_no_team() {
-        let old = r#"{"workspaceId":"ws","workspaceName":"W","workspaceCwd":"/w","paneId":"p","paneName":"claude"}"#;
+        let old = r#"{"projectId":"ws","projectName":"W","projectCwd":"/w","paneId":"p","paneName":"claude"}"#;
         let place: Place = serde_json::from_str(old).unwrap();
         assert_eq!(place.team, None);
         assert_eq!(serde_json::to_string(&place).unwrap(), old);

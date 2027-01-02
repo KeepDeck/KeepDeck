@@ -6,16 +6,9 @@ use std::collections::BTreeMap;
 const DAY: f64 = 86_400_000.0;
 const NOW: f64 = 400.0 * DAY;
 
-fn place(pane: &str) -> Place {
-    Place {
-        workspace_id: "ws".into(),
-        workspace_name: "Workspace".into(),
-        workspace_cwd: "/w".into(),
-        pane_id: pane.into(),
-        pane_name: pane.into(),
-        worktree: None,
-        team: None,
-    }
+/// As a build before schema 6 wrote it.
+fn place(pane: &str) -> String {
+    format!(r#"{{"workspaceId":"ws","workspaceName":"Workspace","workspaceCwd":"/w","paneId":"{pane}","paneName":"{pane}"}}"#)
 }
 
 /// An empty store as a build of that schema made it.
@@ -47,7 +40,7 @@ fn buckets(conn: &Connection) -> BTreeMap<(i64, String), (TokenCounts, i64)> {
 #[test]
 fn a_schema_2_store_is_carried_into_schema_3_in_canonical_classes() {
     let mut conn = store_of(2);
-    let place_json = encoded(&place("pane-1")).unwrap();
+    let place_json = place("pane-1");
     conn.execute_batch(
         "INSERT INTO session (id, agent, session_id, observation) VALUES
              (1, 'claude', 'c1', '{}'), (2, 'codex', 'x1', '{}'), (3, 'claude', 'c2', '{}');",
@@ -96,7 +89,7 @@ fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() 
             .execute(
                 "INSERT INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
                  VALUES (?1, ?2, ?3, '', 0, ?4, 1, 1, ?5, ?6, ?7)",
-                params![session, start, model, tokens, first, last, encoded(&place(pane)).unwrap()],
+                params![session, start, model, tokens, first, last, place(pane)],
             )
             .unwrap();
     };
@@ -119,12 +112,12 @@ fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() 
         .execute(
             "INSERT INTO event (event_id, session, occurred_at, captured_at, model, mode, tier, place, tokens, calls)
              VALUES ('e1', 1, ?1, ?1, 'kimi/kimi-code/kimi-for-coding', '', 0, ?2, '{\"input\":2}', 1)",
-            params![NOW - 1000.0, encoded(&place("pane-old")).unwrap()],
+            params![NOW - 1000.0, place("pane-old")],
         )
         .unwrap();
     carry_on(&mut conn, 3);
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version, 6);
     let models: Vec<(i64, f64, String, String)> = conn
         .prepare("SELECT session, start, model, tokens FROM bucket ORDER BY session, start, model")
         .unwrap()
@@ -167,4 +160,58 @@ fn a_schema_3_store_rekeys_old_rows_under_the_key_their_model_is_booked_under() 
     assert_eq!(counts, (2, 2), "the merged bucket counts both rows' events and calls");
     assert_eq!(span, (DAY + 5.0, DAY + 30.0), "its span covers both");
     assert_eq!(decoded::<Place>(&place).unwrap().pane_id, "pane-new", "it stays where the session was last");
+}
+
+/// A store of schema 5, holding places where schema 5 holds them. The one that
+/// was set aside with a bucket is a string that holds the text.
+#[test]
+fn schema_6_names_the_project_in_every_place_and_leaves_the_rest_as_written() {
+    let team = r#""team":{"kind":"member","id":"team-1","name":"workspaceId","role":"lead"}"#;
+    // An id of the old numbered form, and a key of a newer build.
+    let before = format!(r#"{{"workspaceId":"ws-7","workspaceName":"workspaceCwd","workspaceCwd":"/w","paneId":"p","paneName":"p",{team},"beside":{{"workspaceId":1.50}}}}"#);
+    let after = format!(r#"{{"projectId":"ws-7","projectName":"workspaceCwd","projectCwd":"/w","paneId":"p","paneName":"p",{team},"beside":{{"workspaceId":1.50}}}}"#);
+    // Neither is read by any build.
+    let no_pane = r#"{"workspaceId":"w","workspaceName":"W","workspaceCwd":"/w"}"#;
+    let torn = r#"{"workspaceId":"w","workspa"#;
+    let quoted = |text: &str| serde_json::to_string(text).unwrap();
+    let batch = |place: &str| format!(r#"{{"agent":"claude","session":"s","place":{place},"captured_at":1.50,"calls":[]}}"#);
+    let bucket = |place: &str| format!(r#"{{"agent":"claude","tokens":"{{oops","place":{}}}"#, quoted(place));
+
+    let mut conn = Connection::open_in_memory().unwrap();
+    let tx = conn.transaction().unwrap();
+    migrate_to_1(&tx).unwrap();
+    migrate_to_2(&tx, 1.0).unwrap();
+    migrate_to_3(&tx, 1.0).unwrap();
+    migrate_to_4(&tx, 1.0).unwrap();
+    migrate_to_5(&tx).unwrap();
+    for (id, place) in (0i64..).zip([before.as_str(), no_pane, torn]) {
+        tx.execute("INSERT INTO session (id, agent, session_id) VALUES (?1, 'claude', ?1)", [id]).unwrap();
+        tx.execute(
+            "INSERT INTO bucket (session, start, model, mode, tier, tokens, count, calls, first_at, last_at, place)
+             VALUES (?1, 0, 'm', '', 0, '{}', 1, 1, 0, 0, ?2)",
+            params![id, place],
+        )
+        .unwrap();
+        tx.execute("INSERT INTO unread_end (session, place) VALUES (?1, ?2)", params![id, place]).unwrap();
+    }
+    let aside = [
+        ("batch", batch(&before), batch(&after)),
+        ("bucket", bucket(&before), bucket(&after)),
+        ("batch", batch(no_pane), batch(no_pane)),
+        ("bucket", bucket(torn), bucket(torn)),
+        ("batch", torn.to_string(), torn.to_string()),
+        ("of a newer build", batch(&before), batch(&before)),
+    ];
+    for (reason, raw, _) in &aside {
+        tx.execute("INSERT INTO set_aside (at, reason, raw) VALUES (0, ?1, ?2)", params![reason, raw]).unwrap();
+    }
+    tx.commit().unwrap();
+
+    carry_on(&mut conn, 5);
+    let column = |sql: &str| -> Vec<String> { conn.prepare(sql).unwrap().query_map([], |r| r.get(0)).unwrap().map(rusqlite::Result::unwrap).collect() };
+    let places = [after.as_str(), no_pane, torn];
+    assert_eq!(column("SELECT place FROM bucket ORDER BY session"), places);
+    assert_eq!(column("SELECT place FROM unread_end ORDER BY session"), places);
+    assert_eq!(column("SELECT raw FROM set_aside ORDER BY id"), aside.map(|(_, _, raw)| raw));
+    assert_eq!(decoded::<Place>(&after).unwrap().project_id, "ws-7");
 }

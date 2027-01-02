@@ -196,7 +196,7 @@ async fn a_copy_is_there_before_old_usage_gets_its_teams() {
     let app = App::start(&path).await;
     app.bound(&session("s"), BOUND).await;
     app.reported("s", AT, vec![call("a", AT, tokens(100.0))]).await;
-    let copy = dir.path().join("usage.sqlite.v5.bak");
+    let copy = dir.path().join("usage.sqlite.v6.bak");
     assert!(!copy.exists());
     teams_known(&app);
     is_filled(&app).await;

@@ -27,7 +27,7 @@ use crate::domain::room::{rewrite, Pages, Rewrite};
 use crate::infrastructure::{kept_beside, migrations};
 
 /// The schema this build writes. Raised by a migration, never by a wipe.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// How often a copy is made again because the store was written to after it.
 const TRIES: u32 = 3;

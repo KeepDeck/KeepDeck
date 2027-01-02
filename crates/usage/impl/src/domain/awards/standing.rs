@@ -131,7 +131,7 @@ mod tests {
         let all: Vec<String> = LADDERS.iter().find(|ladder| ladder.metric == Metric::StreakDays).unwrap().tiers().iter().map(Tier::id).collect();
         let won = all.into_iter().chain(["sessions-1".into(), "sessions-5".into()]).collect();
         let nearest = standing(&measured, &won).nearest;
-        assert_eq!(nearest[..4], ["models-3", "providers-2", "workspaces-2", "sessions-25"]);
+        assert_eq!(nearest[..4], ["models-3", "providers-2", "projects-2", "sessions-25"]);
         assert_eq!(nearest.len(), LADDERS.len() - 1, "a ladder that was climbed has no next one");
     }
 

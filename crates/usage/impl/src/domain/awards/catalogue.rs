@@ -55,7 +55,7 @@ impl Metric {
             Metric::StreakDays => "streakDays",
             Metric::Providers => "providers",
             Metric::Models => "models",
-            Metric::Projects => "workspaces",
+            Metric::Projects => "projects",
         }
     }
 }
@@ -180,7 +180,8 @@ mod tests {
         LADDERS.iter().flat_map(Ladder::tiers).collect()
     }
 
-    /// As release 0.38.9 writes them: they are in the files of those who won.
+    /// They are in the files of those who won: as release 0.38.9 writes them,
+    /// but for the ladder that `filed` carries over.
     #[test]
     fn the_ids_are_those_on_disk() {
         let on_disk = [
@@ -199,7 +200,7 @@ mod tests {
             "streakDays-1", "streakDays-3", "streakDays-14", "streakDays-45", "streakDays-90",
             "providers-2", "providers-3", "providers-4",
             "models-3", "models-10", "models-25",
-            "workspaces-2", "workspaces-5", "workspaces-10",
+            "projects-2", "projects-5", "projects-10",
         ];
         assert_eq!(tiers().iter().map(Tier::id).collect::<Vec<_>>(), on_disk);
     }

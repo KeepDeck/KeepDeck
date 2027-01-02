@@ -162,12 +162,12 @@ async fn an_update_keeps_the_file_as_it_was_and_ten_starts_keep_it_once() {
         app.measure(&["sessions-1", "tokens-1000000", "sessionHours-8"]);
         app.until(|state| state.won().is_some_and(|won| won.contains("sessionHours-8"))).await;
         if start == 0 {
-            says(&home, AWARDS_FILE, r#"{"version":4,"notified":["sessionHours-8","sessions-1"],"kept":["sessionHours-8","sessions-1","tokens-1000000"]}"#).await;
+            says(&home, AWARDS_FILE, r#"{"version":5,"notified":["sessionHours-8","sessions-1"],"kept":["sessionHours-8","sessions-1","tokens-1000000"]}"#).await;
             let asked = app.notices.0.lock().unwrap().clone();
             assert_eq!(asked.first().map(|(_, ids)| ids.clone()), Some(vec!["tokens-1000000".to_string()]));
             app.machine.send(Event::Answered { attempt: asked[0].0, shown: ids(&["tokens-1000000"]) });
         }
-        says(&home, AWARDS_FILE, r#"{"version":4,"notified":["sessionHours-8","sessions-1","tokens-1000000"],"kept":["sessionHours-8","sessions-1","tokens-1000000"]}"#).await;
+        says(&home, AWARDS_FILE, r#"{"version":5,"notified":["sessionHours-8","sessions-1","tokens-1000000"],"kept":["sessionHours-8","sessions-1","tokens-1000000"]}"#).await;
         assert_eq!(app.notices.0.lock().unwrap().len(), usize::from(start == 0));
     }
     assert_eq!(names(&home), [AWARDS_FILE, COPY, "achievements.json.v3.bak"]);
@@ -175,11 +175,38 @@ async fn an_update_keeps_the_file_as_it_was_and_ten_starts_keep_it_once() {
     assert_eq!(text(&home, COPY), text(&home, AWARDS_FILE));
 }
 
+/// The file of version 4 names the ladder of projects after workspaces.
+#[tokio::test(start_paused = true)]
+async fn the_awards_of_workspaces_are_neither_lost_nor_told_twice_over_two_starts() {
+    let home = tempfile::tempdir().unwrap();
+    let before = r#"{"version":4,"notified":["of-a-newer-build","sessions-1","workspaces-2"],"kept":["of-a-newer-build","sessions-1","workspaces-10","workspaces-2","workspaces-5"],"beside":{"a":[1]}}"#;
+    let after = r#"{"version":5,"notified":["of-a-newer-build","projects-10","projects-2","projects-5","sessions-1","tokens-1000000"],"kept":["of-a-newer-build","projects-10","projects-2","projects-5","sessions-1","tokens-1000000"],"beside":{"a":[1]}}"#;
+    fs::write(home.path().join(AWARDS_FILE), before).unwrap();
+    for start in 0..2 {
+        let app = App::on(&home);
+        app.measure(&["sessions-1", "projects-2", "tokens-1000000"]);
+        // Known before anybody listens, so that one ask has all that is owed.
+        app.until_won("tokens-1000000").await;
+        app.machine.send(Event::PageListens);
+        if start == 0 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let (attempt, owed) = app.notices.0.lock().unwrap()[0].clone();
+            assert_eq!(ids(&owed.iter().map(String::as_str).collect::<Vec<_>>()), ids(&["projects-10", "projects-5", "tokens-1000000"]), "what was never told, and what was just won");
+            app.machine.send(Event::Answered { attempt, shown: owed.into_iter().collect() });
+        }
+        says(&home, AWARDS_FILE, after).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(app.notices.0.lock().unwrap().len(), usize::from(start == 0));
+    }
+    assert_eq!(text(&home, "achievements.json.v4.bak"), before);
+    assert_eq!(text(&home, COPY), text(&home, AWARDS_FILE));
+}
+
 /// The machine asks, the disk does.
 #[tokio::test(start_paused = true)]
 async fn a_damaged_file_is_read_again_from_its_copy() {
     let home = tempfile::tempdir().unwrap();
-    let held = r#"{"version":4,"notified":["models-3"],"kept":["models-3"]}"#;
+    let held = r#"{"version":5,"notified":["models-3"],"kept":["models-3"]}"#;
     fs::write(home.path().join(AWARDS_FILE), "{\"version\":4,\"noti").unwrap();
     fs::write(home.path().join(COPY), held).unwrap();
     let app = App::on(&home);
@@ -201,7 +228,7 @@ async fn a_file_that_cannot_be_read_is_read_once_it_can() {
     assert_eq!(names(&home), [AWARDS_FILE]);
     fs::remove_dir(home.path().join(AWARDS_FILE)).unwrap();
     fs::write(home.path().join(AWARDS_FILE), r#"{"version":4,"notified":[],"kept":[]}"#).unwrap();
-    says(&home, AWARDS_FILE, r#"{"version":4,"notified":[],"kept":["sessions-1"]}"#).await;
+    says(&home, AWARDS_FILE, r#"{"version":5,"notified":[],"kept":["sessions-1"]}"#).await;
 }
 
 /// Where nobody is there to tell the user, nothing counts as told.
@@ -218,7 +245,7 @@ async fn without_a_page_an_award_stays_owed() {
     let machine = start(home.path(), &Arc::default(), Arc::new(Nobody));
     machine.send(Event::PageListens);
     machine.send(Event::Measured(Earning { earned: ids(&["sessions-1"]), ..Earning::default() }));
-    says(&home, AWARDS_FILE, r#"{"version":4,"notified":[],"kept":["sessions-1"]}"#).await;
+    says(&home, AWARDS_FILE, r#"{"version":5,"notified":[],"kept":["sessions-1"]}"#).await;
 }
 
 /// A ledger in which each of these sessions made one call, of a million
@@ -241,7 +268,7 @@ async fn a_ledger_that_could_not_be_loaded_is_not_measured_and_one_without_usage
     let won = app.machine.state().borrow().value.won().cloned();
     assert_eq!((names(&home).len(), won), (0, Some(BTreeSet::new())), "or what is there later would be new, and not that of a new user");
     told.tell(StatusForm::default(), Some(booked(&[])), Some(1));
-    says(&home, AWARDS_FILE, r#"{"version":4,"notified":[],"kept":[]}"#).await;
+    says(&home, AWARDS_FILE, r#"{"version":5,"notified":[],"kept":[]}"#).await;
 }
 
 #[tokio::test(start_paused = true)]
@@ -285,7 +312,7 @@ async fn what_is_held_back_is_not_late() {
         let contents = |sessions| Some(Contents { held_back: 1, ..booked(sessions) });
         told.tell(status(), contents(&[]), Some(1));
         app.until(|state| state.won().is_some()).await;
-        says(&home, COPY, r#"{"version":4,"notified":[],"kept":[]}"#).await;
+        says(&home, COPY, r#"{"version":5,"notified":[],"kept":[]}"#).await;
         told.tell(status(), contents(&["a"]), Some(2));
         app.until_won("dayTokens-1000000").await;
         tokio::time::sleep(Duration::from_secs(1)).await;

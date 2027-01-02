@@ -12,7 +12,8 @@ keepdeck-calendar = { path = "../../keepdeck-calendar" }
 # Ordered trees shared by the ledger and its readers.
 rpds = "1.2"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# `raw_value`: a migration renames keys and leaves every value as written.
+serde_json = { version = "1", features = ["raw_value"] }
 # The infrastructure only — the domain names none of these, and a test holds
 # it to that: the machine run with its handler, the store and its checked
 # copies, what the log is told, and the download of the price list.
