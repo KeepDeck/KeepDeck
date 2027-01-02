@@ -245,8 +245,7 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
     let next = || of(branch("b", b"refs/heads/next"));
 
     owner.round_source(Some(branch("b", b"refs/heads/main")), Some(true));
-    let mut run =
-        |store: &mut Store<Owner>, t: &Target, r| owner.run(store, Subject::User, on(t, r));
+    let run = |store: &mut Store<Owner>, t: &Target, r| owner.run(store, Subject::User, on(t, r));
     let one = draft(run(&mut store, &git(), create(None, "1", "one")));
     let uid = one.message.review_uid.clone();
     let two = draft(run(&mut store, &git(), create(Some(&uid), "2", "two")));
