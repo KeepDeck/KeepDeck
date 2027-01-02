@@ -9,9 +9,10 @@ pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Author, Delivery, DeliveryStatus, DiscussionScope, Draft, Failure, GitProvenance,
-    Message, Notice, Operation, Presentation, Publication, PublicationLookup, PublishedMessage,
-    Reply, Request, ReviewRound, Revision, RoundChange, Slice, Source, Target,
+    Assignment, Author, Delivery, DeliveryStatus, DiscussionAt, DiscussionPage, DiscussionScope,
+    Draft, Failure, GitProvenance, Message, Notice, Operation, Presentation, Publication,
+    PublicationLookup, PublishedMessage, Reply, Request, ReviewRound, Revision, RoundChange, Slice,
+    Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -400,7 +401,25 @@ fn valid_scope(of: &DiscussionScope) -> bool {
         DiscussionScope::Branch(source) => pair::pair(source).is_some(),
         DiscussionScope::Unrecorded => true,
         DiscussionScope::Review(uid) => !uid.is_empty(),
+        // They have no totals and no order of their own to read on in.
+        DiscussionScope::Threads(_) => false,
     }
+}
+
+/// As many as a page holds.
+const MAX_NAMED: usize = 16;
+
+/// Each once, and no more of them than that.
+fn valid_threads(threads: &[DiscussionAt]) -> bool {
+    (1..=MAX_NAMED).contains(&threads.len())
+        && threads
+            .iter()
+            .all(|thread| !thread.review_uid.is_empty() && thread.at > 0)
+        && threads
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == threads.len()
 }
 
 fn valid_round(review: &ReviewRound) -> bool {
@@ -607,10 +626,21 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
-            Request::Discussions { of, after, .. } => {
+            Request::Discussions {
+                of,
+                open_only,
+                page,
+            } => {
                 target.presentation == Presentation::Unavailable
-                    && valid_scope(of)
-                    && after.is_none_or(|place| place.review > 0 && place.message >= 0)
+                    && match (of, page) {
+                        (DiscussionScope::Threads(threads), DiscussionPage::First) => {
+                            !open_only && valid_threads(threads)
+                        }
+                        (_, DiscussionPage::First) => valid_scope(of),
+                        (_, DiscussionPage::After(place) | DiscussionPage::Before(place)) => {
+                            valid_scope(of) && place.review > 0 && place.message >= 0
+                        }
+                    }
             }
             Request::OpenDiscussions { of } => {
                 target.presentation == Presentation::Unavailable && valid_scope(of)

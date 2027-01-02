@@ -200,6 +200,18 @@
 }
 .kdg-stream-file-link:is(:hover, [aria-current]) { background: var(--kd-working-tint); }
 .kdg-stream-file-status { color: var(--kd-text-2); width: 1.25em; }
+.kdg-file-discussions {
+  flex: none;
+  min-width: 1.5em;
+  padding-inline: 4px;
+  border: 1px solid var(--kd-seam-strong);
+  border-radius: 8px 8px 8px 0;
+  color: var(--kd-text-2);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.kdg-file-discussions[data-open="true"] { border-color: var(--kd-working-line); color: var(--kd-text); background: var(--kd-working-tint); }
+.kdg-thread-steps { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .kdg-stream-drafts { overflow: auto; overflow-wrap: anywhere; padding: 8px; }
 .kdg-stream-drafts > * { margin-block-end: 8px; }
 .kdg-stream-draft-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-block: 4px; }

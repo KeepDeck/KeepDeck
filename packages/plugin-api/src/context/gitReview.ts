@@ -60,7 +60,10 @@ export type ReviewDiscussionScope =
   | { kind: "branch"; head: string; branch: GitName | null; base: GitHistoryBase }
   /** Reviews that recorded no comparison, so they belong to no branch. */
   | { kind: "unrecorded" }
-  | { kind: "review"; reviewUid: string };
+  | { kind: "review"; reviewUid: string }
+  /** Up to 16 threads met before, each once. One that is gone is left out, and
+   * the totals are zero. */
+  | { kind: "threads"; threads: { reviewUid: string; at: number }[] };
 /** Where a page of discussions ended. It answers `conflict` once anything has
  * changed: read from the start, since what is new may stand before it. */
 export type ReviewDiscussionPlace = { revision: number; review: number; message: number };
@@ -119,7 +122,9 @@ export type GitReviewAction =
   | { kind: "pastDrafts"; reviewUid: string; before?: number }
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
   | { kind: "reviews"; before?: number }
-  | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean; after?: ReviewDiscussionPlace }
+  | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean;
+    /** At most one of them. The items come in the same order either way. */
+    after?: ReviewDiscussionPlace; before?: ReviewDiscussionPlace }
   | { kind: "openDiscussions"; of: ReviewDiscussionScope }
   | { kind: "discussedReviews"; of: ReviewDiscussionScope; after?: DiscussedReviewPlace }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
@@ -151,7 +156,8 @@ export type GitReviewResult =
   | { kind: "draftDiscarded" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
   /** Newest review first, then in the order its threads were published.
-   * `open` counts all threads asked for that are not closed. */
+   * `open` counts all threads asked for that are not closed, and `next` is
+   * where to read on in the same direction. */
   | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
   /** `revision` grows with every publication, decision, round and assignment. */
   | { kind: "openDiscussions"; open: number; revision: number }

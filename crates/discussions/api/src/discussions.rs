@@ -14,6 +14,25 @@ pub enum DiscussionScope {
     /// to no branch, and nobody guesses one.
     Unrecorded,
     Review(String),
+    /// A few threads the reader has met before, each by its place. One that
+    /// is not there is left out.
+    Threads(Vec<DiscussionAt>),
+}
+
+/// A thread's root by its review and its place there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DiscussionAt {
+    pub review_uid: String,
+    pub at: i64,
+}
+
+/// Which page to read. The order of the answer is the same for all three.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscussionPage {
+    First,
+    After(DiscussionPlace),
+    Before(DiscussionPlace),
 }
 
 /// A thread's place among them: the newest review first, and within a review
@@ -76,11 +95,12 @@ pub struct DiscussedReview {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discussions {
-    /// Of everything asked for, not of this page.
+    /// Of everything asked for, not of this page. Zero for named threads.
     pub totals: DiscussionTotals,
     /// Each review that has a thread on this page, in the page's order.
     pub reviews: Vec<DiscussedReview>,
     pub threads: Vec<Discussion>,
+    /// Where to read on in the same direction.
     pub next: Option<DiscussionPlace>,
 }
 

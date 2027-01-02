@@ -187,8 +187,8 @@ pub(super) fn inspect(
             workspace: &resource.workspace, source: &source, author,
         }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
-        Request::Discussions { of, open_only, after } => {
-            discussions::page(tx, &resource.workspace, &source, of, *open_only, *after)
+        Request::Discussions { of, open_only, page } => {
+            discussions::page(tx, &resource.workspace, &source, of, *open_only, *page)
                 .map_err(unavailable)
         }
         Request::OpenDiscussions { of } => {

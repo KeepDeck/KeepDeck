@@ -55,6 +55,7 @@ pub enum Action {
         #[serde(default)]
         open_only: bool,
         after: Option<DiscussionPlace>,
+        before: Option<DiscussionPlace>,
     },
     OpenDiscussions {
         of: Reviews,
@@ -159,6 +160,9 @@ pub enum Reviews {
     Review {
         review_uid: String,
     },
+    Threads {
+        threads: Vec<DiscussionAt>,
+    },
 }
 
 impl From<Reviews> for DiscussionScope {
@@ -173,6 +177,7 @@ impl From<Reviews> for DiscussionScope {
             })),
             Reviews::Unrecorded => Self::Unrecorded,
             Reviews::Review { review_uid } => Self::Review(review_uid),
+            Reviews::Threads { threads } => Self::Threads(threads),
         }
     }
 }
@@ -301,10 +306,16 @@ impl Action {
                 of,
                 open_only,
                 after,
+                before,
             } => Request::Discussions {
                 of: of.into(),
                 open_only,
-                after,
+                page: match (after, before) {
+                    (None, None) => DiscussionPage::First,
+                    (Some(place), None) => DiscussionPage::After(place),
+                    (None, Some(place)) => DiscussionPage::Before(place),
+                    (Some(_), Some(_)) => return Err(Failure::Invalid),
+                },
             },
             Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
             Self::DiscussedReviews { of, after } => Request::DiscussedReviews {

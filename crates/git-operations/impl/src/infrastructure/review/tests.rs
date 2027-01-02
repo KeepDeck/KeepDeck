@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 #[test]
 fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
-    use keepdeck_discussions_api::{Assignment, DiscussionScope};
+    use keepdeck_discussions_api::{Assignment, DiscussionPage, DiscussionScope};
     use serde_json::json;
     let read = |action| {
         serde_json::from_value::<Action>(action)
@@ -34,7 +34,7 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         })),
         Ok(Request::Discussions {
             open_only: false,
-            after: Some(_),
+            page: DiscussionPage::After(_),
             ..
         })
     ));

@@ -213,7 +213,7 @@ pub enum Request {
         of: DiscussionScope,
         /// Leave out the closed ones.
         open_only: bool,
-        after: Option<DiscussionPlace>,
+        page: DiscussionPage,
     },
     OpenDiscussions {
         of: DiscussionScope,
