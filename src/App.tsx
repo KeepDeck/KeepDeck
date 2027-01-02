@@ -469,7 +469,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 `This session starts empty and will not be saved — anything ` +
                 `you create here is gone on quit. ` +
                 (frozen.kind === "newer-build"
-                  ? `Run the newer version to get your workspaces back.`
+                  ? `Run the newer version to get your projects back.`
                   : `Restart KeepDeck to try reading it again.`)
               }
               confirmLabel="OK"
