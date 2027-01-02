@@ -73,7 +73,7 @@ describe("a fourth built-in shared agent", () => {
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
     expect(paneUsesSharedService(direct)).toBe(false);
     async function connect(role: string, team?: string) {
-      const pane = await d.addAgent({ agentType, role, team, asker: "user" });
+      const pane = await d.addAgent({ agentType, role, team, share: true, asker: "user" });
       await host().until("the authenticated terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
       const pid = Number(/connected to pid (\d+)/.exec(d.output(pane))?.[1]);
       expect(alive(pid)).toBe(true);

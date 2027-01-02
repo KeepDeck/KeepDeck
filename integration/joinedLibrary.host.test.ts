@@ -131,7 +131,7 @@ describe("an agent handed its library as one server, on the host", () => {
       await d.runtime.mcpLibrary.create({ kind: "project", projectId: second.id }, fixture("two"), null);
 
       const said = async (project: typeof first) => {
-        const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", project, asker: "user" });
+        const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", project, share: true, asker: "user" });
         return async (count: number) => {
           const file = join(h.work, `answers-${pane}-${count}.json`);
           await h.until(`the agent has ${count} of its answers`, () => existsSync(file), 15_000);

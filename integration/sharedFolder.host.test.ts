@@ -99,7 +99,7 @@ describe("agents fed their servers by one file, on the host", () => {
       let planted: string | undefined;
       const panes: string[] = [];
       for (const [project, tag] of [[first, "one"], [second, "two"]] as const) {
-        const pane = await d.addAgent({ role: "lead", agentType: "file-fed", project, asker: "user" });
+        const pane = await d.addAgent({ role: "lead", agentType: "file-fed", project, share: true, asker: "user" });
         panes.push(pane);
         const answers = join(h.work, `answers-${pane}.json`);
         await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
