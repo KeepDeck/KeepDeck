@@ -215,6 +215,9 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
  * path wraps. What is cut there is whole on hover and to a screen reader. */
 function PlaceSummary({ row, sizes }: { row: PlaceRow; sizes: readonly string[] }) {
   const title = row.of ? `${row.name} · ${row.of}` : row.name;
+  const { verdict } = row;
+  // A listed row shows its check in the branch's box, and keeps its shape.
+  const checking = verdict !== null && !verdict.card && verdict.kind === "checking";
   return (
     <span className="team-place__where">
       <span className="team-place__head">
@@ -223,17 +226,19 @@ function PlaceSummary({ row, sizes }: { row: PlaceRow; sizes: readonly string[] 
           {row.of && <span className="team-place__of"> · {row.of}</span>}
         </span>
         {row.holders && <span className="team-place__holders" title={row.holders}>{row.holders}</span>}
-        {(row.reading || row.branch) && <Branch name={row.branch} reading={row.reading !== null} />}
+        {(row.reading || row.branch || checking) && <Branch name={row.branch} reading={row.reading !== null || checking} />}
       </span>
-      {/* A chosen folder's row keeps one height whatever its path's length. */}
+      {/* A row made for the chooser is one height whatever its path's length. */}
       <bdi
         dir="ltr"
-        className={`team-place__where-path${row.verdict ? " team-place__where-path--line" : ""}`}
+        className={`team-place__where-path${verdict?.card ? " team-place__where-path--line" : ""}`}
         title={row.path}
       >
         {row.path}
       </bdi>
-      {row.verdict && <Verdict verdict={row.verdict} sizes={sizes} />}
+      {verdict && (verdict.card || verdict.kind === "refused") && (
+        <Verdict verdict={verdict} sizes={verdict.card ? sizes : []} />
+      )}
     </span>
   );
 }

@@ -269,10 +269,19 @@ export function startTree(draft: PlaceDraft, pickedIn: string | null, folders: r
 }
 
 /** A folder removed from the project takes with it what was chosen in it
- * (`pickedIn`), and a worktree being filled in from it. */
-export function forgetFolder(draft: PlaceDraft, folderId: string, pickedIn: string | null): PlaceDraft {
+ * (`pickedIn`), and a worktree being filled in from it. A folder from the
+ * system's dialog that is not proved yet belongs to it by its path: `listed`
+ * are the directories it had rows for. */
+export function forgetFolder(
+  draft: PlaceDraft,
+  folderId: string,
+  pickedIn: string | null,
+  listed: readonly string[] = [],
+): PlaceDraft {
   const source = draft.making.folderId === folderId;
-  const chosen = pickedIn === folderId || (source && draft.picked?.kind === "new");
+  const { picked } = draft;
+  const chosen = pickedIn === folderId || (source && picked?.kind === "new")
+    || (picked?.kind === "chosen" && listed.some((path) => sameDirectory(path, picked.path)));
   if (!chosen && !source) return draft;
   return {
     picked: chosen ? null : draft.picked,
@@ -403,6 +412,10 @@ export interface PlaceVerdict {
   kind: "checking" | "ready" | "refused";
   /** Empty while the create is out and there is nothing to say. */
   text: string;
+  /** The row was made for the chooser: it holds room for whatever it may come
+   * to say. A row listed before keeps its own shape, and writes out only a
+   * refusal. */
+  card: boolean;
 }
 
 /** One directory in the list. */
@@ -662,14 +675,16 @@ export function placeView(
       row.picked = true;
       // It says why it cannot be taken, so it is not dimmed as well.
       row.available = true;
-      const verdict = (): PlaceVerdict => {
-        if (!answer || again) return { kind: "checking", text: PLACE_WORDS.checking };
+      const card = row.key === "chosen";
+      const verdict = (): Omit<PlaceVerdict, "card"> => {
+        // A listed row's refusal stays up while it is checked again.
+        if (!answer || (again && (card || answer.kind === "ready"))) return { kind: "checking", text: PLACE_WORDS.checking };
         if (answer.kind !== "ready") return { kind: "refused", text: chosenRefusal(answer, moving !== null) };
         if (stays(answer.checked.cwd)) return { kind: "ready", text: PLACE_WORDS.stays };
         if (attach && sending) return { kind: "ready", text: "" };
         return { kind: "ready", text: attach && !addedFolder ? PLACE_WORDS.attaches : PLACE_WORDS.ready };
       };
-      row.verdict = verdict();
+      row.verdict = { ...verdict(), card };
       return {
         ...view,
         location: ready && !again && !stays(ready.checked.cwd) ? { kind: "checked", checked: ready.checked, users: ready.users } : null,

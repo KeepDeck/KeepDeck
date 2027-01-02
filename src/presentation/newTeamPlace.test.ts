@@ -57,6 +57,9 @@ it("takes with a removed folder what was chosen in it, and leaves another choice
   // A folder of the system's dialog that turned out to be in the removed one.
   const chosen = { kind: "chosen" as const, path: "/work/k0/sub", ask: 1 };
   expect(forgetFolder({ picked: chosen, making }, "k0", "k0").picked).toBeNull();
+  // One not proved yet goes with the folder whose row it is.
+  const pending = { kind: "chosen" as const, path: "/work/k0", ask: 2 };
+  expect(forgetFolder({ picked: pending, making }, "k0", null, ["/work/k0"]).picked).toBeNull();
   const other = { kind: "folder" as const, folderId: "kernel" };
   expect(forgetFolder({ picked: other, making }, "k0", "kernel")).toEqual({ picked: other, making: fresh });
 });
@@ -119,7 +122,7 @@ it("sends a chosen folder as it was checked, says what it adds to the project, a
   const answer: TeamTargetPreview = { kind: "ready", checked: attach, users: [], requiresShare: false };
   const view = (ask: number, path = "/work/notes") => placeView([], draft(ask), read({}, { chosen: { ask: 1, path, answer } }));
   expect(view(1)).toMatchObject({
-    groups: [{ folder: { path: "/work/notes", verdict: { kind: "ready", text: PLACE_WORDS.attaches } } }], location: { kind: "checked", checked: attach, users: [] },
+    groups: [{ folder: { path: "/work/notes", verdict: { kind: "ready", text: PLACE_WORDS.attaches, card: true } } }], location: { kind: "checked", checked: attach, users: [] },
   });
   // Checked again, the same folder keeps its row and is not sent; another's
   // answer is nobody's, and the row waits for its own.
@@ -133,7 +136,7 @@ it("sends a chosen folder as it was checked, says what it adds to the project, a
   // A folder listed already is checked on its own row, with no second one.
   const own = placeView(FOLDERS, { ...draft(1), picked: { kind: "chosen", path: K0.path, ask: 1 } }, read({}));
   expect(own.groups).toHaveLength(FOLDERS.length);
-  expect(own.groups[1].folder).toMatchObject({ picked: true, verdict: { kind: "checking" } });
+  expect(own.groups[1].folder).toMatchObject({ picked: true, verdict: { kind: "checking", card: false } });
 
   // One the project lists already is that row, and adds nothing.
   const held = checked(UART, { source: { folderId: "k0", registration: KEY } });
