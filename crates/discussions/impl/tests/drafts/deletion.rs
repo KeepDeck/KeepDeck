@@ -126,15 +126,15 @@ fn only_the_author_deletes_a_comment_and_its_thread_goes_on_without_the_text() {
     expected[0].root.revision.body.clear();
     assert_eq!(after, expected);
     assert_eq!(after[0].status, ThreadStatus::Ready);
-    let list = Request::Discussions {
+    let whole_list = Request::Discussions {
         of: DiscussionScope::Review(uid.clone()),
         open_only: true,
         page: DiscussionPage::First,
     };
-    let Ok(Reply::Discussions(list)) = run(Subject::User, &stored(), list) else {
+    let Ok(Reply::Discussions(found)) = run(Subject::User, &stored(), whole_list) else {
         panic!()
     };
-    let listed = &list.threads[0];
+    let listed = &found.threads[0];
     assert_eq!((listed.deleted, listed.preview.as_str()), (true, ""));
     assert_eq!((listed.replies, listed.status), (2, ThreadStatus::Ready));
     let page = ReviewPage::Replies {
