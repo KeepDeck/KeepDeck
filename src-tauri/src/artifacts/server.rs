@@ -951,7 +951,7 @@ mod tests {
         .unwrap();
         await_subscribers(&server, "ws-1", "gone-later", 1);
         // The external rm: outside the server, outside the store.
-        std::fs::remove_dir_all(root.join("ws/ws-1/gone-later")).unwrap();
+        std::fs::remove_dir_all(root.join("project/ws-1/gone-later")).unwrap();
         let _ = dir;
         let mut raw = Vec::new();
         sub.set_read_timeout(Some(Duration::from_secs(30)))

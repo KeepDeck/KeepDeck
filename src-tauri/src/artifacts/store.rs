@@ -1098,13 +1098,14 @@ mod tests {
         let refused = store.publish(pane("pane-1"), content_request(Some("late"), b"<p/>"), 2000).unwrap_err();
         assert!(refused.detail.contains("closed"), "{}", refused.detail);
         assert!(store.delete(pane("pane-1"), "kept", None).is_err());
-        assert!(!root.join("ws/ws-1/late").exists(), "nothing of the refused write");
+        assert!(!root.join("project/ws-1/late").exists(), "nothing of the refused write");
         assert!(store.publish(pane("pane-2"), content_request(Some("other"), b"<p/>"), 3000).is_ok(), "a teammate writes on");
 
         forget.forget(PROJECT);
         assert!(store.publish(PROJECT, content_request(Some("after"), b"<p/>"), 4000).is_err());
+        assert!(root.join("project/ws-1/kept").exists());
         store.drop_project(PROJECT, &root).unwrap();
-        assert!(!root.join("ws/ws-1").exists());
+        assert!(!root.join("project/ws-1").exists());
     }
 
     /// Every publish in these tests belongs to the same project.
@@ -1131,9 +1132,9 @@ mod tests {
         assert_eq!((out.slug.as_str(), out.version, out.is_new), ("auth-flow", 1, true));
 
         // Derived-filename invariant: v1.html under project/<id>/<slug>/.
-        let file = root.join("ws/ws-1/auth-flow/v1.html");
+        let file = root.join("project/ws-1/auth-flow/v1.html");
         assert!(file.exists(), "derived filename");
-        assert!(root.join("ws/ws-1/auth-flow/manifest.json").exists());
+        assert!(root.join("project/ws-1/auth-flow/manifest.json").exists());
 
         let list = store.list("ws-1").unwrap();
         assert_eq!(list.len(), 1);
@@ -1180,7 +1181,7 @@ mod tests {
         assert!(first.deleted);
         assert_eq!(first.version_count, Some(1));
         assert_eq!(first.created_at, Some(1000));
-        assert!(!root.join("ws/ws-1/gone").exists(), "whole dir removed");
+        assert!(!root.join("project/ws-1/gone").exists(), "whole dir removed");
 
         let retry = store.delete("ws-1", "gone", None).unwrap();
         assert!(!retry.deleted);
@@ -1285,7 +1286,7 @@ mod tests {
         let refused = store.delete("ws-1", "draft", Some(&asked_about));
         assert!(refused.is_err(), "the answer was about the artifact that is gone");
         assert!(
-            root.join("ws/ws-1/draft").exists(),
+            root.join("project/ws-1/draft").exists(),
             "the artifact nobody was asked about survives"
         );
 
@@ -1328,7 +1329,7 @@ mod tests {
         // writing — rather than by knowing how serde behaves.
         let (store, _dir, root) = store_with_root("legacy-shape");
         store.publish(PROJECT, content_request(Some("old"), b"<p/>"), 1000).unwrap();
-        let path = root.join("ws/ws-1/old/manifest.json");
+        let path = root.join("project/ws-1/old/manifest.json");
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         manifest["versions"][0]["author_pane_id"] = "pane-1".into();
@@ -1338,7 +1339,7 @@ mod tests {
         let listed = store.list("ws-1").unwrap();
         assert_eq!(listed.len(), 1, "an old manifest is read, not quarantined");
         assert_eq!(listed[0].version_count, 1);
-        assert!(root.join("ws/ws-1/old").exists());
+        assert!(root.join("project/ws-1/old").exists());
     }
 
     #[test]
@@ -1356,7 +1357,7 @@ mod tests {
     fn malformed_manifest_quarantines_never_crashes() {
         let (store, _dir, root) = store_with_root("quarantine");
         store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 1000).unwrap();
-        std::fs::write(root.join("ws/ws-1/sick/manifest.json"), b"{ not json").unwrap();
+        std::fs::write(root.join("project/ws-1/sick/manifest.json"), b"{ not json").unwrap();
         // The artifact 404s (absence), the store keeps working.
         let list = store.list("ws-1").unwrap();
         assert!(list.iter().all(|a| a.id != "sick"));
@@ -1370,7 +1371,7 @@ mod tests {
     fn manual_rm_leaves_normal_operation() {
         let (store, _dir, root) = store_with_root("rm-rf");
         store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
-        std::fs::remove_file(root.join("ws/ws-1/a/manifest.json")).unwrap();
+        std::fs::remove_file(root.join("project/ws-1/a/manifest.json")).unwrap();
         // Absent manifest = absence: list empty, publish recreates.
         assert!(store.list("ws-1").unwrap().is_empty());
         let out = store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 2000).unwrap();
@@ -1402,8 +1403,9 @@ mod tests {
     fn drop_project_is_total_and_idempotent() {
         let (store, _dir, root) = store_with_root("drop");
         store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
+        assert!(root.join("project/ws-1/a").exists());
         store.drop_project("ws-1", &root).unwrap();
-        assert!(!root.join("ws/ws-1").exists());
+        assert!(!root.join("project/ws-1").exists());
         store.drop_project("ws-1", &root).unwrap(); // absent is fine
     }
 
@@ -1423,8 +1425,9 @@ mod tests {
         on.enable(&root, Forget::default().gate()).unwrap();
         on.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
         on.disable();
+        assert!(root.join("project/ws-1/a").exists());
         off.drop_project(PROJECT, &root).unwrap();
-        assert!(!root.join("ws/ws-1").exists());
+        assert!(!root.join("project/ws-1").exists());
         off.enable(&root, Forget::default().gate()).expect("the drop let its claim go");
     }
 
@@ -1436,7 +1439,7 @@ mod tests {
         other.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
         let off = ArtifactsStore::default();
         assert!(off.drop_project(PROJECT, &root).is_err());
-        assert!(root.join("ws/ws-1").exists());
+        assert!(root.join("project/ws-1").exists());
     }
 
     #[test]
@@ -1567,8 +1570,8 @@ mod tests {
         assert_eq!(err.code, ArtifactFailure::Format);
 
         // The store's own root is not a publishable source.
-        std::fs::create_dir_all(root.join("ws/ws-1")).unwrap();
-        let planted = root.join("ws/ws-1/planted.html");
+        std::fs::create_dir_all(root.join("project/ws-1")).unwrap();
+        let planted = root.join("project/ws-1/planted.html");
         std::fs::write(&planted, b"<p>inside store</p>").unwrap();
         let self_request = PublishRequest {
             slug: Some("self"),
@@ -1605,12 +1608,12 @@ mod tests {
         // A crash between the version write and the manifest write leaves
         // v2.html orphaned; the next publish computes v2 again and its
         // bytes replace the orphan's.
-        std::fs::write(root.join("ws/ws-1/o/v2.html"), b"orphan bytes").unwrap();
+        std::fs::write(root.join("project/ws-1/o/v2.html"), b"orphan bytes").unwrap();
         let out = store
             .publish(PROJECT, content_request(Some("o"), b"real two"), 2000)
             .unwrap();
         assert_eq!(out.version, 2);
-        let body = std::fs::read(root.join("ws/ws-1/o/v2.html")).unwrap();
+        let body = std::fs::read(root.join("project/ws-1/o/v2.html")).unwrap();
         assert_eq!(body, b"real two");
     }
 
@@ -1618,7 +1621,7 @@ mod tests {
     fn an_empty_versions_manifest_quarantines_strictly() {
         let (store, _dir, root) = store_with_root("empty-versions");
         store.publish(PROJECT, content_request(Some("phantom"), b"<p/>"), 1000).unwrap();
-        let manifest_path = root.join("ws/ws-1/phantom/manifest.json");
+        let manifest_path = root.join("project/ws-1/phantom/manifest.json");
         let raw = std::fs::read_to_string(&manifest_path).unwrap();
         let mut doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
         doc["versions"] = serde_json::json!([]);
@@ -1635,15 +1638,15 @@ mod tests {
         store.publish(PROJECT, content_request(Some("live"), b"<p/>"), 1000).unwrap();
         // A quarantined aside (dotted name) and a junk dir an agent
         // mkdir'd — neither bricks the listing.
-        std::fs::create_dir_all(root.join("ws/ws-1/sick.123.quarantined")).unwrap();
-        std::fs::create_dir_all(root.join("ws/ws-1/random junk")).unwrap();
+        std::fs::create_dir_all(root.join("project/ws-1/sick.123.quarantined")).unwrap();
+        std::fs::create_dir_all(root.join("project/ws-1/random junk")).unwrap();
         let list = store.list("ws-1").unwrap();
         assert_eq!(list.len(), 1);
         assert_eq!(list[0].id, "live");
         // And the malformed-manifest flow specifically: quarantine, then
         // list AGAIN (the bricked-list regression), then recover.
         store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 2000).unwrap();
-        std::fs::write(root.join("ws/ws-1/sick/manifest.json"), b"{ not json").unwrap();
+        std::fs::write(root.join("project/ws-1/sick/manifest.json"), b"{ not json").unwrap();
         let _ = store.read("ws-1", "sick", None);
         store.list("ws-1").unwrap(); // <-- used to brick forever
         let out = store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 3000).unwrap();
@@ -1725,9 +1728,9 @@ mod tests {
         for case in &cases {
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path().join("artifacts");
-            std::fs::create_dir_all(root.join("ws/ws-1")).unwrap();
+            std::fs::create_dir_all(root.join("project/ws-1")).unwrap();
             for taken in &case.taken {
-                let dir = root.join("ws/ws-1").join(taken);
+                let dir = root.join("project/ws-1").join(taken);
                 std::fs::create_dir_all(&dir).unwrap();
                 std::fs::write(dir.join("manifest.json"), b"{}").unwrap();
             }
