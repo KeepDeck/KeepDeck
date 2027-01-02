@@ -16,6 +16,8 @@ export type HeldPoint = {
   waiting?: boolean;
   /** Nobody asked for them yet. */
   ask?: boolean;
+  /** The person goes there, rather than stays: the focus comes along. */
+  focus?: boolean;
 };
 
 type Input = {
@@ -93,6 +95,28 @@ export function useHeldReply(input: Input) {
     return chosen === undefined ? undefined : last;
   }
 
+  /** The numbers of the replies of a discussion in view. */
+  function shown(key: ThreadKey) {
+    const node = scroll.current;
+    const view = node?.getBoundingClientRect();
+    let first: number | undefined;
+    let last: number | undefined;
+    for (const reply of node && view ? threadNode(node, key)?.querySelectorAll<HTMLElement>("[data-reply]") ?? [] : []) {
+      const box = reply.getBoundingClientRect();
+      if (!view || box.top >= view.bottom) break;
+      if (box.bottom <= view.top) continue;
+      last = Number(reply.dataset.reply);
+      first ??= last;
+    }
+    return first === undefined ? undefined : { first, last };
+  }
+
+  function buttonTop(key: ThreadKey, where: "earlier" | "later") {
+    const node = scroll.current;
+    const button = node && threadNode(node, key)?.querySelector(`[data-thread-load="${where}"]`);
+    return node && button ? button.getBoundingClientRect().top - node.getBoundingClientRect().top : 0;
+  }
+
   /** Before a change, while the page still shows what was there. */
   function take() {
     if (paused) return;
@@ -110,7 +134,7 @@ export function useHeldReply(input: Input) {
     const { key } = point;
     if (!open.has(key)) return hold();
     const head = () => threadNode(node, key)?.querySelector<HTMLElement>(".kdg-thread-head")?.offsetHeight ?? 0;
-    let focus = false;
+    const focus = point.waiting && point.focus;
     if (point.at !== "field") {
       const replies = talk.replies(key);
       if (!replies?.rows.length) {
@@ -120,17 +144,18 @@ export function useHeldReply(input: Input) {
         return;
       }
       if (point.waiting && replies.reading) return;
+      // What was to come did not, and the person is still where they were.
+      if (point.waiting && replies.failure) return hold();
       const last = replies.first + replies.rows.length - 1;
       if (point.at === "end") {
         if (replies.more) return hold();
-        focus = true;
         point = { key, at: last, top: head() };
       } else if (point.at !== undefined && (point.at < replies.first || point.at > last)) {
         // It cannot be found any more: the nearest one there is.
         point = { key, at: Math.min(Math.max(point.at, replies.first), last), top: head() };
       }
     }
-    point = { ...point, waiting: false };
+    point = { ...point, waiting: false, focus: undefined };
     held.current = point;
     const thread = threadNode(node, key);
     if (!thread) {
@@ -208,5 +233,5 @@ export function useHeldReply(input: Input) {
     watched.current = undefined;
   }, []);
 
-  return { hold, read, keep, note, resized, scrolled };
+  return { hold, read, shown, buttonTop, keep, note, resized, scrolled };
 }

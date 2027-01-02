@@ -161,6 +161,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // The list takes rows off the page, and another comparison all of it.
   const [returnReasons] = useState(() => view.reasons ?? new Map<ThreadKey, string>());
   const retained = useRef("[]");
+  const openKeys = useRef<ThreadKey[]>([]);
   // The replies asked for, and whether the keyboard is at the button for them.
   const loadingReplies = useRef<{ key: ThreadKey; where: "earlier" | "later"; edge: number; focus: boolean }>(undefined);
   // Replies left in the middle are read again first. Until then, their head.
@@ -447,10 +448,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     }
     const loading = loadingReplies.current;
     if (loading) loading.focus = !!node.ownerDocument.activeElement?.closest(`[data-thread-load="${loading.where}"]`);
-    const wanted = JSON.stringify([...keys]);
-    if (wanted === retained.current) return;
-    retained.current = wanted;
-    published.retainReplies([...keys].map(key => ({ key })));
+    openKeys.current = [...keys];
+    tellShown();
   });
 
   // To the discussion a person came for, once there is something to show it
@@ -593,6 +592,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     jump(place);
   }
 
+  /** Which replies must stay: a tall thread is scrolled through without the
+   * list drawing anything. */
+  function tellShown() {
+    const shown = openKeys.current.map(key => ({ key, ...reading.shown(key) }));
+    const wanted = JSON.stringify(shown);
+    if (wanted === retained.current) return;
+    retained.current = wanted;
+    published.retainReplies(shown);
+  }
+
   /** The person scrolls by hand: nothing may take the list elsewhere. */
   function leaveJump() {
     reading.hold();
@@ -634,6 +643,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       return published.openReplies(key, typeof point?.at === "number" ? point.at : threadLayouts.current.get(key)?.first);
     }
     const edge = where === "earlier" ? replies.first : replies.first + replies.rows.length - 1;
+    if (replies.full === where) {
+      // No room beside these: the next one comes where the button for it is.
+      const near = where === "earlier" ? edge - 1 : edge + 1;
+      reading.hold({ key, at: near, top: reading.buttonTop(key, where), waiting: true, focus: true });
+      return published.openReplies(key, near);
+    }
     loadingReplies.current = { key, where, edge, focus: false };
     reading.hold(reading.read(key));
     published.moreReplies(key, where);
@@ -645,7 +660,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (!node) return;
     if (where === "code") return jump({ file: location.file, line: location, offset: Math.round(node.clientHeight / 2), focus: true });
     if (where === "first") return jump({ ...note, offset: 0 });
-    reading.hold({ key, at: "end", top: 0, waiting: true });
+    reading.hold({ key, at: "end", top: 0, waiting: true, focus: true });
     if (talk.replies(key)?.more && published.latestReplies) return published.latestReplies(key);
     reading.keep();
   }
@@ -1148,7 +1163,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     }}>
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
         inert={showDiscussions}
-        onScrollCapture={reading.scrolled} onScroll={recordPlace} onWheel={leaveJump}
+        onScrollCapture={reading.scrolled} onScroll={() => { recordPlace(); tellShown(); }} onWheel={leaveJump}
         onTouchStart={leaveJump}
         onKeyDown={event => { if (scrollKeys.has(event.key)) leaveJump(); }}>
         {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
