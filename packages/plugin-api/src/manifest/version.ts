@@ -10,6 +10,8 @@
  *   110 — Pane snapshots may include the member’s team role. Git can notify
  *        exact recipients about a published round, check or retry delivery,
  *        and include an optional private message when publishing or notifying.
+ *        It can open the recorded comparison of a published current round,
+ *        read its files and decide on its threads.
  *        Git can walk the first-parent history of a selected branch.
  *   109 — Built-in Git can use a branch comparison for review actions that
  *        require no file, including replies when the current diff is empty.

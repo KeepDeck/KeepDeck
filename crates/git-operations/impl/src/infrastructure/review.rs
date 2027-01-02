@@ -160,16 +160,7 @@ fn describe(
         ChangeSource::Range(GitRangeChoice::Branch { left, right, base }) => (
             Comparison::Direct { left, right },
             GitComparisonKind::Branch,
-            Some(match base {
-                GitHistoryBase::Commit { oid } => GitReviewBase {
-                    oid,
-                    reference: None,
-                },
-                GitHistoryBase::Ref { oid, name } => GitReviewBase {
-                    oid,
-                    reference: Some(name.bytes().to_vec()),
-                },
-            }),
+            Some(base.into()),
         ),
         ChangeSource::Range(GitRangeChoice::Working {
             left, untracked, ..

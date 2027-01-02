@@ -9,6 +9,8 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/discussions.rs"]
+mod discussions;
 #[path = "drafts/input.rs"]
 mod input;
 #[path = "drafts/notices.rs"]
@@ -226,7 +228,21 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v18(db: &Connection) {
+    db.execute_batch(
+        "DROP TABLE discussion_departures;
+         DROP TABLE discussion_threads;
+         DROP TABLE discussion_reviews;
+         DROP TABLE review_pairs;
+         ALTER TABLE public_reviews DROP COLUMN pair;
+         ALTER TABLE review_counters DROP COLUMN revision;
+         PRAGMA user_version=18;",
+    )
+    .unwrap();
+}
+
 fn restore_v17(db: &Connection) {
+    restore_v18(db);
     db.execute_batch(
         "ALTER TABLE decisions DROP COLUMN unchecked;
          PRAGMA user_version=17;",

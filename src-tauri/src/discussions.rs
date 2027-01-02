@@ -238,12 +238,22 @@ impl Access {
         request: &Request,
     ) -> Option<(Identity, Live<'a>)> {
         let (mut identity, live) = self.live(caller, target)?;
+        if matches!(request, Request::CurrentRoundSource { .. })
+            && (!matches!(caller, Caller::User { scope: Some(_), .. }) || live._checkout.is_none())
+        {
+            return None;
+        }
         if live._checkout.is_none()
             && (matches!(request, Request::LinkTask { .. } | Request::Input(_))
                 || (matches!(caller, Caller::User { .. })
                     && matches!(
                         request,
                         Request::PastDrafts { .. }
+                            | Request::Discussions { .. }
+                            | Request::DiscussionsAt { .. }
+                            | Request::DiscussionPlaces { .. }
+                            | Request::OpenDiscussions { .. }
+                            | Request::DiscussedReviews { .. }
                             | Request::DiscardDraft { .. }
                             | Request::Notify { .. }
                             | Request::RetryNotification { .. }

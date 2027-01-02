@@ -45,8 +45,8 @@ export function rememberInlineNotes() {
     let unchanged = notes.size === retained.size;
     for (const [file, entries] of notes) {
       const old = retained.get(file);
-      if (old && old.length === entries.length && entries.every((note, i) =>
-        note.key === old[i].key && sameLocation(note.location, old[i].location))) next.set(file, old);
+      if (old && old.length === entries.length && (old === entries || entries.every((note, i) =>
+        note.key === old[i].key && sameLocation(note.location, old[i].location)))) next.set(file, old);
       else {
         unchanged = false;
         next.set(file, entries);

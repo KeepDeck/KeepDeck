@@ -231,6 +231,14 @@ pub(super) fn publish(
         }
         insert.execute(params![id, item.message_id, item.version])?;
     }
+    let roots = tx.query_row(
+        "SELECT count(*) FROM published_versions v JOIN messages m ON m.id=v.message
+          WHERE v.publication=?1 AND m.is_reply=0",
+        [&id],
+        |row| row.get(0),
+    )?;
+    let (home, revision) = super::totals::changed(tx, review, roots)?;
+    super::threads::published(tx, &home, revision, &id)?;
     Ok(Publication {
         id,
         review_uid: review.into(),
