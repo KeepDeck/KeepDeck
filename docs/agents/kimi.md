@@ -99,7 +99,7 @@ absent, and `mcp.sh` is a server with no tools.
 - `keepdeck` (`KEEPDECK_KIMI_MCP`) is KeepDeck's own server. Its tools are
   `mcp__plugin-keepdeck_keepdeck__<tool>`.
 - `library` (`KEEPDECK_KIMI_LIBRARY`) is every library server of the pane's
-  workspace as one. The manifest asks the host for that: `integration.mcp`
+  project as one. The manifest asks the host for that: `integration.mcp`
   with `library: "joined"`. KeepDeck runs the servers and names a tool
   `<server>.<tool>`; Kimi makes that
   `mcp__plugin-keepdeck_library__<server>_<tool>`.
