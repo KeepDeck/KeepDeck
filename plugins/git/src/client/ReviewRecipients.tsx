@@ -96,7 +96,8 @@ export function ReviewRecipients({ people, selected, onToggle, disabled }: {
   </>;
 }
 
-export function ReviewNoticeText({ message, onChange, readOnly }: {
+export function ReviewNoticeText({ message, onChange, readOnly, label = "Add a message (optional)" }: {
+  label?: string;
   message: NotificationText;
   onChange?(message: NotificationText): void;
   readOnly?: boolean;
@@ -105,7 +106,7 @@ export function ReviewNoticeText({ message, onChange, readOnly }: {
   const invalid = message.tooLong;
   return <div className="kdg-notice-text">
     <label>
-      Add a message (optional)
+      {label}
       <textarea {...noAutoCorrect} rows={3} value={message.text} readOnly={readOnly}
         aria-invalid={invalid || undefined} aria-describedby={invalid ? hint : undefined}
         onChange={event => onChange?.(editNotificationText(message, event.currentTarget.value))} />
