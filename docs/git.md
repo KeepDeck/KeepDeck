@@ -206,15 +206,17 @@ To remove one of your saved drafts, choose **Discard saved draft** and **Confirm
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
-### Close a discussion
+### Decide on a discussion
 
-- **Resolve thread** closes an open discussion you started. Use it when the question is answered or needs no change. It needs no implementer, and it does not say that a fix was checked.
-- When an implementer marks a fix **Ready for review**, check it in the current round and choose **Accept**, or give a reason and choose **Request changes**.
-- **Reopen** brings back a closed discussion. The replies and earlier decisions stay.
+Open the comparison for the review's current round. In **Discussions**, choose a thread to act under its line or beside its quotation. If **Choose review #… to decide** appears, use it to load the actions for that review.
 
-A closed discussion shows **Closed without checking a fix** or **Closed, fix accepted**.
+With access to the review, you can accept a fix, request changes or reopen a discussion an agent started, even while that agent is active or after it leaves. KeepDeck records the decision under your name and keeps the original comment's author.
 
-Only the person or agent who started a discussion can close or reopen it. Closing one discussion leaves the others and the review as they are. If the discussion changed in another window, your action is not applied. Choose **Refresh** and check its status before you try again.
+- For a fix marked **Ready for review**, choose **Accept**, or give a reason and choose **Request changes**. Accepting closes the discussion with **Closed, fix accepted**.
+- **Reopen** brings back a closed discussion and keeps its replies and earlier decisions.
+- **Resolve thread** is available to the author of an open discussion. Use it when the question has been answered or needs no change. The discussion shows **Closed without checking a fix**.
+
+If someone changes the discussion before your action is applied, choose **Refresh** and check its status before trying again.
 
 ### How agents read changes
 
@@ -256,7 +258,7 @@ The link in a review mail is enough to read the comments and answer them. The ag
 
 - Each comment has the IDs of its `thread` and `message`, so equal comments in different files are told apart. `path`, `side`, `lines` and `quote` are from the code of `placeRound`, the round in which the thread was opened. `outdated` means that the review has a newer round, and the code there may differ. `round` is the one the message itself was written in.
 - `keepdeck_git_updates` returns messages and decisions of others only. `newRound` is set when the review has moved to a newer `round`, even with no new message. Threads that were ready are then open again. Each complete answer gives the `since` for the next one. It stays valid after a restart.
-- `resolve` closes an open discussion without judging a fix, and the history says `resolve`. `accept` is for a fix marked ready. It needs the `file` and `snapshot` of the code, as `return` and `ready` do. Only the author of the first comment can close or reopen a discussion.
+- `resolve` closes an open discussion without judging a fix, and the history says `resolve`. `accept` is for a fix marked ready. It needs the `file` and `snapshot` of the code, as `return` and `ready` do. An agent can use `accept`, `return`, `resolve` and `reopen` on discussions it started.
 - A reply belongs to the current round. Local edits and new commits do not get in its way. After a newer round it is refused with `conflict`.
 - Repeat a call with the same `key` after a lost answer. It returns the same receipt and saves nothing twice, even after a newer round.
 - `recipients` is optional. It is a JSON array of whom to notify: `{"kind":"user"}`, or `{"kind":"agent","role":"impl-1"}` with the address of a teammate. The notice goes to the agent who has that role at the moment of the call. When nobody in the team has it, more than one agent has it, or the agent is replaced before the publication is saved, nothing is published and the call is `denied`. If that agent stops in the meantime but keeps its place in the team, the publication is saved and its delivery is `stopped`: the notice waits until the agent runs again. A list with a role holds at most 256 recipients. After a lost answer, a repeat with the same `key` is refused if another agent now has the role. Nobody is notified twice.
