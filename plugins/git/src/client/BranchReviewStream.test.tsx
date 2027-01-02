@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -10,6 +10,7 @@ import { NextReviewRound } from "./NextReviewRound";
 import { createBranchReviewFiles } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview } from "./branchReviewModel";
 import { BranchReview, BranchReviewMemory } from "./BranchReview";
+import { threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadReplies } from "./branchReviewThreads";
 import type { BranchHistoryState } from "./branchHistory";
 import { referenceIndex } from "./navigationModel";
 
@@ -869,6 +870,126 @@ it("opens a draft from folded context and keeps the unsent edit focused across l
       expect([current.selectionStart, current.selectionEnd]).toEqual([2, 7]);
     }
     expect(model.getSnapshot().drafts[0].body).toBe("Saved draft");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    stopModel();
+    stopFiles();
+  }
+});
+
+it("answers one of two discussions on a line and keeps the unsent text over folding and layouts", async () => {
+  const path = "source.txt";
+  const side = { path, mode: 0o100644 };
+  const source = Array.from({ length: 60 }, (_, line) => `source line ${line + 1}\n`);
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+    async range() {
+      return { ok: true, value: { scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
+        next: null, changes: [{ index: 0, kind: "modified", score: null, before: { ...side, oid: "before" }, after: { ...side, oid: "after" } }] } };
+    },
+    async compareCommit() {
+      return { ok: true, value: { scope: "scope", version: "version",
+        before: { ...side, oid: "before", content: { kind: "text", text: source.join("") } },
+        after: { ...side, oid: "after", content: { kind: "text", text: source.map((text, line) => line === 20 ? "updated\n" : text).join("") } },
+        edits: [{ before: 20, after: 20, removed: 1, added: 1 }] } };
+    },
+    async review(_file, _snapshot, action) {
+      if (action.kind === "list") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "drafts", items: [], before: null } };
+      if (action.kind === "reviews") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "reviews", items: [], before: null } };
+      sent.push(action);
+      if (action.kind === "replyDraft") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "draft",
+        draft: { ...post(action.current.reviewUid, "draft").revision, body: action.body } } };
+      if (action.kind === "publish" && !lost) {
+        lost = true;
+        return { ok: false, error: "unavailable" };
+      }
+      if (action.kind === "publish") return { ok: true, snapshot: "tip", recipients: [],
+        result: { kind: "publication", publication: { id: "publication", reviewUid: action.reviewUid, number: 2, round: 1 } } };
+      return { ok: false, error: "invalid" };
+    },
+  };
+  const sent: GitReviewAction[] = [];
+  let lost = false;
+  // Two reviews may give their threads the same id.
+  const post = (reviewUid: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
+    message: { reviewUid, messageId }, threadId: "thread", anchor: null, version: 1, round: 1, body: `${reviewUid} ${messageId}` } });
+  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, review: { number, current: { reviewUid, number: 1 } },
+    thread: { root: post(reviewUid, "root"), status: "open", version: 1,
+      canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } });
+  const threads = new Map([1, 2].map(number => [threadKey(`review-${number}`, "thread"), discussed(`review-${number}`, number)]));
+  const [firstKey, secondKey] = [...threads.keys()];
+  const run = (first: number, last: number): ThreadReplies => ({ first, more: last < 40,
+    rows: Array.from({ length: last - first + 1 }, (_, index) => post("review-2", `reply-${first + index}`)) });
+  let replies = new Map<string, ThreadReplies>();
+  const view = (): DiscussionsView => ({ places, thread: key => threads.get(key), replies: key => replies.get(key) });
+  const places = [...threads.keys()].map(key => ({ key, path, side: "after" as const, first: 20, end: 21, snapshot: "tip" }));
+  let current = view();
+  const listeners = new Set<() => void>();
+  const discussions: InlineDiscussions = {
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: () => current,
+    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(), changed: vi.fn(),
+  };
+  const arrive = (next: ThreadReplies) => act(async () => {
+    replies = new Map([[secondKey, next]]);
+    current = view();
+    for (const listener of listeners) listener();
+  });
+  const files = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(files, "comparison", inputs, undefined, { drafts: new Map(), locations: new Map() }, "checkout");
+  installResizeObserver();
+  const restore = pinListViewport("kdg-stream-scroll", 300, 800, 28);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stopFiles = files.start();
+  const stopModel = model.start();
+  const click = (label: string, scope: ParentNode = host) => act(async () => present([...scope.querySelectorAll("button")]
+    .find(button => button.textContent === label || button.getAttribute("aria-label") === label), label).click());
+  try {
+    await act(async () => root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
+      discussions={discussions} view={{ mode: "inline", filter: "", viewed: new Set(), closed: new Set(), collapseAll: false, hideViewed: false }}
+      panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
+    await act(async () => { await model.refresh(); });
+    const diff = present(host.querySelector<HTMLElement>('[aria-label="Branch changes"]'), "branch changes");
+    const second = () => present(diff.querySelector<HTMLElement>('[aria-label="Discussion in review #2, Open"]'), "second discussion");
+    const field = () => present(second().querySelector("textarea"), "reply");
+    expect(discussions.openReplies).not.toHaveBeenCalled();
+    await click("Show 40 replies", second());
+    expect(discussions.openReplies).toHaveBeenCalledExactlyOnceWith(secondKey);
+    expect(discussions.retainReplies).toHaveBeenLastCalledWith([secondKey]);
+    await arrive(run(25, 40));
+    expect(second().querySelectorAll("[data-reply]")).toHaveLength(16);
+
+    await click("Reply", second());
+    expect(document.activeElement).toBe(field());
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
+    await act(async () => {
+      setValue.call(field(), "Unsent answer");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Split");
+    expect(field().value).toBe("Unsent answer");
+    expect(document.activeElement).toBe(field());
+    await arrive(run(1, 40));
+    expect(document.activeElement).toBe(field());
+    await click("Hide 40 replies", second());
+    expect(second().textContent).toContain("Unsent reply");
+    await click("Show 40 replies", second());
+    expect(field().value).toBe("Unsent answer");
+
+    // The publication may have happened: the same one is asked for again.
+    await click("Post reply", second());
+    await click("Try again", second());
+    const round = { reviewUid: "review-2", number: 1 };
+    expect(sent[0]).toMatchObject({ kind: "replyDraft", current: round, threadId: "thread", body: "Unsent answer" });
+    expect(sent[1]).toMatchObject({ kind: "publish", reviewUid: "review-2", round: 1, selected: [{ messageId: "draft", version: 1 }], recipients: [] });
+    expect(sent.slice(2)).toEqual([sent[1]]);
+    expect(second().querySelector("textarea")).toBeNull();
+    expect(discussions.changed).toHaveBeenCalledExactlyOnceWith(secondKey);
+    expect(discussions.openReplies).not.toHaveBeenCalledWith(firstKey);
   } finally {
     act(() => root.unmount());
     host.remove();

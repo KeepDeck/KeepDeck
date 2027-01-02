@@ -1,0 +1,119 @@
+import { Fragment, memo, useLayoutEffect, useRef, type ReactNode } from "react";
+import type { PaneSnapshot, ReviewRecipient } from "@keepdeck/plugin-api";
+import { Button, DisclosureChevron } from "@keepdeck/ui-kit";
+import { BranchEditor, BranchPost, type CopyReviewText } from "./BranchReviewNotes";
+import { reviewErrors } from "./ReviewPanel";
+import { threadStatus } from "./ReviewThreadActions";
+import { sameRound, type BranchReplyInput, type BranchReviewModel } from "./branchReviewModel";
+import type { DiscussedThread, ThreadReplies } from "./branchReviewThreads";
+
+type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText };
+
+function counted(count: number, one: string, many: string) {
+  return count + " " + (count === 1 ? one : many);
+}
+
+/** Apart from the controls around it, so that a key pressed in the reply or
+ * a scroll of the diff renders none of the messages again. */
+const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, copy }: Pick<ThreadReplies, "rows" | "first"> & People & {
+  total: number; seen: number;
+}) {
+  return rows.map((post, index) => {
+    const number = first + index;
+    return <Fragment key={post.revision.message.messageId}>
+      {number === seen + 1 && <div className="kdg-thread-new">{counted(total - seen, "new reply", "new replies")}</div>}
+      <article className="kdg-thread-reply" tabIndex={-1} data-reply={number} aria-label={`Reply ${number} of ${total}`}>
+        <BranchPost post={post} seats={seats} panes={panes} copy={copy} />
+      </article>
+    </Fragment>;
+  });
+});
+
+/** A published thread under its line: the first comment, and once opened
+ * its replies and the answer being written. All of it is one row of the
+ * diff, so reading more of it lays out no file again. */
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, height, keepHeight, model, toggle, load, go, reply, posted,
+  children, ...people }: People & {
+  item: DiscussedThread;
+  replies?: ThreadReplies;
+  open: boolean;
+  seen: number;
+  input?: BranchReplyInput;
+  focusInput: boolean;
+  /** How high the replies stood before they were let go. */
+  height?: number;
+  keepHeight(height: number): void;
+  model: BranchReviewModel;
+  toggle(): void;
+  load(where: "open" | "earlier" | "later"): void;
+  go(where: "code" | "first" | "latest"): void;
+  reply(): void;
+  posted(): void;
+  children?: ReactNode;
+}) {
+  const { thread, review } = item;
+  const total = item.replies;
+  const list = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const loaded = !!replies?.rows.length;
+  const status = threadStatus(thread);
+  const fresh = total - seen;
+  const last = replies ? replies.first + replies.rows.length - 1 : 0;
+  const moved = input && !sameRound(input.round, review.current);
+  const label = counted(total, "reply", "replies");
+  const remember = useRef(keepHeight);
+  remember.current = keepHeight;
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (loaded && node) return () => remember.current(node.offsetHeight);
+  }, [loaded, open]);
+  useLayoutEffect(() => {
+    if (!focusInput) return;
+    editor.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    editor.current?.scrollIntoView({ block: "nearest" });
+  }, [focusInput]);
+
+  function loading(where: "open" | "earlier" | "later", text: string) {
+    // Stays enabled while it reads, or the keyboard would lose its place.
+    return <Button size="sm" variant="ghost" data-thread-load={where} onClick={() => { if (!replies?.reading) load(where); }}>
+      {replies?.reading ? "Loading replies…" : text}
+    </Button>;
+  }
+  const answer = !input && thread.status !== "closed" &&
+    <Button size="sm" disabled={!model.canReply()} onClick={reply}>Reply</Button>;
+
+  return <article className="kdg-stream-note kdg-thread" tabIndex={-1} data-note-focus
+    aria-label={`Discussion in review #${review.number}, ${status}`}>
+    <div className={open ? "kdg-review-row kdg-thread-head" : "kdg-review-row"}>
+      {total > 0 || input ? <Button size="sm" variant="ghost" expanded={open} label={(open ? "Hide " : "Show ") + label} onClick={toggle}>
+        <DisclosureChevron open={open} /> {label}</Button> : <span>No replies</span>}
+      <strong>{status}</strong>
+      {fresh > 0 && <strong className="kdg-thread-new">{fresh} new</strong>}
+      {input && !open && <strong>Unsent reply</strong>}
+      <span className="kdg-thread-source">Review #{review.number} · Round {thread.root.revision.round}</span>
+      {open && loaded && <span className="kdg-thread-travel">
+        <Button size="sm" variant="ghost" label="Back to code" onClick={() => go("code")}>Code</Button>
+        <Button size="sm" variant="ghost" label="First message" onClick={() => go("first")}>First</Button>
+        {!replies.more && <Button size="sm" variant="ghost" label="Latest reply" onClick={() => go("latest")}>Latest</Button>}
+      </span>}
+      {answer}
+      {children}
+    </div>
+    <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
+    {open && <>
+      {total > 0 && <div ref={list} className="kdg-thread-replies" style={loaded ? undefined : { minHeight: height }}>
+        {loaded ? <>
+          {replies.first > 1 && loading("earlier", `Load earlier replies · ${replies.first - 1}`)}
+          <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
+          {replies.more && loading("later", `Load later replies · ${Math.max(total - last, 1)}`)}
+        </> : loading("open", "Load replies")}
+        {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
+      </div>}
+      {input ? <div ref={editor}>
+        {moved && <div role="alert">This review has moved to round {review.current.number}. Your reply was not sent and is kept here.</div>}
+        <BranchEditor input={input} model={model} copy={people.copy} done={() => {}}
+          post={{ enabled: !moved && model.canPost(input), done: posted }} />
+      </div> : loaded && answer}
+    </>}
+  </article>;
+}

@@ -154,6 +154,21 @@
 }
 .kdg-stream-note > :is(.kdg-post, .kdg-review-row) + * { margin-block-start: 5px; }
 .kdg-stream-editor > fieldset { padding: 0; }
+/* Stays at the top while the replies of a long thread scroll past. */
+.kdg-thread-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: -8px -12px 0;
+  padding: 4px 12px;
+  background: var(--kd-strip);
+  border-block-end: 1px solid var(--kd-seam);
+}
+.kdg-thread-replies { padding-inline-start: 12px; }
+.kdg-thread-reply { padding-block: 6px; border-block-start: 1px solid var(--kd-seam); }
+.kdg-thread-new { color: var(--kd-warn-strong); font-size: 12px; }
+.kdg-thread-source { color: var(--kd-text-2); font-variant-numeric: tabular-nums; }
+.kdg-thread-travel { display: inline-flex; margin-inline-start: auto; }
 .kdg-stream-sidebar {
   grid-area: 1 / 2;
   min-width: 0;
