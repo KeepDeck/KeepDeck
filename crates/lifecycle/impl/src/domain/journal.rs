@@ -128,8 +128,8 @@ pub struct Removal {
 }
 
 /// One step of an operation's tail that is done. What is not done yet is the
-/// plan minus these; a failed step stays undone and is retried at every launch.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// plan minus these; a refused deletion stays undone even when the user keeps it.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Step {
     Checkout { path: Dir },
@@ -187,11 +187,10 @@ pub enum CloseGitFailure {
 }
 
 impl CloseGitFailure {
-    pub fn matches(&self, step: &Step) -> bool {
-        match (self, step) {
-            (Self::Checkout { path, .. }, Step::Checkout { path: at }) => path == at,
-            (Self::Branch { repo, name, .. }, Step::Branch { repo: at, name: branch }) => repo == at && name == branch,
-            _ => false,
+    pub fn step(&self) -> Step {
+        match self {
+            Self::Checkout { path, .. } => Step::Checkout { path: path.clone() },
+            Self::Branch { repo, name, .. } => Step::Branch { repo: repo.clone(), name: name.clone() },
         }
     }
 }

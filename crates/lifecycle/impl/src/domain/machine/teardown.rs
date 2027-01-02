@@ -15,14 +15,14 @@ use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind,
 use super::{LEASE_WAIT, RETIRE_WAIT};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
-use crate::domain::doors::CleanError;
+use crate::domain::doors::{CleanError, Protection};
 use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
 use crate::domain::journal::{CloseGitFailure, CloseGitReason, CloseProgress, Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, CloseAction, Consent, Forget, Minted, RestartMode, Rows};
 use crate::domain::world::{ProjectFolder, Workspace, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,6 +50,24 @@ pub struct Waited {
     pub leases: bool,
 }
 
+/// The plan is rebuilt from the journal once. Its order never changes,
+/// and each Git step refers to its own removal throughout a retry.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Planned {
+    step: Step,
+    removal: Option<usize>,
+    unverified: bool,
+    status: StepStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+enum StepStatus {
+    Due,
+    Running(Box<Protection>),
+    AfterCheckout,
+    Refused,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Teardown {
     pub kind: model::Teardown,
@@ -68,11 +86,9 @@ pub struct Teardown {
     /// A recovered plan whose ownership did not check out at boot.
     #[serde(default)]
     pub(super) unverified: BTreeSet<Dir>,
-    #[serde(default)]
-    protected: Vec<(Step, crate::domain::doors::Protection)>,
     /// The folders whose plan is still being read.
     pub reading: BTreeSet<Dir>,
-    pub plan: Vec<Step>,
+    plan: Vec<Planned>,
     pub done: Vec<Step>,
     /// Project Git failures live in progress so they survive a relaunch.
     pub failed: Vec<Step>,
@@ -117,7 +133,6 @@ impl Teardown {
             progress: CloseProgress::default(),
             resolving: None,
             unverified: BTreeSet::new(),
-            protected: Default::default(),
             reading: BTreeSet::new(),
             plan: Vec::new(),
             done: Vec::new(),
@@ -138,12 +153,6 @@ impl Teardown {
     /// A restart or a suspend of one pane.
     pub fn of_pane(kind: model::Teardown, pane: PaneId) -> Teardown {
         Teardown::new(kind, Target::Agent { pane }, Vec::new(), vec![pane], Consent::default())
-    }
-
-    fn settled(&self, step: &Step) -> bool {
-        self.done.contains(step) || self.failed.contains(step)
-            || (self.progress.keep && matches!(step, Step::Checkout { .. } | Step::Branch { .. }))
-            || self.progress.failures.iter().any(|failure| failure.matches(step))
     }
 
     pub(super) fn only_git_failed(&self) -> bool {
@@ -202,9 +211,9 @@ impl Teardown {
     }
 
     pub(super) fn removing(&self) -> impl Iterator<Item = &crate::domain::journal::Ticket> {
-        self.protected.iter().filter_map(|(step, _)| {
-            let Step::Checkout { path } = step else { return None };
-            let removal = self.removals.iter().find(|r| &r.path == path)?;
+        self.plan.iter().filter_map(|item| {
+            if !matches!(item.status, StepStatus::Running(_)) || !matches!(item.step, Step::Checkout { .. }) { return None }
+            let removal = &self.removals[item.removal?];
             Some(&removal.owner.as_ref()?.ticket)
         })
     }
@@ -303,7 +312,7 @@ pub(super) fn close_failure(state: &State, id: OpId, op: &Op) -> Option<CloseFai
     let can_resolve = t.resolving.is_none() && t.phase == TearPhase::Cleaning && !t.progress.keep && t.progress.attempt < u32::MAX
         && state.boot.cleans() && !state.usage.unknown()
         && t.failed.is_empty() && !op.sent.iter().any(|sent| sent.cmd.forgets() && sent.rejected().is_some())
-        && t.protected.is_empty() && runnable(t).is_empty() && op.all_settled(state.saved)
+        && runnable(t).next().is_none() && op.all_settled(state.saved)
         && super::rows::saved(op, state.saved) && durable(id, op, state.saved);
     Some(CloseFailure {
         workspace: op.workspace.clone(), name: t.progress.name.clone(), op: id, attempt: t.progress.attempt,
@@ -329,6 +338,15 @@ pub(super) fn resolution_written(op: &mut Op, id: OpId, saved: bool, fx: &mut Fx
     let Some(t) = op.teardown_mut().filter(|t| t.resolving.is_some()) else { return };
     let answer = if saved {
         t.progress = t.progress_to_write();
+        if t.progress.keep {
+            t.plan.retain(|item| item.removal.is_none());
+        } else {
+            for item in &mut t.plan {
+                if item.status == StepStatus::Refused {
+                    item.status = StepStatus::Due;
+                }
+            }
+        }
         Answer::Accepted { op: id, minted: Minted::default() }
     } else {
         Answer::refused(model::Refusal::JournalUnavailable)
@@ -856,22 +874,52 @@ fn plan_steps(state: &mut State, id: OpId) {
     let op = state.ops[&id].clone();
     let Kind::Teardown(teardown) = &op.kind else { return };
     let strategy = teardown.strategy();
-    let mut plan = Vec::new();
+    let mut plan: Vec<Planned> = Vec::new();
+    // Only restoration has prior results. Index them here, outside the
+    // repeated work, snapshot and dispatch passes.
+    let done: BTreeSet<_> = teardown.done.iter().collect();
+    let refused: BTreeSet<_> = teardown.progress.failures.iter().map(CloseGitFailure::step).collect();
+    let mut seen = BTreeMap::<Step, usize>::new();
+    let mut add = |step: Step, removal: Option<usize>, after_checkout| {
+        if done.contains(&step) { return }
+        // Old reflogs could list one branch under several checkouts.
+        // One result names one step, and no such list proves ownership.
+        if teardown.restored && removal.is_some() {
+            if let Some(&first) = seen.get(&step) {
+                plan[first].unverified = true;
+                return;
+            }
+            seen.insert(step.clone(), plan.len());
+        }
+        let unverified = removal.is_some_and(|i| teardown.unverified.contains(&teardown.removals[i].path));
+        let status = if refused.contains(&step) {
+            StepStatus::Refused
+        } else if after_checkout {
+            StepStatus::AfterCheckout
+        } else {
+            StepStatus::Due
+        };
+        plan.push(Planned { step, removal, unverified, status });
+    };
     if strategy.take_plantings && state.boot.cleans() {
         for dir in folders_of(state, &op, teardown) {
             if !folder_held(state, &dir, Some(id)) {
-                plan.push(Step::Disarm { dir });
+                add(Step::Disarm { dir }, None, false);
             }
         }
     }
-    for removal in &teardown.removals {
-        plan.push(Step::Checkout { path: removal.path.clone() });
-        for name in &removal.branches {
-            plan.push(Step::Branch { repo: removal.repo.clone(), name: name.clone() });
+    if !teardown.progress.keep {
+        for (index, removal) in teardown.removals.iter().enumerate() {
+            let checkout = Step::Checkout { path: removal.path.clone() };
+            let waiting = !done.contains(&checkout);
+            add(checkout, Some(index), false);
+            for name in &removal.branches {
+                add(Step::Branch { repo: removal.repo.clone(), name: name.clone() }, Some(index), waiting);
+            }
         }
     }
     if strategy.forget == Forget::Workspace && state.boot.cleans() {
-        plan.push(Step::Stores);
+        add(Step::Stores, None, false);
     }
     let workspace = op.workspace.clone();
     let mut forget = Vec::new();
@@ -891,33 +939,17 @@ fn plan_steps(state: &mut State, id: OpId) {
     }
     let Some(teardown) = op.teardown_mut() else { return };
     teardown.plan = plan;
+    teardown.unverified.clear();
     teardown.phase = TearPhase::Cleaning;
 }
 
 /// The next steps of the plan that may run now: a checkout's branches only
 /// once the checkout is gone, checkouts only once the plantings are out.
-fn runnable(teardown: &Teardown) -> Vec<Step> {
-    let pending: Vec<&Step> = teardown.plan.iter().filter(|step| !teardown.settled(step)).collect();
-    let disarming = pending.iter().any(|step| matches!(step, Step::Disarm { .. }));
-    pending
-        .into_iter()
-        .filter(|step| match step {
-            Step::Disarm { .. } | Step::Stores | Step::Discard | Step::Tag { .. } => true,
-            Step::Checkout { .. } => !disarming,
-            Step::Branch { repo, name } => {
-                // The checkout this branch came with — not the first one of
-                // its repository: until that one is gone, git keeps the
-                // branch as checked out and its removal is a no-op.
-                let removal = teardown.removals.iter().find(|removal| &removal.repo == repo && removal.branches.contains(name));
-                !disarming
-                    && removal.is_some_and(|removal| {
-                        let checkout = Step::Checkout { path: removal.path.clone() };
-                        teardown.done.contains(&checkout)
-                    })
-            }
-        })
-        .cloned()
-        .collect()
+fn runnable(teardown: &Teardown) -> impl Iterator<Item = (usize, &Planned)> {
+    let disarming = teardown.plan.iter().any(|item| matches!(item.step, Step::Disarm { .. }));
+    teardown.plan.iter().enumerate().filter(move |(_, item)| {
+        (!disarming || item.removal.is_none()) && matches!(item.status, StepStatus::Due | StepStatus::Running(_))
+    })
 }
 
 fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
@@ -928,43 +960,43 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     let mut dispatch = Vec::new();
-    for step in runnable(teardown) {
-        if teardown.protected.iter().any(|(running, _)| running == &step) { continue }
-        let unverified = match &step {
-            Step::Checkout { path } => teardown.unverified.contains(path),
-            Step::Branch { repo, name } => teardown.removals.iter().any(|r| {
-                &r.repo == repo && r.branches.contains(name) && teardown.unverified.contains(&r.path)
+    let mut branch_ready = None;
+    let mut failure = None;
+    for (index, item) in runnable(teardown) {
+        if item.status != StepStatus::Due { continue }
+        let Some(i) = item.removal else { continue };
+        let removal = &teardown.removals[i];
+        let refused = match &item.step {
+            Step::Checkout { path } => removal.owner.is_none() || checkout_held(state, path, Some(id)),
+            Step::Branch { name, .. } => !removal.observations.get(name).is_some_and(|token| {
+                removal.owner.as_ref().and_then(|owner| owner.ticket.birth.as_ref())
+                    .is_some_and(|b| b.branch_proven && b.branch_observation.as_ref() == Some(token))
             }),
-            _ => false,
+            _ => continue,
         };
-        let refused = match &step {
-            Step::Checkout { path } => !teardown.removals.iter().any(|r| &r.path == path && r.owner.is_some())
-                || checkout_held(state, path, Some(id)),
-            Step::Branch { repo, name } => !teardown.removals.iter().any(|r| {
-                &r.repo == repo && r.observations.get(name).is_some_and(|token| {
-                    r.owner.as_ref().and_then(|owner| owner.ticket.birth.as_ref())
-                        .is_some_and(|b| b.branch_proven && b.branch_observation.as_ref() == Some(token))
-                })
-            }),
-            _ => false,
-        };
-        if unverified || refused {
-            let reason = if unverified {
+        if item.unverified || refused {
+            let reason = if item.unverified {
                 CloseGitReason::Unknown
             } else {
                 CloseGitReason::Refused { code: keepdeck_lifecycle_api::worktree::Failure::Stale }
             };
             let error = CleanError { reason, detail: "git_worktree_changed".into() };
-            return step_done(state, id, teardown.progress.attempt, step, Err(error), fx);
+            failure = Some((item.step.clone(), error));
+            break;
         }
-        if matches!(step, Step::Checkout { .. }) || (matches!(step, Step::Branch { .. }) && durable(id, op, saved)) {
-            dispatch.push(step);
+        if matches!(item.step, Step::Checkout { .. }) || *branch_ready.get_or_insert_with(|| durable(id, op, saved)) {
+            dispatch.push(index);
         }
+    }
+    if let Some((step, error)) = failure {
+        return step_done(state, id, teardown.progress.attempt, step, Err(error), fx);
     }
     if !dispatch.is_empty() {
         let protected = super::managed::protection(state, id, teardown.teams.iter().cloned().collect(), teardown.panes.iter().copied().collect());
         let teardown = teardown_mut(state, id).expect("cleanup");
-        teardown.protected.extend(dispatch.into_iter().map(|step| (step, protected.clone())));
+        for index in dispatch {
+            teardown.plan[index].status = StepStatus::Running(Box::new(protected.clone()));
+        }
         return;
     }
     if super::rows::settlement_refused(op) {
@@ -977,7 +1009,7 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = &state.ops[&id];
     let Some(teardown) = op.teardown() else { return };
     // A step still to run — not one that waits on a failed one before it.
-    if !runnable(teardown).is_empty() || !op.all_settled(saved) {
+    if runnable(teardown).next().is_some() || !op.all_settled(saved) {
         return;
     }
     // An archive is put away last, once all of it is done or what is left of
@@ -1119,10 +1151,21 @@ pub fn step_done(state: &mut State, id: OpId, attempt: u32, step: Step, result: 
     let workspace = op.workspace.clone();
     match &mut op.kind {
         Kind::Teardown(teardown) => {
-            if !teardown.plan.contains(&step) || teardown.settled(&step) {
-                return;
+            let Some(index) = teardown.plan.iter().position(|item| item.step == step) else { return };
+            let item = &teardown.plan[index];
+            if !matches!(item.status, StepStatus::Due | StepStatus::Running(_)) { return }
+            if result.is_err() && item.removal.is_some() && teardown.kind == model::Teardown::CloseWorkspace {
+                teardown.plan[index].status = StepStatus::Refused;
+            } else {
+                let completed = teardown.plan.remove(index);
+                if result.is_ok() && matches!(step, Step::Checkout { .. }) {
+                    for branch in teardown.plan[index..].iter_mut().take_while(|item| item.removal == completed.removal) {
+                        if branch.status == StepStatus::AfterCheckout {
+                            branch.status = StepStatus::Due;
+                        }
+                    }
+                }
             }
-            teardown.protected.retain(|(running, _)| running != &step);
             match result {
                 Ok(()) => teardown.done.push(step),
                 Err(CleanError { reason, detail }) => {
@@ -1208,27 +1251,24 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
             }
         }
         TearPhase::Cleaning => {
-            for step in runnable(teardown) {
-                let how = match &step {
-                    Step::Checkout { path } => {
-                        let Some(r) = teardown.removals.iter().find(|r| &r.path == path) else { continue };
-                        let Some(owner) = &r.owner else { continue };
-                        let Some((_, protected)) = teardown.protected.iter().find(|(s, _)| s == &step) else { continue };
-                        Clean::Checkout { ticket: Box::new(owner.ticket.clone()), protected: protected.clone() }
-                    }
-                    Step::Branch { repo, name } => {
-                        // clean admits this worker only after the checkout is
-                        // durable. A sibling's write must not restart it.
-                        let Some(r) = teardown.removals.iter().find(|r| &r.repo == repo && r.observations.contains_key(name)) else { continue };
-                        let Some(owner) = &r.owner else { continue };
-                        let Some((_, protected)) = teardown.protected.iter().find(|(s, _)| s == &step) else { continue };
-                        Clean::BranchAt { ticket: Box::new(owner.ticket.clone()), protected: protected.clone() }
+            for (_, item) in runnable(teardown) {
+                let how = match &item.step {
+                    Step::Checkout { .. } | Step::Branch { .. } => {
+                        let StepStatus::Running(protected) = &item.status else { continue };
+                        let Some(owner) = item.removal.and_then(|i| teardown.removals[i].owner.as_ref()) else { continue };
+                        let ticket = Box::new(owner.ticket.clone());
+                        let protected = protected.as_ref().clone();
+                        if matches!(item.step, Step::Checkout { .. }) {
+                            Clean::Checkout { ticket, protected }
+                        } else {
+                            Clean::BranchAt { ticket, protected }
+                        }
                     }
                     Step::Disarm { dir } => Clean::Disarm { dir: dir.clone() },
                     Step::Stores => Clean::Stores { workspace: op.workspace.clone() },
                     Step::Discard | Step::Tag { .. } => continue,
                 };
-                owed = owed.run(Effect::Clean { op: id, attempt: teardown.progress.attempt, step, how });
+                owed = owed.run(Effect::Clean { op: id, attempt: teardown.progress.attempt, step: item.step.clone(), how });
             }
         }
         _ => {}

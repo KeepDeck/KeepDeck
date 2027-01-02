@@ -1116,7 +1116,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let first = snapshot(&sim.state).close_failures.unwrap().remove(0);
     assert!(first.can_resolve);
     assert_eq!(first.failures.len(), 2);
-    assert!(first.failures.iter().any(|failure| failure.matches(&branch)));
+    assert!(first.failures.iter().any(|failure| failure.step() == branch));
     let retry = sim.intent(resolve_close(&first, CloseAction::Retry));
     assert!(sim.answer(retry).is_none());
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { .. })));
@@ -1132,7 +1132,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let again = snapshot(&sim.state).close_failures.unwrap().remove(0);
     assert!(again.can_resolve && again.attempt != first.attempt);
     assert_eq!(again.failures.len(), 1);
-    assert!(again.failures[0].matches(&branch));
+    assert_eq!(again.failures[0].step(), branch);
     let stale = sim.intent(resolve_close(&first, CloseAction::Keep));
     assert_eq!(sim.refusal(stale), Some(Refusal::Changed));
     let retry = sim.intent(resolve_close(&again, CloseAction::Retry));
@@ -3931,6 +3931,41 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
     if let Work::Close { space, .. } = &mut legacy.work {
         *space = Some(Dir::new("/repo"));
     }
+    // Two old checkout reflogs could list the same branch. Once both
+    // checkouts have gone there is still just one refused deletion.
+    let mut shared = legacy.clone();
+    if let Work::Close { removals, .. } = &mut shared.work {
+        let mut second = removals[0].clone();
+        second.path = owned(2).ticket.path;
+        removals.push(second);
+        shared.done.extend(removals.iter().map(|r| Step::Checkout { path: r.path.clone() }));
+    }
+    let mut replay = Sim::booted_with(facts.clone(), vec![shared.clone()]);
+    replay.drive();
+    let failure = snapshot(&replay.state).close_failures.unwrap().remove(0);
+    assert!(failure.can_resolve);
+    assert_eq!(failure.failures, [CloseGitFailure::Branch { repo: Dir::new("/repo"), name: "feature".into(), reason: CloseGitReason::Unknown }]);
+    let keep = replay.intent(resolve_close(&failure, CloseAction::Keep));
+    replay.drive();
+    assert_eq!(replay.accepted_op(keep), failure.op);
+    assert!(replay.disk.is_empty());
+
+    // The first checkout still stands. A retry recorded just before
+    // another crash must not free the shared branch for deletion.
+    shared.done.remove(0);
+    let mut replay = Sim::booted_with(facts.clone(), vec![shared]);
+    replay.drive();
+    let failure = snapshot(&replay.state).close_failures.unwrap().remove(0);
+    let retry = replay.intent(resolve_close(&failure, CloseAction::Retry));
+    replay.write_journals();
+    assert_eq!(replay.accepted_op(retry), failure.op);
+    let mut replay = Sim::booted_with(facts.clone(), replay.disk.into_values().collect());
+    replay.drive_with(&|how| {
+        assert!(!matches!(how, Clean::BranchAt { .. } | Clean::Checkout { .. }));
+        Ok(())
+    });
+    assert!(snapshot(&replay.state).close_failures.unwrap()[0].can_resolve);
+
     let mut old = Sim::booted_with(facts.clone(), vec![legacy]);
     assert!(held_in(&old.state, &twin).holds_branch("feature"), "fallback cwd does not identify a repository");
     old.drive();
