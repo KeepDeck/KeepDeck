@@ -45,7 +45,7 @@ export function refusalText(refusal: Refusal): string {
     case "targetLeaving":
       return "It is on its way out.";
     case "archived":
-      return "Its workspace is archived.";
+      return "Its project is archived.";
     case "projectNameRequired":
       return "Enter a project name.";
     case "folderUnavailable":
@@ -57,7 +57,7 @@ export function refusalText(refusal: Refusal): string {
     case "workspaceChanged":
       return "The project changed while you were editing it. Check its settings and try again.";
     case "blankCwd":
-      return "A workspace needs a working directory.";
+      return "A project folder path cannot be blank.";
     case "relativeCwd":
       return "The working directory must be a full path.";
     case "directoryRequired":
@@ -95,13 +95,16 @@ export function refusalText(refusal: Refusal): string {
   }
 }
 
+/** What a person calls the thing an owner's refusal names. */
+const OWNED_NOUN = { workspace: "project", team: "team", agent: "agent" } as const;
+
 /** An owner's refusal, said by its kind. */
 export function ownerRefusalText(refusal: OwnerRefusal): string {
   switch (refusal.kind) {
     case "gone":
-      return `That ${refusal.what} is gone.`;
+      return `That ${OWNED_NOUN[refusal.what]} is gone.`;
     case "unreadable":
-      return `The new ${refusal.what}'s details could not be read, so nothing was added.`;
+      return `The new ${OWNED_NOUN[refusal.what]}'s details could not be read, so nothing was added.`;
     case "notTaken":
       return refusal.what === "move" ? "The deck did not take the move." : `The deck did not take the new ${refusal.what}.`;
     case "teamFull":
@@ -207,10 +210,10 @@ export function standingNotice(standing: Standing): { title: string; body: strin
     case "stopped":
       return {
         title: "KeepDeck's lifecycle stopped",
-        body: "Agents, teams and workspaces can no longer start or close — not even a terminal — until KeepDeck restarts.",
+        body: "Agents, teams and projects can no longer start or close — not even a terminal — until KeepDeck restarts.",
       };
   }
 }
 
 export const terminalWorkspaceChanged =
-  "The active workspace changed before launch. Return to the original workspace and try again.";
+  "The active project changed before launch. Return to the original project and try again.";

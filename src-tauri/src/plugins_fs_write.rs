@@ -643,7 +643,7 @@ impl Roots {
     fn entry(&self, path: &str, op: &str) -> Result<WriteTarget, String> {
         let target = resolve_entry(path, &self.prefixes, op)?;
         if crate::plugin_workspaces::holds_workspace_dirs(&target.path) {
-            return Err(format!("fsWrite.{op}: \"{path}\" holds workspaces' plugin directories, which only KeepDeck makes and removes"));
+            return Err(format!("fsWrite.{op}: \"{path}\" holds projects' plugin directories, which only KeepDeck makes and removes"));
         }
         self.admit(&target, op, path)?;
         Ok(target)

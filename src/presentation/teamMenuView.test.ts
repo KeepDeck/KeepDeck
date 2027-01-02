@@ -132,7 +132,7 @@ describe("teamMenuView — one line-set for the card's ⋯ and the crumb's", () 
     it("says a reason the whole team shares in the single Resume's own sentence", () => {
       expect(refusal("provisioning")?.refusal).toBe("This team is still creating its worktree.");
       expect(refusal("archived")?.refusal).toBe(
-        "This team is in an archived workspace — restore the workspace first.",
+        "This team is in an archived project — restore the project first.",
       );
     });
 

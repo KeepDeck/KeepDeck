@@ -47,7 +47,7 @@ pub struct Refused {
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "what this write is for in workspace {} is closed; nothing more is written for it", self.workspace)
+        write!(f, "what this write is for in project {} is closed; nothing more is written for it", self.workspace)
     }
 }
 

@@ -262,7 +262,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
                 return Err(StoreError::Conflict { board: change.board.clone(), rev: row.rev });
             }
             if row.workspace.as_deref() != Some(change.workspace.as_str()) {
-                return Err(StoreError::Invalid { detail: format!("board {} belongs to another workspace", change.board) });
+                return Err(StoreError::Invalid { detail: format!("board {} belongs to another project", change.board) });
             }
             (row.next_id, row.rev)
         }

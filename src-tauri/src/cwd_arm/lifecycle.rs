@@ -641,7 +641,7 @@ fn admit(
                 return Err(format!("{path} holds {}, declared too", arms[inner].path()));
             }
             if theirs.contains(&leaf(cwd, key)) {
-                return Err(format!("{path} is already planted — by another agent, workspace or folder"));
+                return Err(format!("{path} is already planted — by another agent, project or folder"));
             }
             let want = match arm {
                 CwdArm::Symlink { target, .. } => Want::Link(
@@ -691,7 +691,7 @@ struct Scene<'a> {
 fn decide(scene: &Scene, admitted: &Admitted, place: Option<&Place>, stats: &mut Stats) -> Result<Act, String> {
     let Scene { cwd_fd, home, roots, ledger, plugin, cwd, whole } = *scene;
     let path = &admitted.path;
-    let locked = || format!("{path} cannot change while another workspace's record will not read");
+    let locked = || format!("{path} cannot change while another project's record will not read");
     let way = disk::reach(cwd_fd, &admitted.parts, false).map_err(|e| e.to_string())?;
     let dir = match way {
         Reach::Missing => return Ok(Act::Create { clear: None }),

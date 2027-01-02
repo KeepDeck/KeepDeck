@@ -462,7 +462,7 @@ fn two_workspaces_in_one_folder_each_plant_and_take_back_their_own() {
     assert!(s.arm("p.linker", "ws-2", &[link(".agents/skills/b", &b)]).refused.is_empty());
     let same =
         s.arm("p.linker", "ws-2", &[link(".agents/skills/b", &b), link(".agents/skills/a", &s.skill("ws-2", "a"))]);
-    assert_eq!(refused(&same, ".agents/skills/a"), ".agents/skills/a is already planted — by another agent, workspace or folder");
+    assert_eq!(refused(&same, ".agents/skills/a"), ".agents/skills/a is already planted — by another agent, project or folder");
     prune(&s.root, &s.home, &["ws-2".into()]).unwrap();
     assert!(fs::symlink_metadata(s.cwd.join(".agents/skills/a")).is_err(), "ws-1's own went with it");
     assert_eq!(fs::read_link(s.cwd.join(".agents/skills/b")).unwrap(), b, "ws-2's stays");
@@ -515,7 +515,7 @@ fn one_path_belongs_to_one_plugin_and_two_spellings_are_one_path() {
     let s = scratch();
     s.arm("p.filer", "ws-1", &[file(".x/mcp.json", "a")]);
     let other = s.arm("p.other", "ws-2", &[file(".x/MCP.json", "b")]);
-    assert_eq!(refused(&other, ".x/MCP.json"), ".x/MCP.json is already planted — by another agent, workspace or folder");
+    assert_eq!(refused(&other, ".x/MCP.json"), ".x/MCP.json is already planted — by another agent, project or folder");
     assert_eq!(fs::read_to_string(s.cwd.join(".x/mcp.json")).unwrap(), "a");
     let twice = s.arm("p.filer", "ws-1", &[file(".y/a", "1"), file(".y/A", "2"), file(".y//./a", "3")]);
     assert_eq!(refused(&twice, ".y/A"), ".y/A is declared twice");
@@ -672,7 +672,7 @@ fn while_a_record_will_not_read_nothing_standing_changes_and_new_places_are_stil
     s.arm("p.mixed", "ws-1", &[link(".l", &skills), file(".k/conf", "a")]);
     fs::write(manifest(&s.root, "ws-9"), "not json").unwrap();
     let report = s.arm("p.mixed", "ws-1", &[file(".k/conf", "b"), link(".n", &skills)]);
-    assert!(refused(&report, ".k/conf").contains("cannot change while another workspace's record will not read"));
+    assert!(refused(&report, ".k/conf").contains("cannot change while another project's record will not read"));
     assert_eq!(fs::read_to_string(s.cwd.join(".k/conf")).unwrap(), "a");
     assert!(fs::symlink_metadata(s.cwd.join(".l")).is_ok(), "nothing taken back: ws-9 might claim it");
     assert_eq!(fs::read_link(s.cwd.join(".n")).unwrap(), skills, "an empty name may still be filled");
@@ -986,7 +986,7 @@ fn a_slot_is_one_name_in_every_unicode_spelling() {
     let (one, two) = (s.skill("ws-1", "one"), s.skill("ws-1", "two"));
     assert!(s.arm("p.a", "ws-1", &[link(".x/caf\u{e9}", &one)]).refused.is_empty());
     let other = s.arm("p.b", "ws-1", &[link(".x/cafe\u{301}", &two)]);
-    assert_eq!(refused(&other, ".x/cafe\u{301}"), ".x/cafe\u{301} is already planted — by another agent, workspace or folder");
+    assert_eq!(refused(&other, ".x/cafe\u{301}"), ".x/cafe\u{301} is already planted — by another agent, project or folder");
     assert_eq!(fs::read_link(s.cwd.join(".x/caf\u{e9}")).unwrap(), one);
 }
 
@@ -1295,7 +1295,7 @@ fn one_file_is_claimed_once_from_whichever_folder_it_is_named() {
     let skills = s.skills("ws-1");
     assert!(s.arm("p.linker", "ws-1", &[link(".cfg/l", &skills)]).refused.is_empty());
     let nested = s.arm_in(&s.cwd.join(".cfg"), "p.linker", "ws-1", &[link("l", &skills)]);
-    assert_eq!(refused(&nested, "l"), "l is already planted — by another agent, workspace or folder");
+    assert_eq!(refused(&nested, "l"), "l is already planted — by another agent, project or folder");
     let links = s.places("ws-1").into_iter().filter(|p| matches!(p.what, What::Symlink { .. })).count();
     assert_eq!(links, 1, "one record of one file");
     // A record from the nested folder keeps older builds' retirement off the

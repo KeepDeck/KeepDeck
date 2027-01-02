@@ -91,7 +91,7 @@ pub fn resolve_within_from(
     if containing_roots(&canonical, roots).next().is_some() {
         Ok(canonical)
     } else {
-        Err(format!("path is outside the allowed workspace roots: {path}"))
+        Err(format!("path is outside the allowed project roots: {path}"))
     }
 }
 
