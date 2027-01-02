@@ -70,6 +70,23 @@ describe("project commands", () => {
     expect(await registry.execute("project.list", { worktrees: "ws-1" }, PERSON)).toMatchObject({ ok: false });
   });
 
+  it("gives worktrees to the project asked for alone, by name or id, and reads Git only when asked", async () => {
+    const { registry, mcpWorktrees } = setup(twoProjects());
+    mcpWorktrees.mockResolvedValue(["/site/tree"]);
+    const listed = async (args: { worktrees?: string }) => {
+      const result = await registry.execute("project.list", args, PERSON);
+      if (!result.ok) throw new Error(result.error.message);
+      return recordsOf(result.value, "projects").map((row) => ("worktrees" in row ? [row.id, row.worktrees] : [row.id]));
+    };
+
+    expect(await listed({})).toEqual([["ws-1"], ["ws-2"]]);
+    expect(mcpWorktrees).not.toHaveBeenCalled();
+    for (const worktrees of ["site", "ws-2"]) {
+      expect(await listed({ worktrees }), worktrees).toEqual([["ws-1"], ["ws-2", ["/site/tree"]]]);
+      expect(mcpWorktrees).toHaveBeenLastCalledWith(expect.objectContaining({ id: "ws-2" }));
+    }
+  });
+
   it("lists projects with active flag and header titles", async () => {
     const { registry, deck } = setup([
       project({ panes: [{ id: "p1", agentType: "claude" }] }),
