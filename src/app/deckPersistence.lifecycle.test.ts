@@ -1,3 +1,4 @@
+import { isJsonRecord } from "@keepdeck/plugin-api";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJournalPersistence } from "./journalPersistence";
 import { draftActions } from "./deckActions";
@@ -8,6 +9,8 @@ import { createDeckPersistence } from "./deckPersistence";
 
 const ipc = vi.hoisted(() => ({
   appendJournal: vi.fn<(request: unknown) => Promise<void>>(),
+  loadJournal: vi.fn<() => Promise<string[]>>(),
+  pruneJournal: vi.fn<(request: unknown) => Promise<number>>(),
   loadDeckState: vi.fn<() => Promise<string | null>>(),
   saveDeckState: vi.fn<(request: unknown) => Promise<void>>(),
   quarantineDeckState: vi.fn<() => Promise<void>>(),
@@ -19,8 +22,9 @@ vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
       case "deck_state_load": return ipc.loadDeckState();
       case "deck_state_save": return ipc.saveDeckState(request);
       case "deck_state_quarantine": return ipc.quarantineDeckState();
-      case "journal_load": return Promise.resolve([]);
+      case "journal_load": return ipc.loadJournal();
       case "journal_append": return ipc.appendJournal(request);
+      case "journal_prune": return ipc.pruneJournal(request);
       case "settings_load": return Promise.resolve(null);
       case "plugin:log|log": return Promise.resolve();
       default: throw new Error(`Unexpected IPC command ${command}`);
@@ -58,6 +62,8 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.saveDeckState.mockResolvedValue(undefined);
     ipc.quarantineDeckState.mockReset();
     ipc.quarantineDeckState.mockResolvedValue(undefined);
+    ipc.loadJournal.mockReset().mockResolvedValue([]);
+    ipc.pruneJournal.mockReset();
   });
   afterEach(() => {
     persistence?.dispose();
@@ -269,6 +275,70 @@ describe("the deck's boot snapshot and saved revisions", () => {
       expect(store.getSnapshot().journal.tail).toEqual([]);
       expect(ipc.saveDeckState.mock.lastCall?.[0]).toMatchObject({ json: expect.stringContaining('"panes":[]') });
       expect(saved.mock.lastCall?.[0]).toBeGreaterThanOrEqual(closed);
+    } finally {
+      journal.dispose();
+    }
+  });
+
+  it("recovers a failed close on restart and waits for a new close to be saved", async () => {
+    vi.useFakeTimers();
+    const record = JSON.stringify({
+      e: "record", v: 1, wsId: "ws-1",
+      record: { agent: "claude", sessionId: "history", state: "closed", cwd: "/repo", boundAt: "1", endedAt: "2" },
+    });
+    const lines = [record];
+    ipc.loadDeckState.mockResolvedValue(STORED);
+    ipc.loadJournal.mockImplementation(async () => [...lines]);
+    ipc.appendJournal.mockReset().mockImplementation(async (request) => {
+      if (!isJsonRecord(request) || !Array.isArray(request.lines)) throw new Error("Missing journal lines");
+      for (const line of request.lines) {
+        if (typeof line !== "string") throw new Error("Invalid journal line");
+        lines.push(line);
+      }
+    });
+    const store = createDeckStore();
+    const owner = persistence = createDeckPersistence(store, 1);
+    const journal = createJournalPersistence(store, owner);
+    try {
+      owner.connected();
+      await vi.runAllTimersAsync();
+      ipc.saveDeckState.mockClear().mockRejectedValueOnce(new Error("disk full"));
+      draftActions(store).closeWorkspace("ws-1");
+      expect(ipc.saveDeckState).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lines).toEqual([record, expect.stringContaining('"wsClosing"')]);
+      expect(owner.getSnapshot().failedRevision).not.toBeNull();
+      expect(ipc.pruneJournal).not.toHaveBeenCalled();
+
+      journal.dispose();
+      owner.dispose();
+      const restored = createDeckStore();
+      const restoredOwner = createDeckPersistence(restored, 2);
+      const restoredJournal = createJournalPersistence(restored, restoredOwner);
+      try {
+        restoredOwner.connected();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(restoredJournal.current().records["ws-1"]).toMatchObject([{ sessionId: "history" }]);
+        expect(ipc.pruneJournal).not.toHaveBeenCalled();
+
+        let finish!: (count: number) => void;
+        ipc.pruneJournal.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+        draftActions(restored).closeWorkspace("ws-1");
+        await vi.runAllTimersAsync();
+        expect(restoredOwner.getSnapshot().savedWorkspaces?.has("ws-1")).toBe(false);
+        const close = { kind: "close", workspace: "ws-1" };
+        expect(lines).toEqual([record, expect.stringContaining('"wsClosing"'), expect.stringContaining('"wsClosing"')]);
+        expect(ipc.pruneJournal).toHaveBeenCalledExactlyOnceWith({
+          expected: lines, decoded: [{ kind: "history", workspace: "ws-1" }, close, close], eligible: ["ws-1"],
+        });
+        expect(restoredJournal.current().journalLines).toBeNull();
+        finish(0);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(restoredJournal.current().journalLines).toBe(0);
+      } finally {
+        restoredJournal.dispose();
+        restoredOwner.dispose();
+      }
     } finally {
       journal.dispose();
     }

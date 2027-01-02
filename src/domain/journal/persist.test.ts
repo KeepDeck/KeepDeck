@@ -35,6 +35,7 @@ const EVENTS: JournalEvent[] = [
   { e: "ran", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
   { e: "deleted", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", at: T },
   { e: "wsDeleted", v: 1, wsId: "ws-1", at: T },
+  { e: "wsClosing", v: 1, wsId: "ws-2", at: T },
   {
     e: "record",
     v: 1,
@@ -81,7 +82,7 @@ describe("journal line codec", () => {
     }
     const ran = { e: "ran", v: 1, wsId: "ws-1", sessionId: "s", choice: { id: "alpha" }, at: T };
     const bad = [{ ...ran, choice: { id: "alpha", effort: 7 } }, { ...ran, sessionId: undefined }, { ...ran, at: undefined }];
-    expect(decodeJournalLines(bad.map((event) => JSON.stringify(event)))).toEqual({ events: [], garbage: 3, foreign: 0 });
+    expect(decodeJournalLines(bad.map((event) => JSON.stringify(event)))).toMatchObject({ events: [], garbage: 3, foreign: 0 });
   });
 
   it("classifies a newer build's lines as foreign, not garbage", () => {
@@ -92,6 +93,22 @@ describe("journal line codec", () => {
     expect(decoded.events).toEqual([]);
     expect(decoded.garbage).toBe(0);
     expect(decoded.foreign).toBe(2);
+  });
+
+  it("recognizes the transient before flag in an old snapshot without discarding unknown fields", () => {
+    const stored = '{"e":"record","v":1,"wsId":"old","record":{"agent":"codex","sessionId":"s","cwd":"/repo","boundAt":"1","paneId":"p2","state":"live","ran":{"choice":{"id":"alpha"},"at":"2","before":true}}}';
+    const decoded = decodeJournalLines([
+      stored,
+      stored.replace('"before":true', '"before":true,"unknown":1'),
+      stored.replace('"before":true', '"before":false'),
+    ]);
+    expect(decoded.cleanupLines).toEqual([
+      { kind: "history", workspace: "old" },
+      { kind: "protected", workspace: "old" },
+      { kind: "protected", workspace: "old" },
+    ]);
+    expect(decoded.events[0]).toMatchObject({ record: { ran: { choice: { id: "alpha" }, at: "2" } } });
+    expect(decoded.events[0]).not.toHaveProperty("record.ran.before");
   });
 
   it("a compaction snapshot folds back to exactly the records it captured", () => {

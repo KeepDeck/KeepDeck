@@ -200,7 +200,7 @@ describe("deckReducer journal", () => {
     });
     expect(closed.journal.records).toEqual({});
     expect(closed.journal.tail[closed.journal.tail.length - 1]).toMatchObject({
-      e: "wsDeleted",
+      e: "wsClosing",
       wsId: "ws-1",
     });
   });

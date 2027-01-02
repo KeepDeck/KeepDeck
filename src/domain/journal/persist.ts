@@ -13,36 +13,50 @@ export function encodeJournalEvent(event: JournalEvent): string {
   return JSON.stringify(event);
 }
 
-export interface DecodedJournal {
-  events: JournalLine[];
-  /** Unparseable or torn lines. Their missing facts must remain detectable. */
-  garbage: number;
-  /** Well-formed lines this build doesn't understand (a newer build's event
-   * kind or version). Their data would be LOST by a compaction rewrite, so
-   * any foreign line vetoes compaction. */
-  foreign: number;
-}
-
 /** Decode loaded lines defensively: fold what this build understands, count
- * the rest by failure kind. Never throws. */
-export function decodeJournalLines(lines: string[]): DecodedJournal {
+ * the rest by failure kind, and flag lines that must survive a rewrite. */
+export function decodeJournalLines(lines: string[]) {
   const events: JournalLine[] = [];
   let garbage = 0;
   let foreign = 0;
-  for (const line of lines) {
+  const cleanupLines = lines.map((line) => {
     let parsed: unknown;
     try {
       parsed = JSON.parse(line);
     } catch {
       garbage++;
-      continue;
+      return { kind: "protected", workspace: null } as const;
     }
     const event = readJournalEvent(parsed);
     if (event === null) garbage++;
     else if (event === "foreign") foreign++;
     else events.push(event);
-  }
-  return { events, garbage, foreign };
+    if (event === null || event === "foreign" || !sameJournalValue(withoutStoredBefore(parsed, event), event)) {
+      const workspace = isJsonRecord(parsed) && typeof parsed.wsId === "string" ? parsed.wsId : null;
+      return { kind: "protected", workspace } as const;
+    }
+    const kind = event.e === "wsDeleted" || event.e === "wsClosing" ? "close" : "history";
+    return { kind, workspace: event.wsId } as const;
+  });
+  return { events, cleanupLines, garbage, foreign };
+}
+
+// Previous snapshots could write the transient `before` flag. It is known
+// data even though the cold fold deliberately clears it.
+function withoutStoredBefore(raw: unknown, event: JournalLine): unknown {
+  if ((event.e !== "record" && event.e !== "bound") || !event.record.ran ||
+      !isJsonRecord(raw) || !isJsonRecord(raw.record) || !isJsonRecord(raw.record.ran) ||
+      raw.record.ran.before !== true) return raw;
+  const { before: _before, ...ran } = raw.record.ran;
+  return { ...raw, record: { ...raw.record, ran } };
+}
+
+/** A readable event can still have fields this build would discard. */
+function sameJournalValue(raw: unknown, decoded: unknown): boolean {
+  if (!isJsonRecord(raw) || !isJsonRecord(decoded)) return raw === decoded;
+  const entries = Object.entries(raw);
+  return entries.length === Object.keys(decoded).length &&
+    entries.every(([key, value]) => Object.prototype.hasOwnProperty.call(decoded, key) && sameJournalValue(value, decoded[key]));
 }
 
 function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
@@ -51,7 +65,7 @@ function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
   if (typeof e !== "string" || typeof v !== "number") return null;
   if (typeof wsId !== "string" || wsId === "") return null;
   const known = e === "bound" || e === "sealed" || e === "deleted" ||
-    e === "wsDeleted" || e === "ran" || e === "record";
+    e === "wsDeleted" || e === "wsClosing" || e === "ran" || e === "record";
   if (!known || v !== 1) return "foreign";
   switch (e) {
     case "bound": {
@@ -76,7 +90,8 @@ function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
       }
       return { e, ...key, at, ...(typeof value.title === "string" && { title: value.title }) };
     }
-    case "wsDeleted": {
+    case "wsDeleted":
+    case "wsClosing": {
       if (typeof value.at !== "string") return null;
       return { e, v: 1, wsId, at: value.at };
     }

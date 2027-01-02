@@ -111,6 +111,7 @@ export type JournalEvent =
     }
   | (SessionChange & { agent: AgentType })
   | { e: "wsDeleted"; v: 1; wsId: string; at: string }
+  | { e: "wsClosing"; v: 1; wsId: string; at: string }
   /** A full record verbatim — written ONLY by compaction, which rewrites the
    * log as the folded state (a closed record can't be expressed as
    * bound+sealed: its `paneId` is gone). */
@@ -136,7 +137,9 @@ export function applyJournalEvent(
   event: JournalEvent,
 ): JournalRecords {
   const list = records[event.wsId] ?? [];
-  if (event.e === "wsDeleted") return event.wsId in records ? withoutWorkspace(records, event.wsId) : records;
+  if (event.e === "wsDeleted" || event.e === "wsClosing") {
+    return event.wsId in records ? withoutWorkspace(records, event.wsId) : records;
+  }
   const key = "record" in event ? event.record : event;
   const idx = list.findIndex((r) => sameSession(r, key));
   const prior = idx >= 0 ? list[idx] : undefined;
@@ -148,7 +151,7 @@ export function applyJournalEvent(
 }
 
 /** An event about one conversation. */
-type SessionEvent = Exclude<JournalLine, { e: "wsDeleted" }>;
+type SessionEvent = Exclude<JournalLine, { e: "wsDeleted" | "wsClosing" }>;
 
 export function sameSession(record: SessionRecord, key: Pick<SessionRecord, "agent" | "sessionId">): boolean {
   return record.agent === key.agent && record.sessionId === key.sessionId;
@@ -255,7 +258,7 @@ export function withJournalEvent(
 ): JournalSlice {
   if (isNoNews(journal.records, event)) return journal;
   const records = applyJournalEvent(journal.records, event);
-  if (records === journal.records) return journal;
+  if (records === journal.records && event.e !== "wsClosing") return journal;
   return { records, tail: [...journal.tail, event] };
 }
 
@@ -272,6 +275,9 @@ export function foldJournal(events: JournalLine[]) {
   const ambiguous: { wsId: string; sessionId: string }[] = [];
   for (const [line, event] of events.entries()) {
     const { wsId } = event;
+    // The marker is written before the deck save. It has no effect on a
+    // cold read: any project still on disk must recover its whole history.
+    if (event.e === "wsClosing") continue;
     if (event.e === "wsDeleted") {
       folded.delete(wsId);
       continue;
@@ -313,8 +319,7 @@ export function flushJournalTail(
 /**
  * Fold the loaded journal into the slice at boot. Runs AFTER the deck itself
  * hydrated, so `liveWsIds` is authoritative:
- * - a loaded workspace key with no live workspace is pruned (`wsDeleted`
- *   queued) — a workspace's history goes with it, as a close does;
+ * - only workspaces in the restored deck appear in its history index;
  * - loaded `live` records demote to `closed` (their processes died with the
  *   previous app run; a revived pane re-binding the same session flips its
  *   record back to live) — each demotion queues its `sealed` event so the
@@ -335,10 +340,7 @@ export function hydrateJournalSlice(
   const events = [...recovered];
   const records: JournalRecords = {};
   for (const [wsId, list] of Object.entries(loaded)) {
-    if (!liveWsIds.has(wsId)) {
-      events.push({ e: "wsDeleted", v: 1, wsId, at });
-      continue;
-    }
+    if (!liveWsIds.has(wsId)) continue;
     records[wsId] = list.map((r) => {
       if (r.state !== "live") return r;
       events.push({ e: "sealed", v: 1, wsId, agent: r.agent, sessionId: r.sessionId, at });

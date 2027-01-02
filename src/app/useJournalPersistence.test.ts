@@ -25,6 +25,7 @@ const ipc = vi.hoisted(() => ({
   loadJournal: vi.fn<() => Promise<string[]>>(),
   appendJournal: vi.fn<(lines: string[]) => Promise<void>>(() => Promise.resolve()),
   compactJournal: vi.fn<(lines: string[]) => Promise<void>>(() => Promise.resolve()),
+  pruneJournal: vi.fn<() => Promise<number>>(() => Promise.resolve(0)),
 }));
 vi.mock("../ipc/journal", () => ipc);
 
@@ -73,7 +74,9 @@ function mutablePersistence(initial: DeckPersistenceSnapshot): {
   };
 }
 
-function Probe({ restoring, frozen, waitingForHost = false }: { restoring: boolean; frozen: boolean; waitingForHost?: boolean }) {
+type ProbeProps = { restoring: boolean; frozen: boolean; waitingForHost?: boolean; savedWorkspaces?: ReadonlySet<string> };
+
+function Probe({ restoring, frozen, waitingForHost = false, savedWorkspaces }: ProbeProps) {
   const [owners] = useState(() => {
     const store = createDeckStore();
     const persistence = mutablePersistence({
@@ -81,6 +84,7 @@ function Probe({ restoring, frozen, waitingForHost = false }: { restoring: boole
       waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
+      savedWorkspaces,
     });
     return {
       store,
@@ -93,9 +97,10 @@ function Probe({ restoring, frozen, waitingForHost = false }: { restoring: boole
       restoring,
       waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
-      load: frozen ? "readFailed" : null,
+      load: frozen ? "readFailed" : restoring ? null : "loaded",
+      savedWorkspaces,
     });
-  }, [frozen, owners, restoring, waitingForHost]);
+  }, [frozen, owners, restoring, waitingForHost, savedWorkspaces]);
   journalPersistence = owners.journal;
   deck = useDeck(owners.store);
   transitions = draftActions(owners.store);
@@ -143,12 +148,12 @@ describe("useJournalPersistence", () => {
     journalPersistence.dispose();
   });
 
-  const mount = async (props: { restoring: boolean; frozen: boolean; waitingForHost?: boolean }) => {
+  const mount = async (props: ProbeProps) => {
     await act(async () => root.render(createElement(Probe, props)));
     await act(async () => {});
   };
 
-  it("hydrates after the deck restored: demotes live records, prunes orphans, appends the convergence events", async () => {
+  it("hydrates after the deck restored and never writes an orphan's absence as a close", async () => {
     ipc.loadJournal.mockResolvedValue([
       storedLine("ws-1", "s-old"),
       storedLine("ws-ghost", "s-orphan"),
@@ -171,12 +176,10 @@ describe("useJournalPersistence", () => {
       state: "closed", // demoted: its process died with the previous run
     });
     expect("ws-ghost" in deck.journal.records).toBe(false);
-    // The convergence events (orphan prune + demotion seal) were appended
-    // and the outbox drained.
     await act(async () => {});
     expect(deck.journal.tail).toEqual([]);
     const appended = ipc.appendJournal.mock.calls.flat(2).join("\n");
-    expect(appended).toContain('"wsDeleted"');
+    expect(appended).not.toContain('"ws-ghost"');
     expect(appended).toContain('"sealed"');
   });
 
@@ -224,21 +227,30 @@ describe("useJournalPersistence", () => {
     expect(calls[calls.length - 1][0]).toHaveLength(2);
   });
 
-  it("a failed append re-arms itself on a timer — an idle quit must not lose the tail", async () => {
+  it.each([
+    { partial: [], count: 1, garbage: undefined },
+    { partial: ["{torn"], count: 2, garbage: 1 },
+    { partial: [storedLine("ws-1", "an-unseen-session")], count: null, garbage: undefined },
+  ])("recounts a successful retry against the index after a failed append ($count)", async ({ partial, count, garbage }) => {
     vi.useFakeTimers();
     try {
-      ipc.loadJournal.mockResolvedValue([]);
+      const disk: string[] = [];
+      ipc.loadJournal.mockImplementation(async () => [...disk]);
       await mount({ restoring: false, frozen: false });
       act(() => {
         addWorkspace("ws-1");
       });
-      ipc.appendJournal.mockRejectedValueOnce(new Error("disk full"));
+      ipc.appendJournal.mockImplementationOnce(async () => {
+        disk.push(...partial);
+        throw new Error("disk full");
+      }).mockImplementation(async (lines) => { disk.push(...lines); });
 
       act(() =>
         deck.setPaneSession("ws-1", "ws-1-pane-1", { id: "s-new", boundAt: T }),
       );
       await act(async () => {});
       expect(deck.journal.tail).toHaveLength(1); // the flight failed
+      expect(journalPersistence.current().journalLines).toBeNull();
 
       // NO further journal events happen — only the retry timer fires.
       await act(async () => {
@@ -246,6 +258,8 @@ describe("useJournalPersistence", () => {
       });
       await act(async () => {});
       expect(deck.journal.tail).toEqual([]);
+      expect(journalPersistence.current().journalLines).toBe(count);
+      expect(journalPersistence.current().incomplete?.garbage).toBe(garbage);
     } finally {
       vi.useRealTimers();
     }
@@ -307,10 +321,10 @@ describe("useJournalPersistence", () => {
   ];
 
   const restoreHistory = async (lines: string[]) => {
-    ipc.loadJournal.mockResolvedValue(lines);
+    ipc.loadJournal.mockImplementation(async () => [...lines]);
     await mount({ restoring: true, frozen: false });
     act(() => restoreWorkspace("ws-1"));
-    await mount({ restoring: false, frozen: false });
+    await mount({ restoring: false, frozen: false, savedWorkspaces: new Set(["ws-1"]) });
     return journalPersistence.read;
   };
 
@@ -335,7 +349,7 @@ describe("useJournalPersistence", () => {
     const store = createDeckStore();
     const actions = draftActions(store);
     actions.hydrate({ ...store.getSnapshot(), workspaces: [ws], activeId: ws.id });
-    const persistence = mutablePersistence({ restoring: false, waitingForHost: false, frozen: null, load: "loaded" });
+    const persistence = mutablePersistence({ restoring: false, waitingForHost: false, frozen: null, load: "loaded", savedWorkspaces: new Set([ws.id]) });
     ipc.loadJournal.mockResolvedValue(Array.from({ length: 600 }, () => storedLine(ws.id, "shared", "codex", "/other")));
     let finish = () => {};
     const compacted = new Promise<void>(resolve => (finish = resolve));
@@ -376,6 +390,16 @@ describe("useJournalPersistence", () => {
     const replay = await reload(snapshot);
     expect(replay?.records).toEqual(deck.journal.records);
     expect(replay?.incomplete).toBeUndefined();
+  });
+
+  it.each([false, true])("recounts a failed boot compaction only if its source still agrees with the index (changed: %s)", async (changed) => {
+    const lines = [...history];
+    ipc.compactJournal.mockImplementationOnce(async () => {
+      if (changed) lines[0] = storedLine("ws-1", "external");
+      throw new Error("disk full");
+    });
+    await restoreHistory(lines);
+    expect(journalPersistence.current().journalLines).toBe(changed ? null : lines.length + 2);
   });
 
   it.each([

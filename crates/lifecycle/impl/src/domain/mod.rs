@@ -10,5 +10,6 @@ pub mod journal;
 pub mod machine;
 pub mod model;
 pub mod places;
+pub mod session_history;
 pub mod single;
 pub mod world;

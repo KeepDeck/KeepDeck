@@ -239,6 +239,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       return { ...state, workspaces, viewByWs, journal };
     }
     case "closeWorkspace": {
+      if (!findWorkspace(state.workspaces, action.id)) return state;
       const workspaces = closeWorkspace(state.workspaces, action.id);
       const activeId = resolveActiveId(workspaces, state.activeId);
       // The whole view entry — focus, selection, dock, dock tab — goes with
@@ -246,7 +247,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const { [action.id]: _closed, ...viewByWs } = state.viewByWs;
       // The workspace's journal goes with it, in the same drop.
       const journal = withJournalEvent(state.journal, {
-        e: "wsDeleted",
+        e: "wsClosing",
         v: 1,
         wsId: action.id,
         at: action.at,

@@ -371,13 +371,12 @@ describe("hydrateJournalSlice", () => {
     // The live loaded record demoted, then this run's binding overlaid it.
     const old = slice.records["ws-1"].find((r) => r.sessionId === "old");
     expect(old).toMatchObject({ state: "live", paneId: "pane-7", boundAt: T2 });
-    // Convergence events queued: the orphan prune and the demotion seal
-    // (cross-workspace order follows key order — semantically irrelevant).
-    expect(slice.tail.reduce(applyJournalEvent, loaded)).toEqual(slice.records);
+    // Only the demotion and the new binding reach disk; an absent project
+    // alone does not establish that its history was closed.
+    expect(slice.tail.reduce(applyJournalEvent, { "ws-1": loaded["ws-1"] })).toEqual(slice.records);
     expect(slice.tail.map((e) => e.e).sort()).toEqual([
       "bound",
       "sealed",
-      "wsDeleted",
     ]);
   });
 });

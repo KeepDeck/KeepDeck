@@ -1,5 +1,5 @@
 import { DECK_STATE_VERSION, deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Workspace } from "../domain/deck";
-import { emptyJournal } from "../domain/journal";
+import { emptyJournal, type JournalEvent } from "../domain/journal";
 import type { DeckLoad } from "../domain/lifecycle";
 import type { DeckMigration } from "../ipc/generated/lifecycle/DeckMigration";
 import { log } from "../ipc/log";
@@ -16,6 +16,33 @@ import { errorMessage } from "@keepdeck/plugin-api";
 const SAVE_DEBOUNCE_MS = 500;
 const SAVE_MAX_WAIT_MS = 2_000;
 
+/** A close or a binding no longer represented in the deck has to reach
+ * the journal before the previous durable deck can be replaced. */
+function awaitsJournal(workspaces: readonly Workspace[], tail: JournalEvent[]): boolean {
+  if (tail.some((event) => event.e === "wsClosing")) return true;
+  const bindings = new Map<string, Set<string>>();
+  for (const event of tail) {
+    if (event.e !== "bound") continue;
+    const { paneId, agent, sessionId } = event.record;
+    const key = JSON.stringify([paneId, agent, sessionId]);
+    const keys = bindings.get(event.wsId);
+    if (keys) keys.add(key);
+    else bindings.set(event.wsId, new Set([key]));
+  }
+  if (bindings.size === 0) return false;
+
+  for (const ws of workspaces) {
+    const keys = bindings.get(ws.id);
+    if (!keys) continue;
+    for (const pane of ws.panes) {
+      if (pane.session) keys.delete(JSON.stringify([pane.id, pane.agentType, pane.session.id]));
+    }
+    if (keys.size === 0) bindings.delete(ws.id);
+    if (bindings.size === 0) return false;
+  }
+  return true;
+}
+
 export interface DeckPersistenceSnapshot {
   restoring: boolean;
   /** A usable deck is loaded but this page cannot save it yet. */
@@ -24,6 +51,8 @@ export interface DeckPersistenceSnapshot {
   /** How the deck loaded; null while it is still loading. With the deck as
    * hydrated, this is the boot snapshot the lifecycle's handshake reads. */
   load: DeckLoad | null;
+  /** IDs, including archived projects, in the last confirmed deck file. */
+  savedWorkspaces?: ReadonlySet<string>;
 }
 
 export type DeckPark =
@@ -95,6 +124,7 @@ export function createDeckPersistence(
       next.waitingForHost === snapshot.waitingForHost &&
       next.frozen === snapshot.frozen &&
       next.load === snapshot.load &&
+      next.savedWorkspaces === snapshot.savedWorkspaces &&
       next.failedRevision === snapshot.failedRevision
     ) {
       return;
@@ -119,11 +149,7 @@ export function createDeckPersistence(
     // A close, unbind or switch can overtake journal_append. The previous
     // snapshot must stand until each binding absent from this one has been
     // synced. Trimming the journal outbox triggers deckChanged again.
-    const awaitingAppend = state.journal.tail.some((event) =>
-      event.e === "bound" && !state.workspaces.find((ws) => ws.id === event.wsId)?.panes.some((pane) =>
-        pane.id === event.record.paneId && pane.agentType === event.record.agent && pane.session?.id === event.record.sessionId,
-      ),
-    );
+    const awaitingAppend = awaitsJournal(state.workspaces, state.journal.tail);
     return { json, workspaces: state.workspaces, awaitingAppend };
   }
 
@@ -141,12 +167,20 @@ export function createDeckPersistence(
     }, SAVE_DEBOUNCE_MS);
   }
 
-  function confirmSaved(revision: number): void {
+  function savedProjects(workspaces: readonly Workspace[]): ReadonlySet<string> {
+    const previous = snapshot.savedWorkspaces;
+    if (previous?.size === workspaces.length && workspaces.every((ws) => previous.has(ws.id))) return previous;
+    return new Set(workspaces.map((ws) => ws.id));
+  }
+
+  function confirmSaved(revision: number, savedWorkspaces = snapshot.savedWorkspaces): void {
     onSaved(revision);
+    let failedRevision = snapshot.failedRevision;
     if (snapshot.failedRevision !== null && snapshot.failedRevision <= revision) {
       if (serialized.json === lastSaved) clearTimer();
-      emit({ ...snapshot, failedRevision: null });
+      failedRevision = null;
     }
+    emit({ ...snapshot, failedRevision, savedWorkspaces });
   }
 
   function flushNow(): void {
@@ -179,7 +213,7 @@ export function createDeckPersistence(
         // A revision that came while it was out, writing nothing past it, is
         // on disk with it — the save that follows a change of its own may
         // never come.
-        confirmSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart);
+        confirmSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart, savedProjects(workspaces));
         if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
@@ -291,6 +325,7 @@ export function createDeckPersistence(
           (ws.teams ?? []).flatMap((team) => team.location.kind === "attached" && !team.source ? [team.id] : []));
       }
       actions.hydrate(result.deck.state);
+      emit({ ...snapshot, savedWorkspaces: savedProjects(result.deck.state.workspaces) });
       if (!legacy) {
         // Use the canonical form as the baseline. Cold launch drops transient
         // fields and parks panes even if nobody edited the file.
@@ -373,16 +408,18 @@ export function createDeckPersistence(
     },
     connected() {
       if (connected || disposed) return;
+      let savedWorkspaces = snapshot.savedWorkspaces;
       if (migration) {
         clearTimer();
         lastSaved = migration.snapshot.json;
         lastImmediate = migration.key;
+        savedWorkspaces = savedProjects(migration.snapshot.workspaces);
         migration = null;
         saving = false;
         legacy = false;
       }
       connected = true;
-      if (snapshot.waitingForHost) emit({ ...snapshot, waitingForHost: false });
+      emit({ ...snapshot, waitingForHost: false, savedWorkspaces });
       reconcileSave();
     },
     dispose() {

@@ -705,6 +705,7 @@ fn compose<R: tauri::Runtime>(
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,
+            journal::journal_prune,
             history::index_refs,
             history::index_upsert,
             history::index_merge_store,
