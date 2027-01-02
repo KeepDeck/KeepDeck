@@ -119,12 +119,21 @@ it("sends a chosen folder as it was checked, says what it adds to the project, a
   const answer: TeamTargetPreview = { kind: "ready", checked: attach, users: [], requiresShare: false };
   const view = (ask: number, path = "/work/notes") => placeView([], draft(ask), read({}, { chosen: { ask: 1, path, answer } }));
   expect(view(1)).toMatchObject({
-    groups: [{ folder: { path: "/work/notes", picked: true } }], note: { text: PLACE_WORDS.attaches }, location: { kind: "checked", checked: attach, users: [] },
+    groups: [{ folder: { path: "/work/notes", verdict: { kind: "ready", text: PLACE_WORDS.attaches } } }], location: { kind: "checked", checked: attach, users: [] },
   });
   // Checked again, the same folder keeps its row and is not sent; another's
-  // answer is nobody's.
-  expect(view(2)).toMatchObject({ groups: [{ folder: { path: "/work/notes" } }], location: null });
-  expect(view(2, "/work/other")).toMatchObject({ groups: [], location: null });
+  // answer is nobody's, and the row waits for its own.
+  expect(view(2)).toMatchObject({ groups: [{ folder: { path: "/work/notes", verdict: { kind: "checking" } } }], location: null });
+  expect(view(2, "/work/other")).toMatchObject({ groups: [{ folder: { path: "/work/notes", branch: null, verdict: { kind: "checking" } } }], location: null });
+  // A refused folder keeps its row, which says why.
+  const refused: TeamTargetPreview = { kind: "refused", refusal: { kind: "linkedFolder", path: "/work/notes" } };
+  expect(placeView([], draft(1), read({}, { chosen: { ask: 1, path: "/work/notes", answer: refused } }))).toMatchObject({
+    groups: [{ folder: { path: "/work/notes", verdict: { kind: "refused", text: PLACE_WORDS.linkedWorktree } } }], location: null,
+  });
+  // A folder listed already is checked on its own row, with no second one.
+  const own = placeView(FOLDERS, { ...draft(1), picked: { kind: "chosen", path: K0.path, ask: 1 } }, read({}));
+  expect(own.groups).toHaveLength(FOLDERS.length);
+  expect(own.groups[1].folder).toMatchObject({ picked: true, verdict: { kind: "checking" } });
 
   // One the project lists already is that row, and adds nothing.
   const held = checked(UART, { source: { folderId: "k0", registration: KEY } });

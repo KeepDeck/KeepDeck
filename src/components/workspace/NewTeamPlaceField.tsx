@@ -1,10 +1,11 @@
 /** Where a team starts: what [`placeView`] says to show, and the person's
  * choices handed back. */
 import type { Ref } from "react";
+import { ButtonLabel } from "@keepdeck/ui-kit/Button";
 import { Combobox } from "@keepdeck/ui-kit/Combobox";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
 import type { ProjectFolder } from "../../domain/deck";
-import { PLACE_WORDS, type PlaceNote, type PlaceRow, type TeamPlace } from "../../presentation/newTeamPlace";
+import { PLACE_WORDS, type PlaceNote, type PlaceRow, type PlaceVerdict, type TeamPlace } from "../../presentation/newTeamPlace";
 import { WORKSPACES_WORDS } from "../../presentation/workspacesWindowView";
 import { Dropdown } from "../../ui/Dropdown";
 import { RemoveButton } from "../../ui/RemoveButton";
@@ -32,12 +33,12 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
       type="button"
       key={row.key}
       ref={row.picked ? reveal : undefined}
-      className={`team-place__row team-place__row--choice${row.of === null ? "" : " team-place__row--tree"}`}
+      className={`team-place__row team-place__row--choice${row.of === null ? "" : " team-place__row--tree"}${row.verdict ? ` team-place__row--${row.verdict.kind}` : ""}`}
       aria-pressed={row.picked}
       disabled={!row.available}
       onClick={() => row.pick && place.pick(row.pick)}
     >
-      <PlaceSummary row={row} />
+      <PlaceSummary row={row} sizes={view.verdictSizes} />
     </button>
   );
   return (
@@ -45,41 +46,40 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
       <span className="form__label">{PLACE_WORDS.directory}</span>
       {view.groups.length > 0 && (
         <div className="team-place__list" role="group" aria-label={PLACE_WORDS.directory}>
-          {view.groups.map(({ folder, trees, note }) => (
-            <div className="team-place__group" key={folder.key}>
-              {/* The cross stands beside the row, not in it: a press on it
-                  picks nothing. */}
-              <div className="team-place__entry">
-                {choice(folder)}
-                {onRemoveFolder && folder.removes && (
-                  <RemoveButton
-                    label={WORKSPACES_WORDS.removeFolderLabel(folder.path)}
-                    onClick={(event) =>
-                      folder.removes && onRemoveFolder(folder.removes, trees.map(({ path }) => path), event.currentTarget)
-                    }
-                  />
-                )}
+          {view.groups.map(({ folder, trees, note }) => {
+            const verdict = [folder, ...trees].find((row) => row.verdict)?.verdict;
+            return (
+              <div className="team-place__group" key={folder.key}>
+                {/* The cross stands beside the row, not in it: a press on it
+                    picks nothing. */}
+                <div className="team-place__entry">
+                  {choice(folder)}
+                  {onRemoveFolder && folder.removes && (
+                    <RemoveButton
+                      label={WORKSPACES_WORDS.removeFolderLabel(folder.path)}
+                      onClick={(event) =>
+                        folder.removes && onRemoveFolder(folder.removes, trees.map(({ path }) => path), event.currentTarget)
+                      }
+                    />
+                  )}
+                </div>
+                {/* Outside the button, whose content is not a live region. */}
+                {folder.reading && <Said words={folder.reading} />}
+                {verdict && <Said words={verdict.text} />}
+                {trees.map(choice)}
+                {note && <Note note={note} />}
               </div>
-              {/* Outside the button, whose content is not a live region. */}
-              {folder.reading && <Said words={folder.reading} />}
-              {trees.map(choice)}
-              {note && <Note note={note} />}
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
-      {view.note && <Note note={view.note} />}
+      {view.note && (view.groups.length > 0
+        ? <Note note={view.note} />
+        : <NoPlace note={view.note} sizes={view.verdictSizes} />)}
       <div className="team-place__acts">
-        <button
-          type="button"
-          ref={chooseRef}
-          className={`form__dir-btn${view.checking ? " team-place__busy" : ""}`}
-          onClick={() => void place.chooseFolder()}
-        >
+        <button type="button" ref={chooseRef} className="form__dir-btn" onClick={() => void place.chooseFolder()}>
           {PLACE_WORDS.chooseFolder}
-          {view.checking && <span className="team-place__spinner" aria-hidden />}
         </button>
-        {view.checking && <Said words={view.checking} />}
         {view.repositories.length > 0 && (
           <button type="button" className="form__dir-btn" aria-pressed={view.making} onClick={place.createTree}>
             {PLACE_WORDS.createWorktree}
@@ -161,11 +161,26 @@ function Said({ words }: { words: string }) {
 function Note({ note }: { note: PlaceNote }) {
   return (
     <p
-      className={`${note.alert ? "team-place__error" : "team-place__note"}${note.unseen ? " team-place__unseen" : ""}`}
-      role={note.unseen ? undefined : note.alert ? "alert" : "status"}
+      className={note.alert ? "team-place__error" : "team-place__note"}
+      role={note.alert ? "alert" : "status"}
     >
       {note.text}
     </p>
+  );
+}
+
+/** There is no row yet: its place is held at the height of a chosen folder's,
+ * so the first choice moves nothing. */
+function NoPlace({ note, sizes }: { note: PlaceNote; sizes: readonly string[] }) {
+  return (
+    <div className="team-place__row team-place__row--bare">
+      <span className="team-place__where" aria-hidden>
+        <span className="team-place__head">{"\u00a0"}</span>
+        <span className="team-place__where-path">{"\u00a0"}</span>
+        <Verdict sizes={sizes} />
+      </span>
+      <Note note={note} />
+    </div>
   );
 }
 
@@ -198,7 +213,7 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
 /** The branch and the holders share the name's line, which is there from the
  * start, so what arrives later changes neither the row's height nor how its
  * path wraps. What is cut there is whole on hover and to a screen reader. */
-function PlaceSummary({ row }: { row: PlaceRow }) {
+function PlaceSummary({ row, sizes }: { row: PlaceRow; sizes: readonly string[] }) {
   const title = row.of ? `${row.name} · ${row.of}` : row.name;
   return (
     <span className="team-place__where">
@@ -210,7 +225,29 @@ function PlaceSummary({ row }: { row: PlaceRow }) {
         {row.holders && <span className="team-place__holders" title={row.holders}>{row.holders}</span>}
         {(row.reading || row.branch) && <Branch name={row.branch} reading={row.reading !== null} />}
       </span>
-      <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
+      {/* A chosen folder's row keeps one height whatever its path's length. */}
+      <bdi
+        dir="ltr"
+        className={`team-place__where-path${row.verdict ? " team-place__where-path--line" : ""}`}
+        title={row.path}
+      >
+        {row.path}
+      </bdi>
+      {row.verdict && <Verdict verdict={row.verdict} sizes={sizes} />}
+    </span>
+  );
+}
+
+/** The check's words, with room for every text it can say, so the row is as
+ * tall as the tallest at any width. */
+function Verdict({ verdict, sizes }: { verdict?: PlaceVerdict; sizes: readonly string[] }) {
+  const kind = verdict?.kind;
+  const text = verdict?.text ?? "";
+  return (
+    <span className={`team-place__verdict${kind === "refused" ? " team-place__verdict--refused" : ""}`}>
+      {kind === "checking" && <span className="team-place__spinner" aria-hidden />}
+      {text && kind !== "checking" && <span className="team-place__mark" aria-hidden>{kind === "ready" ? "✓" : "!"}</span>}
+      <ButtonLabel text={text} alternatives={sizes} />
     </span>
   );
 }

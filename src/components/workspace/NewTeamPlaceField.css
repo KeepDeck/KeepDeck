@@ -146,6 +146,16 @@
   border-color: var(--kd-ok);
 }
 
+/* Chosen, and not yet or not at all to be taken. */
+.team-place__row--checking[aria-pressed="true"] {
+  border-color: var(--kd-seam-strong);
+}
+
+.team-place__row--refused[aria-pressed="true"] {
+  border-color: var(--kd-err);
+  border-style: dashed;
+}
+
 .team-place__row--choice:disabled {
   opacity: 0.5;
   cursor: default;
@@ -211,10 +221,6 @@
   min-width: 4em;
 }
 
-.team-place__unseen {
-  visibility: hidden;
-}
-
 .team-place__labelled {
   display: flex;
   align-items: center;
@@ -227,19 +233,6 @@
   flex: none;
   width: 13px;
   height: 13px;
-}
-
-/* Over the button's own words, which keep its size and its name. Named with
- * the button's class, whose colour would otherwise win by coming later. */
-.form__dir-btn.team-place__busy {
-  position: relative;
-  color: transparent;
-}
-
-.team-place__busy .team-place__spinner {
-  position: absolute;
-  inset: 0;
-  margin: auto;
 }
 
 .team-place__labelled .team-place__spinner {
@@ -301,4 +294,66 @@
 
 .team-place__error {
   color: var(--kd-err);
+}
+
+/* The place held while there is no row: a row's own lines, unseen, with the
+ * note laid over them. */
+.team-place__row.team-place__row--bare {
+  display: grid;
+  padding-right: 36px;
+  border-style: dashed;
+}
+
+.team-place__row--bare > * {
+  grid-area: 1 / 1;
+}
+
+.team-place__row--bare > .team-place__where {
+  visibility: hidden;
+}
+
+.team-place__row--bare > p {
+  align-self: center;
+  margin: 0;
+}
+
+/* One line, so that a long path is no taller than a short one. Whole on hover
+ * and to a screen reader. */
+.team-place__where-path.team-place__where-path--line {
+  contain: inline-size;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The check of a chosen folder, under its path: its mark stands to the left
+ * of its words. */
+.team-place__verdict {
+  position: relative;
+  display: grid;
+  padding-left: 19px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.team-place__verdict--refused {
+  color: var(--kd-err);
+}
+
+/* The shared label is a button's: here its words are read from the left. */
+.team-place__verdict > .kd-btn-label {
+  display: grid;
+  justify-items: start;
+}
+
+.team-place__verdict .team-place__spinner,
+.team-place__mark {
+  position: absolute;
+  top: 1px;
+  left: 0;
+}
+
+.team-place__mark {
+  width: 13px;
+  text-align: center;
 }

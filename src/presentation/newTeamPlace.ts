@@ -46,9 +46,14 @@ export const PLACE_WORDS = {
   createWorktree: "Create worktree…",
   attaches: "This folder is not in the project yet. KeepDeck will add it when the team is created.",
   folderGone: "The selected folder is no longer in this project. Choose another directory.",
-  severalSources: (path: string) => `${path} belongs to more than one project folder. Select its row in the list.`,
-  outsideProject: (path: string) =>
-    `KeepDeck could not verify ${path} in this project. If its folder is not added yet, add it in Projects, then choose it here.`,
+  // Said on the row of the chosen folder, which shows its path.
+  ready: "Ready.",
+  stays: "The team already works in this directory.",
+  unverified: "KeepDeck could not verify this folder. Check it and try again.",
+  linkedWorktree: "This is a linked worktree. Choose a folder in the main checkout.",
+  severalSources: "This folder belongs to more than one project folder. Select its row in the list.",
+  outsideProject:
+    "KeepDeck could not verify this folder in this project. If its folder is not added yet, add it in Projects, then choose it here.",
   treeOf: (folder: string) => `worktree of ${folder}`,
   repository: "Repository",
   selectRepository: "Select a repository…",
@@ -74,7 +79,6 @@ export const PLACE_WORDS = {
   create: "Create team",
   createTree: "Create worktree & team",
   checking: "Checking…",
-  checkingFolder: (path: string) => `Checking ${path}…`,
   save: "Save",
   saveTree: "Create worktree & save",
   saving: "Saving…",
@@ -215,7 +219,7 @@ export type Picked =
    * repository list the same worktree. */
   | { kind: "tree"; folderId: string; tree: PickedTree }
   /** From the system's dialog. `ask` tells it from an earlier choice. */
-  | { kind: "chosen"; path: string; ask: number; fromNone?: boolean }
+  | { kind: "chosen"; path: string; ask: number }
   /** The worktree described by [`TreeDraft`]. */
   | { kind: "new" };
 
@@ -394,6 +398,13 @@ function newTreeView(draft: TreeDraft, head: string | null, facts: SourceFacts, 
   };
 }
 
+/** How the check of a folder from the system's dialog stands, on its row. */
+export interface PlaceVerdict {
+  kind: "checking" | "ready" | "refused";
+  /** Empty while the create is out and there is nothing to say. */
+  text: string;
+}
+
 /** One directory in the list. */
 export interface PlaceRow {
   key: string;
@@ -409,6 +420,8 @@ export interface PlaceRow {
   pick: Picked | null;
   /** What is said while the row's folder or its worktrees are read. */
   reading: string | null;
+  /** Set on the row of the folder from the system's dialog. */
+  verdict: PlaceVerdict | null;
   /** The project folder the row stands for, which its cross removes. Null on a
    * worktree's row and on a directory that is not in the project yet. */
   removes: ProjectFolder | null;
@@ -417,8 +430,6 @@ export interface PlaceRow {
 export interface PlaceNote {
   text: string;
   alert: boolean;
-  /** No longer said: it only keeps its place, so nothing below moves. */
-  unseen?: boolean;
 }
 
 export interface PlaceGroup {
@@ -431,9 +442,9 @@ export interface PlaceView {
   groups: PlaceGroup[];
   /** About the choice as a whole. */
   note: PlaceNote | null;
-  /** Said while the folder from the system's dialog is checked: it has no row
-   * to show it yet. */
-  checking: string | null;
+  /** What a chosen folder's row may come to say. It, and the place held for it
+   * while there is no row, are as tall as the tallest of these. */
+  verdictSizes: readonly string[];
   /** The project folder the picked directory belongs to. */
   pickedIn: string | null;
   /** The folders a worktree can be made from. `current` names one by itself,
@@ -458,13 +469,28 @@ export interface MovingFrom {
   confirmed: boolean;
 }
 
-function chosenRefusal(path: string, answer: Exclude<TeamTargetPreview, { kind: "ready" }>, moving: boolean): string {
+type Refused = Exclude<TeamTargetPreview, { kind: "ready" }>;
+
+/** Why a chosen folder was not taken, without its path: its row shows that. */
+function chosenRefusal(answer: Refused, moving: boolean): string {
   if (answer.kind === "refused") {
-    if (answer.refusal.kind === "ambiguousDirectory") return PLACE_WORDS.severalSources(path);
-    if (answer.refusal.kind === "folderUnavailable" && moving) return PLACE_WORDS.outsideProject(path);
+    if (answer.refusal.kind === "ambiguousDirectory") return PLACE_WORDS.severalSources;
+    if (answer.refusal.kind === "linkedFolder") return PLACE_WORDS.linkedWorktree;
+    if (answer.refusal.kind === "folderUnavailable") return moving ? PLACE_WORDS.outsideProject : PLACE_WORDS.unverified;
   }
   return unavailableTarget(answer);
 }
+
+/** The refusals a chosen folder can get, to make room for their words. */
+const CHOSEN_REFUSALS: readonly Refused[] = [
+  { kind: "usageUnknown", users: [] },
+  { kind: "refused", refusal: { kind: "locationHeld" } },
+  { kind: "refused", refusal: { kind: "busy" } },
+  { kind: "refused", refusal: { kind: "workspaceChanged" } },
+  { kind: "refused", refusal: { kind: "ambiguousDirectory", path: "" } },
+  { kind: "refused", refusal: { kind: "linkedFolder", path: "" } },
+  { kind: "refused", refusal: { kind: "folderUnavailable", path: "" } },
+];
 
 export function placeView(
   folders: readonly ProjectFolder[],
@@ -523,6 +549,7 @@ export function placeView(
       pick: { kind: "folder", folderId: folder.id },
       reading: repo === undefined ? PLACE_WORDS.reading
         : repo?.isRepo && facts?.trees === undefined ? PLACE_WORDS.readingTrees : null,
+      verdict: null,
       removes: folder,
     };
     const wanted = picked?.kind === "tree" && picked.folderId === folder.id ? picked.tree : null;
@@ -546,6 +573,7 @@ export function placeView(
             || (tree !== null && found?.folderId === folder.id && sameRegistration(tree.registration, found.registration)),
           pick: tree && { kind: "tree", folderId: folder.id, tree },
           reading: null,
+          verdict: null,
           removes: null,
         };
       });
@@ -568,7 +596,11 @@ export function placeView(
   const view: PlaceView = {
     groups,
     note: null,
-    checking: null,
+    verdictSizes: [
+      PLACE_WORDS.checking,
+      moving ? PLACE_WORDS.stays : PLACE_WORDS.attaches,
+      ...CHOSEN_REFUSALS.map((refused) => chosenRefusal(refused, moving !== null)),
+    ],
     pickedIn: picked && "folderId" in picked ? picked.folderId : found?.folderId ?? null,
     repositories,
     making: picked?.kind === "new",
@@ -596,43 +628,45 @@ export function placeView(
       return { ...view, location: sendable ? { kind: "existing", folderId: picked.folderId, ...picked.tree } : null };
     }
     case "chosen": {
-      if (!answer) {
-        // With nothing picked before, the line asking for a choice keeps its
-        // place until the chosen folder has its row.
-        const empty = moving ? PLACE_WORDS.noFoldersToMove : PLACE_WORDS.noFolders;
-        const asked = said(folders.length ? PLACE_WORDS.unpicked : empty);
-        return { ...view, checking: PLACE_WORDS.checkingFolder(picked.path), note: picked.fromNone ? { ...asked, unseen: true } : null };
+      // The row the proof points at. Without a proof, the one listed at the
+      // path. A folder not listed gets its row at once.
+      const rows = groups.flatMap(({ folder, trees }) => [folder, ...trees]);
+      let row = rows.find((row) => row.picked)
+        ?? (ready ? undefined : rows.find((row) => sameDirectory(row.path, picked.path)));
+      if (!row) {
+        const path = ready?.checked.cwd ?? picked.path;
+        row = {
+          key: "chosen",
+          name: nameOf(path),
+          path,
+          of: null,
+          branch: chosenBranch,
+          holders: sending && attach ? PLACE_WORDS.checking : ready?.users.length ? "In use" : null,
+          available: true,
+          picked: true,
+          pick: picked,
+          reading: null,
+          verdict: null,
+          removes: null,
+        };
+        groups.push({ folder: row, trees: [], note: null });
       }
-      if (answer.kind !== "ready") {
-        const checking = again ? PLACE_WORDS.checkingFolder(picked.path) : null;
-        return { ...view, checking, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
-      }
-      const { checked, users } = answer;
-      const listed = groups.some(({ folder, trees }) => folder.picked || trees.some((row) => row.picked));
-      if (!listed) {
-        groups.push({
-          folder: {
-            key: attach ? folderRowKey(attach) : "chosen",
-            name: nameOf(checked.cwd),
-            path: checked.cwd,
-            of: null,
-            branch: chosenBranch,
-            holders: sending && attach ? PLACE_WORDS.checking : users.length ? "In use" : null,
-            available: true,
-            picked: true,
-            pick: picked,
-            reading: null,
-            removes: null,
-          },
-          trees: [],
-          note: null,
-        });
-      }
+      // One key before and after the project takes the folder in.
+      if (attach) row.key = "chosen";
+      row.picked = true;
+      // It says why it cannot be taken, so it is not dimmed as well.
+      row.available = true;
+      const verdict = (): PlaceVerdict => {
+        if (!answer || again) return { kind: "checking", text: PLACE_WORDS.checking };
+        if (answer.kind !== "ready") return { kind: "refused", text: chosenRefusal(answer, moving !== null) };
+        if (stays(answer.checked.cwd)) return { kind: "ready", text: PLACE_WORDS.stays };
+        if (attach && sending) return { kind: "ready", text: "" };
+        return { kind: "ready", text: attach && !addedFolder ? PLACE_WORDS.attaches : PLACE_WORDS.ready };
+      };
+      row.verdict = verdict();
       return {
         ...view,
-        checking: again ? PLACE_WORDS.checkingFolder(picked.path) : null,
-        note: attach && (sending || !addedFolder) ? { ...said(PLACE_WORDS.attaches), unseen: sending } : null,
-        location: again || stays(checked.cwd) ? null : { kind: "checked", checked, users },
+        location: ready && !again && !stays(ready.checked.cwd) ? { kind: "checked", checked: ready.checked, users: ready.users } : null,
       };
     }
     case "new": {

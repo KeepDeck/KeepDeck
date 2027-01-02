@@ -181,11 +181,7 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
       const path = await pickFolder(PLACE_WORDS.chooseFolderTitle);
       if (path === null || deps.current.sending) return;
       const ask = ++asks.current;
-      setDraft((draft) => {
-        // Choosing again while the first is checked still leaves no row.
-        const fromNone = draft.picked === null || (draft.picked.kind === "chosen" && draft.picked.fromNone);
-        return { ...draft, picked: { kind: "chosen", path, ask, fromNone } };
-      });
+      setDraft((draft) => ({ ...draft, picked: { kind: "chosen", path, ask } }));
     },
     createTree: () => setDraft((draft) => startTree(draft, view.pickedIn, folders)),
     selectRepository: (id) => setDraft((draft) => selectRepository(draft, id)),
