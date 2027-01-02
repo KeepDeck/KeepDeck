@@ -90,12 +90,12 @@ describe("toProjectSnapshot", () => {
       { id: "team-r", name: "deck", cwd: "/repo" },
     ]);
     expect(snapshot.panes.map(({ name: _name, agentType: _agentType, ...location }) => location)).toStrictEqual([
-      { id: "p1", team: "team-1", cwd: "/repo", branch: "main" },
-      { id: "new", team: "team-1", cwd: "/repo/wt", branch: "kd/x" },
-      { id: "p2", team: "team-r", cwd: "/repo/old", branch: "kd/old" },
-      { id: "pending", team: "team-1" },
-      { id: "unresolved", team: "team-r" },
-      { id: "p3", team: "team-r", cwd: "/repo" },
+      { id: "p1", team: "team-1", role: "lead", cwd: "/repo", branch: "main" },
+      { id: "new", team: "team-1", role: "impl-1", cwd: "/repo/wt", branch: "kd/x" },
+      { id: "p2", team: "team-r", role: "lead", cwd: "/repo/old", branch: "kd/old" },
+      { id: "pending", team: "team-1", role: "impl-2" },
+      { id: "unresolved", team: "team-r", role: "impl-2" },
+      { id: "p3", team: "team-r", role: "impl-1", cwd: "/repo" },
     ]);
     expect(toProjectSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual({ ...snapshot, cwd: "/repo" });
   });

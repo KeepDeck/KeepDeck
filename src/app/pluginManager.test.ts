@@ -353,7 +353,7 @@ it("gives a plugin a project's only folder and its panes' present starts, and no
   await expectRoots("/notes", ["/trees/debug", "/k0"]);
 
   const closed = deck.dispatch({ type: "closeAgent", projectId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
-  expect(closed.journal.records.project).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
+  expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
   await expectRoots("/trees/debug", ["/k0"]);
 
   const now = deck.getSnapshot();
