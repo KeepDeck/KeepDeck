@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewProvenance, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -43,6 +43,7 @@ it("evicts old Review view state while keeping input and unresolved operations",
 it("keeps the open comparison and reply while the Git graph changes", async () => {
   const round = { reviewUid: "second-review", number: 1 };
   const summary = { current: round, number: 2, snapshot: "tip" };
+  let latest: typeof summary & { provenance: ReviewProvenance | null } = { ...summary, provenance: null };
   const earlier = { ...summary, number: 1, current: { ...round, reviewUid: "first-review" } };
   const seats = [{ assignmentUuid: "seat", pane: "pane-1" }, { assignmentUuid: "peer", pane: "pane-2" }];
   const panes = [
@@ -92,17 +93,17 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     async review() { return { ok: false, error: "unavailable" }; },
     async reviewAccess(_scope, action) {
       const ok = { ok: true as const, recipients: seats };
-      const open = { open: 1, revision: 1 };
+      const open = { open: 1, revision: latest.current.number };
       if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...open } };
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", ...open, items: [], next: null } };
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", ...open, next: null,
-        reviews: [{ ...summary, author: { kind: "user" }, assignment, open: 1, provenance: null }], items: [{ snapshot: "tip", at: 1, replies: 2, thread }] } };
+        reviews: [{ ...latest, author: { kind: "user" }, assignment, open: 1 }], items: [{ snapshot: "tip", at: 1, replies: 2, thread }] } };
       if (action.kind === "review") {
         const first = action.page.kind === "earlierReplies" ? 1 : 2;
         return { ...ok, result: { kind: "review", review: summary, assignment, next: null,
           span: { first, start: first, end: 2 }, items: { kind: "replies", rows: replies.slice(first - 1) } } };
       }
-      return { ...ok, result: { kind: "reviews", items: [summary, earlier], before: null } };
+      return { ...ok, result: { kind: "reviews", items: [latest, earlier], before: null } };
     },
     reviewBranch: vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, _version, selection, _, action) => {
       if (!selection.endsWith("/" + live)) return { ok: false, error: "conflict" };
@@ -134,14 +135,14 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     .find(node => node.textContent === label || node.getAttribute("aria-label") === label), label);
   const click = (label: string, scope?: ParentNode) => act(async () => button(label, scope).click());
   const regions = (label: string) => present(host.querySelector<HTMLElement>(`[aria-label="${label}"]`), label);
-  function render(version: string, worktree = "clean") {
+  function render(version: string, worktree = "clean", refs: NonNullable<GitSnapshot["repository"]>["refs"] = []) {
     const base = { kind: "commit", oid: "base" } as const;
     const target = { base, head: live };
     const branch: BranchHistoryState = { target, label: "Base", choice: base, loading: false,
       summary: { scope: "scope", version, target, headOnly: 1, baseOnly: 0, mergeBase: { kind: "unique", oid: "base" }, shallow: false } };
     const snapshot: GitSnapshot = { scope: "scope", version: worktree, head: { kind: "branch", branch: "topic", oid: live },
       changes: [], submodulesUnchecked: false, repository: { graphVersion: version, upstream: null, ahead: null, behind: null,
-        refs: [], resolved: [], operation: { kind: "none" } } };
+        refs, resolved: [], operation: { kind: "none" } } };
     return act(async () => root.render(<BranchReview identity="topic" checkout="checkout" memory={memory} git={git} graph={graph}
       snapshot={snapshot} branch={branch} panes={panes} teams={teams} copy={async () => {}} invalidate={invalidate} back={() => {}} />));
   }
@@ -230,6 +231,24 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expect(regions("Branch changes")).not.toBe(diff);
     expect(git.range).toHaveBeenLastCalledWith("scope", "head", { kind: "branch", left: "base", right: "new-tip",
       base: { kind: "commit", oid: "base" } }, undefined);
+
+    // The round went on with the branch while this comparison stayed open.
+    const main = (oid: string): typeof refs => [{ name: "refs/heads/main", oid, commit: oid, symbolic: null, upstream: null }];
+    const bytes = (name: string) => [...new TextEncoder().encode(name)];
+    live = "third-tip";
+    latest = { ...summary, current: { ...round, number: 2 }, snapshot: live, provenance: { kind: "branch", before: "base", after: live,
+      base: { oid: "base", reference: bytes("refs/heads/main") }, branch: bytes("topic") } };
+    await render("third", "clean", main("moved"));
+    await click("Discussions · 1");
+    await act(async () => present(regions("Published discussions").querySelector<HTMLElement>("[data-listed]"), "listed discussion").click());
+    expect(regions("Published discussions").textContent).toContain("can’t be opened to decide");
+    expect(regions("Published discussions").textContent).not.toContain("Open round 2");
+    await render("fourth", "clean", main("base"));
+    await click("Open round 2 to decide");
+    expect(git.range).toHaveBeenLastCalledWith("scope", "fourth", { kind: "branch", left: "base", right: "third-tip",
+      base: { kind: "ref", name: "refs/heads/main", oid: "base" } }, undefined);
+    expect(regions("Published discussions").textContent).toContain("A question about the branch");
+    expect(regions("Published discussions").textContent).not.toContain("another version");
     await render("revoked");
     expect(regions("Branch changes").textContent).not.toContain("changed line");
     expect(button("Files · 0")).toBeTruthy();
