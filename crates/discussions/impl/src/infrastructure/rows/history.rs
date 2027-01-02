@@ -2,7 +2,9 @@ use super::publication::{published, Scope};
 use super::thread::decision;
 use super::{damaged, Facts};
 use crate::domain::thread::describe;
-use keepdeck_discussions_api::{Presentation, Review, ReviewItems, ReviewPage, ReviewRound};
+use keepdeck_discussions_api::{
+    Presentation, ReplySpan, Review, ReviewItems, ReviewPage, ReviewRound,
+};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 // Cap the number of bodies and original selections materialized in a read.
@@ -230,6 +232,7 @@ pub(super) fn read(
         number: latest,
     };
     let mut next = None;
+    let mut span: Option<ReplySpan> = None;
     let items = match page {
         ReviewPage::Rounds { after } => {
             let mut query=tx.prepare(
@@ -266,11 +269,18 @@ pub(super) fn read(
             }
             ReviewItems::Decisions(list)
         }
-        ReviewPage::Threads { after } | ReviewPage::Replies { after, .. } => {
-            let thread = match page {
-                ReviewPage::Replies { thread_id, .. } => Some(thread_id),
-                _ => None,
+        ReviewPage::Threads { .. }
+        | ReviewPage::Replies { .. }
+        | ReviewPage::EarlierReplies { .. } => {
+            let (thread, from, back) = match page {
+                ReviewPage::Replies { thread_id, after } => (Some(thread_id), *after, false),
+                ReviewPage::EarlierReplies { thread_id, before } => {
+                    (Some(thread_id), before.unwrap_or(i64::MAX), true)
+                }
+                ReviewPage::Threads { after } => (None, *after, false),
+                _ => unreachable!("read above"),
             };
+            let (side, order) = if back { ("<", " DESC") } else { (">", "") };
             let filter = if thread.is_some() {
                 "m.is_reply=1 AND m.thread=?4"
             } else {
@@ -278,23 +288,28 @@ pub(super) fn read(
             };
             let mut query=tx.prepare(&format!(
                 "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply
+                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
+                        m.reply_number
                    FROM messages m
                    JOIN published_versions v ON v.message=m.id
                    JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-                  WHERE m.review=?1 AND m.visible_at>?2 AND {filter}
-                  ORDER BY m.visible_at LIMIT ?3"
+                  WHERE m.review=?1 AND m.visible_at{side}?2 AND {filter}
+                  ORDER BY m.visible_at{order} LIMIT ?3"
             ))?;
-            let mut rows = query.query(params![uid, after, PAGE + 1, thread])?;
+            let mut rows = query.query(params![uid, from, PAGE + 1, thread])?;
             let mut last=tx.prepare(
                 "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1"
             )?;
             let mut roots = Vec::new();
             let mut replies = Vec::new();
-            let mut seen = *after;
+            let mut seen = from;
             while let Some(row) = rows.next()? {
                 if roots.len() + replies.len() == PAGE as usize {
                     next = Some(match thread {
+                        Some(id) if back => ReviewPage::EarlierReplies {
+                            thread_id: id.clone(),
+                            before: Some(seen),
+                        },
                         Some(id) => ReviewPage::Replies {
                             thread_id: id.clone(),
                             after: seen,
@@ -306,6 +321,17 @@ pub(super) fn read(
                 seen = row.get("visible_at")?;
                 let message = published(row)?;
                 if thread.is_some() {
+                    let first = row.get("reply_number")?;
+                    let read = span.get_or_insert(ReplySpan {
+                        first,
+                        start: seen,
+                        end: seen,
+                    });
+                    if back {
+                        (read.first, read.start) = (first, seen);
+                    } else {
+                        read.end = seen;
+                    }
                     replies.push(message);
                 } else {
                     let latest = last
@@ -322,6 +348,9 @@ pub(super) fn read(
                     ));
                 }
             }
+            if back {
+                replies.reverse();
+            }
             if thread.is_some() {
                 ReviewItems::Replies(replies)
             } else {
@@ -335,6 +364,7 @@ pub(super) fn read(
         current,
         presentation: snapshot,
         items,
+        span,
         next,
     }))
 }

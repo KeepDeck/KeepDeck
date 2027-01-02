@@ -7,8 +7,8 @@ use super::{damaged, totals, Facts};
 use crate::domain::thread::describe;
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
-    DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion, DiscussionPlace,
-    DiscussionScope, DiscussionTotals, Discussions, ReviewRound, ReviewSummary,
+    Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
+    DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, ReviewRound, ReviewSummary,
 };
 use rusqlite::{params, types::Value, Result, Row, Transaction};
 
@@ -61,11 +61,12 @@ fn find(
     }))
 }
 
-/// What `discussed` reads, beside the review `n` and its latest round `c`.
+/// What `discussed` reads, beside the review `n`, its latest round `c` and its
+/// assignment `a`.
 /// Its first publication is the one that gave it a number.
 const DISCUSSED: &str =
     "n.number AS review_number,n.open AS review_open,n.review AS review_uid,
-     c.number AS current_round,c.presentation,c.provenance,
+     c.number AS current_round,c.presentation,c.provenance,a.assignment_uuid,a.epoch,
      (SELECT author FROM publications WHERE review=n.review ORDER BY round,rowid LIMIT 1) AS review_author";
 
 fn discussed(row: &Row<'_>) -> Result<DiscussedReview> {
@@ -80,6 +81,13 @@ fn discussed(row: &Row<'_>) -> Result<DiscussedReview> {
             presentation: presentation(row)?,
         },
         author: author(&opener).ok_or_else(|| damaged(0))?,
+        assignment: match row.get("epoch")? {
+            Some(epoch) => Some(Assignment {
+                assignment_uuid: row.get("assignment_uuid")?,
+                epoch,
+            }),
+            None => None,
+        },
         open: row.get("review_open")?,
         // One unreadable record does not hide the reviews around it.
         provenance: row
@@ -107,6 +115,7 @@ pub(super) fn reviews(
           CROSS JOIN reviews r ON r.uid=n.review
           CROSS JOIN rounds c ON c.review=n.review
                  AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
+          LEFT JOIN review_assignments a ON a.review=n.review
           WHERE {} AND n.workspace=?1 AND n.number<?3 AND r.workspace=n.workspace AND r.source=?2
           ORDER BY n.number DESC LIMIT ?4",
         found.reviews,
@@ -176,6 +185,7 @@ pub(super) fn page(
                  AND m.visible_at>CASE WHEN n.number=?3 THEN ?4 ELSE 0 END
           CROSS JOIN rounds c ON c.review=n.review
                  AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
+          LEFT JOIN review_assignments a ON a.review=n.review
           CROSS JOIN published_versions v ON v.message=m.id
           CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
           WHERE {} AND n.workspace=?1 AND n.number<=?3 AND r.workspace=n.workspace AND r.source=?2

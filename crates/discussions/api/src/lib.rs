@@ -103,10 +103,25 @@ pub struct Decision {
     deny_unknown_fields
 )]
 pub enum ReviewPage {
-    Threads { after: i64 },
-    Replies { thread_id: String, after: i64 },
-    Decisions { thread_id: String, after: u32 },
-    Rounds { after: u32 },
+    Threads {
+        after: i64,
+    },
+    Replies {
+        thread_id: String,
+        after: i64,
+    },
+    /// The replies right before a place, or the last ones, still in order.
+    EarlierReplies {
+        thread_id: String,
+        before: Option<i64>,
+    },
+    Decisions {
+        thread_id: String,
+        after: u32,
+    },
+    Rounds {
+        after: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -161,7 +176,19 @@ pub struct Review {
     pub current: ReviewRound,
     pub presentation: Presentation,
     pub items: ReviewItems,
+    /// Where a page of replies stands in its thread. None for no replies.
+    pub span: Option<ReplySpan>,
     pub next: Option<ReviewPage>,
+}
+
+/// A page can be read on from either end: replies after `end`, or before
+/// `start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplySpan {
+    /// The number of its first reply in the thread, from 1.
+    pub first: u32,
+    pub start: i64,
+    pub end: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

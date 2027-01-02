@@ -508,6 +508,7 @@ pub(super) fn apply(
                  ON CONFLICT(review) DO UPDATE SET assignment_uuid=excluded.assignment_uuid,epoch=excluded.epoch",
                 params![current.review_uid,assignment_uuid,epoch],
             ).map_err(unavailable)?;
+            totals::changed(tx, &current.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Assignment(Assignment {
                 assignment_uuid: assignment_uuid.clone(),
                 epoch,

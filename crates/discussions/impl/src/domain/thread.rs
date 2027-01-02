@@ -8,6 +8,9 @@ pub(crate) fn valid_page(page: &ReviewPage) -> bool {
     match page {
         ReviewPage::Threads { after } => *after >= 0,
         ReviewPage::Replies { thread_id, after } => !thread_id.is_empty() && *after >= 0,
+        ReviewPage::EarlierReplies { thread_id, before } => {
+            !thread_id.is_empty() && before.is_none_or(|place| place > 0)
+        }
         ReviewPage::Decisions { thread_id, .. } => !thread_id.is_empty(),
         ReviewPage::Rounds { .. } => true,
     }

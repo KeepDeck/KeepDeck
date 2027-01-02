@@ -50,6 +50,10 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         Ok(Request::Review { .. })
     ));
     assert!(matches!(
+        read(review(json!({"kind":"earlierReplies","threadId":"t"}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
         read(change(None, Some("e"))),
         Ok(Request::Assign { .. })
     ));

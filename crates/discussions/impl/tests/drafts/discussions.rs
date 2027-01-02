@@ -1,10 +1,11 @@
 use super::anchors::{anchored, git, selection};
 use super::publication::{publish, receipt};
-use super::rounds::{assign, assigned, present, reply, revised, transition};
+use super::rounds::{assign, assigned, history, present, reply, revised, transition};
 use super::*;
 use keepdeck_discussions_api::{
     DiscussedReviewPlace, DiscussedReviews, DiscussionPlace, DiscussionScope, DiscussionTotals,
-    Discussions, GitComparisonKind, GitReviewBase, ReviewRound, ThreadAction, ThreadStatus,
+    Discussions, GitComparisonKind, GitReviewBase, ReplySpan, Review, ReviewItems, ReviewPage,
+    ReviewRound, ThreadAction, ThreadStatus,
 };
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
@@ -253,6 +254,60 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         );
         assert_eq!(run(Subject::User, &git(), request), Err(Failure::Invalid));
     }
+}
+
+#[test]
+fn a_long_thread_is_read_from_its_end_and_on_from_either_side() {
+    let dir = tempdir().unwrap();
+    let owner = Owner::default();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |t: &Target, r| owner.run(&mut store, Subject::User, on(t, r));
+    let root = draft(run(&git(), create(None, "root", "root")));
+    let uid = &root.message.review_uid;
+    receipt(run(&git(), publish(uid, "root", &[&root])));
+    let answers: Vec<_> = (0..18)
+        .map(|n| draft(run(&git(), reply(&root, 1, &format!("answer {n}")))))
+        .collect();
+    receipt(run(
+        &git(),
+        publish(uid, "answers", &answers.iter().collect::<Vec<_>>()),
+    ));
+    let mut read = |page| {
+        let Ok(Reply::Review(Review {
+            items: ReviewItems::Replies(rows),
+            span,
+            next,
+            ..
+        })) = run(&stored(), history(&root, page))
+        else {
+            panic!()
+        };
+        let rows: Vec<_> = rows.into_iter().map(|post| post.revision).collect();
+        (rows, span, next)
+    };
+    let before = |before| ReviewPage::EarlierReplies {
+        thread_id: root.thread_id.clone(),
+        before,
+    };
+    let (last, span, next) = read(before(None));
+    let span: ReplySpan = span.unwrap();
+    assert_eq!(last, answers[2..]);
+    assert_eq!(span.first, 3);
+    assert_eq!(next, Some(before(Some(span.start))));
+    let (earlier, first, next) = read(next.unwrap());
+    assert_eq!(earlier, answers[..2]);
+    assert_eq!(first.unwrap().first, 1);
+    assert_eq!(next, None);
+
+    // Nothing is after the end until something more is published there.
+    let after = |after| ReviewPage::Replies {
+        thread_id: root.thread_id.clone(),
+        after,
+    };
+    assert_eq!(read(after(span.end)), (Vec::new(), None, None));
+    let (rest, second, _) = read(after(first.unwrap().end));
+    assert_eq!(rest, answers[2..]);
+    assert_eq!(second, Some(span));
 }
 
 #[test]

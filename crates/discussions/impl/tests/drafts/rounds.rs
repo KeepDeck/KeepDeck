@@ -50,7 +50,7 @@ fn parallel_reviews_have_distinct_numbers_and_discovery_stops_at_the_work_bounda
     assert_eq!(items[0].number, 1);
 }
 
-fn history(root: &Draft, page: ReviewPage) -> Request {
+pub(super) fn history(root: &Draft, page: ReviewPage) -> Request {
     Request::Review {
         review_uid: root.message.review_uid.clone(),
         page,

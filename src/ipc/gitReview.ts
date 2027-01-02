@@ -23,7 +23,7 @@ export async function reviewAccessGit(owner: string, key: string, action: GitRev
   // surface narrow even when a caller bypasses its TypeScript contract.
   if (!(action?.kind === "reviews" || action?.kind === "discussions" || action?.kind === "openDiscussions" || action?.kind === "discussedReviews" || action?.kind === "pastDrafts" || action?.kind === "discardDraft" ||
     action?.kind === "notify" || action?.kind === "notificationDeliveries" || action?.kind === "retryNotification" ||
-    (action?.kind === "review" && (action.page?.kind === "replies" || (action.page?.kind === "rounds" && action.page.after === 0))) ||
+    (action?.kind === "review" && (action.page?.kind === "replies" || action.page?.kind === "earlierReplies" || (action.page?.kind === "rounds" && action.page.after === 0))) ||
     (action?.kind === "assign" && action.assignmentUuid === null && typeof action.expectedEpoch === "string"))) {
     return { ok: false, error: "denied" };
   }

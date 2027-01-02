@@ -232,7 +232,7 @@ impl Action {
                 | Self::OpenDiscussions { .. }
                 | Self::DiscussedReviews { .. }
                 | Self::Review {
-                    page: ReviewPage::Replies { .. },
+                    page: ReviewPage::Replies { .. } | ReviewPage::EarlierReplies { .. },
                     ..
                 }
         );
@@ -253,7 +253,10 @@ impl Action {
             | Request::NotificationDeliveries { .. }
             | Request::RetryNotification { .. }
             | Request::Review {
-                page: ReviewPage::Rounds { after: 0 } | ReviewPage::Replies { .. },
+                page:
+                    ReviewPage::Rounds { after: 0 }
+                    | ReviewPage::Replies { .. }
+                    | ReviewPage::EarlierReplies { .. },
                 ..
             }
             | Request::Assign {
@@ -463,6 +466,8 @@ enum Output {
         assignment: Option<Assignment>,
         review: Summary,
         items: Page,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        span: Option<ReplySpan>,
         next: Option<ReviewPage>,
     },
     Publication {
@@ -506,6 +511,7 @@ struct Discussed {
     #[serde(flatten)]
     review: Summary,
     author: Author,
+    assignment: Option<Assignment>,
     open: u32,
     provenance: Option<GitProvenance>,
 }
@@ -658,6 +664,7 @@ impl Answer {
             Ok(Discussed {
                 review: summary(r.review)?,
                 author: r.author,
+                assignment: r.assignment,
                 open: r.open,
                 provenance: r.provenance,
             })
@@ -728,6 +735,7 @@ impl Answer {
                     current: r.current,
                     snapshot: git(r.presentation)?,
                 },
+                span: r.span,
                 next: r.next,
                 items: match r.items {
                     ReviewItems::Threads(rows) => {

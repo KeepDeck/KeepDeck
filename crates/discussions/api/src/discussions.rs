@@ -1,7 +1,7 @@
 //! Published threads of one comparison or one review, for the work's own
 //! reader. None needs its comparison open, so nothing here says what may be
 //! done to a thread.
-use crate::{Author, GitProvenance, Presentation, ReviewSummary, Thread};
+use crate::{Assignment, Author, GitProvenance, Presentation, ReviewSummary, Thread};
 use serde::{Deserialize, Serialize};
 
 /// Whose threads to read. It only narrows what the reader may see already.
@@ -43,7 +43,7 @@ pub struct DiscussedReviewPlace {
 pub struct DiscussionTotals {
     /// Threads that are not closed.
     pub open: u32,
-    /// Grows with each publication, decision and round. Zero before the first.
+    /// Grows with each publication, decision, round and assignment. Zero before the first.
     pub revision: i64,
 }
 
@@ -62,6 +62,8 @@ pub struct DiscussedReview {
     pub review: ReviewSummary,
     /// Who published in it first.
     pub author: Author,
+    /// None if nobody was ever assigned.
+    pub assignment: Option<Assignment>,
     /// Its threads that are not closed.
     pub open: u32,
     /// None for a round recorded before its inputs were.

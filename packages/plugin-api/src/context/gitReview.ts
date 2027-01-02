@@ -69,6 +69,8 @@ export type DiscussedReviewPlace = { revision: number; review: number };
 export type DiscussedReview = ReviewSummary & {
   /** Who published in it first. */
   author: ReviewAuthor;
+  /** Null if nobody was ever assigned. */
+  assignment: ReviewAssignment | null;
   /** Its threads that are not closed. */
   open: number;
   /** The comparison of its latest round. Null if it was not recorded. */
@@ -83,7 +85,12 @@ export type ReviewDiscussion = {
 };
 export type ReviewPage =
   | { kind: "threads" | "rounds"; after: number }
-  | { kind: "replies" | "decisions"; threadId: string; after: number };
+  | { kind: "replies" | "decisions"; threadId: string; after: number }
+  /** The replies right before a place, or the last ones, still in order. */
+  | { kind: "earlierReplies"; threadId: string; before?: number };
+/** Where a page of replies stands in its thread. Read on with `replies` after
+ * `end`, or with `earlierReplies` before `start`. */
+export type ReplySpan = { first: number; start: number; end: number };
 export type ReviewTransition =
   | { kind: "ready" | "accept" | "resolve" | "reopen" }
   | { kind: "return"; explanation: string };
@@ -136,11 +143,11 @@ export type GitReviewResult =
   /** Newest review first, then in the order its threads were published.
    * `open` counts all threads asked for that are not closed. */
   | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
-  /** `revision` grows with every publication, decision and round. */
+  /** `revision` grows with every publication, decision, round and assignment. */
   | { kind: "openDiscussions"; open: number; revision: number }
   | { kind: "discussedReviews"; open: number; revision: number; items: DiscussedReview[]; next: DiscussedReviewPlace | null }
   | { kind: "assignment"; assignment: ReviewAssignment }
-  | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
+  | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; span?: ReplySpan; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
   | { kind: "notification"; id: string; delivery?: ReviewReceipt }
   | { kind: "decision"; decision: ReviewDecision }
@@ -159,7 +166,8 @@ export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
     kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
-  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } | { kind: "replies"; threadId: string; after: number } }
+  | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 }
+    | { kind: "replies"; threadId: string; after: number } | { kind: "earlierReplies"; threadId: string; before?: number } }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =
