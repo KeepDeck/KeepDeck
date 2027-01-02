@@ -240,7 +240,7 @@ export function createFakeHost(
     resources: { path: async () => null },
     projects: {
       // A path, never a directory: the fake host writes nothing.
-      dir: async (project) => `/fake-home/plugin-workspaces/${ctxManifest.id}/${project.id}`,
+      dir: async (project) => `/fake-home/plugin-projects/${ctxManifest.id}/${project.id}`,
     },
     storage: {
       project: (project) => ({

@@ -2,9 +2,10 @@
 //! never from a record alone. The one authority every change asks.
 //!
 //! - A LINK is ours when it points into the plugin's own directories for its
-//!   project: the plugin's project directory, or the project's skills
-//!   staging. Where it points is what KeepDeck chose; a link anywhere else —
-//!   the user's, another project's, another KeepDeck home's — is not ours.
+//!   project: the plugin's project directory, under the name it has or had
+//!   ([`crate::project_roots`]), or the project's skills staging. Where it
+//!   points is what KeepDeck chose; a link anywhere else — the user's,
+//!   another project's, another KeepDeck home's — is not ours.
 //! - A FILE is ours when it is exactly the file KeepDeck landed: the same
 //!   entry (device, inode and birth time — an inode reused by a later file is
 //!   not this one) holding the same bytes. A copy with equal bytes is not
@@ -29,13 +30,19 @@ use crate::fs_beneath::Identity;
 
 /// The directories one plugin's links in one project point into.
 pub(super) struct Roots {
-    roots: [PathBuf; 2],
+    roots: [PathBuf; 3],
 }
 
 impl Roots {
     /// `home` is KeepDeck's home, real path.
     pub fn of(home: &Path, plugin: &str, project: &str) -> Self {
-        Roots { roots: [crate::plugin_projects::path_in(home, plugin, project), crate::skills::staging_in(home, project)] }
+        Roots {
+            roots: [
+                crate::plugin_projects::path_in(home, plugin, project),
+                crate::project_roots::former_plugin_dir(home, plugin, project),
+                crate::skills::staging_in(home, project),
+            ],
+        }
     }
 
     /// Whether a link written as `text` points into these directories: an
@@ -106,7 +113,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(tmp.path()).unwrap().join("kd");
         std::fs::create_dir_all(home.join("skills/staging/ws-1/skills")).unwrap();
-        std::fs::create_dir_all(home.join("plugin-workspaces/keepdeck.codex/ws-1")).unwrap();
+        std::fs::create_dir_all(home.join("plugin-projects/keepdeck.codex/ws-1")).unwrap();
         (tmp, home)
     }
 
@@ -117,14 +124,16 @@ mod tests {
         for ours in [
             "skills/staging/ws-1/skills/review",
             "skills/staging/ws-1/skills/dropped-since",
-            "plugin-workspaces/keepdeck.codex/ws-1",
+            "plugin-projects/keepdeck.codex/ws-1",
+            "plugin-projects/keepdeck.codex/ws-1/conf",
+            // Planted before the directory was renamed.
             "plugin-workspaces/keepdeck.codex/ws-1/conf",
         ] {
             assert!(roots.hold(&home.join(ours)), "{ours}");
         }
         for theirs in [
             "skills/staging/ws-2/skills/review",
-            "plugin-workspaces/keepdeck.kimi/ws-1/conf",
+            "plugin-projects/keepdeck.kimi/ws-1/conf",
             "skills/staging/ws-1/../ws-2/skills",
             "skills/staging/ws-10/skills",
         ] {

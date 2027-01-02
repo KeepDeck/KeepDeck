@@ -703,7 +703,7 @@ mod tests {
     fn a_write_that_took_its_roots_before_its_directory_went_finishes_first_and_goes_with_it() {
         use std::sync::{mpsc, Arc};
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("plugin-workspaces");
+        let home = tmp.path().join("plugin-projects");
         let grants = Arc::new(PluginGrants::default());
         let lock = Arc::new(PluginDirsLock::default());
         let dir = crate::plugin_projects::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
@@ -787,7 +787,7 @@ mod tests {
     #[test]
     fn no_level_holding_projects_directories_is_removed_or_moved() {
         let (home, gone, live, roots) = forgotten_beside_live();
-        let root = home.join("plugin-workspaces");
+        let root = home.join("plugin-projects");
         let plugin = root.join("keepdeck.claude");
         let aside = home.join("aside");
         fs::create_dir_all(&aside).unwrap();
@@ -810,7 +810,7 @@ mod tests {
     /// plugin directory under it and a live one's.
     fn forgotten_beside_live() -> (PathBuf, PathBuf, PathBuf, Roots) {
         let home = crate::paths::keepdeck_home().unwrap();
-        let root = home.join("plugin-workspaces");
+        let root = home.join("plugin-projects");
         let gone = crate::plugin_projects::dir_for(&root, "keepdeck.claude", "ws-gone").unwrap();
         let live = crate::plugin_projects::dir_for(&root, "keepdeck.claude", "ws-live").unwrap();
         let forget = crate::forgotten::testing::Forget::default();
@@ -824,7 +824,7 @@ mod tests {
     #[test]
     fn a_write_into_a_forgotten_projects_directory_is_refused_before_its_cleanup() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("plugin-workspaces");
+        let home = tmp.path().join("plugin-projects");
         let (grants, lock) = (PluginGrants::default(), PluginDirsLock::default());
         let dir = crate::plugin_projects::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
         grants.hand_project("keepdeck.claude", "ws-1", dir.to_string_lossy().into_owned());

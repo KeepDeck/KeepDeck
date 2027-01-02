@@ -4,7 +4,7 @@
 //! KeepDeck's own home — never inside a repo and never in any CLI's dotfiles:
 //!
 //! - `<keepdeck_home>/skills/library/global/<skill>/SKILL.md`
-//! - `<keepdeck_home>/skills/library/ws/<projectId>/<skill>/SKILL.md`
+//! - `<keepdeck_home>/skills/library/project/<projectId>/<skill>/SKILL.md`
 //!
 //! The work itself lives one level down, each half in its own module:
 //!
@@ -304,7 +304,7 @@ pub(crate) mod test_support {
     }
 
     pub(crate) fn project(root: &Path, id: &str) -> PathBuf {
-        root.join("library").join("ws").join(id)
+        root.join("library").join("project").join(id)
     }
 }
 
@@ -326,9 +326,9 @@ mod tests {
         let into = |writer: Option<&Source>, project_id: &str| lib.save(writer, "project", Some(project_id), "review", "---\nname: review\n---\n", true);
         assert!(into(None, "ws-gone").unwrap_err().contains("closed"));
         assert!(into(Some(&closed), "ws-1").is_err());
-        assert!(!root.join("library/ws").exists(), "nothing written");
+        assert!(!root.join("library/project").exists(), "nothing written");
         into(None, "ws-1").expect("the person writes into a live project");
-        assert!(root.join("library/ws/ws-1/review/SKILL.md").is_file());
+        assert!(root.join("library/project/ws-1/review/SKILL.md").is_file());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! under one of two scopes:
 //!
 //! - `<skills_root>/library/global/<skill>/`
-//! - `<skills_root>/library/ws/<projectId>/<skill>/`
+//! - `<skills_root>/library/project/<projectId>/<skill>/`
 //!
 //! Nothing here derives, copies or publishes anything — that is
 //! [`super::staging`]'s half. This module owns only what the user
@@ -36,7 +36,7 @@ pub(super) fn scope_dir(root: &Path, scope: &str, project_id: Option<&str>) -> R
         ("global", None) => Ok(root.join("library").join("global")),
         ("project", Some(project)) => {
             require_safe(project, "project id").map_err(|e| e.to_string())?;
-            Ok(root.join("library").join("ws").join(project))
+            Ok(root.join("library").join("project").join(project))
         }
         _ => Err(format!("invalid scope: {scope:?} (projectId {project_id:?})")),
     }
@@ -53,7 +53,7 @@ pub(super) fn list(root: &Path, tier: &[BundledSkill]) -> io::Result<Vec<SkillDt
             content,
         });
     }
-    for project in sorted_dirs(&library.join("ws"))? {
+    for project in sorted_dirs(&library.join("project"))? {
         let project_id = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (name, content) in scope_skills(&project)? {
             out.push(SkillDto {
@@ -228,8 +228,8 @@ mod tests {
 
         // A library folder swapped for a link leads into someone else's files.
         let elsewhere = tmp.path().join("elsewhere");
-        fs::rename(root.join("library").join("ws"), &elsewhere).unwrap();
-        std::os::unix::fs::symlink(&elsewhere, root.join("library").join("ws")).unwrap();
+        fs::rename(root.join("library").join("project"), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("library").join("project")).unwrap();
         assert!(forget_project(&root, "ws-b").is_err());
         assert!(elsewhere.join("ws-b").join("review").join(SKILL_FILE).is_file());
     }

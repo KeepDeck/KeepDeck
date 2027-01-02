@@ -941,20 +941,20 @@ mod tests {
         let grants = PluginGrants::default();
         assert!(grants.write_roots("p.agent", |_| true).unwrap_err().starts_with("WRITE_UNDECLARED"));
 
-        grants.hand_project("p.agent", "ws-1", "/kd/plugin-workspaces/p.agent/ws-1".into());
-        grants.hand_project("p.agent", "ws-2", "/kd/plugin-workspaces/p.agent/ws-2".into());
+        grants.hand_project("p.agent", "ws-1", "/kd/plugin-projects/p.agent/ws-1".into());
+        grants.hand_project("p.agent", "ws-2", "/kd/plugin-projects/p.agent/ws-2".into());
         resolve_for(&grants, "p.agent", &[], &host(&[], &home, &cwd)).unwrap();
         assert_eq!(
             grants.write_roots("p.agent", |_| true).unwrap(),
-            ["/kd/plugin-workspaces/p.agent/ws-1", "/kd/plugin-workspaces/p.agent/ws-2"],
+            ["/kd/plugin-projects/p.agent/ws-1", "/kd/plugin-projects/p.agent/ws-2"],
             "a re-resolution keeps what was handed"
         );
         assert!(grants.write_roots("p.other", |_| true).is_err(), "one plugin's directory is no other's");
         // A project the lifecycle forgot is no root, before its cleanup too.
-        assert_eq!(grants.write_roots("p.agent", |project_id| project_id != "ws-1").unwrap(), ["/kd/plugin-workspaces/p.agent/ws-2"]);
+        assert_eq!(grants.write_roots("p.agent", |project_id| project_id != "ws-1").unwrap(), ["/kd/plugin-projects/p.agent/ws-2"]);
 
         grants.release_projects(|project_id| project_id == "ws-1");
-        assert_eq!(grants.write_roots("p.agent", |_| true).unwrap(), ["/kd/plugin-workspaces/p.agent/ws-2"]);
+        assert_eq!(grants.write_roots("p.agent", |_| true).unwrap(), ["/kd/plugin-projects/p.agent/ws-2"]);
         grants.forget("p.agent");
         assert!(grants.write_roots("p.agent", |_| true).is_err());
     }

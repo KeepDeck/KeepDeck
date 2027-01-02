@@ -1,6 +1,6 @@
 //! The user's library of MCP servers: the bytes on disk, and nothing else.
 //!
-//! `<home>/mcp/library/{global,ws/<projectId>}/<name>.json` — one file per server,
+//! `<home>/mcp/library/{global,project/<projectId>}/<name>.json` — one file per server,
 //! the way the skills library keeps one directory per skill; the NAME is the
 //! filename, so the two can never drift. The webview owns the schema (what a
 //! server body is, what makes a name acceptable to every client); this side
@@ -111,7 +111,7 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
             content,
         });
     }
-    for project in keepdeck_fs::sorted_dirs(&root.join("ws"))? {
+    for project in keepdeck_fs::sorted_dirs(&root.join("project"))? {
         let project_id = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
         for (name, content) in scope_servers(&project)? {
             out.push(McpServerDto {
@@ -254,7 +254,7 @@ fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
 /// the next project to take the id. Missing is fine.
 pub(super) fn forget_project(root: &Path, project_id: &str) -> io::Result<()> {
     require_safe(project_id, "project id").map_err(io::Error::other)?;
-    match fs::remove_dir_all(root.join("ws").join(project_id)) {
+    match fs::remove_dir_all(root.join("project").join(project_id)) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         other => other,
     }
@@ -265,7 +265,7 @@ pub(super) fn forget_project(root: &Path, project_id: &str) -> io::Result<()> {
 /// project to take a freed id would inherit the scope. One stubborn
 /// directory does not keep the rest, and is said.
 pub(super) fn prune(root: &Path, live: &[String]) -> io::Result<()> {
-    let dead = keepdeck_fs::sorted_dirs(&root.join("ws"))?
+    let dead = keepdeck_fs::sorted_dirs(&root.join("project"))?
         .into_iter()
         .filter(|dir| !live.iter().any(|id| dir.file_name().is_some_and(|name| name == id.as_str())));
     keepdeck_fs::remove_each(dead, |dir| fs::remove_dir_all(dir))
@@ -431,7 +431,7 @@ mod tests {
     }
 
     fn project(root: &Path, id: &str) -> PathBuf {
-        root.join("ws").join(id)
+        root.join("project").join(id)
     }
 
     #[test]
@@ -524,7 +524,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, root) = root();
         save(&project(&root, "ws-1"), "github", "{}").unwrap();
-        for dir in [root.clone(), root.join("ws"), project(&root, "ws-1")] {
+        for dir in [root.clone(), root.join("project"), project(&root, "ws-1")] {
             let mode = fs::metadata(&dir).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
         }

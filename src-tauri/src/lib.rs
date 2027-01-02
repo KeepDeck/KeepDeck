@@ -40,6 +40,7 @@ mod ports;
 mod project_fs;
 mod file_preview;
 mod project_git;
+mod project_roots;
 #[cfg(target_os = "macos")]
 mod quit_signal;
 mod release_version;

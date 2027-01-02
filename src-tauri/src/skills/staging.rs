@@ -465,7 +465,7 @@ fn collect_sources(
     for (scope, scope_project) in [("global", None), ("project", Some(project_id))] {
         let dir = match scope_project {
             None => library.join("global"),
-            Some(project) => library.join("ws").join(project),
+            Some(project) => library.join("project").join(project),
         };
         let Ok(dirs) = sorted_dirs(&dir) else { continue };
         for skill in dirs {

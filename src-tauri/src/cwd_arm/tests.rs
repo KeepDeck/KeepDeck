@@ -45,7 +45,7 @@ impl Scratch {
     }
     /// One pass, with what it cost.
     fn pass(&self, cwd: &Path, plugin: &str, project: &str, arms: &[CwdArm]) -> (CwdArmReport, lifecycle::Stats) {
-        let own = self.home.join("plugin-workspaces").join(plugin).join(project);
+        let own = self.home.join("plugin-projects").join(plugin).join(project);
         fs::create_dir_all(&own).unwrap();
         let allowed = vec![own, self.skills(project)];
         lifecycle::arm(&self.root, &self.home, plugin, project, &cwd.to_string_lossy(), arms, &allowed)
@@ -779,7 +779,7 @@ fn a_line_stays_while_anything_stands_at_its_entry_in_any_worktree() {
     let wt = worktree(&main, "wt");
     let skills = s.skills("ws-1");
     s.arm_in(&wt, "p.linker", "ws-1", &[link(".l", &skills), link(".m", &skills)]);
-    symlink("/home-dev/plugin-workspaces/p/ws-1/x", main.join(".l")).unwrap();
+    symlink("/home-dev/plugin-projects/p/ws-1/x", main.join(".l")).unwrap();
     fs::write(main.join(".m"), "theirs").unwrap();
     s.disarm(&wt).unwrap();
     assert_eq!(excluded(&main), ["/.l", "/.m"]);

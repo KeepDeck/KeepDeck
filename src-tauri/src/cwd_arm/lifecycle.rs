@@ -1269,7 +1269,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let home = base.join("home");
-        let own = home.join("plugin-workspaces/p/ws-1");
+        let own = home.join("plugin-projects/p/ws-1");
         std::fs::create_dir_all(&own).unwrap();
         let roots = Roots::of(&home, "p", "ws-1");
         let dir = fsb::open_dir(&base).unwrap();

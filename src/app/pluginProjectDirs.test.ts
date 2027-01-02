@@ -16,7 +16,7 @@ const refOf = (project: Project) => ({ id: project.id, instance: project.instanc
 function setup(projects: Project[]) {
   const deps = {
     projects: () => projects,
-    create: vi.fn(async (pluginId: string, projectId: string) => `/home/plugin-workspaces/${pluginId}/${projectId}`),
+    create: vi.fn(async (pluginId: string, projectId: string) => `/home/plugin-projects/${pluginId}/${projectId}`),
   };
   return { deps, dirs: createPluginProjectDirs(deps) };
 }
@@ -25,7 +25,7 @@ describe("createPluginProjectDirs", () => {
   it("hands a plugin its directory for a live project, made natively under its own id", async () => {
     const one = project("ws-1");
     const { deps, dirs } = setup([one]);
-    expect(await dirs.forPlugin("keepdeck.claude").dir(refOf(one))).toBe("/home/plugin-workspaces/keepdeck.claude/ws-1");
+    expect(await dirs.forPlugin("keepdeck.claude").dir(refOf(one))).toBe("/home/plugin-projects/keepdeck.claude/ws-1");
     expect(deps.create).toHaveBeenCalledWith("keepdeck.claude", "ws-1");
   });
 

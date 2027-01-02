@@ -1,7 +1,7 @@
 //! The artifacts store: project-scoped persistence for fleet artifacts.
 //!
 //! Layout under the claimed root (`data_dir/artifacts/`):
-//! `ws/<projectId>/<slug>/manifest.json` + immutable version files named
+//! `project/<projectId>/<slug>/manifest.json` + immutable version files named
 //! `v<n>.<html|md>` — the filename is DERIVED from the version number and
 //! the artifact's PINNED format; there is deliberately no `file` field in
 //! the manifest (nothing attacker-shaped is ever resolved — a hand-edited
@@ -693,7 +693,7 @@ pub struct DeleteOutcome {
 }
 
 fn projects_root(root: &Path) -> PathBuf {
-    root.join("ws")
+    root.join("project")
 }
 
 fn artifact_dir(root: &Path, project_id: &str, slug: &str) -> PathBuf {
@@ -1130,7 +1130,7 @@ mod tests {
             .unwrap();
         assert_eq!((out.slug.as_str(), out.version, out.is_new), ("auth-flow", 1, true));
 
-        // Derived-filename invariant: v1.html under ws/<id>/<slug>/.
+        // Derived-filename invariant: v1.html under project/<id>/<slug>/.
         let file = root.join("ws/ws-1/auth-flow/v1.html");
         assert!(file.exists(), "derived filename");
         assert!(root.join("ws/ws-1/auth-flow/manifest.json").exists());

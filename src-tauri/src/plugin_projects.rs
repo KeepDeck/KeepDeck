@@ -1,5 +1,5 @@
 //! A plugin's private directory per project:
-//! `<KEEPDECK_HOME>/plugin-workspaces/<pluginId>/<projectId>/`.
+//! `<KEEPDECK_HOME>/plugin-projects/<pluginId>/<projectId>/`.
 //!
 //! Durable data a plugin builds for one project — a layout it hands its CLI,
 //! say — lives here, outside every repository, so nothing in it needs a git
@@ -100,11 +100,11 @@ fn root() -> Result<PathBuf, String> {
 
 /// Where every plugin's project directories live under KeepDeck's `home`.
 fn root_in(home: &Path) -> PathBuf {
-    home.join("plugin-workspaces")
+    home.join("plugin-projects")
 }
 
 /// The project whose plugin directory holds the real path `real` — one
-/// under `<home>/plugin-workspaces/<plugin>/<project>` — if one does.
+/// under `<home>/plugin-projects/<plugin>/<project>` — if one does.
 pub(crate) fn project_holding(real: &Path) -> Option<String> {
     project_under(&real_root()?, real)
 }
@@ -249,20 +249,20 @@ mod tests {
     /// it are that project's.
     #[test]
     fn the_levels_above_a_projects_directory_are_keepdecks() {
-        let root = Path::new("/home/kd/plugin-workspaces");
-        for level in ["/", "/home/kd", "/home/kd/plugin-workspaces", "/home/kd/plugin-workspaces/keepdeck.claude"] {
+        let root = Path::new("/home/kd/plugin-projects");
+        for level in ["/", "/home/kd", "/home/kd/plugin-projects", "/home/kd/plugin-projects/keepdeck.claude"] {
             assert!(holds_under(root, Path::new(level)), "{level}");
         }
-        for inside in ["/home/kd/plugin-workspaces/keepdeck.claude/ws-1", "/home/kd/plugin-workspaces/keepdeck.claude/ws-1/notes", "/home/kd/elsewhere"] {
+        for inside in ["/home/kd/plugin-projects/keepdeck.claude/ws-1", "/home/kd/plugin-projects/keepdeck.claude/ws-1/notes", "/home/kd/elsewhere"] {
             assert!(!holds_under(root, Path::new(inside)), "{inside}");
         }
-        assert_eq!(project_under(root, Path::new("/home/kd/plugin-workspaces/keepdeck.claude/ws-1/notes")).as_deref(), Some("ws-1"));
+        assert_eq!(project_under(root, Path::new("/home/kd/plugin-projects/keepdeck.claude/ws-1/notes")).as_deref(), Some("ws-1"));
     }
 
     #[test]
     fn makes_the_dir_on_ask_under_its_plugin_and_project() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let dir = dir_for(&root, "keepdeck.claude", "ws-1").unwrap();
         assert_eq!(dir, root.join("keepdeck.claude").join("ws-1"));
         assert!(dir.is_dir());
@@ -277,7 +277,7 @@ mod tests {
     fn what_it_creates_is_the_owners_alone() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let dir = dir_for(&root, "keepdeck.codex", "ws-1").unwrap();
         for level in [&root, &root.join("keepdeck.codex"), &dir] {
             let mode = fs::metadata(level).unwrap().permissions().mode() & 0o777;
@@ -290,7 +290,7 @@ mod tests {
     fn a_level_that_was_already_there_is_held_to_the_owner_alone() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         fs::create_dir_all(root.join("keepdeck.codex/ws-1")).unwrap();
         for level in [&root, &root.join("keepdeck.codex")] {
             fs::set_permissions(level, fs::Permissions::from_mode(0o755)).unwrap();
@@ -306,7 +306,7 @@ mod tests {
     fn a_level_that_is_a_symlink_is_refused_not_followed() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let outside = tmp.path().join("outside");
         fs::create_dir_all(&outside).unwrap();
         fs::set_permissions(&outside, fs::Permissions::from_mode(0o755)).unwrap();
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn refuses_an_id_that_is_not_one_path_segment() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         for plugin in ["", "..", ".", "a/b", "../x", "A", "a..b", ".hidden", "a.", "-a"] {
             assert!(dir_for(&root, plugin, "ws-1").is_err(), "{plugin:?}");
         }
@@ -343,7 +343,7 @@ mod tests {
     #[test]
     fn retain_drops_every_plugins_dir_of_a_departed_project_and_its_grant_and_keeps_the_live() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let grants = PluginGrants::default();
         stand(&root, &grants);
         retain(&PluginDirsLock::default(), &grants, &root, &["ws-1".to_string()]).unwrap();
@@ -359,7 +359,7 @@ mod tests {
     #[test]
     fn forgetting_a_project_takes_every_plugins_dir_of_it_and_no_other() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let grants = PluginGrants::default();
         stand(&root, &grants);
         forget(&PluginDirsLock::default(), &grants, &root, "ws-2").unwrap();
@@ -372,7 +372,7 @@ mod tests {
     #[test]
     fn a_forgotten_project_is_handed_no_directory() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("plugin-workspaces");
+        let root = tmp.path().join("plugin-projects");
         let grants = PluginGrants::default();
         let forget = crate::forgotten::testing::Forget::default();
         forget.forget("ws-gone");

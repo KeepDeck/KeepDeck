@@ -80,7 +80,7 @@ pub fn directory(root: &Path, project: Option<&str>) -> io::Result<PathBuf> {
         None => Ok(root.join("global")),
         Some(project) => {
             require_safe(project, "project id").map_err(io::Error::other)?;
-            Ok(root.join("ws").join(project))
+            Ok(root.join("project").join(project))
         }
     }
 }
