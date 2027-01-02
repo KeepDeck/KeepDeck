@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewProvenance, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReference, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewProvenance, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -135,7 +135,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     .find(node => node.textContent === label || node.getAttribute("aria-label") === label), label);
   const click = (label: string, scope?: ParentNode) => act(async () => button(label, scope).click());
   const regions = (label: string) => present(host.querySelector<HTMLElement>(`[aria-label="${label}"]`), label);
-  function render(version: string, worktree = "clean", refs: NonNullable<GitSnapshot["repository"]>["refs"] = []) {
+  function render(version: string, worktree = "clean", refs: GitReference[] = []) {
     const base = { kind: "commit", oid: "base" } as const;
     const target = { base, head: live };
     const branch: BranchHistoryState = { target, label: "Base", choice: base, loading: false,
@@ -233,7 +233,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       base: { kind: "commit", oid: "base" } }, undefined);
 
     // The round went on with the branch while this comparison stayed open.
-    const main = (oid: string): typeof refs => [{ name: "refs/heads/main", oid, commit: oid, symbolic: null, upstream: null }];
+    const main = (oid: string): GitReference[] => [{ name: "refs/heads/main", oid, commit: oid, symbolic: null, upstream: null }];
     const bytes = (name: string) => [...new TextEncoder().encode(name)];
     live = "third-tip";
     latest = { ...summary, current: { ...round, number: 2 }, snapshot: live, provenance: { kind: "branch", before: "base", after: live,
@@ -1048,6 +1048,8 @@ it("leads from the list to either of two discussions of one line, whichever vers
   let accepted = false;
   const decided = (canDecide: boolean): ReviewThread => ({ root: older, status: accepted ? "closed" : "ready", version: accepted ? 3 : 2,
     canDecide: canDecide && !accepted, canMarkReady: false, canReopen: canDecide && accepted, canResolve: false });
+  // It stands far behind the first page of its review.
+  const stepPages: number[] = [];
   let revision = 1;
   const asked: GitReviewAccessAction[] = [];
   const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess"> = {
@@ -1066,8 +1068,12 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "list") return { ...ok, result: { kind: "drafts", items: [], before: null } };
       if (action.kind === "reviews") return { ...ok, result: { kind: "reviews", items: [], before: null } };
       if (action.kind === "replyDraft") return { ...ok, result: { kind: "draft", draft: { ...post(2, "answer").revision, body: action.body } } };
-      if (action.kind === "review" && action.page.kind === "threads") return { ...ok, result: { kind: "review", review: reviews[0], assignment: null,
-        next: null, items: { kind: "threads", rows: [decided(true)] } } };
+      if (action.kind === "review" && action.page.kind === "threads") {
+        const { after } = action.page;
+        stepPages.push(after);
+        return { ...ok, result: { kind: "review", review: reviews[0], assignment: null, next: after < 32 ? { kind: "threads", after: after + 16 } : null,
+          items: { kind: "threads", rows: after >= 32 && after < 40 ? [decided(true)] : [] } } };
+      }
       if (action.kind === "transition" && action.threadId === "older" && action.action.kind === "accept" && action.expectedVersion === 2) {
         accepted = true;
         revision++;
@@ -1091,7 +1097,7 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", open: 2, revision, next: null, reviews,
         items: [...reviews.map(({ number, snapshot }) => ({ snapshot, at: 1, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open" as const, version: 1,
           canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
-          { snapshot: "before", at: 2, replies: 0, thread: decided(false) }] } };
+          { snapshot: "before", at: 40, replies: 0, thread: decided(false) }] } };
       if (action.kind === "review" && action.page.kind !== "rounds") {
         const review = present(reviews.find(item => item.current.reviewUid === action.reviewUid), "review");
         const rows = Array.from({ length: published.get(review.number) ?? 0 }, (_, index) => post(review.number, index ? "answer" : "reply"));
@@ -1160,6 +1166,7 @@ it("leads from the list to either of two discussions of one line, whichever vers
     await click("Discussions · 2");
     await act(async () => row("Review 2 older").click());
     await click(review() ? "Show steps" : "Choose review #2 to decide", panel());
+    expect(new Set(stepPages)).toEqual(new Set([0, 39]));
     await click("Accept", panel());
     expect(accepted).toBe(true);
     expect(panel().querySelector(".kdg-stream-discussion strong")?.textContent).toContain("Closed");
