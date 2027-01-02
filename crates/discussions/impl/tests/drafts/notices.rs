@@ -676,7 +676,9 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
     use super::anchors::{anchored, git, selection};
     use super::publication::{publish, receipt};
     use super::rounds::{reply, transition};
-    use keepdeck_discussions_api::{Given, Mark, ReviewRound, Slice, Talk, ThreadAction};
+    use keepdeck_discussions_api::{
+        Given, Mark, ReviewRound, Slice, Talk, ThreadAction, ThreadStatus,
+    };
 
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -805,6 +807,14 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
     }
     // A decision made while it was read waits for the link to be opened again.
     assert!(read.iter().all(|part| part.decisions.is_empty()));
+    let stands = |part: &Talk| {
+        let states = part.messages.iter().map(|said| (said.status, said.version));
+        states.collect::<Vec<_>>()
+    };
+    assert_eq!(read.len(), 2);
+    assert!(read
+        .iter()
+        .all(|part| stands(part) == [(ThreadStatus::Open, 0)]));
     let mut again = open(Given::default(), None);
     if let Request::Talk { room, .. } = &mut again {
         *room = 1000;
@@ -813,6 +823,7 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
         panic!()
     };
     assert_eq!(again.decisions.len(), 1);
+    assert_eq!(stands(&again), [(ThreadStatus::Ready, 1); 2]);
     let said: Vec<_> = read.iter().flat_map(|part| &part.messages).collect();
     assert_eq!(
         said.iter().map(|s| &s.message.revision).collect::<Vec<_>>(),

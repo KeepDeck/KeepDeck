@@ -2,7 +2,7 @@
 //! draft or an editor: every message comes through its published version.
 use super::deletion::{count_seen, Counts};
 use super::publication::{published, Scope};
-use super::thread::decision;
+use super::thread::{decision, last_through};
 use super::threads;
 use super::{totals::Home, Assignment, Facts};
 use crate::domain::{thread::status, Subject};
@@ -217,13 +217,18 @@ pub(super) fn read(
         Slice::Publication { .. } => mark,
         _ => now,
     });
+    // An asked thread is shown on every page as it stood when the link was
+    // opened. What came later is read by opening it again.
     let current = ReviewRound {
         review_uid: uid.into(),
-        number: now.round,
+        number: match linked_thread {
+            Some(_) => until.round,
+            None => now.round,
+        },
     };
     let mut talk = Talk {
         number,
-        round: now.round,
+        round: current.number,
         linked_round,
         linked_thread,
         assignment_epoch: presenter
@@ -302,16 +307,25 @@ pub(super) fn read(
         let earlier = (replies_through < now.message).then_some(replies_through);
         let mut threads = threads::listed(tx, &home, uid, &asked, earlier)?;
         count_seen(tx, counts, uid, &mut threads)?;
+        let opened = match &talk.linked_thread {
+            Some(thread) => {
+                let last = last_through(tx, uid, thread, until.decision)?;
+                Some((status(last.as_ref(), &current), until.decision))
+            }
+            None => None,
+        };
         for row in visible {
             let thread = threads
                 .get(&row.message.revision.thread_id)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
+            let (status, version) =
+                opened.unwrap_or((thread.standing.status(current.number), thread.version));
             talk.messages.push(Said {
                 at: row.at,
                 quoted: row.quoted,
                 placed: row.placed,
-                status: thread.standing.status(current.number),
-                version: thread.version,
+                status,
+                version,
                 replies: thread.replies,
                 message: row.message,
             });

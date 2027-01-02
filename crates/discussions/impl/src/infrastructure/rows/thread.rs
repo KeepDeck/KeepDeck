@@ -89,9 +89,20 @@ pub(super) fn last_of(
     review: &str,
     thread: &str,
 ) -> Result<Option<Decision>> {
+    last_through(tx, review, thread, u32::MAX)
+}
+
+/// The last decision up to a version, for a reading that began there.
+pub(super) fn last_through(
+    tx: &Transaction<'_>,
+    review: &str,
+    thread: &str,
+    version: u32,
+) -> Result<Option<Decision>> {
     tx.query_row(
-        "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1",
-        params![review, thread],
+        "SELECT * FROM decisions WHERE review=?1 AND thread=?2 AND version<=?3
+          ORDER BY version DESC LIMIT 1",
+        params![review, thread, version],
         decision,
     )
     .optional()
