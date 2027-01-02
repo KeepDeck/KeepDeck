@@ -27,6 +27,13 @@ pub(super) fn decision(row: &Row<'_>) -> Result<Decision> {
     })
 }
 
+/// The decision of an outer join, where a thread may have none.
+pub(super) fn last_decision(row: &Row<'_>) -> Result<Option<Decision>> {
+    row.get::<_, Option<u32>>("version")?
+        .map(|_| decision(row))
+        .transpose()
+}
+
 pub(super) fn inspect(
     tx: &Transaction<'_>,
     scope: &Scope<'_>,
