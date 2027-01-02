@@ -189,6 +189,7 @@ pub(crate) enum Facts {
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     Discussions(keepdeck_discussions_api::Discussions),
     DiscussionsAt(keepdeck_discussions_api::DiscussionsAt),
+    DiscussionPlaces(keepdeck_discussions_api::DiscussionPlaces),
     /// The page before was read from another state.
     DiscussionsMoved,
     OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
@@ -206,6 +207,11 @@ pub(crate) enum Facts {
     Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation(Box<round::Candidate>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        latest: u32,
+        presentation: Presentation,
+        provenance: Option<GitProvenance>,
+    },
     Presented(Option<u32>),
     Root {
         round: u32,
@@ -320,6 +326,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                     Request::Input(_)
                         | Request::Discussions { .. }
                         | Request::DiscussionsAt { .. }
+                        | Request::DiscussionPlaces { .. }
                         | Request::OpenDiscussions { .. }
                         | Request::DiscussedReviews { .. }
                         | Request::Assign { .. }
@@ -454,9 +461,11 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::Reviews { .. }
             | Request::Discussions { .. }
             | Request::DiscussionsAt { .. }
+            | Request::DiscussionPlaces { .. }
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
+            | Request::CurrentRoundSource { .. }
             | Request::Review { .. }
             | Request::Talk { .. }
             | Request::ReplyDraft { .. }
@@ -535,6 +544,9 @@ fn valid(operation: &Operation) -> bool {
             Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),
             Request::PreviewRound { current, .. } | Request::RoundSource { current } => {
                 valid_round(current)
+            }
+            Request::CurrentRoundSource { current } => {
+                target.presentation == Presentation::Unavailable && valid_round(current)
             }
             Request::ReplyDraft {
                 current,
@@ -641,6 +653,13 @@ fn valid(operation: &Operation) -> bool {
             Request::DiscussionsAt { threads } => {
                 target.presentation == Presentation::Unavailable && valid_threads(threads)
             }
+            Request::DiscussionPlaces { of, since, after } => {
+                target.presentation == Presentation::Unavailable
+                    && !matches!(of, DiscussionScope::Review(_))
+                    && valid_scope(of)
+                    && since.is_none_or(|revision| revision >= 0)
+                    && after.is_none_or(|place| place.review > 0 && place.message > 0)
+            }
             Request::OpenDiscussions { of } => {
                 target.presentation == Presentation::Unavailable && valid_scope(of)
             }
@@ -743,11 +762,16 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::DiscussionsAt { .. }, Facts::DiscussionsAt(found)) => {
             Answer(Ok(Reply::DiscussionsAt(found)))
         }
+        (Request::DiscussionPlaces { .. }, Facts::DiscussionPlaces(page)) => {
+            Answer(Ok(Reply::DiscussionPlaces(page)))
+        }
         (Request::DiscussedReviews { .. }, Facts::DiscussedReviews(page)) => {
             Answer(Ok(Reply::DiscussedReviews(page)))
         }
         (
-            Request::Discussions { .. } | Request::DiscussedReviews { .. },
+            Request::Discussions { .. }
+            | Request::DiscussionPlaces { .. }
+            | Request::DiscussedReviews { .. },
             Facts::DiscussionsMoved,
         ) => Answer(Err(Failure::Conflict)),
         (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(totals)) => {
@@ -799,6 +823,17 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (Request::RoundSource { .. }, Facts::RoundSource(provenance)) => {
             Answer(Ok(Reply::RoundSource(provenance)))
+        }
+        (
+            Request::CurrentRoundSource { current },
+            Facts::CurrentRoundSource { latest, presentation, provenance },
+        ) => {
+            if latest != current.number {
+                return Answer(Err(Failure::Conflict));
+            }
+            Answer(provenance.map(|provenance| Reply::CurrentRoundSource {
+                presentation, provenance,
+            }).ok_or(Failure::Missing))
         }
         (Request::PreviewRound { current, .. }, Facts::Presentation(candidate)) => {
             if candidate.latest != current.number {

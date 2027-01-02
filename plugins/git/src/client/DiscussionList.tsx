@@ -4,7 +4,7 @@ import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { BranchPost, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
 import { authorName, reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
-import type { BranchDiscussions, DiscussionListView, ListedThread, ReviewChoice } from "./discussionStore";
+import type { BranchDiscussions, DiscussionListView, ListedThread, ReadThread, ReviewChoice } from "./discussionStore";
 import { gitName } from "./names";
 import { ThreadRun } from "./BranchReviewThread";
 import type { ThreadKey, ThreadLayout } from "./branchReviewThreads";
@@ -34,9 +34,9 @@ type Props = People & {
   /** Show a thread under its line. False when there is none. */
   openThread(key: ThreadKey): boolean;
   /** The steps that may be taken in a thread. Nothing here knows the rights. */
-  actions(item: ListedThread): ReactNode;
+  actions(item: ReadThread): ReactNode;
   /** The answer being written in a thread, or the way to begin one. */
-  answer(item: ListedThread): ReactNode;
+  answer(item: ReadThread): ReactNode;
 };
 
 const unrecorded = "unrecorded";
@@ -51,13 +51,18 @@ export function reviewChoiceLabel({ number, round, author, open, snapshot, commi
   return `Review #${number} · Round ${round} · ${authorName(author, people.seats, people.panes)} · ${open} open · ${version}`;
 }
 
-function Place({ item: { thread, snapshot }, current }: { item: ListedThread; current?: string }) {
-  const { anchor, round } = thread.root.revision;
+function Place({ item: { span, round, snapshot }, current }: { item: ListedThread; current?: string }) {
   return <>
-    {anchor ? <><bdi dir="ltr" title={gitName(anchor.path)}>{gitName(anchor.path)}</bdi>
-      <small>{reviewLineLabel({ side: anchor.side, first: anchor.lines.start, end: anchor.lines.end })}</small></> : <strong>Whole review</strong>}
+    {span ? <><bdi dir="ltr" title={gitName(span.path)}>{gitName(span.path)}</bdi>
+      <small>{reviewLineLabel({ side: span.side, first: span.lines.start, end: span.lines.end })}</small></> : <strong>Whole review</strong>}
     {snapshot !== current && <small className="kdg-listed-version">Another version · Round {round}</small>}
   </>;
+}
+
+/** The first line of a comment, which shows when there is more of it. */
+function preview({ preview, cut }: ListedThread) {
+  const [line, ...others] = preview.split("\n");
+  return cut && !others.length ? line + "…" : line;
 }
 
 /** Published discussions of this branch and base, whichever review and
@@ -66,23 +71,27 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const thread = picked && view.thread(picked);
-  const reading = !!thread;
+  const reading = picked !== undefined;
   const back = useRef(last);
   back.current = last;
   // Only when the panel opens or turns to the list or to another thread.
   useLayoutEffect(() => {
     const row = reading || !back.current ? undefined
       : [...list.current?.querySelectorAll<HTMLElement>("[data-listed]") ?? []].find(node => node.dataset.listed === back.current);
-    (row ?? heading.current)?.focus();
+    if (row) row.focus();
+    else heading.current?.focus({ preventScroll: true });
   }, [reading, picked]);
 
   const { panel, onScroll, ...quoting } = quotation;
-  if (picked && thread) return <section ref={panel} onScroll={onScroll} className="kdg-stream-discussions" aria-label="Published discussions">
+  if (picked) return <section ref={panel} onScroll={onScroll} className="kdg-stream-discussions" aria-label="Published discussions">
     <div className="kdg-review-row">
       <h2 ref={heading} tabIndex={-1}>Discussion</h2>
       <Button size="sm" onClick={() => pick()}>All discussions</Button>
     </div>
-    <QuotedThread key={picked} {...people} {...quoting} copy={copy} view={view} item={thread} snapshot={snapshot} actions={actions} answer={answer} />
+    {thread ? <QuotedThread key={picked} {...people} {...quoting} copy={copy} view={view} item={thread} snapshot={snapshot} actions={actions} answer={answer} />
+      : view.unread(picked) ? <div className="kdg-review-row"><span role="alert">Couldn’t read this discussion.</span>
+        <Button size="sm" onClick={() => store.retryThreads?.()}>Retry</Button></div>
+      : <p role="status">Reading discussion…</p>}
   </section>;
 
   const { filter, items, reviews } = view;
@@ -120,20 +129,17 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
     </div>}
     <div ref={list}>
       {view.newer && <Button size="sm" disabled={view.loading} onClick={() => void store.turn("newer")}>Newer discussions</Button>}
-      {items.map(item => {
-        const { root } = item.thread;
-        return <button key={item.key} type="button" className="kdg-listed" data-listed={item.key} onClick={() => {
-          if (openThread(item.key)) return;
-          pick(item.key);
-          if (item.replies && !view.replies(item.key)?.rows.length) store.openReplies(item.key);
-        }}>
-          <span className="kdg-review-row"><Place item={item} current={snapshot} />
-            <small className="kdg-listed-status">{threadStatus(item.thread)}</small></span>
-          <span className="kdg-listed-text"><small>{authorName(root.author, people.seats, people.panes)} · </small>
-            {root.revision.body.trimStart().slice(0, 300).split("\n", 1)[0]}</span>
-          <small>Review #{item.review.number} · {item.replies ? counted(item.replies, "reply", "replies") : "No replies"}</small>
-        </button>;
-      })}
+      {items.map(item => <button key={item.key} type="button" className="kdg-listed" data-listed={item.key} onClick={() => {
+        if (openThread(item.key)) return;
+        pick(item.key);
+        if (item.replies && !view.replies(item.key)?.rows.length) store.openReplies(item.key);
+      }}>
+        <span className="kdg-review-row"><Place item={item} current={snapshot} />
+          <small className="kdg-listed-status">{threadStatus(item)}</small></span>
+        <span className="kdg-listed-text"><small>{authorName(item.author, people.seats, people.panes)} · </small>
+          {preview(item)}</span>
+        <small>Review #{item.review.number} · {item.replies ? counted(item.replies, "reply", "replies") : "No replies"}</small>
+      </button>)}
       {view.more && <Button size="sm" disabled={view.loading} onClick={() => void store.turn("more")}>More discussions</Button>}
     </div>
   </section>;
@@ -142,7 +148,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
 /** A thread with no line in the diff: its own lines stand as a quotation, and
  * nothing here points at the code of another version. */
 function QuotedThread({ view, item, snapshot, copy, actions, answer, layout, room, keepLayout, load, seats, panes }: People & Omit<Quotation, "panel" | "onScroll"> &
-  Pick<Props, "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ListedThread }) {
+  Pick<Props, "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ReadThread }) {
   const picked = item.key;
   const replies = view.replies(picked);
   const { root } = item.thread;

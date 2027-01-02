@@ -242,10 +242,12 @@ fn restore_v19(db: &Connection) {
 fn restore_v18(db: &Connection) {
     restore_v19(db);
     db.execute_batch(
-        "DROP TABLE discussion_threads;
+        "DROP TABLE discussion_departures;
+         DROP TABLE discussion_threads;
          DROP TABLE discussion_reviews;
          DROP TABLE review_pairs;
          ALTER TABLE public_reviews DROP COLUMN pair;
+         ALTER TABLE review_counters DROP COLUMN revision;
          PRAGMA user_version=18;",
     )
     .unwrap();

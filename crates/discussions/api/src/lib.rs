@@ -219,6 +219,14 @@ pub enum Request {
     DiscussionsAt {
         threads: Vec<DiscussionAt>,
     },
+    /// Where all of them stand, with no text.
+    DiscussionPlaces {
+        of: DiscussionScope,
+        /// Only what has changed since this state. None reads everything.
+        since: Option<i64>,
+        /// Where the page before ended.
+        after: Option<DiscussionPlace>,
+    },
     OpenDiscussions {
         of: DiscussionScope,
     },
@@ -258,6 +266,10 @@ pub enum Request {
     },
     /// Read the exact Git inputs recorded for a public round in this checkout.
     RoundSource {
+        current: ReviewRound,
+    },
+    /// The published current round and its recorded comparison for the selected checkout.
+    CurrentRoundSource {
         current: ReviewRound,
     },
     ReplyDraft {
@@ -516,6 +528,7 @@ pub enum Reply {
     },
     Discussions(Discussions),
     DiscussionsAt(DiscussionsAt),
+    DiscussionPlaces(DiscussionPlaces),
     OpenDiscussions(DiscussionTotals),
     DiscussedReviews(DiscussedReviews),
     Review(Review),
@@ -525,6 +538,10 @@ pub enum Reply {
     Round(ReviewRound),
     RoundPreview(Box<RoundPreview>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        presentation: Presentation,
+        provenance: GitProvenance,
+    },
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,

@@ -114,8 +114,7 @@ pub struct Discussion {
     pub at: i64,
     /// Published replies that are not deleted.
     pub replies: u32,
-    /// The number of the last one, deleted or not. Pages of replies go on up
-    /// to it.
+    /// As in `ListedDiscussion`.
     pub last_reply: u32,
     /// What its author had open. The selection is from there, whatever the
     /// review shows now.
@@ -152,6 +151,40 @@ pub struct Discussions {
 pub struct DiscussionsAt {
     pub reviews: Vec<DiscussedReview>,
     pub threads: Vec<Discussion>,
+}
+
+/// A page of the places threads were started at. Those on a whole review have
+/// none and are not here. All pages are read first, and then what has changed
+/// since the first of them was. The changes also come in pages, and the next
+/// ones are asked for since the first page of these: what changed while they
+/// were read may stand on either side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscussionPlaces {
+    pub totals: DiscussionTotals,
+    /// Reviews no longer among those asked for, by their numbers. What was
+    /// known of them goes before the threads here are taken.
+    pub left: Vec<u32>,
+    pub reviews: Vec<PlacedReview>,
+    /// Where to read on. The page before it may have been empty.
+    pub next: Option<DiscussionPlace>,
+}
+
+/// Neighbours on a page, of one review and started on one comparison.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacedReview {
+    pub review_uid: String,
+    pub number: u32,
+    pub presentation: Presentation,
+    pub threads: Vec<PlacedThread>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacedThread {
+    pub thread_id: String,
+    /// As in `Discussion`.
+    pub at: i64,
+    pub open: bool,
+    pub span: DiscussionSpan,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

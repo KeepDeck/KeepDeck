@@ -205,6 +205,10 @@ pub(super) fn inspect(
         Request::DiscussionsAt { threads } => {
             discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
         }
+        Request::DiscussionPlaces { of, since, after } => {
+            discussions::places(tx, &resource.workspace, &source, of, *since, *after)
+                .map_err(unavailable)
+        }
         Request::OpenDiscussions { of } => {
             discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
         }
@@ -278,6 +282,19 @@ pub(super) fn inspect(
                 WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
                 params![resource.workspace,source,current.review_uid,current.number],
                 |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::CurrentRoundSource { current } => {
+            tx.query_row("SELECT t.number,t.presentation,t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace,source,current.review_uid],
+                |row| Ok(Facts::CurrentRoundSource {
+                    latest: row.get(0)?,
+                    presentation: history::presentation(row)?,
+                    provenance: git_provenance(row, 2)?,
+                }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
@@ -646,7 +663,12 @@ pub(super) fn apply(
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
-            for table in ["review_pairs", "discussion_reviews", "discussion_threads"] {
+            for table in [
+                "review_pairs",
+                "discussion_reviews",
+                "discussion_threads",
+                "discussion_departures",
+            ] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE workspace=?1"),
                     [workspace],

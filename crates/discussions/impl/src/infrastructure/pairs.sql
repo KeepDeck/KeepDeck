@@ -4,6 +4,11 @@
 -- write beside it, in the same transaction.
 ALTER TABLE public_reviews ADD COLUMN pair BLOB;
 
+-- Every change of a public review takes the next number of its workspace, and
+-- leaves it on what it changed. A reader that comes back to a pair asks what
+-- has a later one than it knew.
+ALTER TABLE review_counters ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;
+
 -- Totals over all reviews of a pair.
 CREATE TABLE review_pairs (
     workspace TEXT NOT NULL,
@@ -50,6 +55,9 @@ CREATE TABLE discussion_threads (
     -- the anchor.
     presentation TEXT NOT NULL,
     place TEXT,
+    -- The last change of where it stands or of whether it is closed. A reply
+    -- is neither.
+    placed INTEGER NOT NULL,
     version INTEGER NOT NULL DEFAULT 0,
     closure TEXT CHECK (closure IN ('resolved','accepted')),
     -- The round whose code is said to answer it.
@@ -60,4 +68,16 @@ CREATE TABLE discussion_threads (
     preview TEXT NOT NULL,
     cut INTEGER NOT NULL CHECK (cut IN (0,1)),
     PRIMARY KEY (workspace,pair,closed,rank,at)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX discussion_places ON discussion_threads(workspace,pair,placed,rank,at)
+    WHERE place IS NOT NULL;
+
+-- A review that compares another pair since this change. Its threads are
+-- there, and nothing else here tells of them.
+CREATE TABLE discussion_departures (
+    workspace TEXT NOT NULL,
+    pair BLOB NOT NULL,
+    revision INTEGER NOT NULL,
+    rank INTEGER NOT NULL,
+    PRIMARY KEY (workspace,pair,revision)
 ) STRICT, WITHOUT ROWID;

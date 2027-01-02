@@ -1,14 +1,18 @@
 import type {
-  DiscussedReview, GitReviewAccessAction, GitReviewFailure, ReplySpan, ReviewAuthor, ReviewDiscussion, ReviewDiscussionPlace,
-  ReviewDiscussionScope, ReviewPost, ReviewRound,
+  DiscussedReview, GitReviewAccessAction, GitReviewFailure, ListedDiscussion, ReplySpan, ReviewAuthor, ReviewDiscussion, ReviewDiscussionPlace,
+  ReviewDiscussionScope, ReviewPost, ReviewRound, ReviewThread,
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  threadIdOf, threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
+import { readPlaces, type HeldPlaces, type ThreadSpot } from "./discussionPlaces";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
 
-export type ListedThread = DiscussedThread & { key: ThreadKey; at: number };
+/** What the list shows of a thread. Its text is read apart. */
+export type ListedThread = Omit<ListedDiscussion, "reviewUid" | "threadId"> & Pick<DiscussedThread, "review"> & { key: ThreadKey };
+/** A thread with its text. */
+export type ReadThread = DiscussedThread & { key: ThreadKey; at: number };
 /** A review to narrow the list to. */
 export type ReviewChoice = {
   reviewUid: string;
@@ -28,7 +32,9 @@ export type DiscussionFilter = {
 };
 type Choices = { items: ReviewChoice[]; more: boolean };
 export type DiscussionListView = Omit<DiscussionsView, "thread"> & {
-  thread(key: ThreadKey): ListedThread | undefined;
+  thread(key: ThreadKey): ReadThread | undefined;
+  /** Where a known thread stands, to go on from it later. */
+  spot(key: ThreadKey): ThreadSpot | undefined;
   /** Threads of this branch and base that are not closed. Undefined until read. */
   open?: number;
   /** The same for the reviews that belong to no known branch. */
@@ -58,19 +64,18 @@ export type BranchDiscussions = Omit<InlineDiscussions, "getSnapshot"> & {
   setFilter(filter: DiscussionFilter): void;
   turn(where: "newer" | "more"): Promise<void>;
   /** The thread next to this one in the list, over the edge of what is held
-   * and even when this one is held no more. Without a thread, the first.
-   * Undefined at the end. */
-  step(from: DiscussedThread | undefined, where: "newer" | "more"): Promise<ThreadKey | undefined>;
+   * and even when this one is held no more. Without one, the first. Its text
+   * is read by then. Undefined at the end. */
+  step(from: ThreadSpot | undefined, where: "newer" | "more"): Promise<ThreadKey | undefined>;
   readReviews(): Promise<void>;
   moreReviews(group: "branch" | "unrecorded"): Promise<void>;
 };
 
-// The list, a narrowed list and the threads open in the diff share 128
-// threads and 2 Mi characters. Replies have as much of their own.
+// Of a list only what it shows is held. Texts are held for the threads on the
+// page, and replies have as much of their own.
 const listPages = 3;
-const listCharacters = 768 * 1024;
-const keptThreads = 32;
-const keptCharacters = 512 * 1024;
+const keptThreads = 64;
+const keptCharacters = 1024 * 1024;
 // As many as one request names.
 const namedThreads = 16;
 const replyLimit = 128;
@@ -80,14 +85,14 @@ const choiceLimit = 128;
 const markedThreads = 128;
 const markedPages = 128;
 
-type Item = ListedThread & { characters: number; place?: ThreadPlace };
+type Item = ReadThread & { characters: number };
 /** A run of whole pages, all from one state of the list. Any of its threads
  * can be read on from, so nothing is kept about the pages let go. */
 type List = {
   id: object;
   of: ReviewDiscussionScope;
   openOnly: boolean;
-  pages: Item[][];
+  pages: ListedThread[][];
   /** How many threads stand before them, while that is known. */
   offset?: number;
   total?: number;
@@ -113,17 +118,27 @@ function characters({ revision: { body, anchor } }: ReviewPost) {
   return body.length + (anchor?.quote.length ?? 0);
 }
 
-function listed(item: DiscussedThread & { at: number }): Item {
-  const { thread, snapshot } = item;
-  const { message, threadId, anchor } = thread.root.revision;
-  const key = threadKey(message.reviewUid, threadId);
-  return { ...item, key, characters: characters(thread.root),
-    place: anchor ? { key, path: anchor.path, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end, snapshot } : undefined };
+function whole(item: DiscussedThread & { at: number }): Item {
+  const { message, threadId } = item.thread.root.revision;
+  return { ...item, key: threadKey(message.reviewUid, threadId), characters: characters(item.thread.root) };
+}
+
+const spotOf = ({ key, review, at }: ListedThread | Item): ThreadSpot =>
+  ({ key, at, reviewUid: review.current.reviewUid, number: review.number });
+
+/** The place of a thread known only by the page or the text it came with. */
+function placeOfRead(item: ListedThread | Item): ThreadPlace | undefined {
+  const { key, snapshot } = item;
+  const span = "span" in item ? item.span : item.thread.root.revision.anchor;
+  return span ? { key, path: span.path, side: span.side, first: span.lines.start, end: span.lines.end, snapshot } : undefined;
 }
 
 function choice({ current, number, snapshot, author, open, provenance }: DiscussedReview): ReviewChoice {
   return { reviewUid: current.reviewUid, number, round: current.number, snapshot, author, open, commit: provenance?.after ?? undefined };
 }
+
+const reviewsOf = (reviews: readonly DiscussedReview[]) => new Map(reviews.map(({ current, number, snapshot, assignment, provenance }) =>
+  [current.reviewUid, { current, number, snapshot, assignment, provenance }]));
 
 /** The one owner of published discussions for an open branch and base. Every
  * page is asked for by the person, and the threads stay those of the pair
@@ -143,21 +158,26 @@ export function createBranchDiscussions(
   let filter: DiscussionFilter = { openOnly: false };
   let loose: { open: number; revision: number } | undefined;
   let groups: { branch: Group; unrecorded: Group } | undefined;
+  // The texts held, the most needed first.
   let kept = new Map<ThreadKey, Item>();
-  // The state of both lists that the kept threads were last read in.
+  // The state of both lists that they were last read in.
   let keptOf: string | undefined;
   let retained: readonly ShownThread[] = [];
+  let drawn: readonly ThreadKey[] = [];
   // Held until the diff retains it as it does the others.
   let brought: ThreadKey | undefined;
+  // Not asked for again by itself: there was no answer, no thread or no room.
+  const refused = new Set<ThreadKey>();
+  let reading: Promise<void> | undefined;
+  let placed: HeldPlaces | undefined;
   const replies = new Map<ThreadKey, Replies>();
   // One page comes in at a time, so no more than one is ever held over the limit.
   let incoming = Promise.resolve();
   // Where the pages began, so that a person can return to one let go.
   const marks = new Map<ThreadKey, ReplyStart[]>();
-  let known: ReadonlyMap<ThreadKey, Item> = new Map();
   let refreshing: Promise<void> | undefined;
   let again = false;
-  let places: ThreadPlace[] = [];
+  let places: readonly ThreadPlace[] = [];
   const listeners = new Set<() => void>();
   let view = build();
 
@@ -169,17 +189,35 @@ export function createBranchDiscussions(
     return narrowed ?? pair;
   }
 
+  function listedThread(key: ThreadKey) {
+    return [...items(narrowed), ...items(pair)].find(item => item.key === key);
+  }
+
+  function spot(key: ThreadKey): ThreadSpot | undefined {
+    const known = placed?.threads.get(key);
+    if (known) return known;
+    const item = kept.get(key) ?? listedThread(key);
+    return item && spotOf(item);
+  }
+
   function build(): DiscussionListView {
-    const all = new Map<ThreadKey, Item>(kept);
-    for (const item of [...items(pair), ...items(narrowed)]) all.set(item.key, item);
-    known = all;
-    const next = [...all.values()].flatMap(item => item.place ? [item.place] : []);
+    const all = new Map(kept);
+    const extra = new Map<ThreadKey, { place: ThreadPlace; closed: boolean }>();
+    // A page or a text can come before the places do, or from past the last
+    // one held.
+    for (const item of [...items(pair), ...items(narrowed), ...kept.values()]) {
+      const place = placed?.threads.has(item.key) ? undefined : placeOfRead(item);
+      if (place) extra.set(item.key, { place, closed: ("status" in item ? item : item.thread).status === "closed" });
+    }
+    const order = placed?.order ?? [];
+    const next = extra.size ? [...order, ...[...extra.values()].map(({ place }) => place)] : order;
     if (next.length !== places.length || next.some((place, index) => place.key !== places[index].key)) places = next;
     const current = shown();
     const shownItems = items(current);
     const choices = ({ items, next }: Group): Choices => ({ items, more: !!next });
     return {
-      places, complete: pair.revision !== undefined && !pair.newer && !pair.more, thread: key => all.get(key), replies: key => repliesView(all.get(key), replies.get(key)),
+      places, complete: !!placed?.complete, closed: key => extra.get(key)?.closed ?? placed?.threads.get(key)?.open === false,
+      thread: key => all.get(key), unread: key => refused.has(key), spot, replies: key => repliesView(all.get(key) ?? listedThread(key), replies.get(key)),
       open: pair.open, unrecorded: loose?.open, filter,
       items: shownItems, newer: current.newer, more: current.more, read: current.revision !== undefined,
       loading: !!current.loading, failure: current.failure,
@@ -193,12 +231,12 @@ export function createBranchDiscussions(
     };
   }
 
-  function repliesView(item: Item | undefined, value: Replies | undefined): ThreadReplies | undefined {
+  function repliesView(item: Item | ListedThread | undefined, value: Replies | undefined): ThreadReplies | undefined {
     if (!value) return;
     const { pages, ended, reading, failure, full } = value;
     const first = pages[0]?.first ?? 1;
     const last = first + pages.reduce((count, page) => count + page.rows.length, 0) - 1;
-    const more = !ended || (item?.replies ?? 0) > last;
+    const more = !ended || (item?.lastReply ?? item?.replies ?? 0) > last;
     const old = value.view;
     if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure, full };
     return value.view;
@@ -218,6 +256,20 @@ export function createBranchDiscussions(
     replies.set(key, next);
   }
 
+  /** Without a reply it takes none of the room there is for them, so it is
+   * never let go for another. It stays only while it is read or open. */
+  function dropEmpty(key: ThreadKey) {
+    const value = replies.get(key);
+    if (value && !value.pages.length && !value.reading && key !== brought && !retained.some(item => item.key === key)) replies.delete(key);
+  }
+
+  /** Keep one thread besides those that are open, in the place of the last. */
+  function hold(key: ThreadKey) {
+    const before = brought;
+    brought = key;
+    if (before !== undefined) dropEmpty(before);
+  }
+
   function clear(failure?: GitReviewFailure) {
     pair = { ...list(of, false), failure };
     narrowed = undefined;
@@ -227,6 +279,9 @@ export function createBranchDiscussions(
     kept = new Map();
     keptOf = undefined;
     brought = undefined;
+    refused.clear();
+    reading = undefined;
+    placed = undefined;
     replies.clear();
     marks.clear();
   }
@@ -255,13 +310,19 @@ export function createBranchDiscussions(
     return true;
   }
 
-  /** The threads open in the diff outlive the page that brought them. */
-  function keep() {
-    const listed = new Map([...items(pair), ...items(narrowed)].map(item => [item.key, item]));
+  /** What the person is at, what is open, and then what has a row. */
+  function wanted() {
+    return new Set([...(brought ? [brought] : []), ...retained.map(({ key }) => key), ...drawn]);
+  }
+
+  /** Hold the texts that are needed, and while there is room those that were
+   * needed last. */
+  function keep(only = false) {
     const next = new Map<ThreadKey, Item>();
+    const needed = wanted();
     let size = 0;
-    for (const key of [...(brought ? [brought] : []), ...retained.map(({ key }) => key)]) {
-      const item = listed.has(key) ? undefined : known.get(key);
+    for (const key of only ? needed : new Set([...needed, ...kept.keys()])) {
+      const item = kept.get(key);
       if (!item || next.size >= keptThreads || size + item.characters > keptCharacters) continue;
       next.set(key, item);
       size += item.characters;
@@ -275,25 +336,58 @@ export function createBranchDiscussions(
     if (!answer.ok) return { failure: answer.error };
     const { result } = answer;
     if (result.kind !== "discussions") return { failure: "unavailable" as const };
-    const reviews = new Map(result.reviews.map(({ current, number, snapshot, assignment, provenance }) =>
-      [current.reviewUid, { current, number, snapshot, assignment, provenance }]));
+    const reviews = reviewsOf(result.reviews);
     return { revision: result.revision, open: result.open, next: result.next,
-      page: result.items.flatMap((item: ReviewDiscussion) => {
-        const review = reviews.get(item.thread.root.revision.message.reviewUid);
-        return review ? listed({ ...item, review }) : [];
+      page: result.items.flatMap(({ reviewUid, threadId, ...item }): ListedThread[] => {
+        const review = reviews.get(reviewUid);
+        return review ? [{ ...item, key: threadKey(reviewUid, threadId), review }] : [];
       }) };
   }
 
-  /** Read again the threads that stand on no page of the lists, each from its
-   * own place. One that is gone is let go here too. */
+  /** The texts of these threads, at most as many as one request names. Those
+   * that are gone are left out. */
+  async function readTexts(threads: readonly ThreadSpot[]) {
+    const answer = await ask({ kind: "discussionsAt", threads: threads.map(({ reviewUid, at }) => ({ reviewUid, at })) });
+    if (!answer?.ok || answer.result.kind !== "discussionsAt") return;
+    const { result } = answer;
+    const reviews = reviewsOf(result.reviews);
+    return new Map(result.items.flatMap((item: ReviewDiscussion) => {
+      const review = reviews.get(item.thread.root.revision.message.reviewUid);
+      const read = review && whole({ ...item, review });
+      return read ? [[read.key, read] as const] : [];
+    }));
+  }
+
+  /** Read the texts that are needed and not held, until there are none. */
+  function readMissing(): Promise<void> {
+    if (reading) return reading;
+    const started = epoch;
+    const mine = (async () => {
+      while (epoch && epoch === started) {
+        const missing = [...wanted()].filter(key => !kept.has(key) && !refused.has(key)).flatMap(key => spot(key) ?? []).slice(0, namedThreads);
+        if (!missing.length) return;
+        const of = keptOf;
+        const found = await readTexts(missing);
+        if (epoch !== started) return;
+        // The others were read again meanwhile. These have to agree with them.
+        if (found && of !== keptOf) continue;
+        for (const [key, item] of found ?? []) kept.set(key, item);
+        keep();
+        for (const { key } of missing) if (!kept.has(key)) refused.add(key);
+        changedView();
+      }
+    })().finally(() => { if (reading === mine) reading = undefined; });
+    return reading = mine;
+  }
+
+  /** Read the texts held again. One that is gone is let go here too. */
   async function readKept() {
+    keep(true);
     const asked = [...kept.values()];
     for (let from = 0; from < asked.length; from += namedThreads) {
       const part = asked.slice(from, from + namedThreads);
-      const answer = await read({ of: { kind: "threads", threads: part.map(({ review, at }) => ({ reviewUid: review.current.reviewUid, at })) },
-        openOnly: false });
-      if (!answer || answer.failure) return false;
-      const found = new Map(answer.page.map(item => [item.key, item]));
+      const found = await readTexts(part.map(spotOf));
+      if (!found) return false;
       kept = new Map([...kept].flatMap(([key, item]) => {
         const now = part.includes(item) ? found.get(key) : item;
         return now ? [[key, now] as const] : [];
@@ -302,7 +396,7 @@ export function createBranchDiscussions(
     return true;
   }
 
-  const placeOf = ({ review, at }: Pick<Item, "review" | "at">, revision: number): ReviewDiscussionPlace => ({ revision, review: review.number, message: at });
+  const placeOf = ({ number, at }: Pick<ThreadSpot, "number" | "at">, revision: number): ReviewDiscussionPlace => ({ revision, review: number, message: at });
 
   /** Read a list anew where it stands, as many pages as it holds and all from
    * one state. The caller shows it, together with what has to agree with it.
@@ -312,7 +406,8 @@ export function createBranchDiscussions(
     const from: List = { ...old, id: {}, loading: true };
     if (!replace(from, old.id)) return;
     changedView();
-    const first = from.newer ? from.pages[0]?.[0] : undefined;
+    const top = from.newer ? from.pages[0]?.[0] : undefined;
+    const first = top && spotOf(top);
     const wanted = Math.max(1, from.pages.length);
     let failure: GitReviewFailure = "conflict";
     for (let attempt = 0; attempt < 2 && failure === "conflict"; attempt++) {
@@ -362,7 +457,7 @@ export function createBranchDiscussions(
   function trim(value: List, where: "newer" | "more"): List {
     let { pages, offset, newer, more } = value;
     if (!more && offset !== undefined) value = { ...value, total: offset + pages.flat().length };
-    while (pages.length > 1 && (pages.length > listPages || sum(pages.flat()) > listCharacters)) {
+    while (pages.length > listPages) {
       if (where === "more") {
         offset = offset === undefined ? undefined : offset + pages[0].length;
         pages = pages.slice(1);
@@ -382,7 +477,7 @@ export function createBranchDiscussions(
     if (!epoch || from.loading || !from[where] || !edge || from.revision === undefined) return;
     replace({ ...from, loading: true, failure: undefined });
     changedView();
-    const place = placeOf(edge, from.revision);
+    const place = placeOf(spotOf(edge), from.revision);
     const answer = await read(from, where === "more" ? { after: place } : { before: place });
     if (!answer) return;
     if (answer.failure === "conflict") {
@@ -406,14 +501,13 @@ export function createBranchDiscussions(
     changedView();
   }
 
-  async function step(stood: DiscussedThread | undefined, where: "newer" | "more", again = false): Promise<ThreadKey | undefined> {
+  async function next(stood: ThreadSpot | undefined, where: "newer" | "more", again = false): Promise<ThreadKey | undefined> {
     if (shown().loading) await refreshing;
-    if (stood?.at === undefined) {
+    if (!stood) {
       if (!items(shown()).length) await refresh();
       return items(shown())[0]?.key;
     }
-    const { message, threadId } = stood.thread.root.revision;
-    const key = threadKey(message.reviewUid, threadId);
+    const { key } = stood;
     const held = () => items(shown()).findIndex(other => other.key === key);
     const beside = () => items(shown())[held() + (where === "more" ? 1 : -1)]?.key;
     if (held() >= 0) {
@@ -425,24 +519,33 @@ export function createBranchDiscussions(
     const from = shown();
     if (from.loading || from.revision === undefined) return;
     const back = where === "newer";
-    const place = placeOf({ review: stood.review, at: stood.at }, from.revision);
+    const place = placeOf(stood, from.revision);
     const answer = await read(from, back ? { before: place } : { after: place });
     if (!answer || shown() !== from) return;
     if (answer.failure) {
       if (answer.failure === "conflict") {
         await refresh();
-        return again ? undefined : step(stood, where, true);
+        return again ? undefined : next(stood, where, true);
       }
       if (replace({ ...from, failure: answer.failure })) changedView();
       return;
     }
-    const { page, next } = answer;
+    const { page, next: beyond } = answer;
     if (!page.length) return;
-    replace({ ...from, id: {}, pages: [page], offset: back && !next ? 0 : undefined, total: undefined,
-      newer: back ? !!next : true, more: back ? true : !!next }, from.id);
+    replace({ ...from, id: {}, pages: [page], offset: back && !beyond ? 0 : undefined, total: undefined,
+      newer: back ? !!beyond : true, more: back ? true : !!beyond }, from.id);
     keep();
     changedView();
     return page[back ? page.length - 1 : 0].key;
+  }
+
+  async function step(from: ThreadSpot | undefined, where: "newer" | "more") {
+    const key = await next(from, where);
+    if (key === undefined || kept.has(key)) return key;
+    hold(key);
+    refused.delete(key);
+    await readMissing();
+    return key;
   }
 
   async function total(scope: ReviewDiscussionScope) {
@@ -474,11 +577,20 @@ export function createBranchDiscussions(
     if (fresh) replace(fresh);
     if (own) replace(own);
     loose = unplaced ?? loose;
-    keep();
     const now = JSON.stringify([pair.revision, loose?.revision]);
     if (now !== keptOf && await readKept()) keptOf = now;
     if (lost()) return;
+    refused.clear();
     changedView();
+    void readMissing();
+    if (pair.revision !== undefined && (placed?.revision ?? -1) < pair.revision) {
+      const now = await readPlaces(ask, of, placed, pair.revision);
+      if (lost()) return;
+      if (now) {
+        placed = now;
+        changedView();
+      }
+    }
     if (groups && (groups.branch.revision !== pair.revision || groups.unrecorded.revision !== loose?.revision)) await readReviews();
   }
 
@@ -581,7 +693,7 @@ export function createBranchDiscussions(
 
   function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity, page?: ReplyStart): Promise<void> {
     const old = replies.get(key);
-    if (!epoch || !view.thread(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
+    if (!epoch || !spot(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
     const started = epoch;
     put(key, { reading: true, failure: undefined, full: undefined });
     changedView();
@@ -589,17 +701,19 @@ export function createBranchDiscussions(
     return incoming;
   }
 
-  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number, known?: ReplyStart) {
-    const item = view.thread(key);
+  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number, page?: ReplyStart) {
+    const known = spot(key);
     const held = replies.get(key)?.pages;
     const done = (patch: Partial<Replies>) => {
       put(key, { ...patch, reading: false });
+      dropEmpty(key);
       changedView();
     };
     if (!held) return;
     // Another page took its room, or its thread, while this one waited.
-    if (!item || (where !== "latest" && !held.length)) return done({});
-    const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
+    if (!known || (where !== "latest" && !held.length)) return done({});
+    const { reviewUid } = known;
+    const threadId = threadIdOf(key);
     const first = held[0];
     const last = held[held.length - 1];
     const has = ({ first, count }: ReplyStart) => first <= near && near < first + count;
@@ -607,31 +721,41 @@ export function createBranchDiscussions(
     const after = where === "later" ? last.end : where === "earlier" ? undefined : marked ? marked.start - 1
       : last && near === last.first + last.rows.length ? last.end : undefined;
     const before = where === "earlier" || (after === undefined && first && near === first.first - 1) ? first.start : undefined;
-    const from = after ?? (before === undefined && known && has(known) ? known.start - 1 : undefined);
+    const from = after ?? (before === undefined && page && has(page) ? page.start - 1 : undefined);
     const answer = await ask({ kind: "review", reviewUid, page: from !== undefined
       ? { kind: "replies", threadId, after: from } : { kind: "earlierReplies", threadId, before } });
     const now = replies.get(key);
     if (!answer || !now) return;
     const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
     if (!result || result.items.kind !== "replies") return done({ failure: answer.ok ? "unavailable" : answer.error });
-    // Each reply repeats the quotation of its thread. Keep it once.
-    const rows = result.items.rows.map(post => post.revision.anchor?.quote === anchor?.quote
-      ? { ...post, revision: { ...post.revision, anchor: null } } : post);
-    const page = result.span && { ...result.span, rows, characters: rows.reduce((size, post) => size + characters(post), 0) };
+    // Each reply repeats the quotation of its thread, which is held with it.
+    const rows = result.items.rows.map(post => ({ ...post, revision: { ...post.revision, anchor: null } }));
+    const arrived = result.span && { ...result.span, rows, characters: rows.reduce((size, post) => size + characters(post), 0) };
     const ended = from !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
-    if (!page) return done({ ended });
-    mark(key, page);
-    const pages = where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page];
+    if (!arrived) return done({ ended });
+    mark(key, arrived);
+    const pages = where === "latest" ? [arrived] : where === "earlier" ? [arrived, ...held] : [...held, arrived];
     const side = where === "latest" ? before === undefined ? "later" : "earlier" : where;
-    done(makeRoom(key, pages, ended, page, side) ? {} : { full: side });
+    done(makeRoom(key, pages, ended, arrived, side) ? {} : { full: side });
   }
 
-  function patchItems(patch: (item: Item) => Item) {
-    const all = (from: List): List => ({ ...from, pages: from.pages.map(page => page.map(patch)) });
+  function patchItems(patch: <T extends Item | ListedThread>(item: T) => T) {
+    const all = (from: List): List => ({ ...from, pages: from.pages.map(page => page.map(item => patch(item))) });
     pair = all(pair);
     narrowed = narrowed && all(narrowed);
     kept = new Map([...kept].map(([key, item]) => [key, patch(item)]));
     changedView();
+  }
+
+  /** The person's own step is shown at once, wherever the thread is. */
+  function decided(key: ThreadKey, thread: ReviewThread) {
+    const { status, closure, version } = thread;
+    const spot = placed?.threads.get(key);
+    if (placed && spot) placed = { ...placed, threads: new Map(placed.threads).set(key, { ...spot, open: status !== "closed" }) };
+    patchItems(item => {
+      if (item.key !== key || version <= ("thread" in item ? item.thread.version : item.version)) return item;
+      return "thread" in item ? { ...item, thread } : { ...item, status, closure, version };
+    });
   }
 
   const assigned: AssignmentChange = ({ reviewUid }: ReviewRound, assignment) => {
@@ -654,6 +778,7 @@ export function createBranchDiscussions(
         changes?.listeners.delete(assigned);
         clear();
         retained = [];
+        drawn = [];
         view = build();
       };
     },
@@ -674,16 +799,31 @@ export function createBranchDiscussions(
       if (narrowed) void reload(narrowed);
     },
     turn: where => turn(where),
-    step: (from, where) => step(from, where),
+    step,
     readReviews,
     moreReviews: name => readGroup(name, true),
     retainReplies(shown) {
       const same = shown.length === retained.length && shown.every(({ key }, index) => key === retained[index].key);
+      const left = same ? [] : retained;
       retained = shown;
       // Scrolling within the same threads asks nothing more of their roots.
       if (same) return;
       if (shown.some(({ key }) => key === brought)) brought = undefined;
-      keep();
+      for (const { key } of left) dropEmpty(key);
+      void readMissing();
+    },
+    drawThreads(keys) {
+      if (keys.length === drawn.length && keys.every((key, index) => key === drawn[index])) return;
+      drawn = keys;
+      // One that comes back to the page is tried once more.
+      const needed = wanted();
+      for (const key of refused) if (!needed.has(key)) refused.delete(key);
+      void readMissing();
+    },
+    retryThreads() {
+      refused.clear();
+      changedView();
+      void readMissing();
     },
     openReplies(key, near, page) { void readReplies(key, "latest", near, page); },
     replyPage: (key, number) => marks.get(key)?.find(({ first, count }) => first <= number && number < first + count),
@@ -692,13 +832,13 @@ export function createBranchDiscussions(
     bring(key, item) {
       const { at } = item;
       if (!epoch || at === undefined) return;
-      brought = key;
-      kept = new Map(kept).set(key, listed({ ...item, at }));
+      hold(key);
+      kept = new Map(kept).set(key, whole({ ...item, at }));
       changedView();
       void readKept().then(changedView);
     },
     changed(key, thread) {
-      if (thread) patchItems(item => item.key === key && thread.version > item.thread.version ? { ...item, thread } : item);
+      if (thread) decided(key, thread);
       const known = view.replies(key);
       const atEnd = known ? !known.more : view.thread(key)?.replies === 0;
       void refresh().then(() => atEnd ? readReplies(key, replies.get(key)?.pages.length ? "later" : "latest") : undefined);

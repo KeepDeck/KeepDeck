@@ -97,7 +97,12 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...open } };
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", ...open, items: [], next: null } };
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", ...open, next: null,
-        reviews: [{ ...latest, author: { kind: "user" }, assignment, open: 1 }], items: [{ snapshot: "tip", at: 1, replies: 2, thread }] } };
+        reviews: [{ ...latest, author: { kind: "user" }, assignment, open: 1 }], items: [{ reviewUid: round.reviewUid, threadId: "question", snapshot: "tip", at: 1, author: { kind: "user" }, round: 1,
+          status: "open", version: 1, replies: 2, lastReply: 2, span: null, preview: thread.root.revision.body, cut: false }] } };
+      if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews: [{ ...latest, author: { kind: "user" }, assignment, open: 1 }],
+        items: [{ snapshot: "tip", at: 1, replies: 2, lastReply: 2, thread }] } };
+      // It is on the whole review, and has no place among the lines.
+      if (action.kind === "discussionPlaces") return { ...ok, result: { kind: "discussionPlaces", ...open, left: [], items: [], next: null } };
       if (action.kind === "review") {
         const first = action.page.kind === "earlierReplies" ? 1 : 2;
         return { ...ok, result: { kind: "review", review: summary, assignment, next: null,
@@ -960,7 +965,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   const run = (first: number, last: number): ThreadReplies => ({ first, more: last < 40,
     rows: Array.from({ length: last - first + 1 }, (_, index) => post("review-2", `reply-${first + index}`)) });
   let replies = new Map<string, ThreadReplies>();
-  const view = (): DiscussionsView => ({ places, complete: true, thread: key => threads.get(key), replies: key => replies.get(key) });
+  const view = (): DiscussionsView => ({ places, complete: true, closed: () => false, unread: () => false, thread: key => threads.get(key), replies: key => replies.get(key) });
   const places = [...threads.keys()].map(key => ({ key, path, side: "after" as const, first: 20, end: 21, snapshot: "tip" }));
   let current = view();
   const listeners = new Set<() => void>();
@@ -1102,10 +1107,19 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", open: action.of.kind === "branch" ? 2 : 0, revision } };
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", open: 2, revision, next: null,
         items: action.of.kind === "branch" ? reviews : [] } };
+      const threads = [...reviews.map(({ number, snapshot }) => ({ snapshot, at: 1, replies: published.get(number) ?? 0, lastReply: published.get(number) ?? 0,
+        thread: { root: post(number, "root"), status: "open" as const, version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
+        { snapshot: "before", at: 40, replies: 0, lastReply: 0, thread: decided(false) }];
+      const span = { path, side: "after" as const, lines: { start: 20, end: 21 } };
+      const of = ({ thread: { root } }: typeof threads[number]) => ({ reviewUid: root.revision.message.reviewUid, threadId: root.revision.threadId });
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", open: 2, revision, next: null, reviews,
-        items: [...reviews.map(({ number, snapshot }) => ({ snapshot, at: 1, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open" as const, version: 1,
-          canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
-          { snapshot: "before", at: 40, replies: 0, thread: decided(false) }] } };
+        items: threads.map(item => ({ ...of(item), snapshot: item.snapshot, at: item.at, replies: item.replies, lastReply: item.lastReply, span, cut: false,
+          author: item.thread.root.author, round: 1, status: item.thread.status, version: item.thread.version, preview: item.thread.root.revision.body })) } };
+      if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews,
+        items: threads.filter(item => action.threads.some(({ reviewUid, at }) => reviewUid === of(item).reviewUid && at === item.at)) } };
+      if (action.kind === "discussionPlaces") return { ...ok, result: { kind: "discussionPlaces", open: 2, revision, left: [], next: null,
+        items: threads.map(item => ({ reviewUid: of(item).reviewUid, number: reviews.find(({ current }) => current.reviewUid === of(item).reviewUid)?.number ?? 0, snapshot: item.snapshot,
+          threads: [{ threadId: of(item).threadId, at: item.at, open: item.thread.status !== "closed", span }] })) } };
       if (action.kind === "review" && action.page.kind !== "rounds") {
         const review = present(reviews.find(item => item.current.reviewUid === action.reviewUid), "review");
         const rows = Array.from({ length: published.get(review.number) ?? 0 }, (_, index) => post(review.number, index ? "answer" : "reply"));

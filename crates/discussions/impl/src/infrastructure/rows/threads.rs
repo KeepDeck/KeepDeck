@@ -13,7 +13,12 @@ use std::collections::{BTreeMap, HashMap};
 use super::totals::Home;
 
 /// What a publication showed: new threads, and replies in known ones.
-pub(super) fn published(tx: &Transaction<'_>, home: &Home, publication: &str) -> Result<()> {
+pub(super) fn published(
+    tx: &Transaction<'_>,
+    home: &Home,
+    revision: i64,
+    publication: &str,
+) -> Result<()> {
     let mut query = tx.prepare(
         "SELECT m.id,m.review,m.thread,m.is_reply,m.reply_number
            FROM published_versions v JOIN messages m ON m.id=v.message
@@ -25,13 +30,13 @@ pub(super) fn published(tx: &Transaction<'_>, home: &Home, publication: &str) ->
             let (review, thread): (String, String) = (row.get(1)?, row.get(2)?);
             answered(tx, home, &review, &thread, 1, row.get(4)?)?;
         } else {
-            add(tx, home, &row.get::<_, String>(0)?)?;
+            add(tx, home, revision, &row.get::<_, String>(0)?)?;
         }
     }
     Ok(())
 }
 
-fn add(tx: &Transaction<'_>, home: &Home, root: &str) -> Result<()> {
+fn add(tx: &Transaction<'_>, home: &Home, revision: i64, root: &str) -> Result<()> {
     let (place, text) = tx.query_row(
         "SELECT d.payload,d.body FROM published_versions v
            JOIN anchored_drafts d ON d.message=v.message AND d.version=v.version
@@ -51,13 +56,22 @@ fn add(tx: &Transaction<'_>, home: &Home, root: &str) -> Result<()> {
     let (text, cut) = preview(&text);
     let added = tx.execute(
         "INSERT INTO discussion_threads(workspace,pair,closed,rank,at,review,thread,author,round,
-                                        presentation,place,preview,cut)
-         SELECT ?2,?3,0,?4,m.visible_at,m.review,m.thread,m.author,m.round,o.presentation,?5,?6,?7
+                                        presentation,place,placed,preview,cut)
+         SELECT ?2,?3,0,?4,m.visible_at,m.review,m.thread,m.author,m.round,o.presentation,?5,?8,?6,?7
            FROM messages m
            LEFT JOIN anchors a ON a.review=m.review AND a.thread=m.thread
            JOIN rounds o ON o.review=m.review AND o.number=coalesce(a.original_round,m.round)
           WHERE m.id=?1 AND m.is_reply=0 AND m.visible_at IS NOT NULL",
-        params![root, home.workspace, home.pair, home.rank, place, text, cut],
+        params![
+            root,
+            home.workspace,
+            home.pair,
+            home.rank,
+            place,
+            text,
+            cut,
+            revision
+        ],
     )?;
     one(added)
 }
@@ -206,7 +220,12 @@ pub(super) fn standing(row: &Row<'_>) -> Result<Standing> {
 
 /// How many threads more are open now. None for a decision on a closed thread
 /// that leaves it closed, whatever it asked for.
-pub(super) fn decided(tx: &Transaction<'_>, home: &Home, last: &Decision) -> Result<i64> {
+pub(super) fn decided(
+    tx: &Transaction<'_>,
+    home: &Home,
+    revision: i64,
+    last: &Decision,
+) -> Result<i64> {
     let standing = Standing::of(last);
     let (closed, at): (bool, i64) = tx.query_row(
         "SELECT closed,at FROM discussion_threads
@@ -227,7 +246,8 @@ pub(super) fn decided(tx: &Transaction<'_>, home: &Home, last: &Decision) -> Res
         Closure::Accepted => "accepted",
     });
     one(tx.execute(
-        "UPDATE discussion_threads SET closed=?6,closure=?7,ready=?8,version=?9
+        "UPDATE discussion_threads SET closed=?6,closure=?7,ready=?8,version=?9,
+                placed=CASE WHEN closed=?6 THEN placed ELSE ?10 END
           WHERE workspace=?1 AND pair=?2 AND closed=?3 AND rank=?4 AND at=?5",
         params![
             home.workspace,
@@ -238,7 +258,8 @@ pub(super) fn decided(tx: &Transaction<'_>, home: &Home, last: &Decision) -> Res
             closure.is_some(),
             closure,
             standing.ready,
-            last.version
+            last.version,
+            revision
         ],
     )?)?;
     Ok(i64::from(closed) - i64::from(closure.is_some()))
@@ -246,18 +267,22 @@ pub(super) fn decided(tx: &Transaction<'_>, home: &Home, last: &Decision) -> Res
 
 /// The review compares something else from now on, and its threads are listed
 /// there. Each of them is written anew, without a look at any comment.
-pub(super) fn moved(tx: &Transaction<'_>, from: &Home, to: &[u8; 32]) -> Result<()> {
+pub(super) fn moved(tx: &Transaction<'_>, from: &Home, revision: i64, to: &[u8; 32]) -> Result<()> {
     tx.execute(
-        "UPDATE discussion_threads SET pair=?4
+        "UPDATE discussion_threads SET pair=?4,placed=?5
           WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3",
-        params![from.workspace, from.pair, from.rank, to],
+        params![from.workspace, from.pair, from.rank, to, revision],
+    )?;
+    tx.execute(
+        "INSERT INTO discussion_departures(workspace,pair,revision,rank) VALUES(?1,?2,?3,?4)",
+        params![from.workspace, from.pair, revision, from.rank],
     )?;
     Ok(())
 }
 
 /// The rows of a review that has none yet, from what was written before they
 /// existed. Answers how many of its threads are open.
-pub(super) fn build(tx: &Transaction<'_>, home: &Home, review: &str) -> Result<i64> {
+pub(super) fn build(tx: &Transaction<'_>, home: &Home, revision: i64, review: &str) -> Result<i64> {
     let mut roots = tx.prepare(
         "SELECT id,thread FROM messages
           WHERE review=?1 AND is_reply=0 AND visible_at IS NOT NULL ORDER BY visible_at",
@@ -271,7 +296,7 @@ pub(super) fn build(tx: &Transaction<'_>, home: &Home, review: &str) -> Result<i
     let mut rows = roots.query([review])?;
     while let Some(row) = rows.next()? {
         let (root, thread): (String, String) = (row.get(0)?, row.get(1)?);
-        add(tx, home, &root)?;
+        add(tx, home, revision, &root)?;
         open += 1;
         let replies: Option<u32> = last
             .query_row([review, &thread], |row| row.get(0))
@@ -280,7 +305,7 @@ pub(super) fn build(tx: &Transaction<'_>, home: &Home, review: &str) -> Result<i
             answered(tx, home, review, &thread, replies, replies)?;
         }
         if let Some(decision) = last_of(tx, review, &thread)? {
-            open += decided(tx, home, &decision)?;
+            open += decided(tx, home, revision, &decision)?;
         }
     }
     Ok(open)

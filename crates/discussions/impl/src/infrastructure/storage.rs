@@ -194,10 +194,12 @@ pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
         },
     )?;
     // A forgotten workspace can leave a number counter in the profile.
-    // Never bring its identity back to the page for a breakdown.
+    // Never bring its identity back to the page for a breakdown. Private
+    // input takes space before the first draft makes a review.
     let mut statement = tx.prepare(
         "SELECT w.workspace,w.used FROM workspace_usage w
          WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.workspace=w.workspace)
+            OR EXISTS(SELECT 1 FROM review_inputs i WHERE i.workspace=w.workspace)
          ORDER BY w.used DESC,w.workspace",
     )?;
     let workspaces = statement

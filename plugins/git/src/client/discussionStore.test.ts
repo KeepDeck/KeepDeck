@@ -10,7 +10,7 @@ const key = (thread: number) => threadKey("review", `thread-${thread}`);
 
 /** A review with so many threads, the newest last, each with so many replies. */
 function host(threads: number, replies: number) {
-  const state = { threads, replies, closedAfter: Infinity, revision: 1, denied: false, asked: [] as GitReviewAccessAction[] };
+  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), denied: false, asked: [] as GitReviewAccessAction[] };
   const post = (thread: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid: "review", messageId }, threadId: thread, anchor: null, version: 1, round: 1, body: messageId } });
   const review = { number: 1, snapshot: "tip", current: { reviewUid: "review", number: 1 } };
@@ -21,21 +21,34 @@ function host(threads: number, replies: number) {
     const ok = { ok: true as const, recipients: [] };
     const totals = { open: Math.min(state.threads, state.closedAfter), revision: state.revision };
     if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...totals } };
+    const reviews = [{ ...review, author: { kind: "user" as const }, assignment: null, open: state.threads, provenance: null }];
+    const all = Array.from({ length: state.threads }, (_, index) => index + 1);
+    const status = (at: number) => at > state.closedAfter ? "closed" as const : "open" as const;
+    const lines = { start: 0, end: 1 };
     if (action.kind === "discussions") {
-      const { of, from } = action;
+      const { from } = action;
       const after = from && "after" in from ? from.after : undefined;
       const before = from && "before" in from ? from.before : undefined;
       const place = after ?? before;
       if (place && place.revision !== state.revision) return { ok: false, error: "conflict" };
-      const all = of.kind === "threads" ? of.threads.map(({ at }) => at) : Array.from({ length: state.threads }, (_, index) => index + 1);
-      const left = all.filter(at => !action.openOnly || at <= state.closedAfter).filter(at => after ? at > after.message : !before || at < before.message);
+      const left = all.filter(at => !action.openOnly || status(at) === "open").filter(at => after ? at > after.message : !before || at < before.message);
       const numbers = before ? left.slice(-16) : left.slice(0, 16);
       const edge = before ? numbers[0] : numbers[numbers.length - 1];
-      return { ...ok, result: { kind: "discussions", ...totals,
-        reviews: [{ ...review, author: { kind: "user" }, assignment: null, open: state.threads, provenance: null }],
-        items: numbers.map(number => ({ snapshot: "tip", at: number, replies: state.replies, thread: { root: post(`thread-${number}`, `root-${number}`), status: "open",
-          version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
+      return { ...ok, result: { kind: "discussions", ...totals, reviews,
+        items: numbers.map(at => ({ reviewUid: "review", threadId: `thread-${at}`, snapshot: "tip", at, author: { kind: "user" }, round: 1, status: status(at),
+          version: 1, replies: state.replies, lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: `root-${at}`, cut: false })),
         next: left.length > 16 && edge ? { revision: state.revision, review: 1, message: edge } : null } };
+    }
+    if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews,
+      items: action.threads.map(({ at }) => ({ snapshot: "tip", at, replies: state.replies, lastReply: state.replies, thread: { root: post(`thread-${at}`, `root-${at}`),
+        status: status(at), version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })) } };
+    if (action.kind === "discussionPlaces") {
+      const { since, after } = action;
+      const left = all.filter(at => since === undefined || (state.changed.get(at) ?? 1) > since).filter(at => !after || at > after.message);
+      const page = left.slice(0, 50);
+      return { ...ok, result: { kind: "discussionPlaces", ...totals, left: [], next: left.length > 50 ? { revision: state.revision, review: 1, message: page[49] } : null,
+        items: [{ reviewUid: "review", number: 1, snapshot: "tip",
+          threads: page.map(at => ({ threadId: `thread-${at}`, at, open: status(at) === "open", span: { path: "a.ts", side: "after", lines } })) }] } };
     }
     if (action.kind !== "review" || action.page.kind === "rounds") return { ok: false, error: "invalid" };
     const { page } = action;
@@ -56,15 +69,17 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   const walk = async (from: number | undefined, where: "newer" | "more") => {
     const met: string[] = [];
     for (let at = from === undefined ? from : key(from); ;) {
-      const next = await store.step(at === undefined ? at : store.getSnapshot().thread(at), where);
+      const next = await store.step(at === undefined ? at : store.getSnapshot().spot(at), where);
       if (!next) return met;
       met.push(next);
       at = next;
       expect(store.getSnapshot().items.length).toBeLessThanOrEqual(48);
+      expect(store.getSnapshot().thread(next)?.thread.root.revision.body).toBeDefined();
       // Others go on writing meanwhile. What is new stands at the end.
       if (next === key(100) && state.revision === 1) {
         state.revision++;
         state.threads++;
+        state.changed.set(state.threads, state.revision);
       }
     }
   };
@@ -73,6 +88,26 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   expect(await walk(141, "newer")).toEqual(keys(1, 140).reverse());
   expect(store.getSnapshot().position(key(1))).toMatchObject({ number: 1 });
   expect(store.getSnapshot()).toMatchObject({ newer: false, more: true, loading: false, failure: undefined });
+
+  // Every one has its place, though few have their text. A change brings only
+  // what it changed, and a thread drawn beside others keeps its text.
+  expect(store.getSnapshot()).toMatchObject({ complete: true });
+  expect(store.getSnapshot().places).toHaveLength(141);
+  store.drawThreads?.([key(129), key(1)]);
+  await settle();
+  state.revision++;
+  state.closedAfter = 128;
+  for (let at = 129; at <= 141; at++) state.changed.set(at, state.revision);
+  state.asked = [];
+  await store.refresh();
+  expect(state.asked.filter(action => action.kind === "discussionPlaces")).toEqual([expect.objectContaining({ since: 2 })]);
+  expect([128, 129].map(at => store.getSnapshot().closed(key(at)))).toEqual([false, true]);
+  expect(store.getSnapshot().thread(key(129))).toMatchObject({ thread: { status: "closed" } });
+  for (let page = 0; page < 8; page++) await store.turn("more");
+  expect(store.getSnapshot().items.map(item => item.key)).not.toContain(key(1));
+  expect(store.getSnapshot().thread(key(1))).toBeDefined();
+  for (let page = 0; page < 8; page++) await store.turn("newer");
+  state.closedAfter = Infinity;
 
   // The count never runs ahead of the rows it counts.
   state.revision++;
@@ -91,7 +126,10 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   // the way goes on from there.
   const other = createBranchDiscussions(access, branch);
   const stopOther = other.start();
+  store.drawThreads?.([key(30)]);
+  await settle();
   const item = present(store.getSnapshot().thread(key(30)), "thread");
+  const spot = present(store.getSnapshot().spot(key(30)), "place");
   state.replies = 3;
   other.bring?.(key(30), item);
   expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 2 });
@@ -104,13 +142,12 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   state.revision++;
   await other.refresh();
   expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 4 });
-  expect(await other.step(item, "newer")).toBe(key(29));
-  expect(await other.step(item, "more")).toBe(key(31));
+  expect(await other.step(spot, "newer")).toBe(key(29));
+  expect(await other.step(spot, "more")).toBe(key(31));
   // So it does when the list went far away from it meanwhile.
   other.retainReplies([]);
   while (other.getSnapshot().more) await other.turn("more");
-  expect(other.getSnapshot().thread(key(30))).toBeUndefined();
-  expect(await other.step(item, "more")).toBe(key(31));
+  expect(await other.step(spot, "more")).toBe(key(31));
   stopOther();
 
   store.openReplies(key(1));

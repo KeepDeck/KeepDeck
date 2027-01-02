@@ -64,7 +64,7 @@ fn clear(tx: &Transaction<'_>, message: &Message) -> Result<()> {
         ),
         [id],
     )?;
-    let home = totals::changed(tx, &message.review_uid, 0)?;
+    let (home, _) = totals::changed(tx, &message.review_uid, 0)?;
     threads::erased(tx, &home, id)
 }
 

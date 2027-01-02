@@ -4,6 +4,10 @@ import type { ReviewLocation } from "./branchReviewModel";
 /** Names a thread across reviews: two of them can stand on one line. */
 export type ThreadKey = string;
 export const threadKey = (reviewUid: string, threadId: string): ThreadKey => JSON.stringify([reviewUid, threadId]);
+export function threadIdOf(key: ThreadKey): string {
+  const [, threadId]: string[] = JSON.parse(key);
+  return threadId;
+}
 
 export type ThreadPlace = {
   key: ThreadKey;
@@ -21,6 +25,8 @@ export type DiscussedThread = {
   snapshot: string;
   /** All published replies, read or not. */
   replies: number;
+  /** The number of the last of them. Absent from a host that does not tell. */
+  lastReply?: number;
   /** Read with the page of threads, once for all those of one review. The
    * assignment is undefined while it is not known. */
   review: ReviewSummary & { assignment?: ReviewAssignment | null;
@@ -48,12 +54,17 @@ export type ShownThread = { key: ThreadKey; first?: number; last?: number };
 /** Where a page of replies begins, by which it is read again at once. */
 export type ReplyStart = { first: number; start: number; count: number };
 export type DiscussionsView = {
-  /** The same array until a thread comes, goes or moves. */
+  /** Where discussions stand, with their text or without. The same array until
+   * one comes, goes or moves. */
   places: readonly ThreadPlace[];
   /** False while there may be discussions that `places` does not have. */
   complete: boolean;
-  /** Undefined means not loaded, and says nothing about its status. */
+  /** Of one in `places`, whether its text is here or not. */
+  closed(key: ThreadKey): boolean;
+  /** Its text. Undefined while it is not loaded. */
   thread(key: ThreadKey): DiscussedThread | undefined;
+  /** The last reading of it came to nothing. */
+  unread(key: ThreadKey): boolean;
   /** Undefined until they are first asked for, and once they were let go. */
   replies(key: ThreadKey): ThreadReplies | undefined;
 };
@@ -68,6 +79,11 @@ export type InlineDiscussions = {
    * go for others. It reads nothing and tells no one: a thread that lost its
    * replies waits for `openReplies`. */
   retainReplies(shown: readonly ShownThread[]): void;
+  /** The threads that have a row on the page, the most needed first. The text
+   * of each is read, and stays while it has one. */
+  drawThreads?(keys: readonly ThreadKey[]): void;
+  /** Read again those that could not be read. */
+  retryThreads?(): void;
   /** Read the run with reply number `near`, or the one just beside the run
    * held, in its place. The end of the thread when that is not asked for or
    * cannot be found. `page` is where it begins, if this was read elsewhere. */
@@ -85,7 +101,7 @@ export type InlineDiscussions = {
   bring?(key: ThreadKey, item: DiscussedThread): void;
 };
 
-const nothing: DiscussionsView = { places: [], complete: false, thread: () => undefined, replies: () => undefined };
+const nothing: DiscussionsView = { places: [], complete: false, closed: () => false, thread: () => undefined, unread: () => false, replies: () => undefined };
 export const noDiscussions: InlineDiscussions = {
   subscribe: () => () => {},
   getSnapshot: () => nothing,
@@ -134,11 +150,9 @@ export function stopInside({ first, tops }: ThreadLayout, inside: number): Reply
   return { number: first + index, top: tops[index] - inside };
 }
 
-/** Take the replies a thread has when it first appears as read: nothing
+/** Take the replies a thread has when it is first shown as read: nothing
  * recorded earlier says otherwise. */
-export function noticeThreads(seen: ThreadReading["seen"], { places, thread }: DiscussionsView) {
-  for (const { key } of places) {
-    const replies = seen.has(key) ? undefined : thread(key)?.replies;
-    if (replies !== undefined) readThread(seen, key, replies);
-  }
+export function noticeThread(seen: ThreadReading["seen"], key: ThreadKey, { thread }: DiscussionsView) {
+  const replies = seen.has(key) ? undefined : thread(key)?.replies;
+  if (replies !== undefined) readThread(seen, key, replies);
 }

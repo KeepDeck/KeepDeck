@@ -64,6 +64,14 @@ pub enum Action {
     DiscussionsAt {
         threads: Vec<DiscussionAt>,
     },
+    /// Where they stand, all or those changed since a state.
+    DiscussionPlaces {
+        of: Reviews,
+        #[serde(default)]
+        since: Option<i64>,
+        #[serde(default)]
+        after: Option<DiscussionPlace>,
+    },
     OpenDiscussions {
         of: Reviews,
     },
@@ -206,6 +214,22 @@ impl ReviewRequest {
         &self.request
     }
 
+    pub fn bound_to_recorded_round(&self, round: &ReviewRound) -> Result<(), Failure> {
+        match &self.request {
+            Request::Review {
+                review_uid,
+                page: ReviewPage::Threads { .. } | ReviewPage::Replies { .. } | ReviewPage::Decisions { .. },
+            } if *review_uid == round.review_uid => Ok(()),
+            Request::Transition {
+                current,
+                assignment_epoch: None,
+                action: ThreadAction::Accept | ThreadAction::Return { .. } | ThreadAction::Reopen,
+                ..
+            } if current == round => Ok(()),
+            _ => Err(Failure::Denied),
+        }
+    }
+
     pub(crate) fn resolve(
         mut self,
         expected: Option<&str>,
@@ -246,6 +270,7 @@ impl Action {
             self,
             Self::Discussions { .. }
                 | Self::DiscussionsAt { .. }
+                | Self::DiscussionPlaces { .. }
                 | Self::OpenDiscussions { .. }
                 | Self::DiscussedReviews { .. }
                 | Self::Review {
@@ -264,6 +289,7 @@ impl Action {
             request @ (Request::Reviews { .. }
             | Request::Discussions { .. }
             | Request::DiscussionsAt { .. }
+            | Request::DiscussionPlaces { .. }
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::PastDrafts { .. }
@@ -316,6 +342,11 @@ impl Action {
                 },
             },
             Self::DiscussionsAt { threads } => Request::DiscussionsAt { threads },
+            Self::DiscussionPlaces { of, since, after } => Request::DiscussionPlaces {
+                of: of.into(),
+                since,
+                after,
+            },
             Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
             Self::DiscussedReviews { of, after } => Request::DiscussedReviews {
                 of: of.into(),
@@ -480,6 +511,13 @@ enum Output {
         reviews: Vec<Discussed>,
         items: Vec<Whole>,
     },
+    DiscussionPlaces {
+        open: u32,
+        revision: i64,
+        left: Vec<u32>,
+        items: Vec<Placed>,
+        next: Option<DiscussionPlace>,
+    },
     OpenDiscussions {
         open: u32,
         revision: i64,
@@ -565,6 +603,38 @@ struct Listed {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Placed {
+    review_uid: String,
+    number: u32,
+    /// As in `Listed`.
+    snapshot: String,
+    threads: Vec<PlacedAt>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlacedAt {
+    thread_id: String,
+    at: i64,
+    open: bool,
+    span: Lines,
+}
+
+impl From<DiscussionSpan> for Lines {
+    fn from(span: DiscussionSpan) -> Self {
+        Self {
+            path: span.path.into(),
+            side: match span.side {
+                Side::Before => Pane::Before,
+                Side::After => Pane::After,
+            },
+            lines: span.lines,
+        }
+    }
+}
+
+#[derive(Serialize)]
 struct Lines {
     path: GitName,
     side: Pane,
@@ -572,10 +642,12 @@ struct Lines {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Whole {
     thread: Discussion,
     at: i64,
     replies: u32,
+    last_reply: u32,
     /// As in `Listed`.
     snapshot: String,
 }
@@ -650,6 +722,7 @@ impl Answer {
             Reply::Reviews { .. }
                 | Reply::Discussions(_)
                 | Reply::DiscussionsAt(_)
+                | Reply::DiscussionPlaces(_)
                 | Reply::OpenDiscussions { .. }
                 | Reply::DiscussedReviews(_)
                 | Reply::Drafts { .. }
@@ -779,14 +852,7 @@ impl Answer {
                             replies: t.replies,
                             last_reply: t.last_reply,
                             snapshot: git(t.presentation)?,
-                            span: t.span.map(|span| Lines {
-                                path: span.path.into(),
-                                side: match span.side {
-                                    Side::Before => Pane::Before,
-                                    Side::After => Pane::After,
-                                },
-                                lines: span.lines,
-                            }),
+                            span: t.span.map(Lines::from),
                             deleted: t.deleted,
                             preview: t.preview,
                             cut: t.cut,
@@ -809,10 +875,38 @@ impl Answer {
                             thread: discussion(t.thread)?,
                             at: t.at,
                             replies: t.replies,
+                            last_reply: t.last_reply,
                             snapshot: git(t.presentation)?,
                         })
                     })
                     .collect::<Result<_, Failure>>()?,
+            },
+            Reply::DiscussionPlaces(page) => Output::DiscussionPlaces {
+                open: page.totals.open,
+                revision: page.totals.revision,
+                left: page.left,
+                items: page
+                    .reviews
+                    .into_iter()
+                    .map(|review| {
+                        Ok(Placed {
+                            review_uid: review.review_uid,
+                            number: review.number,
+                            snapshot: git(review.presentation)?,
+                            threads: review
+                                .threads
+                                .into_iter()
+                                .map(|thread| PlacedAt {
+                                    thread_id: thread.thread_id,
+                                    at: thread.at,
+                                    open: thread.open,
+                                    span: thread.span.into(),
+                                })
+                                .collect(),
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+                next: page.next,
             },
             Reply::OpenDiscussions(totals) => Output::OpenDiscussions {
                 open: totals.open,
