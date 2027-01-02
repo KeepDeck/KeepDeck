@@ -72,6 +72,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
   let goal = 0;
   let until = 0;
   let next: string | undefined;
+  let publishedSolo: Chunk[] | undefined;
   // Rewinding can reopen a cursor even after the total was confirmed.
   let complete = false;
   if (position) seek(Math.floor(position.top / commitHeight), true);
@@ -141,7 +142,9 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
       const near = chunks.filter(chunk => chunk.start + chunk.rows.length > goal);
       if (near.length < maxPages && near.reduce((n, chunk) => n + chunk.units, 0) < maxUnits / 2) return null;
     }
-    return snapshot(chunks.slice(), length, end, width);
+    const published = chunks.slice();
+    if (draw === "firstParent") publishedSolo = published;
+    return snapshot(published, length, end, width);
   }
 
   function advance() {
@@ -156,6 +159,24 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
     next: () => next,
     more: () => !complete && !!next,
     advance,
+    soloCheckpoint() {
+      if (!publishedSolo?.length) return;
+      const last = publishedSolo[publishedSolo.length - 1];
+      const row = last.rows[last.rows.length - 1];
+      // Discard any work after the painted window. Its last row is enough
+      // to reconstruct the frontier of a single first-parent lane.
+      chunks = publishedSolo.slice();
+      end = length = last.start + last.rows.length;
+      units = chunks.reduce((total, chunk) => total + chunk.units, 0);
+      lanes = createLanes(true);
+      lanes.append(row);
+      next = undefined;
+      return row.oid;
+    },
+    confirmSolo(nextPage: string | null) {
+      next = nextPage ?? undefined;
+      complete = !next;
+    },
     advanceAtTop() {
       return chunks[0]?.start === 0 && chunks.length < maxPages && units <= maxUnits - maxPageUnits && advance();
     },

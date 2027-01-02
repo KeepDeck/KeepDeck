@@ -50,7 +50,12 @@ async function fixture(lost = true, checkoutId?: string, tags: GitReference[] = 
 it("keeps Solo on the exact branch through graph changes and restores the general reading position", async () => {
   const { graph, git, session, snapshot } = await fixture(false, "1".repeat(64), [], true);
   const remoteName = { bytes: [...new TextEncoder().encode("refs/remotes/origin/raw-"), 255] };
-  const common = { ...hit, oid: "b".repeat(40) };
+  const oid = (index: number) => index.toString(16).padStart(40, "0");
+  const older = Array.from({ length: 400 }, (_, index) => ({
+    ...hit, oid: oid(index + 1), parents: index < 399 ? [oid(index + 2)] : [],
+  }));
+  const oldest = older[older.length - 1];
+  const common = { ...hit, oid: "b".repeat(40), parents: [older[0].oid] };
   const side = { ...hit, oid: "e".repeat(40), parents: [common.oid] };
   const head = { ...hit, oid: "a".repeat(40), parents: [side.oid] };
   const merge = { ...hit, parents: [common.oid, side.oid] };
@@ -69,12 +74,26 @@ it("keeps Solo on the exact branch through graph changes and restores the genera
   }
   const all = [head, merge, side, common];
   git.graph.mockImplementation(async (scope, version) => ok({ scope, version, next: null,
-    rows: version === "b" || version === "e" ? all : version === "c" ? [peerCommit, ...all] : [updatedTip, peerCommit, ...all],
+    rows: version === "b" || version === "e" ? all : version === "d" ? [updatedTip, peerCommit, ...all] : [peerCommit, ...all],
   }));
-  git.search.mockImplementation(async (scope, version, search, next) => ok({
-    scope, version, rows: search.kind !== "branchSolo" ? [] : next ? [common] : search.oid === merge.oid ? [merge] : [updatedTip, merge],
-    next: search.kind === "branchSolo" && !next ? "parent" : null,
-  }));
+  let releaseOldPage: (() => void) | undefined;
+  let releaseConfirmation: (() => void) | undefined;
+  const oldPage = new Promise<void>(resolve => { releaseOldPage = resolve; });
+  const confirmation = new Promise<void>(resolve => { releaseConfirmation = resolve; });
+  git.search.mockImplementation(async (scope, version, search, next) => {
+    if (search.kind !== "branchSolo") return ok({ scope, version, rows: [], next: null });
+    const chain = search.oid === merge.oid ? [merge, common, ...older] : [updatedTip, merge, common, ...older];
+    if (version === "b" && next === "b:384") await oldPage;
+    if (!next && search.after) {
+      if (version === "c") await confirmation;
+      const after = chain.findIndex(row => row.oid === search.after);
+      if (after < 0 || version === "shallow") return { ok: false, error: "stale" };
+      return ok({ scope, version, rows: [], next: after + 1 < chain.length ? `${version}:${after + 1}` : null });
+    }
+    const start = next ? Number(next.split(":")[1]) : 0;
+    const end = start + 128;
+    return ok({ scope, version, rows: chain.slice(start, end), next: end < chain.length ? `${version}:${end}` : null });
+  });
 
   try {
     observe("b", [tracking, peer, main, alias]);
@@ -90,14 +109,67 @@ it("keeps Solo on the exact branch through graph changes and restores the genera
     expect(graph.rowRefs().tips.get(merge.oid)?.[0].current).toBe(false);
     expect(graph.rowRefs().labels.get(head.oid)).toEqual(["HEAD"]);
     graph.more();
-    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.at(1)).toBe(common));
-    expect(git.search).toHaveBeenLastCalledWith("repo", "b", query, "parent");
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.end).toBe(256));
+    expect(git.search).toHaveBeenLastCalledWith("repo", "b", query, "b:128");
+    graph.more();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.end).toBe(384));
     expect(graph.getSnapshot()?.rows.locate(side.oid)).toBeUndefined();
+    const top = 280 * commitHeight + 9;
+    const selected = older[278];
+    const window = graph.getSnapshot()?.rows;
+    const revision = graph.getSnapshot()?.revision;
+    const after = window?.at(383)?.oid;
+    graph.history.select(selected);
+    graph.remember(true, top);
+    graph.more();
+    expect(git.search).toHaveBeenLastCalledWith("repo", "b", query, "b:384");
 
     const newPeer = { ...peer, oid: peerCommit.oid, commit: peerCommit.oid };
     observe("c", [tracking, newPeer, main]);
-    await vi.waitFor(() => expect(git.search).toHaveBeenLastCalledWith("repo", "c", query, undefined));
+    await vi.waitFor(() => expect(graph.history.getSnapshot().rowsVersion).toBe("c"));
+    expect(graph.getSnapshot()?.revalidating).toBe(true);
+    expect(graph.getSnapshot()?.rows).toBe(window);
+    expect(graph.history.getSnapshot().selected).toBe(selected);
+    releaseConfirmation?.();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.loading).toBe(false));
     expect(graph.getSnapshot()?.mode).toBe("branchSolo");
+    expect(git.search.mock.calls.filter(([, version]) => version === "c")).toEqual([
+      ["repo", "c", { ...query, after }],
+    ]);
+    expect(graph.place(true)).toBe(top);
+    expect(graph.getSnapshot()?.rows).toBe(window);
+    expect(graph.getSnapshot()?.revision).toBe(revision);
+    expect(graph.history.getSnapshot().selected).toBe(selected);
+    releaseOldPage?.();
+    graph.more();
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.end).toBe(402));
+    expect(git.search.mock.calls.filter(([, version]) => version === "c")).toEqual([
+      ["repo", "c", { ...query, after }],
+      ["repo", "c", query, "c:384"],
+    ]);
+    expect(graph.getSnapshot()?.rows.at(384)).toBe(older[382]);
+    expect(graph.history.getSnapshot().selected).toBe(selected);
+
+    const foreignTag = { ...newPeer, name: "refs/tags/also-peer" };
+    observe("eof", [tracking, newPeer, main, foreignTag]);
+    await vi.waitFor(() => expect(graph.history.getSnapshot().rowsVersion).toBe("eof"));
+    await vi.waitFor(() => expect(graph.getSnapshot()?.loading).toBe(false));
+    expect(git.search.mock.calls.filter(([, version]) => version === "eof")).toEqual([
+      ["repo", "eof", { ...query, after: oldest.oid }],
+    ]);
+    expect(graph.getSnapshot()?.more).toBe(false);
+    expect(graph.place(true)).toBe(top);
+    expect(graph.history.getSnapshot().selected).toBe(selected);
+
+    observe("shallow", [tracking, newPeer, main, foreignTag]);
+    await vi.waitFor(() => expect(graph.getSnapshot()?.rows.end).toBe(128));
+    expect(git.search.mock.calls.filter(([, version]) => version === "shallow")).toEqual([
+      ["repo", "shallow", { ...query, after: oldest.oid }],
+      ["repo", "shallow", query, undefined],
+    ]);
+    expect(graph.history.getSnapshot().selected).toBeNull();
+    expect(graph.place(true)).toBeUndefined();
+
     const moved = { ...tracking, oid: updatedTip.oid, commit: updatedTip.oid };
     observe("d", [moved, newPeer, main]);
     await vi.waitFor(() => expect(graph.getSnapshot()?.rows.at(0)).toBe(updatedTip));
@@ -118,6 +190,8 @@ it("keeps Solo on the exact branch through graph changes and restores the genera
     expect(session.getSnapshot().snapshot?.head).toEqual({ kind: "branch", branch: "main", oid: head.oid });
     expect(git.planBranch).not.toHaveBeenCalled();
   } finally {
+    releaseOldPage?.();
+    releaseConfirmation?.();
     graph.dispose();
     session.dispose();
   }

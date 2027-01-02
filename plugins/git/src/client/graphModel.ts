@@ -20,6 +20,7 @@ interface Results extends HistoryQuery {
   more?: boolean;
   failure?: GitFailure | "limit";
   revision?: number;
+  revalidating?: boolean;
   tagComparison?: TagComparison;
 }
 
@@ -64,6 +65,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let version: string | undefined;
   let generation = 0;
   let matchPlace: GraphPosition | undefined;
+  let refreshingSolo = false;
   let refs = referenceIndex();
   let painting: RowRefs | undefined;
   let upstream: string | undefined;
@@ -77,7 +79,8 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   const offSession = session.subscribe(sync);
   sync();
   const history = createHistory(git, session, pages,
-    oid => !results && !!painting && !painting.labels.has(oid) && refs.labels.has(oid));
+    oid => !results && !!painting && !painting.labels.has(oid) && refs.labels.has(oid),
+    () => !!results?.revalidating);
   const offHistory = history.subscribe(() => {
     if (!history.getSnapshot().replacing) painting = undefined;
   });
@@ -99,6 +102,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!scope || !version) return;
     cancelTimer();
     soloUnavailable = undefined;
+    refreshingSolo = false;
     matchPlace = position;
     matches = startMatches(query, position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
@@ -126,6 +130,52 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (previous !== results || !previous.loading) publish({ ...previous, loading: true });
   }
 
+  function revalidateSolo(plan: HistoryQuery) {
+    if (!scope || !version || plan.query.kind !== "branchSolo" || results?.query.kind !== "branchSolo" ||
+        results.revision === undefined || results.query.oid !== plan.query.oid ||
+        referenceKey(results.query.name) !== referenceKey(plan.query.name)) return false;
+    const after = matches.soloCheckpoint();
+    if (!after) return false;
+    const token = request = Symbol();
+    const reply = git.search(scope, version, { ...plan.query, after });
+    void confirmSolo(token, reply);
+    publish({ ...results, query: plan.query, revalidating: true, loading: true, failure: undefined });
+    return true;
+  }
+
+  async function confirmSolo(token: symbol, reply: ReturnType<GitOperations["search"]>) {
+    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (request !== token || results?.query.kind !== "branchSolo" || !scope) return;
+    request = undefined;
+    if (!result.ok && result.error !== "stale") {
+      if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
+      else publish({ ...results, loading: false, failure: result.error });
+      return;
+    }
+    if (!result.ok || result.value.scope !== scope || result.value.version !== version || result.value.rows.length) {
+      // The boundary changed or no longer has a receipt. Reopen once from
+      // the verified tip, with neither the old rows nor their continuation.
+      history.select(null);
+      shown = { rows: noCommits };
+      search(results);
+      return;
+    }
+    matches.confirmSolo(result.value.next);
+    shown = { rows: results.rows, revision: results.revision, version, refs: soloRowRefs(refs, results.query.name), solo: true };
+    publish({ ...results, revalidating: false, loading: false, more: matches.more() });
+  }
+
+  function refreshSolo(current: Results) {
+    // The host can retire a cursor before the updated snapshot reaches the
+    // view. Retain the painted window until that snapshot can confirm it.
+    const waiting = { ...current, revalidating: true, loading: true };
+    publish(waiting);
+    session.refresh();
+    if (results !== waiting) return;
+    if (session.getSnapshot().loading) refreshingSolo = true;
+    else if (!revalidateSolo(waiting)) failed(waiting, "stale");
+  }
+
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
     if ((current.mode === "tagRange" || current.mode === "branchRange" || current.mode === "branchSolo") && failure === "stale") {
       // An expired query pinned to a ref also invalidates confirmed pages.
@@ -141,6 +191,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (request !== token || !results || !scope) return;
     request = undefined;
     if (!result.ok) {
+      if (result.error === "stale" && results.mode === "branchSolo" && results.revision !== undefined) return refreshSolo(results);
       const refresh = result.error === "stale" && results.mode !== "tagRange" && results.mode !== "branchRange";
       failed(results, result.error);
       if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
@@ -208,6 +259,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const target = branch.getSnapshot().target;
     if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
     if (sameGraph && !changedCheckout) {
+      if (refreshingSolo && !loading && results) {
+        refreshingSolo = false;
+        if (!revalidateSolo(results)) failed(results, "stale");
+      }
       // Preferences can arrive after the initial snapshot.
       if (!choosing && results?.query.kind === "branchRange" && results.query.target !== target) openBranch();
       return;
@@ -215,6 +270,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     // A → B → A can finish before B returns. Even though the version
     // matches the painted graph again, its file selections have expired.
     generation++;
+    refreshingSolo = false;
     let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange" || results?.query.kind === "branchSolo"
       ? { query: results.query, text: results.text }
       : input.invalid || input.composing ? undefined : historyQuery(input.text);
@@ -240,21 +296,22 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
         input = initialInput;
       }
     }
+    const delay = timer !== undefined;
+    cancelTimer();
+    scope = snapshot?.scope;
+    version = current;
+    request = clearing = undefined;
     if (current && repeat?.query.kind === "branchSolo") {
       const { name } = repeat.query;
       repeat = soloQuery(name);
+      if (repeat && sameScope && !changedCheckout && revalidateSolo(repeat)) return;
       if (repeat) history.requireMatch();
       else {
         soloUnavailable = name;
         history.select(null);
       }
     }
-    const delay = timer !== undefined;
-    cancelTimer();
-    scope = snapshot?.scope;
-    version = current;
     matchPlace = undefined;
-    request = clearing = undefined;
     if (current && repeat) search(repeat, undefined, delay);
     else {
       matches = createGraphWalk(false);
@@ -278,6 +335,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       }, () => {});
     }
     matchPlace = undefined;
+    refreshingSolo = false;
     matches = createGraphWalk(false);
   }
 
@@ -403,6 +461,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     find,
     retry() {
       if (!results?.failure) return;
+      if (revalidateSolo(results)) return;
       if (results.revision === undefined) return search(results, matchPlace);
       // The cursor is single-use, but this replay still belongs to the
       // confirmed query. Keep its revision and rows until the replay lands.

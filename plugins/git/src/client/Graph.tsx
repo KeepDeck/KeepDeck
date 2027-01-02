@@ -77,7 +77,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const branch = results?.query.kind === "branchRange" && !results.query.filter;
   const solo = results?.mode === "branchSolo";
   const { loading, failure } = results ?? walk;
-  const held = input.invalid || input.composing || (results ? results.revision === undefined : !!walk.replacing);
+  const held = input.invalid || input.composing || (results ? results.revision === undefined || !!results.revalidating : !!walk.replacing);
   const more = results ? graph.more : history.more;
   const revision = shown?.revision ?? walk.rowsVersion;
   const list = useGraphMotion(revision, matches, walk.prepend);

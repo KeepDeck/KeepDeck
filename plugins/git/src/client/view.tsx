@@ -150,7 +150,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const range = search?.mode === "tagRange" || search?.mode === "branchRange" ? search : undefined;
   const solo = search?.mode === "branchSolo";
   const locating = search?.mode === "tip" || search?.mode === "sha";
-  const holdingDetails = ((!!range || solo) && !!search?.loading && search.revision === undefined)
+  const holdingDetails = !!search?.revalidating || ((!!range || solo) && !!search?.loading && search.revision === undefined)
     || (!range && !!replacing && !!selectedOid && !selected)
     || (locating && search.loading && search.revision === undefined);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
