@@ -239,8 +239,10 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, bran
     return createBranchReviewFiles(source?.git ?? git, scope, version, choice, invalidate, source?.round);
   });
   const [assignmentChanges] = useState(() => changes ?? new AssignmentChanges());
+  // What is being written here is private, and no business of a recorded round.
+  const [inputs] = useState(() => recorded ? new BranchReviewInputs() : reading.inputs);
   const [model] = useState(() => createBranchReview(
-    files, comparison, reading.inputs, reading.view.current, reading.attempts, checkout, assignmentChanges, notifications,
+    files, comparison, inputs, reading.view.current, reading.attempts, checkout, assignmentChanges, notifications,
   ));
   const [discussions] = useState(() => createBranchDiscussions(
     files.reviewAccess, { kind: "branch", head: choice.right, branch, base: choice.base }, assignmentChanges,
@@ -261,14 +263,14 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, bran
   useLayoutEffect(() => { void discussions.refresh(); }, [discussions, version, roots, receiptId]);
   const failure = fileList.failure;
   // The stream groups its notes again when this changes.
-  const related = useCallback((input: BranchInput) => !recorded && input.checkout === checkout, [checkout, recorded]);
+  const related = useCallback((input: BranchInput) => input.checkout === checkout, [checkout]);
   useLayoutEffect(() => {
     if (failure === "revoked" || failure === "changed" || failure === "notCheckout") {
       model.comparisonLost();
       discussions.comparisonLost();
     }
   }, [failure, model, discussions]);
-  return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={reading.inputs} discussions={discussions}
+  return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={inputs} discussions={discussions}
     related={related}
     view={reading.view} panes={panes} teams={teams} changes={assignmentChanges} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}

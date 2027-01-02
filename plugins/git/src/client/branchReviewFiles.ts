@@ -335,7 +335,12 @@ export function createBranchReviewFiles(
   return {
     recorded,
     reviewInputs: reviewInputs ? (action: GitReviewInputAction) => reviewInputs(scope, action) : undefined,
-    reviewAccess: reviewAccess ? (action: GitReviewAccessAction) => reviewAccess(scope, action) : undefined,
+    reviewAccess: reviewAccess ? async (action: GitReviewAccessAction) => {
+      const answer = await reviewAccess(scope, action);
+      // The code of a recorded round is shown by the right to its discussions.
+      if (recorded && active && !answer.ok && answer.error === "denied") failList(active, "revoked");
+      return answer;
+    } : undefined,
     hasComparison: () => !!active?.selection && (!!git.reviewBranch || active.files.length > 0),
     confirmedFile,
     subscribeFile(key: string, listener: () => void) {
