@@ -256,6 +256,20 @@ export function createBranchDiscussions(
     replies.set(key, next);
   }
 
+  /** Without a reply it takes none of the room there is for them, so it is
+   * never let go for another. It stays only while it is read or open. */
+  function dropEmpty(key: ThreadKey) {
+    const value = replies.get(key);
+    if (value && !value.pages.length && !value.reading && key !== brought && !retained.some(item => item.key === key)) replies.delete(key);
+  }
+
+  /** Keep one thread besides those that are open, in the place of the last. */
+  function hold(key: ThreadKey) {
+    const before = brought;
+    brought = key;
+    if (before !== undefined) dropEmpty(before);
+  }
+
   function clear(failure?: GitReviewFailure) {
     pair = { ...list(of, false), failure };
     narrowed = undefined;
@@ -528,7 +542,7 @@ export function createBranchDiscussions(
   async function step(from: ThreadSpot | undefined, where: "newer" | "more") {
     const key = await next(from, where);
     if (key === undefined || kept.has(key)) return key;
-    brought = key;
+    hold(key);
     refused.delete(key);
     await readMissing();
     return key;
@@ -692,6 +706,7 @@ export function createBranchDiscussions(
     const held = replies.get(key)?.pages;
     const done = (patch: Partial<Replies>) => {
       put(key, { ...patch, reading: false });
+      dropEmpty(key);
       changedView();
     };
     if (!held) return;
@@ -789,16 +804,17 @@ export function createBranchDiscussions(
     moreReviews: name => readGroup(name, true),
     retainReplies(shown) {
       const same = shown.length === retained.length && shown.every(({ key }, index) => key === retained[index].key);
+      const left = same ? [] : retained;
       retained = shown;
       // Scrolling within the same threads asks nothing more of their roots.
       if (same) return;
       if (shown.some(({ key }) => key === brought)) brought = undefined;
+      for (const { key } of left) dropEmpty(key);
       void readMissing();
     },
     drawThreads(keys) {
       if (keys.length === drawn.length && keys.every((key, index) => key === drawn[index])) return;
       drawn = keys;
-      if (brought && keys.includes(brought)) brought = undefined;
       // One that comes back to the page is tried once more.
       const needed = wanted();
       for (const key of refused) if (!needed.has(key)) refused.delete(key);
@@ -816,7 +832,7 @@ export function createBranchDiscussions(
     bring(key, item) {
       const { at } = item;
       if (!epoch || at === undefined) return;
-      brought = key;
+      hold(key);
       kept = new Map(kept).set(key, whole({ ...item, at }));
       changedView();
       void readKept().then(changedView);
