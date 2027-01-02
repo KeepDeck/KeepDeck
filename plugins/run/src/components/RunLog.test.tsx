@@ -9,7 +9,7 @@ import { RunLog } from "./RunLog";
 
 const run = (over: Partial<RunSession> = {}): RunSession => ({
   id: "rs-1",
-  workspace: { id: "ws-1", instance: "instance-1" },
+  project: { id: "ws-1", instance: "instance-1" },
   name: "Dev",
   command: "pnpm dev",
   worktree: "/wt/1",

@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn the_nearest_come_first_and_of_two_as_near_the_one_of_the_earlier_ladder() {
-        let measured = measured(&[(Metric::Sessions, 10.0, &[1.0, 1.0]), (Metric::Providers, 1.0, &[]), (Metric::Workspaces, 1.0, &[]), (Metric::Models, 2.0, &[])]);
+        let measured = measured(&[(Metric::Sessions, 10.0, &[1.0, 1.0]), (Metric::Providers, 1.0, &[]), (Metric::Projects, 1.0, &[]), (Metric::Models, 2.0, &[])]);
         let all: Vec<String> = LADDERS.iter().find(|ladder| ladder.metric == Metric::StreakDays).unwrap().tiers().iter().map(Tier::id).collect();
         let won = all.into_iter().chain(["sessions-1".into(), "sessions-5".into()]).collect();
         let nearest = standing(&measured, &won).nearest;

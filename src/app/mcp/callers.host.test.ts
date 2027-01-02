@@ -71,9 +71,9 @@ describe("the deck's MCP callers, on the host", () => {
     const d = (deck = await startDeck(host()));
     const { paneId } = await d.agentUp();
     const socket = await socketOf(d);
-    const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "workspace_list", arguments: {} } });
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "project_list", arguments: {} } });
 
-    const answer = join(host().work, "workspace-list.json");
+    const answer = join(host().work, "project-list.json");
     await d.type(paneId, `mcp ${socket} ${answer} ${call}`);
     await host().until("the agent's call is answered", () => existsSync(answer), 15_000);
     const reply = parsed(readFileSync(answer, "utf8"));
@@ -82,7 +82,7 @@ describe("the deck's MCP callers, on the host", () => {
     expect(isJsonRecord(reply.result) && reply.result.isError).toBe(false);
     const journal = d.journal();
     expect(journal[journal.length - 1]).toMatchObject({
-      commandId: "workspace.list",
+      commandId: "project.list",
       source: { kind: "external", client: "mcp", pane: { id: paneId } },
     });
   });

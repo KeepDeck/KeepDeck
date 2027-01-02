@@ -3,7 +3,7 @@ import {
   type AgentInfo,
   type AgentType,
 } from "../domain/agents";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { getSettings } from "./settingsManager";
 
 /**
@@ -18,6 +18,6 @@ export function nextYolo(): boolean {
 
 /** The member dialog suggests the last pane's agent if still selectable,
  * otherwise the first available one. Only the dialog makes a suggestion. */
-export function nextAgentType(agents: AgentInfo[], ws: Workspace): AgentType | null {
-  return defaultAgentType(agents, ws.panes[ws.panes.length - 1]?.agentType);
+export function nextAgentType(agents: AgentInfo[], project: Project): AgentType | null {
+  return defaultAgentType(agents, project.panes[project.panes.length - 1]?.agentType);
 }

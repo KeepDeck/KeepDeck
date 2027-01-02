@@ -15,14 +15,14 @@ fn due(op: u64, cmd: Cmd) -> Due {
     Due { id: CommandId { op: OpId(op), index: 0 }, owner: cmd.owner(), cmd }
 }
 
-fn workspace(id: &str) -> WorkspaceId {
-    WorkspaceId(id.into())
+fn make_project_id(id: &str) -> ProjectId {
+    ProjectId(id.into())
 }
 
 #[test]
 fn the_boards_commands_are_taken_once_each_while_they_are_due() {
     let mut carrying = Carrying::default();
-    let forget = due(1, Cmd::ForgetBoards { workspace: workspace("ws-a") });
+    let forget = due(1, Cmd::ForgetBoards { project: make_project_id("ws-a") });
     let mail = due(2, Cmd::RetainPanes { panes: vec![] });
     let ids = |taken: Vec<Due>| taken.into_iter().map(|due| due.id).collect::<Vec<_>>();
     let commands = || [(forget.id, &forget.cmd), (mail.id, &mail.cmd)].into_iter();
@@ -45,11 +45,11 @@ async fn work_that_panics_is_answered_refused_as_failed() {
 
 #[test]
 fn a_forget_is_applied_only_once_its_rows_are_gone() {
-    let ws = workspace("ws-a");
+    let project = make_project_id("ws-a");
     let failed = Outcome::Rejected { why: Why(json!({ "kind": "failed" })) };
-    assert_eq!(forgotten(&ws, Response::Replied(Forgot::Dropped)), Outcome::Applied { revision: None });
+    assert_eq!(forgotten(&project, Response::Replied(Forgot::Dropped)), Outcome::Applied { revision: None });
     for went in [Response::Replied(Forgot::Rejected), Response::Replied(Forgot::Closed), Response::NotSent, Response::Unanswered] {
-        assert_eq!(forgotten(&ws, went.clone()), failed, "{went:?}");
+        assert_eq!(forgotten(&project, went.clone()), failed, "{went:?}");
     }
 }
 
@@ -104,7 +104,7 @@ async fn a_forget_held_up_holds_up_no_other_command() {
     });
     let registry = Some(state.tasks().unwrap().registry.clone());
     let (heard, answer) = heard();
-    let forgetting = due(1, Cmd::ForgetBoards { workspace: workspace("ws-a") });
+    let forgetting = due(1, Cmd::ForgetBoards { project: make_project_id("ws-a") });
     let retaining = due(2, Cmd::RetainTeams { teams: vec![] });
     dispatch(forgetting.clone(), registry.clone(), Arc::clone(&answer));
     dispatch(retaining.clone(), registry, answer);
@@ -117,14 +117,14 @@ async fn a_forget_held_up_holds_up_no_other_command() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn before_the_handshake_only_forgetting_the_workspace_deletes_the_board() {
+async fn before_the_handshake_only_forgetting_the_project_deletes_the_board() {
     let forget = Forget::default();
     let (_machine, states) = watch::channel(At { version: 0, value: State::start(Vec::new()) });
     let state = TasksState::start(forget.gate(), states);
     state.enable().await.unwrap();
     let store = state.db().unwrap();
     store.base().with_store(|db| db.apply(&new_board("r1", "ws-a", Some("team-1")))).unwrap();
-    let stored = || store.base().with_store(|db| db.load_workspace("ws-a")).unwrap();
+    let stored = || store.base().with_store(|db| db.load_project("ws-a")).unwrap();
     let before = stored().expect("board on disk");
     let registry = state.tasks().unwrap().registry.clone();
     let held = || registry.read("ws-a", false, |reading| reading.held.data.find("task-1").cloned());
@@ -132,16 +132,16 @@ async fn before_the_handshake_only_forgetting_the_workspace_deletes_the_board() 
     assert_eq!(task.team_id.as_deref(), Some("team-1"));
 
     // Older journals can still ask for cleanup by team. Neither command
-    // constitutes an authoritative roster or a workspace deletion.
+    // constitutes an authoritative roster or a project deletion.
     let applied = Outcome::Applied { revision: None };
-    let delete = Cmd::DeleteTeamTasks { workspace: workspace("ws-a"), team: TeamId("team-1".into()) };
+    let delete = Cmd::DeleteTeamTasks { project: make_project_id("ws-a"), team: TeamId("team-1".into()) };
     for cmd in [delete, Cmd::RetainTeams { teams: vec![] }] {
         assert_eq!(outcome_of(cmd, Some(registry.clone())).await, applied);
         assert_eq!(held().await.unwrap().as_ref(), Some(&task));
         assert_eq!(stored().as_ref(), Some(&before));
     }
-    assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, Some(registry.clone())).await, applied);
-    assert_eq!(stored(), None, "the workspace's rows are gone");
+    assert_eq!(outcome_of(Cmd::ForgetBoards { project: make_project_id("ws-a") }, Some(registry.clone())).await, applied);
+    assert_eq!(stored(), None, "the project's rows are gone");
     let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, Some(registry)).await;
     assert_eq!(wrong, Outcome::Rejected { why: Why(json!({ "kind": "wrongOwner", "command": "retainPanes" })) });
 }
@@ -151,7 +151,7 @@ async fn before_the_handshake_only_forgetting_the_workspace_deletes_the_board() 
 #[tokio::test(flavor = "multi_thread")]
 async fn disbanding_the_last_team_releases_its_work_only_after_the_deck_confirms_removal() {
     use crate::forgotten::{Gate, Source};
-    use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, ws, FakeDoors};
+    use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, test_project_id, FakeDoors};
     use crate::lifecycle::MachineForgetting;
     use keepdeck_lifecycle::domain::machine::{queries::preview, Event};
     use keepdeck_lifecycle::domain::model::{Answer as Reply, Consent, Intent};
@@ -182,14 +182,14 @@ async fn disbanding_the_last_team_releases_its_work_only_after_the_deck_confirms
     board.board.tasks[0].assignee = Some("impl-1".into());
     board.board.tasks[0].status = "in-progress".into();
     store.base().with_store(|db| db.apply(&board)).unwrap();
-    let stored = || store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().expect("the project board");
+    let stored = || store.base().with_store(|db| db.load_project("ws-a")).unwrap().expect("the project board");
     let before = stored();
     let carrier = requester.clone();
     state.carry_lifecycle(states.clone(), Arc::new(move |id, outcome| {
         carrier.send(Event::Answered { id, outcome });
     }));
 
-    let disband = |consent| Intent::Disband { workspace: ws(), team: TeamId("team-r".into()), consent };
+    let disband = |consent| Intent::Disband { project: test_project_id(), team: TeamId("team-r".into()), consent };
     let offer = preview(&states.borrow().value, &disband(Consent::default()));
     let intent = disband(Consent { stops: offer.stops, ..Consent::default() });
     let reply = requester.request(|ask| Event::Intent { ask, intent }).await;
@@ -238,11 +238,11 @@ async fn disbanding_the_last_team_releases_its_work_only_after_the_deck_confirms
 }
 
 /// With no store — no home to keep one in — there is no board and no row to
-/// forget: a workspace's close waits on nothing of the boards'.
+/// forget: a project's close waits on nothing of the boards'.
 #[tokio::test]
 async fn with_no_store_the_boards_commands_are_done_at_once() {
     let applied = Outcome::Applied { revision: None };
-    assert_eq!(outcome_of(Cmd::ForgetBoards { workspace: workspace("ws-a") }, None).await, applied);
+    assert_eq!(outcome_of(Cmd::ForgetBoards { project: make_project_id("ws-a") }, None).await, applied);
     assert_eq!(outcome_of(Cmd::RetainTeams { teams: vec![] }, None).await, applied);
     let wrong = outcome_of(Cmd::RetainPanes { panes: vec![] }, None).await;
     assert_eq!(wrong, Outcome::Rejected { why: Why(json!({ "kind": "wrongOwner", "command": "retainPanes" })) });
@@ -253,40 +253,40 @@ fn teams(names: &[&str]) -> Option<BTreeSet<String>> {
 }
 
 /// Waits for `facts` to change, and says what it is then.
-async fn next(facts: &mut watch::Receiver<WorkspaceFacts>) -> WorkspaceFacts {
+async fn next(facts: &mut watch::Receiver<ProjectFacts>) -> ProjectFacts {
     tokio::time::timeout(Duration::from_secs(5), facts.changed()).await.expect("told").expect("still followed");
     facts.borrow_and_update().clone()
 }
 
 #[tokio::test]
-async fn each_followed_workspace_hears_each_change_of_its_own_facts_and_of_no_other_s() {
+async fn each_followed_project_hears_each_change_of_its_own_facts_and_of_no_other_s() {
     let (states, receiver) = watch::channel(At { version: 0, value: State::start(Vec::new()) });
-    let workspaces = LifecycleWorkspaces::start(receiver);
-    let mut a = workspaces.follow("ws-a");
-    assert_eq!(*a.borrow(), WorkspaceFacts { leaving: Default::default(), teams: None, forgotten: false }, "before the handshake");
+    let projects = LifecycleProjects::start(receiver);
+    let mut a = projects.follow("ws-a");
+    assert_eq!(*a.borrow(), ProjectFacts { leaving: Default::default(), teams: None, forgotten: false }, "before the handshake");
 
     let booted = booted();
     states.send_replace(At { version: 1, value: booted.clone() });
     assert_eq!(next(&mut a).await.teams, teams(&["team-1", "team-2"]));
-    let b = workspaces.follow("ws-b");
+    let b = projects.follow("ws-b");
     assert_eq!(b.borrow().teams, teams(&["team-x"]), "followed later, it starts on the facts now");
 
     let mut fewer = booted.clone();
     fewer.world.teams.remove(&TeamId("team-2".into()));
     states.send_replace(At { version: 2, value: fewer.clone() });
-    assert_eq!(next(&mut a).await, WorkspaceFacts { leaving: Default::default(), teams: teams(&["team-1"]), forgotten: false });
+    assert_eq!(next(&mut a).await, ProjectFacts { leaving: Default::default(), teams: teams(&["team-1"]), forgotten: false });
     // Taken after the pass that told `ws-a`: the follower's lock.
-    drop(workspaces.follow("ws-c"));
-    assert!(!b.has_changed().unwrap(), "another workspace's change is not its own");
+    drop(projects.follow("ws-c"));
+    assert!(!b.has_changed().unwrap(), "another project's change is not its own");
 
     let mut forgetting = fewer;
-    forgetting.forgotten.workspaces.insert(WorkspaceId("ws-a".into()));
+    forgetting.forgotten.projects.insert(ProjectId("ws-a".into()));
     states.send_replace(At { version: 3, value: forgetting });
     assert!(next(&mut a).await.forgotten);
 
     drop(states);
     let start = std::time::Instant::now();
-    while Arc::strong_count(&workspaces) > 1 {
+    while Arc::strong_count(&projects) > 1 {
         assert!(start.elapsed() < Duration::from_secs(5), "the follower ends with the machine");
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

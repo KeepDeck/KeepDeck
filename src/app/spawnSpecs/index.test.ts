@@ -7,11 +7,11 @@ import type {
   Capability,
   Disposable,
   SpawnSkillsInput,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import type { Workspace } from "../../domain/deck";
-import { buildFreshPlans, createSpawnPluginsFake, installedPlugin, ws } from "./planTestSupport";
+import type { Project } from "../../domain/deck";
+import { buildFreshPlans, createSpawnPluginsFake, installedPlugin, project as makeProject } from "./planTestSupport";
 import {
   bindPaneSpawnSpecSession,
   buildForkSpec,
@@ -55,7 +55,7 @@ const ctx = {
   bridgeDir: "/bridge/run-1",
   paneBridgeDir: (paneId: string) => Promise.resolve(`/bridge/run-1/${paneId}`),
 };
-const W1: WorkspaceRef = { id: "ws-1", instance: "workspace-instance-1" };
+const W1: ProjectRef = { id: "ws-1", instance: "project-instance-1" };
 /** The machine's command still stands. */
 const STANDS = () => true;
 
@@ -105,11 +105,11 @@ describe("the plan builders — live pane, resume, fork", () => {
 
   /** Build every pane's plan fresh, as the machine asks for a start, and
    *  collect what landed in the cache. */
-  const mount = async (workspaces: Workspace[]) => {
-    await buildFreshPlans(plugins, workspaces, ctx, { stagedSkills });
+  const mount = async (projects: Project[]) => {
+    await buildFreshPlans(plugins, projects, ctx, { stagedSkills });
     seen = {};
-    for (const workspace of workspaces) {
-      for (const pane of workspace.panes) {
+    for (const project of projects) {
+      for (const pane of project.panes) {
         const spec = peekPaneSpawnSpec(pane.id);
         if (spec) seen[pane.id] = spec;
       }
@@ -131,7 +131,7 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     });
     await mount(
-      ws(
+      makeProject(
         [
           { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
           { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
@@ -142,7 +142,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     );
     expect(seen["pane-1"]?.args).toEqual(["--cwd", "/wt/one"]);
     expect(seen["pane-2"]?.args).toEqual(["--cwd", "/wt/one"]);
-    // A pane on the root team starts in the workspace root.
+    // A pane on the root team starts in the project root.
     expect(seen["pane-3"]?.args).toEqual(["--cwd", "/repo"]);
   });
 
@@ -160,7 +160,7 @@ describe("the plan builders — live pane, resume, fork", () => {
       },
     });
     await expect(
-      buildResumeSpec(plugins, "claude", { paneId: "pane-9", workspace: W1, cwd: "/repo" }, ctx, "old-id", "manual"),
+      buildResumeSpec(plugins, "claude", { paneId: "pane-9", project: W1, cwd: "/repo" }, ctx, "old-id", "manual"),
     ).rejects.toThrow("the transcript store moved");
     expect(peekPaneSpawnSpec("pane-9")).toBeUndefined();
     expect(isPaneSpawnSpecPending("pane-9")).toBe(false);
@@ -171,7 +171,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-9", project: W1, cwd: "/repo" },
       ctx,
       "old-id",
       "restore",
@@ -204,7 +204,7 @@ describe("the plan builders — live pane, resume, fork", () => {
       buildForkSpec(
         plugins,
         "claude",
-        { paneId, workspace: W1, cwd: "/target" },
+        { paneId, project: W1, cwd: "/target" },
         ctx,
         { sessionId: "S", sourceCwd: "/source" },
       );
@@ -267,7 +267,7 @@ describe("the plan builders — live pane, resume, fork", () => {
           },
         },
       });
-      await buildResumeSpec(plugins, "claude", { paneId: "pane-d", workspace: W1, cwd: "/target" }, ctx, "S", "restore");
+      await buildResumeSpec(plugins, "claude", { paneId: "pane-d", project: W1, cwd: "/target" }, ctx, "S", "restore");
       dropPaneSpawnSpec("pane-d");
       await flushRemovals();
       expect(removed).toEqual([]);
@@ -288,7 +288,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     await buildForkSpec(
       plugins,
       "claude",
-      { paneId: "pane-fork", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-fork", project: W1, cwd: "/repo" },
       ctx,
       { sessionId: "source-id", sourceCwd: "/repo" },
     );
@@ -311,7 +311,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     const built = await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-unsupported", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-unsupported", project: W1, cwd: "/repo" },
       ctx,
       "old-id",
       "manual",
@@ -322,7 +322,7 @@ describe("the plan builders — live pane, resume, fork", () => {
   });
 
   it("builds a plan for the machine's command, names it by that command, and says what it came to", async () => {
-    const facts = { paneId: "pane-4", workspace: W1, cwd: "/repo" };
+    const facts = { paneId: "pane-4", project: W1, cwd: "/repo" };
     const asked = { op: 5, index: 0 };
     const resume = { sessionId: "old-id", origin: "restore" as const, retry: false };
     expect(await buildStartPlan(plugins, "claude", facts, ctx, null, null, asked, STANDS)).toBe("unavailable");
@@ -348,7 +348,7 @@ describe("the plan builders — live pane, resume, fork", () => {
 
   it("names a continued pane's plan by the command that built it, in the folder it runs in — the same way as a start's", async () => {
     register(adopting);
-    const recorded = { paneId: "pane-6", workspace: W1, cwd: "/repo/recorded" };
+    const recorded = { paneId: "pane-6", project: W1, cwd: "/repo/recorded" };
     expect(await buildResumeSpec(plugins, "claude", recorded, ctx, "old-id", "manual", false, { op: 9, index: 1 })).toBe(true);
     expect(askedPlanOf("pane-6")).toEqual({ command: { op: 9, index: 1 }, cwd: "/repo/recorded" });
     dropPaneSpawnSpec("pane-6");
@@ -373,7 +373,7 @@ describe("the plan builders — live pane, resume, fork", () => {
         "arm.plan": () => {},
       },
     });
-    const facts = { paneId: "pane-7", workspace: W1, cwd: "/repo" };
+    const facts = { paneId: "pane-7", project: W1, cwd: "/repo" };
     const building = buildStartPlan(plugins, "claude", facts, ctx, null, null, { op: 10, index: 0 }, () => !taken);
     await entered(1);
     taken = true;
@@ -404,7 +404,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     let standsAtPlanting: boolean | null = null;
     const facts = {
       paneId: "pane-11",
-      workspace: W1,
+      project: W1,
       cwd: "/repo",
       armCwd: (_agent: string, _request: unknown, stands?: () => boolean) => {
         dropPaneSpawnSpec("pane-11");
@@ -431,17 +431,17 @@ describe("the plan builders — live pane, resume, fork", () => {
         },
       },
     });
-    const facts = { paneId: "pane-10", workspace: W1, cwd: "/repo" };
+    const facts = { paneId: "pane-10", project: W1, cwd: "/repo" };
     const resume = { sessionId: "old-id", origin: "manual" as const, retry: false };
     expect(await buildStartPlan(plugins, "claude", facts, ctx, resume, null, { op: 12, index: 0 }, () => !taken)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
     expect(isPaneSpawnSpecPending("pane-10")).toBe(false);
   });
 
   it("builds a remote pane's plan for its remote, never as a local one", () => {
-    const [workspace] = ws([{ id: "pane-8", agentType: "claude", location: { kind: "remote", endpoint: "https://host:7" } }]);
-    const pane = present(workspace.panes[0], "the remote pane");
-    expect(paneSpawnFacts(workspace, pane, "/repo", { stagedSkills }).target).toEqual({ kind: "nativeServer", endpoint: "https://host:7" });
-    const [local] = ws([{ id: "pane-9", agentType: "claude" }]);
+    const [project] = makeProject([{ id: "pane-8", agentType: "claude", location: { kind: "remote", endpoint: "https://host:7" } }]);
+    const pane = present(project.panes[0], "the remote pane");
+    expect(paneSpawnFacts(project, pane, "/repo", { stagedSkills }).target).toEqual({ kind: "nativeServer", endpoint: "https://host:7" });
+    const [local] = makeProject([{ id: "pane-9", agentType: "claude" }]);
     expect(paneSpawnFacts(local, present(local.panes[0], "the local pane"), "/repo", {}).target).toBeUndefined();
   });
 
@@ -457,7 +457,7 @@ describe("the plan builders — live pane, resume, fork", () => {
         },
       },
     });
-    const facts = { paneId: "pane-5", workspace: W1, cwd: "/repo" };
+    const facts = { paneId: "pane-5", project: W1, cwd: "/repo" };
     // Its why, the hook's own words: what the card of a wake it fails says.
     expect(await buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "gone", origin: "manual", retry: false }, null, { op: 7, index: 0 }, STANDS)).toEqual({ failed: expect.stringContaining("the transcript store moved") });
     const building = buildStartPlan(plugins, "claude", facts, ctx, { sessionId: "old-id", origin: "manual", retry: false }, null, { op: 8, index: 0 }, STANDS);
@@ -485,7 +485,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     const building = buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-1", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-1", project: W1, cwd: "/repo" },
       ctx,
       "old-id",
       "manual",
@@ -507,12 +507,12 @@ describe("the plan builders — live pane, resume, fork", () => {
     // needs to alter — the agent's `resume.plan` hook never sees it, so
     // rebuilding would re-run a third party's code for nothing.
     register(adopting);
-    await mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-1", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-1", project: W1, cwd: "/repo" },
       ctx,
       "old-id",
       "restore",
@@ -535,7 +535,7 @@ describe("the plan builders — live pane, resume, fork", () => {
     // A fresh or forked plan has no requester to re-stamp; stamping one would
     // put a resume field on a plan that never resumes anything.
     register(adopting);
-    await mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     const fresh = peekPaneSpawnSpec("pane-1");
     expect(fresh?.resumeOf).toBeUndefined();

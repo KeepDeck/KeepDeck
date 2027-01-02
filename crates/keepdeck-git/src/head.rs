@@ -81,7 +81,7 @@ mod tests {
 
     #[test]
     fn keeps_slashes_in_branch_names() {
-        // KeepDeck's own branches are slashed (`kd/<ws>/<n>`) — only the
+        // KeepDeck's own branches are slashed (`kd/<project>/<n>`) — only the
         // `refs/heads/` prefix comes off.
         assert_eq!(
             parse_head("ref: refs/heads/kd/KeepDeck/2\n"),

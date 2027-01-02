@@ -7,23 +7,23 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { BREAKDOWN_ROW_ESTIMATE_PX } from "../../presentation/stats/breakdownView";
-import { breakdownReply, sessionGroup, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { breakdownReply, sessionGroup, sumOf, projectGroup, projectOf } from "../../presentation/stats/usageReply.testSupport";
 import { Breakdown } from "./Breakdown";
 
 /** The table maps breakdownView (tested on its own); the cases here read
  * what the reader sees and what the table emits. */
 const NOW = Date.UTC(2026, 11, 22, 12);
-const KEEPDECK = workspaceOf("KeepDeck");
-const OPENED: UsageGroupKey = { kind: "workspace", identity: KEEPDECK.identity };
-const GROUP = workspaceGroup(KEEPDECK, sumOf({ input: 3, cacheReads: 70 }, { costs: { input: 3, cacheReads: 0 } }));
+const KEEPDECK = projectOf("KeepDeck");
+const OPENED: UsageGroupKey = { kind: "project", identity: KEEPDECK.identity };
+const GROUP = projectGroup(KEEPDECK, sumOf({ input: 3, cacheReads: 70 }, { costs: { input: 3, cacheReads: 0 } }));
 const named = (id: string) => sessionGroup(id, sumOf({ input: 1 }, { costs: { input: 1 } }), { name: `pane ${id}` });
 const TWO = ["s1", "s2"].map(named);
 /** More than a window holds. */
 const MANY = Array.from({ length: 200 }, (_, at) => named(`m${at}`));
 
-const shut = (over: Parameters<typeof breakdownReply>[0] = {}) => breakdownReply({ measure: "spend", groups: { workspace: [GROUP] }, ...over });
+const shut = (over: Parameters<typeof breakdownReply>[0] = {}) => breakdownReply({ measure: "spend", groups: { project: [GROUP] }, ...over });
 const opened = (sessions = TWO) => shut({ opened: OPENED, sessions });
-const bySession = () => shut({ dimension: "session", groups: { session: TWO }, workspaces: [KEEPDECK] });
+const bySession = () => shut({ dimension: "session", groups: { session: TWO }, projects: [KEEPDECK] });
 const ROW = BREAKDOWN_ROW_ESTIMATE_PX;
 
 describe("Breakdown", () => {
@@ -56,7 +56,7 @@ describe("Breakdown", () => {
   /** What stays the same from one render of the dialog to the next. */
   const steady: Omit<Props, "reply" | "view"> = { deck: [{ id: "KeepDeck", name: "KeepDeck", folders: [{ path: KEEPDECK.folder }] }], agents: [], colors: new Map(), sessions: { held, reveal } };
   const render = (reply: UsageReply, view: Partial<Props["view"]> = {}) =>
-    act(() => root.render(createElement(Breakdown, { reply, view: { workspace: null, dimension: "workspace", order: "amount", ...picks, ...view }, ...steady })));
+    act(() => root.render(createElement(Breakdown, { reply, view: { project: null, dimension: "project", order: "amount", ...picks, ...view }, ...steady })));
   /** The table's own rows — not its head, nor the pinned copy of a group. */
   const bodyRows = () =>
     [...host.querySelectorAll(".stats__bd-row:not(.stats__bd-row--head)")].filter((row) => row.closest(".stats__bd-pinned") === null);

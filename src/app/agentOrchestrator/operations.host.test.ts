@@ -2,7 +2,7 @@
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { afterMeasuresHeard, callsOf, commandsHeard, commandsHeardById, outcomeOf, roundTrip, useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { assignmentCommand, assignmentOf, expectAssignment } from "./assignment.test-support";
@@ -35,8 +35,8 @@ describe("an agent's operations on the host", () => {
 
   it("suspends an agent, and resumes it into its own conversation", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
-    expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+    const { project, paneId, session } = await d.agentUp();
+    expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
     // Over, as the page reads it before it offers Resume: the machine says
     // the pane is suspended. The deck's marker lands a moment before, while
     // the suspend still holds the pane — a resume then hears «busy».
@@ -44,7 +44,7 @@ describe("an agent's operations on the host", () => {
     expect(d.pane(paneId).idle?.reason).toBe("suspended");
     // Its terminal stays mounted: nothing replaces the process in place.
     expect(epoch(d, paneId)).toBe(0);
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     await host().until("it is back", backUp(d, paneId, 2));
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
     expect(d.pane(paneId).session?.id).toBe(session);
@@ -53,48 +53,48 @@ describe("an agent's operations on the host", () => {
 
   it("suspends a team, and brings every member back", async () => {
     const d = await open();
-    const { ws, paneId: lead } = await d.agentUp();
+    const { project, paneId: lead } = await d.agentUp();
     const teamId = d.pane(lead).team.teamId;
     const member = await d.memberUp(teamId, "impl-1");
-    await d.runtime.orchestrator.suspendTeam(ws.id, teamId, [lead, member]);
+    await d.runtime.orchestrator.suspendTeam(project.id, teamId, [lead, member]);
     await host().until("both are suspended", () => d.settled() && [lead, member].every((paneId) => d.phase(paneId) === "suspended" && d.slot(paneId) === "none"));
-    await d.runtime.orchestrator.resumeTeam(ws.id, teamId);
+    await d.runtime.orchestrator.resumeTeam(project.id, teamId);
     await host().until("both are back", () => backUp(d, lead, 2)() && backUp(d, member, 2)());
   });
 
-  it("archives a workspace, restores it, and its agent comes back into its conversation when resumed", async () => {
+  it("archives a project, restores it, and its agent comes back into its conversation when resumed", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     // The confirm's count, as the machine previews it: the one agent it stops.
-    expect(await d.preview({ kind: "archive", workspace: ws.id })).toMatchObject({ refusal: null, stops: [paneId] });
-    expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
+    expect(await d.preview({ kind: "archive", project: project.id })).toMatchObject({ refusal: null, stops: [paneId] });
+    expect((await d.runtime.orchestrator.archive(project)).kind).toBe("accepted");
     // Over, as the machine says it: the deck's marker settles a moment before
-    // the archive's entry is off disk, while it still holds the workspace.
-    await host().until("archived and over, its agent down", () => d.workspace().archived?.phase === "archived" && d.workspacePhase() === "archived" && d.slot(paneId) === "none");
-    expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
+    // the archive's entry is off disk, while it still holds the project.
+    await host().until("archived and over, its agent down", () => d.project().archived?.phase === "archived" && d.projectPhase() === "archived" && d.slot(paneId) === "none");
+    expect((await d.runtime.orchestrator.restore(project)).kind).toBe("accepted");
     // Down as the page shows it and as the machine holds it: suspended both.
-    await host().until("restored, the agent still down", () => d.workspace().archived === undefined && d.workspacePhase() === "live" && d.phase(paneId) === "suspended" && d.pane(paneId).idle?.reason === "suspended");
+    await host().until("restored, the agent still down", () => d.project().archived === undefined && d.projectPhase() === "live" && d.phase(paneId) === "suspended" && d.pane(paneId).idle?.reason === "suspended");
     expect(d.launches(paneId)).toHaveLength(1);
-    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+    expect(await d.runtime.orchestrator.resume(project.id, paneId)).toMatchObject({ kind: "resuming" });
     await host().until("it is back", backUp(d, paneId, 2));
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
   });
 
   it("keeps a newly added remote client parked after each Restore until Resume", async () => {
     const d = await open();
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     // The stub plugin launches a local process for this endpoint.
     const paneId = await d.addAgent({ role: "lead", endpoint: "ws://vps:4500" });
     await host().until("the client is up", () => d.slot(paneId) === "live" && d.decided(), 15_000);
     for (const launches of [1, 2]) {
       await d.deckSaved();
-      expect(await d.preview({ kind: "archive", workspace: ws.id })).toMatchObject({ refusal: null, stops: [] });
-      expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
+      expect(await d.preview({ kind: "archive", project: project.id })).toMatchObject({ refusal: null, stops: [] });
+      expect((await d.runtime.orchestrator.archive(project)).kind).toBe("accepted");
       await host().until("archived with the client down", () =>
-        d.workspace().archived?.phase === "archived" && d.workspacePhase() === "archived" && d.slot(paneId) === "none");
-      expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
+        d.project().archived?.phase === "archived" && d.projectPhase() === "archived" && d.slot(paneId) === "none");
+      expect((await d.runtime.orchestrator.restore(project)).kind).toBe("accepted");
       await host().until("restored and decided", () =>
-        d.workspace().archived === undefined && d.workspacePhase() === "live" && d.decided());
+        d.project().archived === undefined && d.projectPhase() === "live" && d.decided());
       expect(d.phase(paneId)).toBe("live");
       expect(d.pane(paneId).idle).toEqual({ reason: "parked" });
       expect(d.cause(paneId)).toBe("parked");
@@ -107,38 +107,38 @@ describe("an agent's operations on the host", () => {
     }
   });
 
-  it("archives a workspace whose plantings would not come out: put away owing that, restored over it, and its agent resumed", async () => {
+  it("archives a project whose plantings would not come out: put away owing that, restored over it, and its agent resumed", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
+    const { project, paneId } = await d.agentUp();
     // A record of the plantings that will not read: nothing can be taken
     // back from any folder while it stands.
     mkdirSync(join(host().home, "cwd-arms"), { recursive: true });
     writeFileSync(join(host().home, "cwd-arms", "ws-unreadable.json"), "not json");
     const mark = host().tape.length;
-    expect((await d.runtime.orchestrator.archive(ws)).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.archive(project)).kind).toBe("accepted");
     // Put away as the deck shows it — owing its plantings — and as the
     // machine says it: the page offers Restore on that word.
     await host().until(
       "put away, owing its plantings",
-      () => d.workspace().archived?.phase === "archived" && d.workspace().archived?.warnings?.disarm === true && d.workspacePhase() === "archived" && d.slot(paneId) === "none",
+      () => d.project().archived?.phase === "archived" && d.project().archived?.warnings?.disarm === true && d.projectPhase() === "archived" && d.slot(paneId) === "none",
       15_000,
     );
     // Its entry stays for the next launch, which tries the plantings again.
     expect(readdirSync(join(host().home, "lifecycle")).filter((name) => name.startsWith("op-"))).toHaveLength(1);
 
-    // The owed archive does not keep the workspace away: Restore takes it over.
-    expect((await d.runtime.orchestrator.restore(ws)).kind).toBe("accepted");
-    await host().until("restored, the archive and the restore over", () => d.workspace().archived === undefined && d.workspacePhase() === "live" && d.over(mark));
-    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+    // The owed archive does not keep the project away: Restore takes it over.
+    expect((await d.runtime.orchestrator.restore(project)).kind).toBe("accepted");
+    await host().until("restored, the archive and the restore over", () => d.project().archived === undefined && d.projectPhase() === "live" && d.over(mark));
+    expect(await d.runtime.orchestrator.resume(project.id, paneId)).toMatchObject({ kind: "resuming" });
     await host().until("it is back", backUp(d, paneId, 2));
   });
 
   it("restarts an agent fresh, into a new conversation", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     const before = epoch(d, paneId);
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, paneId, "fresh")).kind).toBe("accepted");
     await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
     expect(lastArgs(d, paneId)).not.toContain("--resume");
     // Remounted: the remount is what lets the pane's restart card go.
@@ -147,11 +147,11 @@ describe("an agent's operations on the host", () => {
 
   it("keeps a fresh restart's old conversation until the machine clears it, its process over — and then it is history", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     // The machine's clearing of the conversation is held on its way.
     const clearing = host().hold({ heard: '"edit":"clearConversation"' });
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, paneId, "fresh")).kind).toBe("accepted");
     await clearing.caught;
     // Taken, its old process on its way out: still in its conversation —
     // nothing but the machine clears it.
@@ -159,16 +159,16 @@ describe("an agent's operations on the host", () => {
     clearing.release();
     await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
     // The old one sealed in the journal: the pane moved on.
-    const record = d.runtime.deckStore.getSnapshot().journal.records[ws.id]?.find((row) => row.sessionId === session);
+    const record = d.runtime.deckStore.getSnapshot().journal.records[project.id]?.find((row) => row.sessionId === session);
     expect(record?.state).toBe("closed");
   });
 
   it("keeps a fresh restart's new conversation, however late the restart's answer reaches the page", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     await d.restartReady(paneId);
     const answer = host().hold({ reply: "lifecycle_intent" });
-    const restarted = d.runtime.orchestrator.restart(ws.id, paneId, "fresh");
+    const restarted = d.runtime.orchestrator.restart(project.id, paneId, "fresh");
     await answer.caught;
     await host().until("a new process, a new conversation", () => backUp(d, paneId, 2)() && d.pane(paneId).session?.id !== session);
     const fresh = d.pane(paneId).session?.id;
@@ -183,14 +183,14 @@ describe("an agent's operations on the host", () => {
 
   it("remounts a restarted agent once, when its old process is let go of, and starts the next one once, in a settled window", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
+    const { project, paneId } = await d.agentUp();
     const mark = host().tape.length;
     // The next process's second measure is held on its way to the page:
     // nothing new starts.
     const measuring = host().hold({ heard: '"pass":{"kind":"after"' });
     const before = epoch(d, paneId);
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, paneId, "fresh")).kind).toBe("accepted");
     // The remount belongs to the letting go, not to the launch: the card is
     // freed with nothing started yet.
     await host().until("let go of and remounted", () => d.slot(paneId) === "none" && epoch(d, paneId) > before);
@@ -220,9 +220,9 @@ describe("an agent's operations on the host", () => {
 
   it("restarts an agent into the conversation it was in", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, paneId, "resume")).kind).toBe("accepted");
     await host().until("a new process", backUp(d, paneId, 2));
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
     expect(d.pane(paneId).session?.id).toBe(session);
@@ -230,15 +230,15 @@ describe("an agent's operations on the host", () => {
 
   it("refuses a restart while preparing a resume and launches the original resume once", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    const { project, paneId, session } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     // The person resumes it, and its plan is slow to build…
     const building = host().hold({ request: "bridge_pane_dir" });
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     await building.caught;
     const before = epoch(d, paneId);
-    const result = await d.runtime.orchestrator.restart(ws.id, paneId, "resume");
+    const result = await d.runtime.orchestrator.restart(project.id, paneId, "resume");
     building.release();
     expect(result).toEqual({ kind: "refused", refusal: { kind: "busy" } });
     await host().until("the original resume finished", () => backUp(d, paneId, 2)() && d.settled(), 15_000);
@@ -248,31 +248,31 @@ describe("an agent's operations on the host", () => {
 
   it("closes an agent: its pane goes, its process with it, and nothing is held for it", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
-    const consent = await d.consentFor({ kind: "closeAgent", workspace: ws.id, pane: paneId, consent: { stops: [], folders: [], tickets: [] } });
+    const { project, paneId } = await d.agentUp();
+    const consent = await d.consentFor({ kind: "closeAgent", project: project.id, pane: paneId, consent: { stops: [], folders: [], tickets: [] } });
     expect(consent.stops).toEqual([paneId]);
-    expect((await d.runtime.orchestrator.close({ kind: "agent", workspace: ws, paneId, consent })).kind).toBe("accepted");
-    await host().until("the pane is gone", () => !d.workspace().panes.some((pane) => pane.id === paneId) && d.slot(paneId) === "none");
+    expect((await d.runtime.orchestrator.close({ kind: "agent", project, paneId, consent })).kind).toBe("accepted");
+    await host().until("the pane is gone", () => !d.project().panes.some((pane) => pane.id === paneId) && d.slot(paneId) === "none");
   });
 
   it("disbands a team: its members go", async () => {
     const d = await open();
-    const { ws, paneId: lead } = await d.agentUp();
+    const { project, paneId: lead } = await d.agentUp();
     const teamId = d.pane(lead).team.teamId;
     const member = await d.memberUp(teamId, "impl-1");
-    const consent = await d.consentFor({ kind: "disband", workspace: ws.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } });
-    expect((await d.runtime.orchestrator.close({ kind: "team", workspace: ws, teamId, consent })).kind).toBe("accepted");
-    await host().until("the team and its members are gone", () => d.workspace().panes.length === 0 && [lead, member].every((paneId) => d.slot(paneId) === "none"));
-    expect(d.workspace().teams ?? []).toEqual([]);
+    const consent = await d.consentFor({ kind: "disband", project: project.id, team: teamId, consent: { stops: [], folders: [], tickets: [] } });
+    expect((await d.runtime.orchestrator.close({ kind: "team", project, teamId, consent })).kind).toBe("accepted");
+    await host().until("the team and its members are gone", () => d.project().panes.length === 0 && [lead, member].every((paneId) => d.slot(paneId) === "none"));
+    expect(d.project().teams ?? []).toEqual([]);
   });
 
-  it("closes a workspace: it goes, its agents with it", async () => {
+  it("closes a project: it goes, its agents with it", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
-    const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
+    const { project, paneId } = await d.agentUp();
+    const consent = await d.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } });
     const mark = host().tape.length;
-    expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
-    await host().until("the workspace is gone", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.slot(paneId) === "none");
+    expect((await d.runtime.orchestrator.close({ kind: "project", project, consent })).kind).toBe("accepted");
+    await host().until("the project is gone", () => d.runtime.deckStore.getSnapshot().projects.length === 0 && d.slot(paneId) === "none");
     // All of it done on a default install — artifacts off, tasks on: nothing
     // owed to a next launch.
     await host().until("its close is over", () => d.over(mark));
@@ -280,11 +280,11 @@ describe("an agent's operations on the host", () => {
 
   it("forks an agent's conversation into a new agent of its team: a new conversation, copied from it", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     const teamId = d.pane(paneId).team.teamId;
     const original = assignmentOf(d, paneId);
     const mark = host().tape.length;
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
+    const forked = await d.runtime.orchestrator.forkSession(project.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
@@ -303,17 +303,17 @@ describe("an agent's operations on the host", () => {
 
   it("refuses a fresh restart during a fork and lets its first launch finish once", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     const teamId = d.pane(paneId).team.teamId;
     // Hold the fork before its first process opens.
     const starting = host().hold({ request: "pty_open" });
     const mark = host().tape.length;
-    const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
+    const forked = await d.runtime.orchestrator.forkSession(project.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: teamId, asker: "agent" });
     if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
     const fork = forked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
     await starting.caught;
-    const result = await d.runtime.orchestrator.restart(ws.id, fork, "fresh");
+    const result = await d.runtime.orchestrator.restart(project.id, fork, "fresh");
     starting.release();
     expect(result).toEqual({ kind: "refused", refusal: { kind: "busy" } });
     await d.upAndBound(fork);
@@ -323,31 +323,31 @@ describe("an agent's operations on the host", () => {
     await d.closeAgent(fork);
   });
 
-  it("asks nothing for a reference that outlived its workspace — a slot used again since", async () => {
+  it("asks nothing for a reference that outlived its project — a slot used again since", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
-    const stale = { id: ws.id, instance: createWorkspaceInstance() };
+    const { project, paneId } = await d.agentUp();
+    const stale = { id: project.id, instance: createProjectInstance() };
     const asked = host().tape.filter(({ line }) => line.includes('"cmd":"lifecycle_intent"')).length;
     const answers = await Promise.all([
-      d.runtime.orchestrator.close({ kind: "workspace", workspace: stale, consent: { stops: [], folders: [], tickets: [] } }),
-      d.runtime.orchestrator.close({ kind: "agent", workspace: stale, paneId, consent: { stops: [paneId], folders: [], tickets: [] } }),
+      d.runtime.orchestrator.close({ kind: "project", project: stale, consent: { stops: [], folders: [], tickets: [] } }),
+      d.runtime.orchestrator.close({ kind: "agent", project: stale, paneId, consent: { stops: [paneId], folders: [], tickets: [] } }),
       d.runtime.orchestrator.archive(stale),
       d.runtime.orchestrator.restore(stale),
     ]);
     for (const answer of answers) expect(answer).toEqual({ kind: "refused", refusal: { kind: "notFound" } });
     expect(host().tape.filter(({ line }) => line.includes('"cmd":"lifecycle_intent"'))).toHaveLength(asked);
-    expect(d.workspace().panes.map((pane) => pane.id)).toEqual([paneId]);
-    // The workspace's own reference still reaches it.
-    expect(await d.runtime.orchestrator.archive(ws)).toMatchObject({ kind: "accepted" });
+    expect(d.project().panes.map((pane) => pane.id)).toEqual([paneId]);
+    // The project's own reference still reaches it.
+    expect(await d.runtime.orchestrator.archive(project)).toMatchObject({ kind: "accepted" });
   });
 
   it("puts an agent back down and says why when the resume the person asked for cannot be built", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    const { project, paneId, session } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     d.stub.resumePlanFails = "the agent's plugin is gone";
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     // A resume the person asked for never comes up as another conversation:
     // no process, the agent down where it was, its card saying why.
     // Put back down by the machine, whose flag the suspension is.
@@ -360,14 +360,14 @@ describe("an agent's operations on the host", () => {
 
   it("resumes an agent once though the page's answer to its open is lost on the way: it is sent again until the machine has it", async () => {
     const d = await open();
-    const { ws, paneId, session } = await d.agentUp();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    const { project, paneId, session } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     const mark = host().tape.length;
     // The open reaches the page only once every answer to the machine
     // fails on its way.
     const opening = host().hold({ heard: '"kind":"openPane"' });
-    expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+    expect(await d.runtime.orchestrator.resume(project.id, paneId)).toMatchObject({ kind: "resuming" });
     await opening.caught;
     const [opened] = commandsHeardById(host(), "openPane", mark);
     const restore = host().fail("lifecycle_applied");
@@ -389,13 +389,13 @@ describe("an agent's operations on the host", () => {
 
   it("measures a size the host refused again only once a fact it waits on moves — never in a loop", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    const { project, paneId } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     const measures = () => host().tape.filter(({ line }) => line.includes('"cmd":"arrangement_tile"')).length;
     const before = measures();
     const restore = host().fail("arrangement_tile");
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     // The machine's part is over at once; the page's measure of the size
     // is what the broken IPC fails, and the machine waits on it.
     await host().until("the resume is over, and its size was measured", () => d.phase(paneId) === "live" && d.settled() && measures() > before, 15_000);
@@ -429,16 +429,16 @@ describe("an agent's operations on the host", () => {
 
   it("suspends an agent while its process is starting, and it comes back when resumed", async () => {
     const d = await open();
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const starting = host().hold({ request: "pty_open" });
     const paneId = await d.addAgent({ role: "lead" });
     await starting.caught;
     // Until the pane is on disk and its team is made, the machine refuses a suspend as busy.
     await host().until("a suspend is allowed", () => d.runtime.orchestrator.canSuspend(paneId));
-    expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+    expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
     starting.release();
     await host().until("suspended, its slot empty", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     await host().until("it is up", () => d.slot(paneId) === "live" && d.pane(paneId).session !== undefined);
   });
 });
@@ -459,10 +459,10 @@ describe("an agent that ignores the polite stop, on the host", () => {
   it("restarts an agent that ignores the polite stop: the new process starts once the old one is killed", async () => {
     const d = await open();
     d.stub.deaf = true;
-    const { ws, paneId, session } = await d.agentUp();
+    const { project, paneId, session } = await d.agentUp();
     d.stub.deaf = false;
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, paneId, "resume")).kind).toBe("accepted");
     await host().until("a new process", backUp(d, paneId, 2), 15_000);
     expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
   });
@@ -470,10 +470,10 @@ describe("an agent that ignores the polite stop, on the host", () => {
   it("stops an agent that ignores the polite stop by the kill, and it comes back when resumed", async () => {
     const d = await open();
     d.stub.deaf = true;
-    const { ws, paneId } = await d.agentUp();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    const { project, paneId } = await d.agentUp();
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("killed, and suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
-    await d.runtime.orchestrator.resume(ws.id, paneId);
+    await d.runtime.orchestrator.resume(project.id, paneId);
     await host().until("it is back", backUp(d, paneId, 2));
   });
 });

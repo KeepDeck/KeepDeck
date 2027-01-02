@@ -334,9 +334,9 @@ pub enum InferredBy {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/")]
 pub struct Place {
-    pub workspace_id: String,
-    pub workspace_name: String,
-    pub workspace_cwd: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub project_cwd: String,
     pub pane_id: String,
     pub pane_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -366,9 +366,9 @@ mod tests {
     fn a_team_is_written_with_the_place_and_so_is_that_there_was_none() {
         let written = |team: TeamPlace| {
             let place = Place {
-                workspace_id: "ws".into(),
-                workspace_name: "W".into(),
-                workspace_cwd: "/w".into(),
+                project_id: "ws".into(),
+                project_name: "W".into(),
+                project_cwd: "/w".into(),
                 pane_id: "p".into(),
                 pane_name: "claude".into(),
                 worktree: None,

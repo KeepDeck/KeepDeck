@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitNotice, GitOperations, GitProjectWorktrees, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitNotice, GitOperations, GitProjectWorktrees, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerName, pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -14,7 +14,7 @@ import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
 import { IntegrationPreview } from "./IntegrationPreview";
 
-const workspace: WorkspaceSnapshot = {
+const workspace: ProjectSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
   teams: [{ id: "one", name: "First", cwd: "/team", branch: "topic" }, { id: "two", name: "Pending" }],
   panes: [{ id: "other", name: "Other", agentType: "test", cwd: "/unassigned" }],
@@ -316,7 +316,7 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
 async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
   pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[], projectWorktrees?: GitOperations["projectWorktrees"]) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
+    project: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
   const planBranch = vi.fn<GitOperations["planBranch"]>().mockImplementation(async (scope, version, action, target, reference) => ({
     ok: true, value: { kind: "branch", token: "fresh", scope, version, action, reference, target, branch: "topic", head: "c".repeat(40) },
@@ -633,8 +633,8 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved
     const { menu, panel, view, planBranch, worktrees, startPlan } = await client([ref("refs/heads/feature")],
       [], mode === "duplicate ID" ? [row, { ...row, path: "/another", prunable: true }] : [row]);
     if (mode === "shared directory") {
-      await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-        ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/team", branch: "feature" },
+      await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+        ...panel.project.teams, { id: "three", name: "Third", cwd: "/team", branch: "feature" },
       ] } }));
     }
     const calls = worktrees.mock.calls.length;
@@ -653,8 +653,8 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved
 it("offers the new branch checkout on create and no ambiguous shortcut on rename", async () => {
   const { add, menu, panel, view, planBranch, review, startPlan } = await client([ref("refs/heads/feature")],
     [], [{ ...linked, path: "/third", branch: "new" }]);
-  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
+  await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+    ...panel.project.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null });
@@ -675,8 +675,8 @@ it("uses the native worktree ID for Rename and never guesses when two checkouts 
   const owner = { ...linked, path: "/third", branch: "new/sub" };
   const { menu, panel, view, planBranch, review, worktrees, startPlan, changed } = await client(
     [ref("refs/heads/feature")], [], [owner]);
-  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
+  await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+    ...panel.project.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
@@ -1935,7 +1935,7 @@ it.each(["Cancel", "hidden", "version", "scope"] as const)("cancels the pending 
       const next = { ...snapshot([]), scope: "elsewhere" };
       discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: false, extent: "checkout" } });
       vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
-      view.update({ ...panel, workspace: { ...workspace, instance: "new", cwd: "/next" } });
+      view.update({ ...panel, project: { ...workspace, instance: "new", cwd: "/next" } });
     }
   });
   expect(cancelContact).toHaveBeenCalledOnce();
@@ -2117,7 +2117,7 @@ it("keeps other repositories through local changes and drops rows when the proje
   const { worktrees, changed, discover, git, open } = await client([], [], [linked], undefined, undefined, undefined, projectWorktrees);
   const otherRepositories = () => host.querySelector('[aria-label="Other repositories"]')?.textContent;
   const answer = (branch: string) => act(async () => {
-    const main = { path: "/k0", head: "d".repeat(40), branch, main: true, locked: false, available: true, workspace: false, teams: [] };
+    const main = { path: "/k0", head: "d".repeat(40), branch, main: true, locked: false, available: true, projectFolder: false, teams: [] };
     present(pending.shift(), "pending project catalog")({
       ok: true, value: { unavailable: [], repositories: [{
         folderId: "k0", folderPath: "/k0", current: false, worktrees: [
@@ -2818,7 +2818,7 @@ it("keeps export available under an index lock when the native picker returns fo
   discover.mockResolvedValue({ ok: true, value: {
     scope: "scope", head: snapshot([]).head, linked: false, extent: "checkout", indexLocked: true,
   } });
-  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  await act(async () => view.update({ ...panel, project: { ...workspace, instance: "next" } }));
   const point = { id: "saved", timestamp: 100, count: 1 };
   vi.mocked(git.discardPoints).mockResolvedValue({ ok: true, value: [point] });
   await act(async () => fetchButton("Restore discarded changes…").click());
@@ -2856,7 +2856,7 @@ it.each([true, false])("limits an export receipt to its own checkout when it set
     await act(async () => finish());
     expect(host.textContent).toContain("private-copy");
   }
-  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  await act(async () => view.update({ ...panel, project: { ...workspace, instance: "next" } }));
   expect(host.textContent).not.toContain("Exporting copies");
   expect(fetchButton("Restore discarded changes…").disabled).toBe(false);
   if (!early) await act(async () => finish());

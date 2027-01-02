@@ -26,7 +26,7 @@ pub mod wire;
 pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveProject};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wire::{
@@ -46,16 +46,16 @@ impl Roots {
     }
 
     pub(crate) fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
-        let ws = self.live.0.get(&target.workspace)?;
-        if ws.instance != target.instance || ws.assigned_at != target.assigned_at {
+        let project = self.live.0.get(&target.project)?;
+        if project.instance != target.instance || project.assigned_at != target.assigned_at {
             return None;
         }
         let folder = target.folder_id.as_deref();
         let at = match (&target.linked, &target.team) {
             (Some(_), Some(_)) => return None,
             // Its own grant is the source folder's. Losing that loses this.
-            (Some(_), None) => ws.linked_source(folder?)?,
-            (None, team) => ws.git_directory(team.as_ref().map(|t| &t.id), folder)?,
+            (Some(_), None) => project.linked_source(folder?)?,
+            (None, team) => project.git_directory(team.as_ref().map(|t| &t.id), folder)?,
         };
         target.team.as_ref().is_none_or(|team| team.assigned_at == at.assigned_at).then_some(at)
     }
@@ -63,11 +63,11 @@ impl Roots {
 
 /// Whether what Git shows of a project is no longer the same. Directories
 /// held by panes alone are not Git's: every other field counts.
-fn project_changed(before: Option<&Arc<LiveWorkspace>>, now: Option<&Arc<LiveWorkspace>>) -> bool {
+fn project_changed(before: Option<&Arc<LiveProject>>, now: Option<&Arc<LiveProject>>) -> bool {
     let (Some(before), Some(now)) = (before, now) else {
         return before.is_some() || now.is_some();
     };
-    let LiveWorkspace { instance, assigned_at, generation, folders, teams, git_folders, unproven, starts: _ } = &**before;
+    let LiveProject { instance, assigned_at, generation, folders, teams, git_folders, unproven, starts: _ } = &**before;
     *instance != now.instance || *assigned_at != now.assigned_at || *generation != now.generation
         || *folders != now.folders || *teams != now.teams
         || *git_folders != now.git_folders || *unproven != now.unproven
@@ -636,7 +636,7 @@ pub(crate) enum Effect {
         catalog: Catalog,
         ask: u64,
         key: String,
-        project: Option<Arc<LiveWorkspace>>,
+        project: Option<Arc<LiveProject>>,
     },
     StopCatalog(CatalogSlot),
     StopRequirements,
@@ -767,8 +767,8 @@ impl State {
                 self.clear(GitFailure::Revoked, effects);
                 return;
             }
-            let workspace = &selected.target.workspace;
-            if project_changed(previous.live.0.get(workspace), self.roots.live.0.get(workspace)) {
+            let project = &selected.target.project;
+            if project_changed(previous.live.0.get(project), self.roots.live.0.get(project)) {
                 let slot = CatalogSlot::ProjectWorktrees;
                 if let Some(ask) = selected.catalogs.remove(&slot) {
                     effects.push(Effect::StopCatalog(slot));
@@ -1116,7 +1116,7 @@ impl State {
                 // A folder resolved as unproven has no recorded repository to
                 // hold the checkout to.
                 let folder = target.folder_id.as_ref()
-                    .and_then(|id| self.roots.live.0[&target.workspace].git_folders.get(id))
+                    .and_then(|id| self.roots.live.0[&target.project].git_folders.get(id))
                     .map(|folder| Box::new(folder.clone()));
                 let linked = target.linked.clone();
                 self.selected = Some(Selection {
@@ -1508,7 +1508,7 @@ impl State {
             effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
         }
         let project = (catalog == Catalog::ProjectWorktrees)
-            .then(|| self.roots.live.0.get(&current.target.workspace).cloned())
+            .then(|| self.roots.live.0.get(&current.target.project).cloned())
             .flatten();
         effects.push(Effect::ReadCatalog { catalog, ask, key: current.key.clone(), project });
     }
@@ -1559,12 +1559,12 @@ mod tests {
     mod index;
     mod sync;
     use super::*;
-    use keepdeck_lifecycle_api::{LiveWorkspace, WorkspaceId};
+    use keepdeck_lifecycle_api::{LiveProject, ProjectId};
     use std::collections::BTreeMap;
 
     fn target() -> GitTarget {
         GitTarget {
-            workspace: WorkspaceId("ws-1".into()),
+            project: ProjectId("ws-1".into()),
             instance: "first".into(),
             assigned_at: 4,
             team: None, folder_id: Some("root".into()), linked: None,
@@ -1572,7 +1572,7 @@ mod tests {
     }
 
     fn roots(version: u64) -> Roots {
-        let ws = LiveWorkspace {
+        let project = LiveProject {
             instance: target().instance,
             teams: BTreeMap::new(),
             git_folders: BTreeMap::new(),
@@ -1589,8 +1589,8 @@ mod tests {
         Roots {
             version,
             live: LiveRoots(Arc::new(BTreeMap::from([(
-                target().workspace,
-                Arc::new(ws),
+                target().project,
+                Arc::new(project),
             )]))),
         }
     }
@@ -2107,11 +2107,11 @@ mod tests {
         fn project_roots(version: u64, generation: u64) -> Roots {
             let mut state = roots(1);
             state.version = version;
-            let workspace = Arc::make_mut(&mut state.live.0)
-                .get_mut(&target().workspace)
+            let project = Arc::make_mut(&mut state.live.0)
+                .get_mut(&target().project)
                 .unwrap();
             let other = LiveDirectory { cwd: "/other".into(), assigned_at: 4, generation };
-            Arc::make_mut(workspace).folders.insert("other".into(), other);
+            Arc::make_mut(project).folders.insert("other".into(), other);
             state
         }
 
@@ -2144,9 +2144,9 @@ mod tests {
         // A pane holding its own directory is nothing Git reads here.
         let mut held = original.clone();
         held.version = 3;
-        let workspace = Arc::make_mut(&mut held.live.0).get_mut(&target().workspace).unwrap();
+        let project = Arc::make_mut(&mut held.live.0).get_mut(&target().project).unwrap();
         let start = LiveDirectory { cwd: "/old".into(), assigned_at: 4, generation: 9 };
-        Arc::make_mut(workspace).starts.insert(start.cwd.clone(), start);
+        Arc::make_mut(project).starts.insert(start.cwd.clone(), start);
         let next = update(&waiting, Event::Roots(held));
         assert!(next.effects.is_empty());
         let waiting = next.state.unwrap();

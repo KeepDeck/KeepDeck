@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Settings } from "../domain/settings";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import {
   createNotificationCenter,
@@ -38,7 +38,7 @@ function withNotificationPrefs(
 
 const paneSource = {
   type: "pane",
-  workspace: { id: "ws-1", instance: createWorkspaceInstance() },
+  project: { id: "ws-1", instance: createProjectInstance() },
   paneId: "p-1",
 } as const;
 
@@ -242,7 +242,7 @@ describe("notificationCenter", () => {
   });
 
   describe("by how loud an entry is", () => {
-    const about = (taskId: string) => ({ type: "tasks", workspace: paneSource.workspace, taskId }) as const;
+    const about = (taskId: string) => ({ type: "tasks", project: paneSource.project, taskId }) as const;
     const banners = () => notifyIpc.sendSystemNotification.mock.calls.map(([{ title }]) => title);
     const unread = () => getNotifications().filter((one) => one.readAt === undefined).map((one) => one.title);
 

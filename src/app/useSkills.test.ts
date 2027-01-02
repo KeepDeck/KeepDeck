@@ -197,9 +197,9 @@ describe("the skills library hook", () => {
   it("remove reloads, and a failure keeps the list", async () => {
     await mount();
     await act(async () => {
-      await view.remove({ kind: "workspace", wsId: "ws-2" }, "review");
+      await view.remove({ kind: "project", projectId: "ws-2" }, "review");
     });
-    expect(library.remove).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-2" }, "review", null);
+    expect(library.remove).toHaveBeenCalledWith({ kind: "project", projectId: "ws-2" }, "review", null);
     expect(library.list).toHaveBeenCalledTimes(2);
 
     library.remove.mockRejectedValueOnce(new Error("busy"));

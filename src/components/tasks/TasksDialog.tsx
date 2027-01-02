@@ -3,7 +3,7 @@ import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead
 import type { AgentInfo } from "../../domain/agents";
 import { BackIcon } from "@keepdeck/ui-kit/icons";
 import { Segmented, type SegmentedOption } from "@keepdeck/ui-kit/Segmented";
-import type { TasksBy, Workspace } from "../../domain/deck";
+import type { TasksBy, Project } from "../../domain/deck";
 import { DIALOG_WORDS, FIELD_WORDS, QUERY_WORDS, SPOTLIGHT_WORDS, TREE_WORDS, filterOf, saysTransferRefused, taskSessionsView, tasksDialogView, type BoardTarget, type PlaceholderView, type TaskFocus, type TopView } from "../../presentation/tasks";
 import { Button } from "../../ui/Button";
 import { CloseButton } from "../../ui/CloseButton";
@@ -31,22 +31,22 @@ interface TasksDialogProps {
   navigation: PaletteNavigation;
   /** The boards as the runtime hands them out: the feed and their doors. */
   tasks: BoardAccess;
-  /** The workspace whose boards these are; null when none is open. */
-  workspace: Workspace | null;
+  /** The project whose boards these are; null when none is open. */
+  project: Project | null;
   /** The team the stage has open as the dialog opens — the board it
    * starts on. Read once: the stage moving under the dialog (an agent
    * focusing a pane) does not move the board. */
   stageTeam: string | null;
   /** The team whose board the dialog was opened on, when its door named
-   * one: it comes before the stage's, in its own workspace. */
+   * one: it comes before the stage's, in its own project. */
   target: BoardTarget | null;
-  /** The task the dialog is on, with its workspace — the modal router's, so
+  /** The task the dialog is on, with its project — the modal router's, so
    * a notification and a click select through one seam. */
   focus: TaskFocus | null;
-  onFocus(workspaceId: string, taskId: string | null): void;
+  onFocus(projectId: string, taskId: string | null): void;
   onClose(): void;
   panes: PaneDoors;
-  /** The workspace a notification took the person from, by name, while there
+  /** The project a notification took the person from, by name, while there
    * is a way back to it; and that way: the dialog closed, it on screen. */
   backTo: string | null;
   onBack(): void;
@@ -56,38 +56,38 @@ interface TasksDialogProps {
   artifactReads: ArtifactsRegistryReadPort;
   /** Opens an address in the user's browser; the same function each time. */
   onOpenUrl(url: string): void;
-  /** How the list of this workspace's board is laid out — its view's, kept
+  /** How the list of this project's board is laid out — its view's, kept
    * by the deck — and the writes of it. */
   boardFolds: BoardFolds;
   /** The tasks opened last on it, kept there too. */
   recentTasks: RecentTasks;
-  /** The workspace's recorded sessions and the index they are looked up in,
+  /** The project's recorded sessions and the index they are looked up in,
    * for the trace on a task's card. */
   sessions: TaskSessionReads;
   agents: readonly AgentInfo[];
 }
 
 /**
- * The Tasks dialog. Another workspace is another board: when the active
- * workspace changes under it (an agent can switch it while the dialog is
- * up), the board opens anew from that workspace's stage instead of
+ * The Tasks dialog. Another project is another board: when the active
+ * project changes under it (an agent can switch it while the dialog is
+ * up), the board opens anew from that project's stage instead of
  * keeping a choice that names a team the new one does not have. The open
- * task is the modal router's, and its workspace's: the new board does not
- * open it, and it is open again once its own workspace is back.
+ * task is the modal router's, and its project's: the new board does not
+ * open it, and it is open again once its own project is back.
  */
 export function TasksDialog(props: TasksDialogProps) {
-  return <WorkspaceBoard key={props.workspace?.id ?? ""} {...props} />;
+  return <ProjectBoard key={props.project?.id ?? ""} {...props} />;
 }
 
 /**
- * One workspace's boards — the team's list, with one task open on the
+ * One project's boards — the team's list, with one task open on the
  * right. The shell renders and
  * emits; every transition is the hook's and every word the presentation's.
  */
-function WorkspaceBoard({
+function ProjectBoard({
   navigation,
   tasks,
-  workspace,
+  project,
   stageTeam,
   target,
   focus,
@@ -106,7 +106,7 @@ function WorkspaceBoard({
 }: TasksDialogProps) {
   const now = useWallClock(0, true);
   const surface = useRef<HTMLDivElement>(null);
-  const board = useBoardDialog(tasks, workspace, { target, stageTeam }, focus, onFocus, onClose, panes, now, artifactReads, boardFolds, recentTasks, surface);
+  const board = useBoardDialog(tasks, project, { target, stageTeam }, focus, onFocus, onClose, panes, now, artifactReads, boardFolds, recentTasks, surface);
   const mentions = useTaskSessions(board.detail?.id ?? null, sessions);
   const sessionsOf = useCallback((open: boolean) => taskSessionsView(sessions.records, mentions, agents, now, open), [sessions.records, mentions, agents, now]);
   // Escape peels one layer; which one, and whether that is the dialog
@@ -118,7 +118,7 @@ function WorkspaceBoard({
     ladder: board.ladder,
     drag: board.drag,
     inFlight: board.inFlight,
-    workspace: workspace?.name ?? null,
+    project: project?.name ?? null,
     backTo,
     teams: board.teams,
     choice: board.choice,

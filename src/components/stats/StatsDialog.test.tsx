@@ -7,12 +7,12 @@ import { statusOf } from "../../presentation/stats/ledgerStatus.testSupport";
 import type { LedgerStatus } from "../../ipc/generated/usage/LedgerStatus";
 import type { UsageBackup } from "../../ipc/generated/usage/UsageBackup";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
-import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import type { UsedProject } from "../../ipc/generated/usage/UsedProject";
 import type { UsageFeedSnapshot } from "../../app/usageFeed";
 import type { UsageRepairSnapshot } from "../../app/usageRepairFeed";
 import { repairRow, repairsOf } from "../../presentation/stats/repairView.testSupport";
 import { awardsTold } from "../../presentation/stats/awards.testSupport";
-import { achievementsReply, breakdownReply, overviewReply, sumOf, weeklyReply, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
+import { achievementsReply, breakdownReply, overviewReply, sumOf, weeklyReply, projectGroup, projectOf } from "../../presentation/stats/usageReply.testSupport";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import { agentLimits, HOUR, LIMITS_NOW, limitsStanding } from "../../presentation/usage/limits.testSupport";
 
@@ -123,8 +123,8 @@ const achievements = () => handed(panels.achievements, "Achievements");
 const NO_SESSIONS = { held: () => false, reveal: () => {} };
 
 /** The deck has KeepDeck still, and Docs no more. */
-const KEEPDECK = workspaceOf("KeepDeck");
-const DOCS = workspaceOf("Docs");
+const KEEPDECK = projectOf("KeepDeck");
+const DOCS = projectOf("Docs");
 const DECK = [{ id: "KeepDeck", name: "KeepDeck", folders: [{ path: KEEPDECK.folder }] }];
 
 /** A link that opens a tab of the dialog, wherever it was clicked. */
@@ -139,12 +139,12 @@ function useTab(initialTab: StatsTab) {
   return { tab, onSelectTab };
 }
 
-function Host({ initialTab = "overview", workspaces = DECK, sessions = NO_SESSIONS }: { initialTab?: StatsTab; workspaces?: typeof DECK; sessions?: typeof NO_SESSIONS }) {
-  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), workspaces, sessions });
+function Host({ initialTab = "overview", projects = DECK, sessions = NO_SESSIONS }: { initialTab?: StatsTab; projects?: typeof DECK; sessions?: typeof NO_SESSIONS }) {
+  return createElement(UsageStats, { ...useTab(initialTab), view: useStatsView(), projects, sessions });
 }
 
 function DialogHost({ onClose = () => {} }: { onClose?: () => void }) {
-  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), workspaces: DECK, sessions: NO_SESSIONS, onClose });
+  return createElement(StatsDialog, { ...useTab("overview"), view: useStatsView(), projects: DECK, sessions: NO_SESSIONS, onClose });
 }
 
 const NOW = Date.parse("2026-07-22T12:00:00.000Z");
@@ -292,7 +292,7 @@ describe("UsageStats", () => {
     figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     clickTab("Breakdown");
     expect(breakdown().reply).toBe(figures.snapshot.reply);
-    expect(breakdown().view).toMatchObject({ dimension: "workspace", order: "amount" });
+    expect(breakdown().view).toMatchObject({ dimension: "project", order: "amount" });
 
     figures.snapshot = { ...figures.snapshot, reply: weeklyReply() };
     clickTab("Weekly");
@@ -376,16 +376,16 @@ describe("UsageStats", () => {
   it("asks for the opened group's sessions, keeps it open over another tab, and shut under another grouping", () => {
     figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
-    const opened = { kind: "workspace", identity: KEEPDECK.identity } as const;
+    const opened = { kind: "project", identity: KEEPDECK.identity } as const;
     act(() => breakdown().view.selectOpened(opened));
-    const withIt = [["workspace", null], ["session", opened]];
+    const withIt = [["project", null], ["session", opened]];
     expect(askedGroups()).toEqual(withIt);
     clickTab("Limits");
     clickTab("Breakdown");
     expect(askedGroups()).toEqual(withIt);
     act(() => breakdown().view.selectDimension("agent"));
     expect(askedGroups()).toEqual([["agent", null]]);
-    act(() => breakdown().view.selectDimension("workspace"));
+    act(() => breakdown().view.selectDimension("project"));
     expect(askedGroups()).toEqual(withIt);
   });
 
@@ -393,10 +393,10 @@ describe("UsageStats", () => {
     figures.snapshot = { ...figures.snapshot, reply: breakdownReply() };
     act(() => root.render(createElement(Host, { initialTab: "breakdown" })));
     const asked = figures.asked;
-    const workspaces = DECK.map((workspace) => ({ ...workspace, name: "Renamed" }));
+    const projects = DECK.map((project) => ({ ...project, name: "Renamed" }));
     const sessions = { ...NO_SESSIONS, held: () => true };
-    act(() => root.render(createElement(Host, { initialTab: "breakdown", workspaces, sessions })));
-    expect(breakdown()).toMatchObject({ deck: workspaces, sessions });
+    act(() => root.render(createElement(Host, { initialTab: "breakdown", projects, sessions })));
+    expect(breakdown()).toMatchObject({ deck: projects, sessions });
     // The feed looks again only for another array.
     expect(figures.asked).toBe(asked);
   });
@@ -604,11 +604,11 @@ describe("UsageStats", () => {
     expect(providers().limits).toBe(limits.standing);
   });
 
-  it("narrows Overview and Breakdown to a workspace picked from the menu, idles it on Limits, and clears it", () => {
-    const menuReply = (docs: UsedWorkspace) => overviewReply({ groups: { workspace: [workspaceGroup(KEEPDECK, sumOf({ input: 9 })), workspaceGroup(docs, sumOf({ input: 1 }))] } });
+  it("narrows Overview and Breakdown to a project picked from the menu, idles it on Limits, and clears it", () => {
+    const menuReply = (docs: UsedProject) => overviewReply({ groups: { project: [projectGroup(KEEPDECK, sumOf({ input: 9 })), projectGroup(docs, sumOf({ input: 1 }))] } });
     figures.snapshot = { reply: menuReply(DOCS), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
-    const menu = () => present(pickerNamed("Scope", host), "the workspace menu");
+    const menu = () => present(pickerNamed("Scope", host), "the project menu");
     expect(menu().textContent).toBe("All projects");
     expect(figures.asked[0]).toMatchObject({ scope: null });
 

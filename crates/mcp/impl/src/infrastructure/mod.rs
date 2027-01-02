@@ -148,7 +148,7 @@ impl Connections {
         }
         let result = result.map_err(|failure| {
             if let Target::Http { url, oauth: Some(id), .. } = &recipe.target {
-                let status = self.accounts.status(recipe.workspace.as_deref(), url, id);
+                let status = self.accounts.status(recipe.project.as_deref(), url, id);
                 if matches!(status, crate::McpLoginResult::Expired | crate::McpLoginResult::Account { expired: true, .. }) {
                     return Failure::SignInRequired;
                 }
@@ -164,10 +164,10 @@ impl Connections {
     /// Restart the server a library entry names, for every terminal that uses
     /// it. How many there were: terminals share one or have their own. One that
     /// did not start again is tried anew by the next request or restart.
-    pub async fn restart(&self, server: &str, workspace: Option<&str>) -> Result<usize, Failure> {
+    pub async fn restart(&self, server: &str, project: Option<&str>) -> Result<usize, Failure> {
         let running: Vec<_> = {
             let pool = self.pool.lock().unwrap();
-            let bindings = pool.state.bindings(server, workspace).into_values();
+            let bindings = pool.state.bindings(server, project).into_values();
             bindings
                 .filter_map(|binding| Some((pool.clients.get(&binding.id)?.clone(), binding)))
                 .collect()

@@ -4,21 +4,21 @@ import type { ArtifactMetaRow } from "../../domain/artifacts/rowRef";
  * What the registry's body shows — the presentation model, decided away
  * from the markup.
  *
- * Five states that look alike from the outside: no workspace, a read
- * still out, a store that refused, a workspace with nothing in it, and
+ * Five states that look alike from the outside: no project, a read
+ * still out, a store that refused, a project with nothing in it, and
  * rows. Telling them apart is a decision, not a rendering. Left in the
  * JSX it was a chain of ternaries that the next state would have to be
  * threaded into by hand, beside the elements it also lays out, and with
  * no way to check the classification without a DOM.
  */
 export type ArtifactsView =
-  | { kind: "noWorkspace" }
+  | { kind: "noProject" }
   | { kind: "loading" }
   /** The store said why it cannot answer; its words, verbatim. */
   | { kind: "refusal"; message: string }
   | { kind: "empty" }
-  /** A workspace that HAS artifacts, none of which the query names. A
-   * different sentence from an empty workspace, and the difference is
+  /** A project that HAS artifacts, none of which the query names. A
+   * different sentence from an empty project, and the difference is
    * the only thing that tells a user their search was the problem. It
    * carries a banner for the same reason the rows arm does: this is a
    * list we HAVE, and news about it belongs beside it. */
@@ -40,16 +40,16 @@ export type ArtifactsView =
  * the query left rows on screen or none — so a read that fails while a
  * list is up never takes the list, or the box that filters it, away; the
  * banner carries the news instead. A refusal outranks emptiness, so a
- * store that could not answer is never read as a workspace that has
+ * store that could not answer is never read as a project that has
  * published nothing.
  */
 export function viewOf(
-  workspaceId: string | null,
+  projectId: string | null,
   rows: readonly ArtifactMetaRow[] | null,
   error: string | null,
   query: string,
 ): ArtifactsView {
-  if (workspaceId === null) return { kind: "noWorkspace" };
+  if (projectId === null) return { kind: "noProject" };
   if (rows === null) return { kind: "loading" };
   const matched = matching(rows, query);
   if (matched.length > 0) return { kind: "rows", rows: matched, banner: error };
@@ -75,7 +75,7 @@ export function viewOf(
  * answer nothing to the one identifier the feature hands out.
  *
  * No index and no cache: the rows in hand ARE the population — the
- * store lists a workspace whole — and each is an id and a title, so a
+ * store lists a project whole — and each is an id and a title, so a
  * pass over a thousand of them costs less than the keystroke that asked.
  */
 export function matching(
@@ -137,7 +137,7 @@ export function placeholderView(
   view: Exclude<ArtifactsView, { kind: "rows" }>,
 ): PlaceholderView {
   switch (view.kind) {
-    case "noWorkspace":
+    case "noProject":
       return {
         title: headline("No project open"),
         detail: "Artifacts belong to a project — open one first",

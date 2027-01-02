@@ -63,7 +63,7 @@ describe("the lifecycle's wire, as the page takes it", () => {
 
   it("calls a source forgotten exactly when Rust does", () => {
     for (const { source, forgotten: verdict } of verdicts) {
-      expect(isForgotten(forgotten, { workspace: source.workspaceId, team: source.team, pane: source.pane }), JSON.stringify(source)).toBe(verdict);
+      expect(isForgotten(forgotten, { project: source.projectId, team: source.team, pane: source.pane }), JSON.stringify(source)).toBe(verdict);
     }
   });
 

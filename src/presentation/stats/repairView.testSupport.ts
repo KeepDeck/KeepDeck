@@ -17,7 +17,7 @@ export function repairRow(over: Partial<UsageRepairRow> = {}): UsageRepairRow {
     costUsd: 0.25,
     run: { firstAt: HALF_PAST_TWO - 1, lastAt: HALF_PAST_TWO, calls: 12 },
     booked: { input: 100, output: 900, cacheRead: 2_500 },
-    place: { workspaceId: "ws-1", workspaceName: "Docs", workspaceCwd: "/docs", paneId: "pane-1", paneName: "claude" },
+    place: { projectId: "ws-1", projectName: "Docs", projectCwd: "/docs", paneId: "pane-1", paneName: "claude" },
     ...over,
   };
 }

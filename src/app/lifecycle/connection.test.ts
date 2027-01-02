@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { StoredJournal } from "../journalPersistence";
 import type { DeckLoad } from "../../domain/lifecycle";
-import type { Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { Project } from "../../domain/deck";
+import { createProjectInstance } from "../../domain/projectInstance";
 import type { Due } from "../../ipc/generated/lifecycle/Due";
 import { starts, versioned } from "../../ipc/generated/lifecycle/examples";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
@@ -19,13 +19,13 @@ const BOOTED: Reply = { kind: "answered", answer: { kind: "booted", finishing: [
 const BUSY: Reply = { kind: "answered", answer: { kind: "refused", refusal: { kind: "busy" } } };
 const PAGE = 2;
 
-const ws: Workspace = { id: "ws-a", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [] };
-const remove: Due = { id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "removeWorkspace", workspace: ws.id } };
-const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, workspaces: {}, panes: {} };
+const project: Project = { id: "ws-a", instance: createProjectInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [] };
+const remove: Due = { id: { op: 1, index: 0 }, owner: "deck", cmd: { kind: "removeProject", project: project.id } };
+const STARTS: StartFacts = { seq: 3, deckRev: 1, active: "ws-a", catalogReady: false, contextReady: true, projects: {}, panes: {} };
 
 function rig(history?: Promise<StoredJournal | null>) {
   const order: string[] = [];
-  let loaded: { workspaces: readonly Workspace[]; load: DeckLoad; legacy: boolean } | null = null;
+  let loaded: { projects: readonly Project[]; load: DeckLoad; legacy: boolean } | null = null;
   const loadListeners = new Set<() => void>();
   const ports = {
     sendStartFacts: vi.fn<LifecycleConnectionPorts["sendStartFacts"]>().mockResolvedValue(undefined),
@@ -85,15 +85,15 @@ function rig(history?: Promise<StoredJournal | null>) {
     booted,
     stopped,
     connection,
-    load(load: DeckLoad, workspaces: readonly Workspace[] = [ws]) {
-      loaded = { workspaces, load, legacy: !!history };
+    load(load: DeckLoad, projects: readonly Project[] = [project]) {
+      loaded = { projects, load, legacy: !!history };
       for (const listener of [...loadListeners]) listener();
     },
   };
 }
 
 describe("connectLifecycle", () => {
-  it.each([true, false])("removes a workspace only on the restored deck (present: %s)", async present => {
+  it.each([true, false])("removes a project only on the restored deck (present: %s)", async present => {
     const r = rig();
     const store = createDeckStore();
     const queue = deckQueue(store);
@@ -111,15 +111,15 @@ describe("connectLifecycle", () => {
       expect(r.snapshot.current()?.starts?.seq).toBe(80);
       expect(r.carry).not.toHaveBeenCalled();
       expect(r.snapshot.due(remove.id)).toBe(false);
-      if (present) store.dispatch({ type: "hydrate", state: { ...store.getSnapshot(), activeId: ws.id, workspaces: [ws] } });
-      r.load("loaded", store.getSnapshot().workspaces);
+      if (present) store.dispatch({ type: "hydrate", state: { ...store.getSnapshot(), activeId: project.id, projects: [project] } });
+      r.load("loaded", store.getSnapshot().projects);
       await vi.waitFor(() => expect(r.ports.sendStartFacts).toHaveBeenCalledOnce());
       r.hear(2, 81, true, [remove], 1);
       expect(r.carry).not.toHaveBeenCalled();
       r.hear(3, 81, true, [remove]);
       await vi.waitFor(() => expect(r.answer).toHaveBeenCalledExactlyOnceWith(remove.id,
         present ? { kind: "applied", revision: 2 } : { kind: "unchanged", revision: 0 }));
-      expect(store.getSnapshot().workspaces).toEqual([]);
+      expect(store.getSnapshot().projects).toEqual([]);
       r.hear(4, 81, true, [remove]);
       expect(r.carry).toHaveBeenCalledExactlyOnceWith(remove);
     } finally {
@@ -169,7 +169,7 @@ describe("connectLifecycle", () => {
     expect(r.order).toEqual(["subscribe", "handshake"]);
     const [facts, load, starts] = r.ports.handshake.mock.calls[0];
     expect(load).toBe("quarantined");
-    expect(facts.workspaces.map((w) => w.id)).toEqual(["ws-a"]);
+    expect(facts.projects.map((w) => w.id)).toEqual(["ws-a"]);
     // The page's first facts about its panes go with it.
     expect(starts).toBe(STARTS);
     r.hear(1, starts.seq);

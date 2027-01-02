@@ -1,6 +1,6 @@
 # keepdeck-lifecycle
 
-The lifecycle of KeepDeck's workspaces, teams and panes — creating them,
+The lifecycle of KeepDeck's projects, teams and panes — creating them,
 seating agents, continuing conversations, closing, archiving — as pure rules
 written on `keepdeck-fsm` (`crates/keepdeck-fsm`). One machine with one
 queue: every intent, every result of work and every timer goes through it one
@@ -19,14 +19,14 @@ Processes are stopped by the sessions machine, a feature of its own.
 
 | Module | Owns |
 |---|---|
-| `domain::ids` | The names the lifecycle gives: workspace and team tokens drawn by the door; pane, operation, permit and attempt counters that only grow within a launch; the exact id of a command |
+| `domain::ids` | The names the lifecycle gives: project and team tokens drawn by the door; pane, operation, permit and attempt counters that only grow within a launch; the exact id of a command |
 | `domain::dir` | A directory's key — trailing slashes and surrounding space make no other folder |
 | `domain::doors` | The port to what the lifecycle needs beyond its journal: git, the stores, the sessions machine, the start boundary |
 | `domain::model` | The closed set of intents, how each meets another (exclusive, additive, gated), which keep a journal entry, the consent a Close carries, the refusals and the answer, and the strategy of each teardown |
 | `domain::command` | The commands to the data owners that stay in TS — deck, boards, mail, launch state, notices, the fork step — and their answers |
 | `domain::journal` | What the entry of an unfinished operation holds |
-| `domain::places` | A team's place — `kd-<ws>-N`, `kd/<ws>/N` — and the first one nobody holds |
-| `domain::world` | The living part of the deck as the machine keeps it: workspaces, teams and where they run, panes |
+| `domain::places` | A team's place — `kd-<project>-N`, `kd/<project>/N` — and the first one nobody holds |
+| `domain::world` | The living part of the deck as the machine keeps it: projects, teams and where they run, panes |
 | `domain::machine` | The machine itself — `State`, `Event`, `Effect`, `update`, `work` — and the snapshot TS reads |
 | `infrastructure::journal` | The journal on disk: one file per entry, written atomically; an entry's file name and format; how boot reads the files back |
 | `infrastructure::handler` | The machine's effects carried out: the journal, the doors, the replies to whoever requested |
@@ -42,10 +42,10 @@ true. Inside, by module:
 
 | `domain::machine::…` | Owns |
 |---|---|
-| `capture` | Who goes first: exclusive operations hold a pane, a team, a workspace or a folder; additive ones go one after another; a Close takes over a creation and an archive, a workspace close joins a disband |
+| `capture` | Who goes first: exclusive operations hold a pane, a team, a project or a folder; additive ones go one after another; a Close takes over a creation and an archive, a project close joins a disband |
 | `launch` | Permits for one owner and one target, spent by one admission; the sessions the sessions machine reports; a late session of something forgotten is stopped |
 | `teardown` | The one core of every teardown: queued behind the additive operations begun before it, journaled with its final membership, «forgotten» and «retire», rows and stops, the start boundary, the plan read before the first removal, the steps, the debt |
-| `create` | Workspaces, teams with their places and tickets, seats, resumes, relocations, and the fork — finished only once its launch is bound, rolled back whole otherwise |
+| `create` | Projects, teams with their places and tickets, seats, resumes, relocations, and the fork — finished only once its launch is bound, rolled back whole otherwise |
 | `boot` | The barrier, the handshake with its five load states, the operations the journal left, the reconciliation |
 | `snapshot` | What TS sees: phases, each team's gates, «forgotten», the commands owed |
 
@@ -67,10 +67,18 @@ in the Git client.
 An entry is self-sufficient: the tail of its operation needs nothing else. It
 names no sessions — session ids start again with each launch.
 
-A file boot cannot read — corrupt, written by a newer build, misnamed — is
-never replayed and never kept: boot hands it back with its content, cut to a
-bound, for the log, and removes it. What it would have removed stays held
-by the place rules, as anything on disk does.
+Entries are written in format 2. Format 1 called a project a workspace: its
+keys are renamed in memory, and the file stays as it was until its operation
+writes it again or ends. Receipts name no format and are read by the key they
+have.
+
+An entry boot cannot read — corrupt, written by a newer build, misnamed — is
+never replayed. It is moved to `unread/`, over nothing kept there before, and
+boot goes on without it. What it would have removed stays held by the place
+rules, as anything on disk does. A receipt that does not read proves nothing;
+it and a stray file stay where they are. The log names these files and never
+their content. A folder that cannot be read, or an entry that cannot be moved,
+stops the start.
 
 ## Tests
 

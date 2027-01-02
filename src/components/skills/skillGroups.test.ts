@@ -8,9 +8,9 @@ const skill = (
   scope: LibrarySkill["scope"] = { kind: "global" },
 ): LibrarySkill => ({ scope, name, content: `body of ${name}` });
 
-const ws = (wsId: string): LibrarySkill["scope"] => ({
-  kind: "workspace",
-  wsId,
+const project = (projectId: string): LibrarySkill["scope"] => ({
+  kind: "project",
+  projectId,
 });
 
 describe("buildSkillGroups", () => {
@@ -27,16 +27,16 @@ describe("buildSkillGroups", () => {
     expect(buildSkillGroups(null, null).map((g) => g.label)).toEqual(["Global"]);
   });
 
-  it("adds the ACTIVE workspace only, and files its rows under it", () => {
-    const mine = skill("deploy", ws("ws-1"));
-    const other = skill("stale", ws("ws-2"));
+  it("adds the ACTIVE project only, and files its rows under it", () => {
+    const mine = skill("deploy", project("ws-1"));
+    const other = skill("stale", project("ws-2"));
     const groups = buildSkillGroups([skill("global-one"), mine, other], {
       id: "ws-1",
       name: "KeepDeck",
     });
     expect(groups.map((g) => g.label)).toEqual(["Global", "KeepDeck"]);
     expect(groups[1].items).toEqual([mine]);
-    // Another workspace's skill belongs to no group on screen — it is not
+    // Another project's skill belongs to no group on screen — it is not
     // silently swept into the active one.
     expect(groups.flatMap((g) => g.items)).not.toContain(other);
   });
@@ -77,16 +77,16 @@ describe("labelForScope", () => {
 
   it("names a scope from its own group", () => {
     expect(labelForScope(groups, { kind: "global" })).toBe("Global");
-    expect(labelForScope(groups, { kind: "workspace", wsId: "ws-1" })).toBe(
+    expect(labelForScope(groups, { kind: "project", projectId: "ws-1" })).toBe(
       "KeepDeck",
     );
   });
 
-  it("does NOT stamp the active workspace's name on a foreign scope", () => {
-    // The editor can outlive the switch that changed workspaces, and this
+  it("does NOT stamp the active project's name on a foreign scope", () => {
+    // The editor can outlive the switch that changed projects, and this
     // chip is the only thing on screen saying which library a save lands
     // in — answering "KeepDeck" for ws-2 would name the wrong library.
-    expect(labelForScope(groups, { kind: "workspace", wsId: "ws-2" })).toBe(
+    expect(labelForScope(groups, { kind: "project", projectId: "ws-2" })).toBe(
       "Project",
     );
   });

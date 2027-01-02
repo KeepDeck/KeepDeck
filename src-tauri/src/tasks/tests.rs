@@ -55,7 +55,7 @@ async fn the_boards_go_on_and_off_through_their_registry_and_follow_the_lifecycl
     assert_eq!((task.team_id.as_ref(), task.assignment_v), (None, 1), "the first roster releases the missing team's task");
     let heard = page.all();
     assert!(heard.iter().any(|message| matches!(message, Published::Store { .. })), "the store's standing told: {heard:?}");
-    let shown = heard.iter().any(|message| matches!(message, Published::Board { ws, life: 1, stage: BoardStage::Ready { .. }, .. } if ws == "ws-a"));
+    let shown = heard.iter().any(|message| matches!(message, Published::Board { project, life: 1, stage: BoardStage::Ready { .. }, .. } if project == "ws-a"));
     assert!(shown, "the board shown before it is said open: {heard:?}");
 }
 
@@ -68,7 +68,7 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     let state = TasksState::start(forget.gate(), states);
     let gate = forget.gate();
     let make = |title: &str| Op::Create { task: NewTask { team_id: Some("team-1".into()), title: title.into(), ..NewTask::default() }, uid: format!("uid-{title}"), blocks: None };
-    let lead = Source { workspace: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
+    let lead = Source { project: "ws-a".into(), team: Some("team-1".into()), pane: Some("pane-1".into()) };
     let agent = Actor::Agent { role: "lead".into(), team_id: "team-1".into(), manages_board: true };
     assert_eq!(state.intend(&gate, &lead, Actor::User, vec![], make("a"), None).await, Asked::Off);
     state.enable().await.unwrap();
@@ -90,10 +90,10 @@ async fn a_caller_the_gate_refuses_is_heard_closing_and_a_read_gives_the_store_s
     assert_eq!(found, Err(NotRead::Board(Unread::Refused(BoardRefusal::Closing))));
 }
 
-/// Both machines running: a workspace closed by the lifecycle has its board
+/// Both machines running: a project closed by the lifecycle has its board
 /// forgotten through the registry, and the lifecycle hears it and finishes.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
+async fn a_closed_project_s_board_is_forgotten_through_the_registry() {
     use crate::lifecycle::testing::{booted as lifecycle_booted, owners_until_idle_but, FakeDoors};
     use keepdeck_lifecycle::domain::command::Outcome;
     use keepdeck_lifecycle::domain::machine::Event;
@@ -107,7 +107,7 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     state.enable().await.unwrap();
     let store = state.db().unwrap();
     let make = Op::Create { task: NewTask { team_id: Some("team-r".into()), title: "a".into(), ..NewTask::default() }, uid: "uid-a".into(), blocks: None };
-    let source = Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: None };
+    let source = Source { project: "ws-a".into(), team: Some("team-r".into()), pane: None };
     assert!(matches!(state.intend(&gate, &source, Actor::User, vec![], make, None).await, Asked::Applied { unsaved: None, .. }));
 
     let carried = Arc::new(Mutex::new(Vec::new()));
@@ -121,14 +121,14 @@ async fn a_closed_workspace_s_board_is_forgotten_through_the_registry() {
     );
 
     // Closed as its dialog would: the agents it stops agreed to.
-    let asked = Intent::CloseWorkspace { workspace: crate::lifecycle::testing::ws(), consent: Consent::default() };
+    let asked = Intent::CloseProject { project: crate::lifecycle::testing::test_project_id(), consent: Consent::default() };
     let offer = keepdeck_lifecycle::domain::machine::queries::preview(&lifecycle.requester().machine().state().borrow().value, &asked);
-    let close = Intent::CloseWorkspace { workspace: crate::lifecycle::testing::ws(), consent: Consent { stops: offer.stops, ..Consent::default() } };
+    let close = Intent::CloseProject { project: crate::lifecycle::testing::test_project_id(), consent: Consent { stops: offer.stops, ..Consent::default() } };
     let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close }).await;
     assert!(matches!(response, keepdeck_fsm_runtime::request::Response::Replied(Reply::Accepted { .. })), "{response:?}");
     // Every other owner answers; the boards' commands are the link's.
     owners_until_idle_but(&lifecycle, &[Owner::Boards]).await;
-    assert!(store.base().with_store(|db| db.load_workspace("ws-a")).unwrap().is_none(), "its board's rows gone");
+    assert!(store.base().with_store(|db| db.load_project("ws-a")).unwrap().is_none(), "its board's rows gone");
     assert!(carried.lock().unwrap().contains(&Outcome::Applied { revision: None }), "the forget answered applied");
 }
 

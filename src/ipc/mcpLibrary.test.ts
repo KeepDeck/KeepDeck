@@ -38,7 +38,7 @@ describe("the MCP library invoke-key contract", () => {
     await saveMcpServer({ kind: "global" }, "github", "{}", false, null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_save", {
       scope: "global",
-      wsId: null,
+      projectId: null,
       name: "github",
       content: "{}",
       expectNew: false,
@@ -48,24 +48,24 @@ describe("the MCP library invoke-key contract", () => {
     // An agent's write names it, as the store's gate reads a writer.
     await ipcMcpStorage.save({ kind: "global" }, "github", "after", false, null, "before");
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_save", {
-      scope: "global", wsId: null, name: "github", expectNew: false, writer: null,
+      scope: "global", projectId: null, name: "github", expectNew: false, writer: null,
       content: { expected: "before", replacement: "after" },
     });
 
-    await saveMcpServer({ kind: "workspace", wsId: "ws-2" }, "fresh", "{}", true, { workspace: "ws-2", team: "team-1", pane: "pane-4" });
+    await saveMcpServer({ kind: "project", projectId: "ws-2" }, "fresh", "{}", true, { project: "ws-2", team: "team-1", pane: "pane-4" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_save", {
-      scope: "workspace",
-      wsId: "ws-2",
+      scope: "project",
+      projectId: "ws-2",
       name: "fresh",
       content: "{}",
       expectNew: true,
-      writer: { workspaceId: "ws-2", team: "team-1", pane: "pane-4" },
+      writer: { projectId: "ws-2", team: "team-1", pane: "pane-4" },
     });
 
-    await deleteMcpServer({ kind: "workspace", wsId: "ws-2" }, "github", null);
+    await deleteMcpServer({ kind: "project", projectId: "ws-2" }, "github", null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_delete", {
-      scope: "workspace",
-      wsId: "ws-2",
+      scope: "project",
+      projectId: "ws-2",
       name: "github",
       writer: null,
     });
@@ -73,7 +73,7 @@ describe("the MCP library invoke-key contract", () => {
     await renameMcpServer({ kind: "global" }, "old", "new", null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("mcp_library_rename", {
       scope: "global",
-      wsId: null,
+      projectId: null,
       from: "old",
       to: "new",
       writer: null,
@@ -82,10 +82,10 @@ describe("the MCP library invoke-key contract", () => {
 
   it("round-trips a scope through the wire and back", async () => {
     // The wire's two columns and the domain's one scope are inverses; a
-    // drift between them would file a workspace server as a global one.
+    // drift between them would file a project server as a global one.
     for (const scope of [
       { kind: "global" },
-      { kind: "workspace", wsId: "ws-7" },
+      { kind: "project", projectId: "ws-7" },
     ] satisfies McpScope[]) {
       await saveMcpServer(scope, "x", "{}", false, null);
       const sent = recordOf(tauri.invoke.mock.lastCall?.[1], "invoke args");
@@ -97,7 +97,7 @@ describe("the MCP library invoke-key contract", () => {
 
   it("the storage adapter hands rows up with a domain scope, not wire columns", async () => {
     tauri.invoke.mockResolvedValueOnce([
-      { scope: "global", wsId: null, name: "github", content: "{}" },
+      { scope: "global", projectId: null, name: "github", content: "{}" },
     ]);
     expect(await ipcMcpStorage.fetch()).toEqual([
       { scope: { kind: "global" }, name: "github", content: "{}" },

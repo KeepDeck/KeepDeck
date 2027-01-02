@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../../domain/deck/reducer.testSupport";
 import { createDeckStore } from "../deckStore";
 import { createRunViewStore } from "./view";
 
 describe("the run view's notes", () => {
   it("replaces the running team filter on each publication, including disconnect", () => {
-    const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+    const store = createDeckStore(deckState({ projects: [teamedProject("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let ready = true;
     const view = createRunViewStore(store, () => ready ? {
       starts: { page: 1, seq: 1, teams: {}, runningTeams: { "team-1": ["pane-1"] }, panes: {} }, gates: {},
@@ -18,7 +18,7 @@ describe("the run view's notes", () => {
   });
 
   it("only explains a failed start with a reason from that attempt", () => {
-    const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+    const store = createDeckStore(deckState({ projects: [teamedProject("ws-1", ["pane-1"])], activeId: "ws-1" }));
     let run = 4;
     const view = createRunViewStore(store, () => ({
       gates: {},
@@ -45,7 +45,7 @@ describe("the run view's notes", () => {
   });
 
   it("forgets what the person's earlier asks were told when they ask anew — never the start still under way", () => {
-    const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+    const store = createDeckStore(deckState({ projects: [teamedProject("ws-1", ["pane-1"])], activeId: "ws-1" }));
     const view = createRunViewStore(store, () => null);
     view.notePlanFailure("pane-1", 4, "the transcript store moved");
     view.markStartup("pane-1", { since: 1, slow: true });

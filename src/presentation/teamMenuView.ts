@@ -16,7 +16,7 @@ import {
   memberRefusal,
   type Team,
   type TeamActs,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import type { Refusal, TeamGates } from "../domain/lifecycle";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
@@ -135,11 +135,11 @@ function gateRefusal(refusal: Refusal | null | undefined): string | null {
 
 /**
  * Why a member cannot be added to this team now — what the machine's gate
- * says first (it is leaving, its workspace is archived), then the cap. The
+ * says first (it is leaving, its project is archived), then the cap. The
  * menu's line and the deck bar's door both say it, in the same words.
  */
-export function addMemberRefusal(ws: Pick<Workspace, "panes">, teamId: string, gates: TeamGates | null): string | null {
-  return gateRefusal(gates?.addMember) ?? memberRefusal(ws, teamId);
+export function addMemberRefusal(project: Pick<Project, "panes">, teamId: string, gates: TeamGates | null): string | null {
+  return gateRefusal(gates?.addMember) ?? memberRefusal(project, teamId);
 }
 
 /** Why this team's next sessions cannot be sent elsewhere now. It waits for
@@ -198,7 +198,7 @@ function shapeLine(
  * while it is not heard — each asking its
  * intent from `surface`. */
 export function teamMenuView(
-  ws: Workspace,
+  project: Project,
   team: Pick<Team, "id" | "location">,
   acts: TeamActs | null,
   surface: TeamMenuSurface,
@@ -212,7 +212,7 @@ export function teamMenuView(
       case "suspend":
         return { action, label: TEAM_MENU_WORDS.label.suspend, refusal: suspendRefusal(acts.suspend), separatorBefore };
       case "add-member":
-        return { action, label: TEAM_MENU_WORDS.label[action], refusal: addMemberRefusal(ws, team.id, acts.gates), separatorBefore };
+        return { action, label: TEAM_MENU_WORDS.label[action], refusal: addMemberRefusal(project, team.id, acts.gates), separatorBefore };
       case "change-directory":
         return { action, label: TEAM_MENU_WORDS.label[action], refusal: changeDirectoryRefusal(team, acts.gates), separatorBefore };
       case "disband":

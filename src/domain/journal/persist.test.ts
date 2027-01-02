@@ -17,7 +17,7 @@ const EVENTS: JournalEvent[] = [
   {
     e: "bound",
     v: 1,
-    wsId: "ws-1",
+    projectId: "ws-1",
     record: {
       agent: "codex",
       sessionId: "s-1",
@@ -31,15 +31,15 @@ const EVENTS: JournalEvent[] = [
       paneId: "pane-1",
     },
   },
-  { e: "sealed", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", title: "auth bug", at: T },
-  { e: "ran", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
-  { e: "deleted", v: 1, wsId: "ws-1", agent: "codex", sessionId: "s-1", at: T },
-  { e: "wsDeleted", v: 1, wsId: "ws-1", at: T },
-  { e: "wsClosing", v: 1, wsId: "ws-2", at: T },
+  { e: "sealed", v: 1, projectId: "ws-1", agent: "codex", sessionId: "s-1", title: "auth bug", at: T },
+  { e: "ran", v: 1, projectId: "ws-1", agent: "codex", sessionId: "s-1", choice: { id: "alpha", effort: "high" }, at: T },
+  { e: "deleted", v: 1, projectId: "ws-1", agent: "codex", sessionId: "s-1", at: T },
+  { e: "projectDeleted", v: 1, projectId: "ws-1", at: T },
+  { e: "projectClosing", v: 1, projectId: "ws-2", at: T },
   {
     e: "record",
     v: 1,
-    wsId: "ws-2",
+    projectId: "ws-2",
     record: {
       agent: "kimi",
       sessionId: "s-9",
@@ -64,9 +64,9 @@ describe("journal line codec", () => {
     const lines = [
       encodeJournalEvent(EVENTS[0]),
       '{"e":"bound","v":1',
-      '{"e":"sealed","v":1,"wsId":"ws-1"}',
+      '{"e":"sealed","v":1,"projectId":"ws-1"}',
       "[]",
-      '{"e":"deleted","v":1,"wsId":"ws-1","agent":null,"sessionId":"s-1","at":"2"}',
+      '{"e":"deleted","v":1,"projectId":"ws-1","agent":null,"sessionId":"s-1","at":"2"}',
     ];
     const decoded = decodeJournalLines(lines);
     expect(decoded.events).toEqual([EVENTS[0]]);
@@ -76,19 +76,19 @@ describe("journal line codec", () => {
 
   it("a malformed word of what it ran on costs that word, never the record", () => {
     const record = { agent: "claude", sessionId: "s", cwd: "/x", boundAt: T, state: "closed", endedAt: T };
-    const line = (ran: unknown) => JSON.stringify({ e: "record", v: 1, wsId: "ws-1", record: { ...record, ran } });
+    const line = (ran: unknown) => JSON.stringify({ e: "record", v: 1, projectId: "ws-1", record: { ...record, ran } });
     for (const ran of [undefined, null, "alpha", { choice: { id: "" }, at: T }, { choice: { id: "alpha" } }]) {
-      expect(decodeJournalLines([line(ran)]).events).toStrictEqual([{ e: "record", v: 1, wsId: "ws-1", record }]);
+      expect(decodeJournalLines([line(ran)]).events).toStrictEqual([{ e: "record", v: 1, projectId: "ws-1", record }]);
     }
-    const ran = { e: "ran", v: 1, wsId: "ws-1", sessionId: "s", choice: { id: "alpha" }, at: T };
+    const ran = { e: "ran", v: 1, projectId: "ws-1", sessionId: "s", choice: { id: "alpha" }, at: T };
     const bad = [{ ...ran, choice: { id: "alpha", effort: 7 } }, { ...ran, sessionId: undefined }, { ...ran, at: undefined }];
     expect(decodeJournalLines(bad.map((event) => JSON.stringify(event)))).toMatchObject({ events: [], garbage: 3, foreign: 0 });
   });
 
   it("classifies a newer build's lines as foreign, not garbage", () => {
     const decoded = decodeJournalLines([
-      '{"e":"renamed","v":1,"wsId":"ws-1","at":"t"}',
-      '{"e":"sealed","v":2,"wsId":"ws-1","sessionId":"s","at":"t","extra":1}',
+      '{"e":"renamed","v":1,"projectId":"ws-1","at":"t"}',
+      '{"e":"sealed","v":2,"projectId":"ws-1","sessionId":"s","at":"t","extra":1}',
     ]);
     expect(decoded.events).toEqual([]);
     expect(decoded.garbage).toBe(0);
@@ -96,16 +96,16 @@ describe("journal line codec", () => {
   });
 
   it("recognizes the transient before flag in an old snapshot without discarding unknown fields", () => {
-    const stored = '{"e":"record","v":1,"wsId":"old","record":{"agent":"codex","sessionId":"s","cwd":"/repo","boundAt":"1","paneId":"p2","state":"live","ran":{"choice":{"id":"alpha"},"at":"2","before":true}}}';
+    const stored = '{"e":"record","v":1,"projectId":"old","record":{"agent":"codex","sessionId":"s","cwd":"/repo","boundAt":"1","paneId":"p2","state":"live","ran":{"choice":{"id":"alpha"},"at":"2","before":true}}}';
     const decoded = decodeJournalLines([
       stored,
       stored.replace('"before":true', '"before":true,"unknown":1'),
       stored.replace('"before":true', '"before":false'),
     ]);
     expect(decoded.cleanupLines).toEqual([
-      { kind: "history", workspace: "old" },
-      { kind: "protected", workspace: "old" },
-      { kind: "protected", workspace: "old" },
+      { kind: "history", project: "old" },
+      { kind: "protected", project: "old" },
+      { kind: "protected", project: "old" },
     ]);
     expect(decoded.events[0]).toMatchObject({ record: { ran: { choice: { id: "alpha" }, at: "2" } } });
     expect(decoded.events[0]).not.toHaveProperty("record.ran.before");

@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { JournalCleanupLine } from "./generated/lifecycle/JournalCleanupLine";
 
 /**
- * The workspace session journal's event log (`journal.jsonl`, [F8]). Lines
+ * The project session journal's event log (`journal.jsonl`, [F8]). Lines
  * are decoded and folded in `src/domain/journal`. The Rust side selects
  * which decoded lines can be pruned and serializes access to the file.
  */

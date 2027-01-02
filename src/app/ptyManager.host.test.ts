@@ -26,10 +26,10 @@ describe("the page's session registry, on the host", () => {
   });
 
 
-  /** A deck with a workspace to lease launches in, and a registry of its own. */
+  /** A deck with a project to lease launches in, and a registry of its own. */
   async function rig() {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     return { d, registry: d.sessionRegistry() };
   }
 

@@ -75,12 +75,12 @@ pub struct Access {
     grant: Arc<Grant>,
 }
 
-pub fn directory(root: &Path, workspace: Option<&str>) -> io::Result<PathBuf> {
-    match workspace {
+pub fn directory(root: &Path, project: Option<&str>) -> io::Result<PathBuf> {
+    match project {
         None => Ok(root.join("global")),
-        Some(ws) => {
-            require_safe(ws, "workspace id").map_err(io::Error::other)?;
-            Ok(root.join("ws").join(ws))
+        Some(project) => {
+            require_safe(project, "project id").map_err(io::Error::other)?;
+            Ok(root.join("ws").join(project))
         }
     }
 }
@@ -130,18 +130,18 @@ impl Accounts {
         }
     }
 
-    fn dir(&self, workspace: Option<&str>) -> Result<PathBuf, Error> {
-        directory(self.root.as_deref().ok_or(Error::Unavailable)?, workspace)
+    fn dir(&self, project: Option<&str>) -> Result<PathBuf, Error> {
+        directory(self.root.as_deref().ok_or(Error::Unavailable)?, project)
             .map_err(|_| Error::Invalid)
     }
 
-    pub fn summary(&self, workspace: Option<&str>, content: &str) -> Option<McpAccountState> {
+    pub fn summary(&self, project: Option<&str>, content: &str) -> Option<McpAccountState> {
         let row: Entry = serde_json::from_str(content).ok()?;
         let id = row.oauth.as_deref()?;
         if id == "signed-out" {
             return Some(McpAccountState::SignedOut);
         }
-        Some(match self.status(workspace, &row.url, id) {
+        Some(match self.status(project, &row.url, id) {
             McpLoginResult::Account {
                 expired: false,
                 extra,
@@ -152,8 +152,8 @@ impl Accounts {
         })
     }
 
-    pub fn status(&self, workspace: Option<&str>, url: &str, id: &str) -> McpLoginResult {
-        let Ok(dir) = self.dir(workspace) else {
+    pub fn status(&self, project: Option<&str>, url: &str, id: &str) -> McpLoginResult {
+        let Ok(dir) = self.dir(project) else {
             return McpLoginResult::Invalid;
         };
         let Ok(file) = path(&dir, id) else {
@@ -192,14 +192,14 @@ impl Accounts {
 
     pub(crate) fn original(
         &self,
-        workspace: Option<&str>,
+        project: Option<&str>,
         name: Option<&str>,
     ) -> Result<Original, Error> {
         let Some(name) = name else {
             return Ok(Original::New);
         };
         require_safe(name, "server name").map_err(|_| Error::Invalid)?;
-        let dir = self.dir(workspace)?;
+        let dir = self.dir(project)?;
         let _guard = self.inner.lock().unwrap();
         let bytes = fs::read(dir.join(format!("{name}.json"))).map_err(|_| Error::Unavailable)?;
         Ok(Original::Existing {
@@ -241,13 +241,13 @@ impl Accounts {
 
     pub(crate) fn stage_from(
         &self,
-        workspace: Option<&str>,
+        project: Option<&str>,
         url: String,
         previous: Option<String>,
         credentials: Credentials,
         original: Original,
     ) -> Result<String, Error> {
-        let dir = self.dir(workspace)?;
+        let dir = self.dir(project)?;
         let id = Uuid::new_v4().to_string();
         self.inner.lock().unwrap().pending.insert(
             id.clone(),
@@ -378,11 +378,11 @@ impl Accounts {
     }
 
     /// Called only with the library gate held. Boot may overlap a new login.
-    /// A damaged scope must never hold up recovery in other workspaces.
+    /// A damaged scope must never hold up recovery in other projects.
     pub fn recover(&self, live: &[String]) {
         let state = self.inner.lock().unwrap();
-        for workspace in std::iter::once(None).chain(live.iter().map(|id| Some(id.as_str()))) {
-            let Ok(dir) = self.dir(workspace) else {
+        for project in std::iter::once(None).chain(live.iter().map(|id| Some(id.as_str()))) {
+            let Ok(dir) = self.dir(project) else {
                 continue;
             };
             if state.pending.values().any(|p| p.dir == dir)
@@ -398,7 +398,7 @@ impl Accounts {
         }
     }
 
-    /// Closing a workspace only withdraws local access. Its files may have
+    /// Closing a project only withdraws local access. Its files may have
     /// been copied from another scope, including the revocation endpoint.
     pub fn forget(&self, dir: &Path, remove: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
         let mut state = self.inner.lock().unwrap();
@@ -415,13 +415,13 @@ impl Accounts {
 
     pub fn access(
         &self,
-        workspace: Option<&str>,
+        project: Option<&str>,
         name: &str,
         url: &str,
         id: &str,
         headers: &BTreeMap<String, String>,
     ) -> Result<Access, Error> {
-        let dir = self.dir(workspace)?;
+        let dir = self.dir(project)?;
         let file = path(&dir, id).map_err(|_| Error::Invalid)?;
         let mut state = self.inner.lock().unwrap();
         let row = entry(&dir, name)
@@ -584,7 +584,7 @@ mod tests {
                 0o600
             );
         }
-        let access = |ws, name, url| accounts.access(ws, name, url, &id, &BTreeMap::new());
+        let access = |project, name, url| accounts.access(project, name, url, &id, &BTreeMap::new());
         assert!(access(None, "s", URL).is_err());
         assert!(access(Some("w"), "s", "https://other.example").is_err());
         assert!(accounts

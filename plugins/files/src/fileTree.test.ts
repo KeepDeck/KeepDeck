@@ -6,7 +6,7 @@ import { createFileTree, type FileTree } from "./fileTree";
 
 const facts: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: {
+  project: {
     id: "ws", instance: "one", name: "work", cwd: "/a", teams: [],
     panes: [{ id: "other", name: "worktree", cwd: "/b", agentType: "stub" }],
   },
@@ -64,7 +64,7 @@ describe("Files view lifetime", () => {
     expect(fs.readDir).toHaveBeenLastCalledWith("/a");
     tree.pick("b#1");
     tree.update(hidden);
-    tree.update({ ...facts, workspace: { ...facts.workspace, panes: [] }, places: [{ id: "a#1", cwd: "/a" }] });
+    tree.update({ ...facts, project: { ...facts.project, panes: [] }, places: [{ id: "a#1", cwd: "/a" }] });
     expect(fs.readDir).toHaveBeenLastCalledWith("/a");
   });
 
@@ -72,7 +72,7 @@ describe("Files view lifetime", () => {
     const a = { id: "a#1", cwd: "/a" }, b = { id: "b#1", cwd: "/b" };
     // As the host tells it: a project's only folder is also its own.
     const project = (...places: NonNullable<VisibleView["places"]>): VisibleView => ({
-      ...facts, places, workspace: { ...facts.workspace, cwd: places.length === 1 ? places[0].cwd : undefined, panes: [] },
+      ...facts, places, project: { ...facts.project, cwd: places.length === 1 ? places[0].cwd : undefined, panes: [] },
     });
     fs.readDir.mockClear();
     tree.update(project(a, b));

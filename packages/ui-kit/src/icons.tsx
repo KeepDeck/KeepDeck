@@ -63,7 +63,7 @@ export function PlusIcon() {
 }
 
 /** The archive — a box under its lid, where what is put away is kept: the
- * strip's door into the archived workspaces. */
+ * strip's door into the archived projects. */
 export function ArchiveIcon() {
   return (
     <svg {...iconProps}>

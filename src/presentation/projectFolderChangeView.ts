@@ -1,10 +1,10 @@
-import { findTeam, type ProjectFolder, type Workspace } from "../domain/deck";
+import { findTeam, type ProjectFolder, type Project } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { FolderChange } from "../ipc/generated/lifecycle/FolderChange";
 import type { FolderChangeAction } from "../ipc/generated/lifecycle/FolderChangeAction";
 import type { FolderChangePlan } from "../ipc/generated/lifecycle/FolderChangePlan";
 import { intentOutcomeText, refusalText } from "./lifecycleWords";
-import { folderUsageRow, folderUsageRows } from "./workspacesWindowView";
+import { folderUsageRow, folderUsageRows } from "./projectsWindowView";
 
 type Preview = Exclude<FolderChange, { kind: "same" }>;
 
@@ -61,11 +61,11 @@ export function folderChangeCompleted(plan: FolderChangePlan): string {
   return effects[plan.action].success(plan.selected.path);
 }
 
-function planUsers(workspace: Workspace, plan: FolderChangePlan) {
+function planUsers(project: Project, plan: FolderChangePlan) {
   return plan.users.map((user) => {
-    const row = folderUsageRow(workspace, user, true);
+    const row = folderUsageRow(project, user, true);
     if (plan.action !== "relink" || user.kind !== "team") return row;
-    const team = findTeam(workspace, user.team);
+    const team = findTeam(project, user.team);
     if (team?.location.kind === "attached" && team.source?.folderId === plan.from.id && !team.source.registration) {
       return { ...row, label: "Start folder for new sessions", path: plan.selected.path };
     }
@@ -91,7 +91,7 @@ export interface FolderChangeView {
   worktrees?: { title: string; paths: string[] };
 }
 
-export function folderChangeView(workspace: Workspace, from: ProjectFolder, state: FolderChangeState): FolderChangeView {
+export function folderChangeView(project: Project, from: ProjectFolder, state: FolderChangeState): FolderChangeView {
   const base = {
     title: "Change project folder",
     current: from.path,
@@ -130,7 +130,7 @@ export function folderChangeView(workspace: Workspace, from: ProjectFolder, stat
           ...base,
           message: "KeepDeck could not verify all working directories and saved session paths for this folder.",
           alert: true,
-          users: folderUsageRows(workspace, answer.users, true),
+          users: folderUsageRows(project, answer.users, true),
         };
       }
       const { plan } = answer;
@@ -142,7 +142,7 @@ export function folderChangeView(workspace: Workspace, from: ProjectFolder, stat
         title: effect.title,
         message: effect.message,
         confirm: { label: effect.confirm, plan },
-        users: planUsers(workspace, plan),
+        users: planUsers(project, plan),
         worktrees: paths.length ? { title: effect.worktrees, paths } : undefined,
       };
     }

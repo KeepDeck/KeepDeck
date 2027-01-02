@@ -15,29 +15,29 @@ describe("viewOf", () => {
   // the outside, and the ordering between two of them that matters.
   const cases: Array<{
     when: string;
-    ws: string | null;
+    project: string | null;
     rows: readonly ArtifactMetaRow[] | null;
     error: string | null;
     kind: string;
   }> = [
-    { when: "no workspace", ws: null, rows: null, error: null, kind: "noWorkspace" },
-    { when: "the read is still out", ws: "ws-1", rows: null, error: null, kind: "loading" },
-    { when: "rows landed", ws: "ws-1", rows: [row("a")], error: null, kind: "rows" },
-    { when: "the store refused", ws: "ws-1", rows: [], error: "off", kind: "refusal" },
-    { when: "the workspace is empty", ws: "ws-1", rows: [], error: null, kind: "empty" },
+    { when: "no project", project: null, rows: null, error: null, kind: "noProject" },
+    { when: "the read is still out", project: "ws-1", rows: null, error: null, kind: "loading" },
+    { when: "rows landed", project: "ws-1", rows: [row("a")], error: null, kind: "rows" },
+    { when: "the store refused", project: "ws-1", rows: [], error: "off", kind: "refusal" },
+    { when: "the project is empty", project: "ws-1", rows: [], error: null, kind: "empty" },
     // The ordering: a failure that arrives while rows are up must not
     // blank them — the banner carries it and the list stays readable.
-    { when: "a read failed with rows up", ws: "ws-1", rows: [row("a")], error: "off", kind: "rows" },
+    { when: "a read failed with rows up", project: "ws-1", rows: [row("a")], error: "off", kind: "rows" },
   ];
 
-  for (const { when, ws, rows, error, kind } of cases) {
+  for (const { when, project, rows, error, kind } of cases) {
     it(`is ${kind} when ${when}`, () => {
-      expect(viewOf(ws, rows, error, "").kind).toBe(kind);
+      expect(viewOf(project, rows, error, "").kind).toBe(kind);
     });
   }
 });
 
-describe("searching a workspace's artifacts", () => {
+describe("searching a project's artifacts", () => {
   const rows = [
     row("auth-flow"),
     row("deck-layout"),
@@ -55,7 +55,7 @@ describe("searching a workspace's artifacts", () => {
     expect(matching(rows, "   ")).toBe(rows);
   });
 
-  it("tells an empty workspace apart from an empty search", () => {
+  it("tells an empty project apart from an empty search", () => {
     // The distinction is the only thing that says whose fault the blank
     // screen is.
     expect(viewOf("ws-1", rows, null, "zzz")).toEqual({
@@ -107,8 +107,8 @@ describe("placeholderView", () => {
     role: undefined,
   });
 
-  it("names the missing workspace and what to do about it", () => {
-    expect(placeholderView({ kind: "noWorkspace" })).toEqual({
+  it("names the missing project and what to do about it", () => {
+    expect(placeholderView({ kind: "noProject" })).toEqual({
       title: headline("No project open"),
       detail: "Artifacts belong to a project — open one first",
     });
@@ -134,9 +134,9 @@ describe("placeholderView", () => {
     });
   });
 
-  it("quotes the query back, and says the workspace is not empty", () => {
-    // The second line is the whole difference from an empty workspace:
-    // it tells the user the search, not the workspace, came up empty.
+  it("quotes the query back, and says the project is not empty", () => {
+    // The second line is the whole difference from an empty project:
+    // it tells the user the search, not the project, came up empty.
     expect(
       placeholderView({ kind: "noMatch", query: "auth", banner: null }),
     ).toEqual({
@@ -145,7 +145,7 @@ describe("placeholderView", () => {
     });
   });
 
-  it("explains an empty workspace by what would fill it", () => {
+  it("explains an empty project by what would fill it", () => {
     expect(placeholderView({ kind: "empty" })).toEqual({
       title: headline("Nothing published yet"),
       detail:

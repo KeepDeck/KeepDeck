@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceInstance } from "../workspaceInstance";
+import { createProjectInstance } from "../projectInstance";
 import {
   addNotification,
   BANNER_COOLDOWN_MS,
@@ -17,7 +17,7 @@ import {
 } from "./notifications";
 
 let seq = 0;
-const ws1 = createWorkspaceInstance();
+const project1 = createProjectInstance();
 function make(over: Partial<Notification> = {}): Notification {
   seq += 1;
   return {
@@ -26,7 +26,7 @@ function make(over: Partial<Notification> = {}): Notification {
     severity: "info",
     source: {
       type: "pane",
-      workspace: { id: "ws-1", instance: ws1 },
+      project: { id: "ws-1", instance: project1 },
       paneId: "pane-1",
     },
     at: seq,
@@ -88,22 +88,22 @@ describe("addNotification", () => {
 });
 
 describe("bannerCooldownKey", () => {
-  it("a tasks entry cools on its workspace's board, whichever task moved", () => {
-    const workspace = { id: "ws-1", instance: ws1 };
-    expect(bannerCooldownKey({ source: { type: "tasks", workspace, taskId: "task-1" } })).toBe("tasks:ws-1");
-    expect(bannerCooldownKey({ source: { type: "tasks", workspace, taskId: "task-2" } })).toBe("tasks:ws-1");
+  it("a tasks entry cools on its project's board, whichever task moved", () => {
+    const project = { id: "ws-1", instance: project1 };
+    expect(bannerCooldownKey({ source: { type: "tasks", project, taskId: "task-1" } })).toBe("tasks:ws-1");
+    expect(bannerCooldownKey({ source: { type: "tasks", project, taskId: "task-2" } })).toBe("tasks:ws-1");
     // Its entries are tagged per task (the list's replace key) — and the
     // board is still the voice: ten tasks moving is one banner, not ten.
     expect(
-      bannerCooldownKey({ tag: "tasks:ws-1:task-1", source: { type: "tasks", workspace, taskId: "task-1" } }),
+      bannerCooldownKey({ tag: "tasks:ws-1:task-1", source: { type: "tasks", project, taskId: "task-1" } }),
     ).toBe("tasks:ws-1");
     expect(
-      bannerCooldownKey({ tag: "tasks:ws-1:task-2", source: { type: "tasks", workspace, taskId: "task-2" } }),
+      bannerCooldownKey({ tag: "tasks:ws-1:task-2", source: { type: "tasks", project, taskId: "task-2" } }),
     ).toBe("tasks:ws-1");
   });
 
   it("what is urgent about a task waits only for what is urgent about the same task", () => {
-    const about = (taskId: string | null) => ({ source: { type: "tasks", workspace: { id: "ws-1", instance: ws1 }, taskId } }) as const;
+    const about = (taskId: string | null) => ({ source: { type: "tasks", project: { id: "ws-1", instance: project1 }, taskId } }) as const;
     expect(bannerPause(about("task-1"), "news")).toEqual({ key: "tasks:ws-1", ms: BANNER_COOLDOWN_MS });
     const keys = [bannerPause(about("task-1"), "urgent"), bannerPause(about("task-2"), "urgent"), bannerPause(about(null), "urgent")].map((pause) => pause.key);
     expect(new Set([...keys, "tasks:ws-1"]).size).toBe(4);
@@ -113,7 +113,7 @@ describe("bannerCooldownKey", () => {
 
   const otherPane = {
     type: "pane",
-    workspace: { id: "ws-9", instance: ws1 },
+    project: { id: "ws-9", instance: project1 },
     paneId: "pane-9",
   } as const;
 
@@ -130,11 +130,11 @@ describe("bannerCooldownKey", () => {
     expect(bannerCooldownKey({ source })).not.toBe(
       bannerCooldownKey({ source: otherPane }),
     );
-    // The pane ALONE names the unit — its workspace is not part of the
+    // The pane ALONE names the unit — its project is not part of the
     // key (pane ids are minted from one deck-wide sequence).
     const relocated = {
       type: "pane",
-      workspace: { id: "ws-2", instance: ws1 },
+      project: { id: "ws-2", instance: project1 },
       paneId: "pane-1",
     } as const;
     expect(bannerCooldownKey({ source: relocated })).toBe(
@@ -148,14 +148,14 @@ describe("bannerCooldownKey", () => {
     ).toBe("plugin:git");
     expect(bannerCooldownKey({ source: { type: "app" } })).toBe("app");
     expect(bannerCooldownKey({ source: { type: "stats" } })).toBe("stats");
-    // A plugin is ONE cooling unit no matter which workspace or view
+    // A plugin is ONE cooling unit no matter which project or view
     // its entries point at — the same granularity the mute feature uses.
     expect(
       bannerCooldownKey({
         source: {
           type: "plugin",
           pluginId: "git",
-          workspace: { id: "ws-1", instance: ws1 },
+          project: { id: "ws-1", instance: project1 },
           viewId: "changes",
         },
       }),
@@ -190,20 +190,20 @@ describe("read state", () => {
 
   it("markReadWhere stamps only the unread entries it picks, and no-ops by reference when it picks none", () => {
     const task = (over: Partial<Notification> = {}) =>
-      make({ source: { type: "tasks", workspace: { id: "ws-1", instance: ws1 }, taskId: "task-1" }, ...over });
+      make({ source: { type: "tasks", project: { id: "ws-1", instance: project1 }, taskId: "task-1" }, ...over });
     const items = [task(), make(), task({ readAt: 1 })];
     const next = markReadWhere(items, (n) => n.source.type === "tasks", 70);
     expect(next.map((n) => n.readAt)).toEqual([70, undefined, 1]);
     expect(markReadWhere(next, (n) => n.source.type === "tasks", 80)).toBe(next);
   });
 
-  it("a task notification is its workspace LIFETIME's: the same id under another instance is another board", () => {
-    const n = make({ source: { type: "tasks", workspace: { id: "ws-1", instance: ws1 }, taskId: "task-1" } });
-    expect(isTaskNotificationOf(n, { id: "ws-1", instance: ws1 })).toBe(true);
-    expect(isTaskNotificationOf(n, { id: "ws-1", instance: createWorkspaceInstance() })).toBe(false);
-    expect(isTaskNotificationOf(n, { id: "ws-2", instance: ws1 })).toBe(false);
-    // A pane's notification in the same workspace is not the board's.
-    expect(isTaskNotificationOf(make(), { id: "ws-1", instance: ws1 })).toBe(false);
+  it("a task notification is its project LIFETIME's: the same id under another instance is another board", () => {
+    const n = make({ source: { type: "tasks", project: { id: "ws-1", instance: project1 }, taskId: "task-1" } });
+    expect(isTaskNotificationOf(n, { id: "ws-1", instance: project1 })).toBe(true);
+    expect(isTaskNotificationOf(n, { id: "ws-1", instance: createProjectInstance() })).toBe(false);
+    expect(isTaskNotificationOf(n, { id: "ws-2", instance: project1 })).toBe(false);
+    // A pane's notification in the same project is not the board's.
+    expect(isTaskNotificationOf(make(), { id: "ws-1", instance: project1 })).toBe(false);
   });
 
   it("unreadCount counts only unread", () => {

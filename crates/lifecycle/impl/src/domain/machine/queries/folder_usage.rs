@@ -1,6 +1,6 @@
 //! Project bindings, including closed conversations. Unlike worktree
 //! deletion, detaching a folder only concerns users in this project.
-use super::{Dir, PaneId, State, TeamAt, TeamId, WorkspaceId};
+use super::{Dir, PaneId, State, TeamAt, TeamId, ProjectId};
 use crate::domain::doors::{Observations, Selected};
 use crate::domain::machine::migration::SessionHistory;
 use crate::domain::model::SessionKey;
@@ -75,7 +75,7 @@ pub enum FolderUsage {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct LocationUser {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: Option<TeamId>,
     pub user: FolderUser,
 }
@@ -189,16 +189,16 @@ type Origins<'a> = BTreeMap<(&'a SessionKey, &'a Dir), Origin<'a>>;
 /// starts and tickets still name the original folder after such a move.
 pub(in crate::domain::machine) fn folder_usage(
     state: &State,
-    workspace: &WorkspaceId,
+    project_id: &ProjectId,
     folder_id: &str,
     moved: Option<&mut ProjectFolder>,
     facts: FolderUsageFacts<'_>,
 ) -> FolderUsage {
     let Some(folder) = state
         .world
-        .workspaces
-        .get(workspace)
-        .and_then(|ws| ws.folder(folder_id))
+        .projects
+        .get(project_id)
+        .and_then(|project_record| project_record.folder(folder_id))
     else {
         return if state.boot.cleans() {
             FolderUsage::Missing
@@ -212,7 +212,7 @@ pub(in crate::domain::machine) fn folder_usage(
     }
     // Keep a known checkout even if the registration is no longer visible.
     for receipt in &state.receipts {
-        if &receipt.workspace == workspace && receipt.ticket.repo == folder.path {
+        if &receipt.project == project_id && receipt.ticket.repo == folder.path {
             places.roots.push(&receipt.ticket.path);
             if let Some(plan) = &receipt.ticket.plan {
                 places.roots.push(&plan.destination);
@@ -223,7 +223,7 @@ pub(in crate::domain::machine) fn folder_usage(
     // A previous move can leave a different checkout at the original cwd.
     // Resolve only actual starts from this project through the saved binding.
     // The global Share check continues to compare physical paths.
-    let project = &state.world.workspaces[workspace];
+    let project = &state.world.projects[project_id];
     let mut origins = Origins::new();
     for source in &project.folders {
         for origin in source.session_origins.iter().flatten() {
@@ -237,7 +237,7 @@ pub(in crate::domain::machine) fn folder_usage(
     let used = collect_users(
         state,
         UserScope::Project {
-            workspace,
+            project: project_id,
             folder_id,
             origins: &origins,
         },
@@ -326,7 +326,7 @@ impl CollectedUsers {
             }
         }
         self.incomplete |=
-            included.is_none() && !scope.excludes(&entry.workspace, entry.team.as_ref());
+            included.is_none() && !scope.excludes(&entry.project, entry.team.as_ref());
         if included != Some(true) {
             return None;
         }
@@ -345,20 +345,20 @@ struct SeenStart {
 #[derive(Clone, Copy)]
 pub(super) enum UserScope<'a> {
     Project {
-        workspace: &'a WorkspaceId,
+        project: &'a ProjectId,
         folder_id: &'a str,
         origins: &'a Origins<'a>,
     },
     All {
         journal_confirmed: bool,
-        own_team: Option<(&'a WorkspaceId, &'a TeamId)>,
+        own_team: Option<(&'a ProjectId, &'a TeamId)>,
     },
 }
 
 impl UserScope<'_> {
-    pub fn excludes(self, workspace: &WorkspaceId, team: Option<&TeamId>) -> bool {
-        matches!(self, UserScope::All { own_team: Some((own_workspace, own_team)), .. }
-            if workspace == own_workspace && team == Some(own_team))
+    pub fn excludes(self, project: &ProjectId, team: Option<&TeamId>) -> bool {
+        matches!(self, UserScope::All { own_team: Some((own_project, own_team)), .. }
+            if project == own_project && team == Some(own_team))
     }
 }
 
@@ -377,25 +377,25 @@ pub(super) fn collect_users(
         users: Vec::new(),
         incomplete: !state.boot.cleans() || state.facts_page != state.page,
     };
-    let in_scope = |id: &WorkspaceId| match scope {
-        UserScope::Project { workspace, .. } => id == workspace,
+    let in_scope = |id: &ProjectId| match scope {
+        UserScope::Project { project, .. } => id == project,
         UserScope::All { .. } => true,
     };
     let binding = match scope {
-        UserScope::Project { workspace, folder_id, .. } => state
+        UserScope::Project { project, folder_id, .. } => state
             .starts
             .facts
             .as_ref()
-            .and_then(|facts| facts.workspaces.get(workspace))
+            .and_then(|facts| facts.projects.get(project))
             .map(|project| (&project.teams, folder_id)),
         UserScope::All { .. } => None,
     };
     for (team, row) in &state.world.teams {
-        if !in_scope(&row.workspace) {
+        if !in_scope(&row.project) {
             continue;
         }
         let Some(path) = row.at.folder() else {
-            used.incomplete |= !scope.excludes(&row.workspace, Some(team));
+            used.incomplete |= !scope.excludes(&row.project, Some(team));
             continue;
         };
         used.incomplete |= matches!(row.at, TeamAt::Unplaced { .. });
@@ -415,7 +415,7 @@ pub(super) fn collect_users(
             scope,
             included,
             LocationUser {
-                workspace: row.workspace.clone(),
+                project: row.project.clone(),
                 team: Some(team.clone()),
                 user: FolderUser::Team {
                     team: team.clone(),
@@ -427,11 +427,11 @@ pub(super) fn collect_users(
 
     let mut starts = BTreeMap::new();
     for (&pane, row) in &state.world.panes {
-        if !in_scope(&row.workspace) || (row.remote && matches!(scope, UserScope::All { .. })) {
+        if !in_scope(&row.project) || (row.remote && matches!(scope, UserScope::All { .. })) {
             continue;
         }
         let Some(path) = &row.start else {
-            used.incomplete |= !scope.excludes(&row.workspace, Some(&row.team));
+            used.incomplete |= !scope.excludes(&row.project, Some(&row.team));
             continue;
         };
         let fact = state
@@ -441,14 +441,14 @@ pub(super) fn collect_users(
             .and_then(|start| start.panes.get(&pane));
         let conversation = fact
             .filter(|f| {
-                f.workspace == row.workspace && f.team == row.team && f.bound && !row.remote
+                f.project == row.project && f.team == row.team && f.bound && !row.remote
             })
             .and_then(|f| f.conversation.as_ref().filter(|key| key.agent == f.agent));
         let user_index = used.add(
             scope,
             includes(path, UserSource::Start),
             LocationUser {
-                workspace: row.workspace.clone(),
+                project: row.project.clone(),
                 team: Some(row.team.clone()),
                 user: FolderUser::Pane {
                     pane,
@@ -460,7 +460,7 @@ pub(super) fn collect_users(
         );
         if let Some(key) = conversation {
             let previous = starts.insert(
-                (row.workspace.clone(), key.clone()),
+                (row.project.clone(), key.clone()),
                 SeenStart {
                     path: path.clone(),
                     team: Some(row.team.clone()),
@@ -484,7 +484,7 @@ pub(super) fn collect_users(
         || history
             .ambiguous
             .iter()
-            .any(|session| in_scope(&session.ws_id))
+            .any(|session| in_scope(&session.project_id))
         || matches!(
             scope,
             UserScope::All {
@@ -493,7 +493,7 @@ pub(super) fn collect_users(
             }
         );
     used.incomplete |= history_incomplete;
-    for (workspace_id, record) in history
+    for (project_id, record) in history
         .records
         .iter()
         .filter(|(id, _)| in_scope(id))
@@ -509,12 +509,12 @@ pub(super) fn collect_users(
         let path = Dir::new(&record.cwd);
         used.incomplete |=
             conversation.agent.trim().is_empty() || conversation.session.trim().is_empty();
-        let key = (workspace_id.clone(), conversation.clone());
+        let key = (project_id.clone(), conversation.clone());
         let share = matches!(scope, UserScope::All { .. });
         let disputes = if share {
             state
                 .usage
-                .disputed_starts(workspace_id, &conversation, record)
+                .disputed_starts(project_id, &conversation, record)
         } else {
             None
         };
@@ -531,7 +531,7 @@ pub(super) fn collect_users(
             let included = includes(start, UserSource::Start);
             used.incomplete |= included != Some(false);
             let entry = LocationUser {
-                workspace: workspace_id.clone(),
+                project: project_id.clone(),
                 team: None,
                 user: FolderUser::Session {
                     conversation: conversation.clone(),
@@ -562,7 +562,7 @@ pub(super) fn collect_users(
                             && owner.is_some()
                             && previous.team.as_ref() != owner;
                         used.users[index] = LocationUser {
-                            workspace: workspace_id.clone(),
+                            project: project_id.clone(),
                             team: None,
                             user: FolderUser::Session { conversation, path },
                         };
@@ -580,7 +580,7 @@ pub(super) fn collect_users(
             scope,
             included,
             LocationUser {
-                workspace: workspace_id.clone(),
+                project: project_id.clone(),
                 team: owner.cloned(),
                 user: FolderUser::Session {
                     conversation,

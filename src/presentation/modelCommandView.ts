@@ -13,7 +13,7 @@ const FORMS = `${modelName("<id>")} with an id from agent.models, or ${CLI_DEFAU
 
 export const MODEL_COMMAND_WORDS = {
   list: "List the models an agent can start on, with the efforts of each and, where its CLI says it, a description of what a model is for and what an effort does: read the descriptions before choosing. Answers state: ready, not-offered (the agent gives no list), failed or not-read-yet (call again)",
-  agentType: "An installed agent's id, as workspace.list shows a pane's agentType",
+  agentType: "An installed agent's id, as project.list shows a pane's agentType",
   team: "Team id or name: lists what the agent offers in that team's directory; the project's only folder when omitted",
   model: `The model it starts on, chosen on purpose: ${FORMS}. An agent that calls has to name one`,
   effort: `How it is to work: one of the efforts agent.models lists for that model. They differ in kind, not only in depth, so read their descriptions there first. Omitted, the CLI decides. Not with ${CLI_DEFAULT}`,
@@ -78,7 +78,7 @@ export function modelAskedFor(choice: ModelChoice | undefined): { model: string;
   return { model: modelName(choice.id), ...(choice.effort !== undefined && { effort: choice.effort }) };
 }
 
-/** What `workspace.list` says a pane's agent last reported it runs on. */
+/** What `project.list` says a pane's agent last reported it runs on. */
 export function modelReported(said: { choice: ModelChoice; observedAt: string } | undefined) {
   if (!said) return null;
   const { choice, observedAt } = said;

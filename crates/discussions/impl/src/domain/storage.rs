@@ -1,11 +1,11 @@
 use super::{Effect, Facts};
 use keepdeck_discussions_api::{
     Budget, Failure, InputRequest, Operation, Reply, Request, StorageLevel, StorageLimits,
-    StorageReport, StorageRequest, WorkspaceUsage,
+    StorageReport, StorageRequest, ProjectUsage,
 };
 
 pub(crate) const DEFAULT_LIMITS: StorageLimits = StorageLimits {
-    workspace_mib: 128,
+    project_mib: 128,
     profile_mib: 512,
 };
 
@@ -63,7 +63,7 @@ pub fn bounded(request: &Request) -> bool {
 
 /// Totals after applying one positive delta in the tentative transaction.
 pub(crate) struct Growth {
-    pub workspace: u64,
+    pub project: u64,
     pub profile: u64,
     pub limits: StorageLimits,
 }
@@ -85,7 +85,7 @@ impl Growth {
             100
         };
         let ceiling = |mib: u32| u64::from(mib) * MIB * percent / 100;
-        self.workspace <= ceiling(self.limits.workspace_mib)
+        self.project <= ceiling(self.limits.project_mib)
             && self.profile <= ceiling(self.limits.profile_mib)
     }
 }
@@ -94,7 +94,7 @@ pub(crate) struct Usage {
     pub version: u32,
     pub limits: StorageLimits,
     pub profile: u64,
-    pub workspaces: Vec<(String, u64)>,
+    pub projects: Vec<(String, u64)>,
     pub database_bytes: u64,
     pub free_pages: u64,
     pub page_bytes: u64,
@@ -104,7 +104,7 @@ pub(crate) fn valid(request: &StorageRequest) -> bool {
     match request {
         StorageRequest::Read => true,
         StorageRequest::Set { version, limits } => {
-            *version > 0 && limits.workspace_mib > 0 && limits.profile_mib > 0
+            *version > 0 && limits.project_mib > 0 && limits.profile_mib > 0
         }
     }
 }
@@ -140,12 +140,12 @@ pub(super) fn decide(request: &StorageRequest, facts: Facts) -> Effect {
         warning_percent: WARNING_PERCENT,
         reserve_percent: RESERVE_PERCENT,
         profile: budget(usage.profile, usage.limits.profile_mib),
-        workspaces: usage
-            .workspaces
+        projects: usage
+            .projects
             .into_iter()
-            .map(|(workspace, used)| WorkspaceUsage {
-                workspace,
-                budget: budget(used, usage.limits.workspace_mib),
+            .map(|(project, used)| ProjectUsage {
+                project,
+                budget: budget(used, usage.limits.project_mib),
             })
             .collect(),
         database_bytes: usage.database_bytes,

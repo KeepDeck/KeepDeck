@@ -18,15 +18,15 @@ describe("a team's directory as a path", () => {
 });
 
 describe("teamWorkingIn", () => {
-  it("finds this workspace's team attached at a folder, however the folder is spelled, and no team still being made there", () => {
-    const ws = {
+  it("finds this project's team attached at a folder, however the folder is spelled, and no team still being made there", () => {
+    const project = {
       teams: [
         { id: "team-p", name: "p", location: { kind: "provisioning" as const, intent: { repo: "/repo", path: "/wt/a", index: 1 } } },
         { id: "team-a", name: "a", location: { kind: "attached" as const, cwd: "/wt/a" } },
       ],
     };
-    expect(teamWorkingIn(ws, "/wt/a/")?.id).toBe("team-a");
-    expect(teamWorkingIn(ws, "/wt/b")).toBeUndefined();
+    expect(teamWorkingIn(project, "/wt/a/")?.id).toBe("team-a");
+    expect(teamWorkingIn(project, "/wt/b")).toBeUndefined();
     expect(teamWorkingIn({}, "/wt/a")).toBeUndefined();
   });
 });

@@ -13,7 +13,7 @@ import type { Resolved } from "../ipc/generated/roles/Resolved";
 export type Unresolved = Exclude<Resolved, { kind: "found" }>;
 
 /** The two forms an address takes, said wherever one was not understood. */
-const ADDRESS_FORMS = "a teammate's address (impl-1), or another team's member as <address>@<team id> — workspace.list shows every team's id";
+const ADDRESS_FORMS = "a teammate's address (impl-1), or another team's member as <address>@<team id> — project.list shows every team's id";
 
 /** The seats that would be reached, as the sender types them. */
 function reachable(open: readonly Reachable[]): string {

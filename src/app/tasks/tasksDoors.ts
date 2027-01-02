@@ -1,4 +1,4 @@
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import { backTo } from "../../presentation/tasks/dialogState";
 import type { ApplicationController } from "../applicationController";
 import type { PaneTook } from "../typeIntoPane";
@@ -12,7 +12,7 @@ type TasksRouter = Pick<
 /** The way from a board to an agent's pane. */
 export interface PaneDoors {
   /** Tasks closed, then that pane in front of the person. */
-  goTo(workspaceId: string, paneId: string): void;
+  goTo(projectId: string, paneId: string): void;
   /** Text into that pane's input line, not sent. */
   typeInto(paneId: string, text: string): Promise<PaneTook>;
 }
@@ -23,32 +23,32 @@ export interface PaneDoors {
  */
 export function tasksDoorsOf(
   router: TasksRouter,
-  deck: { workspaces: readonly Workspace[]; activeId: string | null },
-  { selectWorkspace, showPane, typeInto, openTask }: Pick<ApplicationController, "selectWorkspace" | "showPane" | "typeInto" | "openTask">,
+  deck: { projects: readonly Project[]; activeId: string | null },
+  { selectProject, showPane, typeInto, openTask }: Pick<ApplicationController, "selectProject" | "showPane" | "typeInto" | "openTask">,
 ) {
-  const back = backTo(router.tasksCameFrom, deck.workspaces, deck.activeId);
+  const back = backTo(router.tasksCameFrom, deck.projects, deck.activeId);
   return {
     /** The bar's and the menu's. */
     open: () => void router.openTasks(),
     /** A team card's line. */
-    openTeamBoard: (workspaceId: string, teamId: string) => void router.openTeamBoard({ workspaceId, teamId }),
+    openTeamBoard: (projectId: string, teamId: string) => void router.openTeamBoard({ projectId, teamId }),
     /** An agent's task, from its pane's header: that task, not the list. */
-    openFromPane: (workspaceId: string, taskId: string) => openTask(workspaceId, taskId, true),
+    openFromPane: (projectId: string, taskId: string) => openTask(projectId, taskId, true),
     /** A task that holds an artifact, from its row: that window gives way. */
-    openFromArtifacts: (workspaceId: string, taskId: string) => router.openTasksFromArtifacts({ workspaceId, taskId }),
-    /** The workspace a notification took the person from, by name. */
+    openFromArtifacts: (projectId: string, taskId: string) => router.openTasksFromArtifacts({ projectId, taskId }),
+    /** The project a notification took the person from, by name. */
     back: back?.name ?? null,
-    /** Tasks closed, that workspace on screen. */
+    /** Tasks closed, that project on screen. */
     goBack() {
       if (back === null || !router.canCloseDialog) return;
       router.closeTasks();
-      selectWorkspace(back.id);
+      selectProject(back.id);
     },
     panes: {
-      goTo(workspaceId, paneId) {
+      goTo(projectId, paneId) {
         if (!router.canCloseDialog) return;
         router.closeTasks();
-        showPane(workspaceId, paneId);
+        showPane(projectId, paneId);
       },
       typeInto,
     } satisfies PaneDoors,

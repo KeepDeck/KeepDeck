@@ -240,8 +240,8 @@ fn a_failed_commit_does_not_consume_a_number_and_a_lost_reply_replays_after_rest
         .run(
             &mut store,
             Subject::Lifecycle,
-            Operation::ForgetWorkspace {
-                workspace: target().resource.workspace,
+            Operation::ForgetProject {
+                project: target().resource.project,
             },
         )
         .unwrap();

@@ -6,6 +6,6 @@ export const mcpLogin = {
   run: (request: McpLoginRequest) => invoke<McpLoginResult>("mcp_login", { request }),
   cancel: (attempt: string) => invoke<void>("mcp_login_cancel", { attempt }),
   discard: (id: string) => invoke<void>("mcp_login_discard", { id }),
-  status: (workspace: string | null, url: string, id: string) =>
-    invoke<McpLoginResult>("mcp_login_status", { workspace, url, id }),
+  status: (project: string | null, url: string, id: string) =>
+    invoke<McpLoginResult>("mcp_login_status", { project, url, id }),
 };

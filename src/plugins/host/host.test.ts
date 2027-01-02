@@ -18,7 +18,7 @@ import type { PluginHostDeps } from "./deps";
 import { PluginHost } from "./host";
 import { speechTranscript, speechCapture } from "@keepdeck/plugin-api/testing";
 import { createGitOperations } from "../../app/plugins/gitOperations";
-import type { StartWorkspace } from "../../ipc/generated/lifecycle/StartWorkspace";
+import type { StartProject } from "../../ipc/generated/lifecycle/StartProject";
 
 const manifest = (
   id: string,
@@ -40,7 +40,7 @@ const spyDisposable = () => ({ dispose: vi.fn() });
 function fakeDeps() {
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const storage: PluginStorage = {
-    workspace: vi.fn(() => storage.global),
+    project: vi.fn(() => storage.global),
     global: { get: vi.fn(), set: vi.fn(), delete: vi.fn() },
   };
   const services: PluginServices = {
@@ -97,7 +97,7 @@ function fakeDeps() {
     },
   };
   const events = {
-    onWorkspaceClosed: vi.fn(spyDisposable),
+    onProjectClosed: vi.fn(spyDisposable),
     onPaneSelected: vi.fn(spyDisposable),
     onDeckChanged: vi.fn(spyDisposable),
   };
@@ -105,7 +105,7 @@ function fakeDeps() {
   const onEnabledChanged = vi.fn();
   const deps: PluginHostDeps = {
     storage: vi.fn(() => storage),
-    workspaces: vi.fn(() => ({ dir: vi.fn(async () => "/plugin-workspaces/p/ws") })),
+    projects: vi.fn(() => ({ dir: vi.fn(async () => "/plugin-workspaces/p/ws") })),
     settings: vi.fn(() => ({
       read: vi.fn(async () => ({})),
       write: vi.fn(async () => {}),
@@ -374,7 +374,7 @@ describe("PluginHost", () => {
     services.fs.previewScope = () => ({ current: () => true, subscribe: () => () => {} });
     let fs!: PluginServices["fs"];
     host.install({
-      manifest: manifest("p", { capabilities: [{ kind: "fs", scope: "workspace" }] }),
+      manifest: manifest("p", { capabilities: [{ kind: "fs", scope: "project" }] }),
       load: async () => ({ activate(ctx) { fs = ctx.services.fs; } }),
     }, "builtin");
     await host.activate("p");
@@ -496,7 +496,7 @@ describe("PluginHost", () => {
   it("binds Git to a committed activation only and revokes before deactivation", async () => {
     const { deps } = fakeDeps();
     const ref = { id: "ws", instance: "current" };
-    const roots = new Map<string, StartWorkspace>([[ref.id, {
+    const roots = new Map<string, StartProject>([[ref.id, {
       instance: ref.instance,
       assignedAt: 1,
       folders: { repo: { cwd: "/repo", assignedAt: 1 } },
@@ -554,7 +554,7 @@ describe("PluginHost", () => {
     expect(await ports[1].discover(ref)).toEqual(revoked);
     expect((await ports[2].discover(ref)).ok).toBe(true);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("first");
-    const target = { workspace: ref.id, instance: ref.instance, assignedAt: 1, team: null, folderId: "repo" };
+    const target = { project: ref.id, instance: ref.instance, assignedAt: 1, team: null, folderId: "repo" };
     expect(ipc.discover.mock.calls.map(([owner, selected]) => [owner, selected])).toEqual([["first", target], ["second", target]]);
     expect(ipc.snapshot).not.toHaveBeenCalled();
   });

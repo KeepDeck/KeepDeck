@@ -22,7 +22,7 @@ import {
   type ProjectFolder,
   type RepoCheckout,
   type Team,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import { claimingTeams, type Claim, type IntentOutcome, type LinkedKey, type PreviousTeamTarget, type TreeSource } from "../domain/lifecycle";
 import type { Location } from "../ipc/generated/lifecycle/Location";
@@ -123,15 +123,15 @@ export interface FolderHolders {
 }
 
 /** `asking`: the team that chooses a place. It is no reason to warn itself. */
-export function folderHolders(claims: readonly Claim[], workspace: string, workspaces: readonly Workspace[], asking?: string): FolderHolders {
+export function folderHolders(claims: readonly Claim[], project: string, projects: readonly Project[], asking?: string): FolderHolders {
   if (claims.some((claim) => claim.kind === "creation")) return { words: "Being created", available: false };
   if (claims.some((claim) => claim.kind === "removal")) return { words: "Being removed", available: false };
   const claiming = claimingTeams(claims);
   const teams = claiming.flatMap((id) => {
     if (id === asking) return [];
-    const found = findTeamInDeck(workspaces, id);
+    const found = findTeamInDeck(projects, id);
     if (!found) return [];
-    return [found.workspace.id === workspace ? found.team.name : `${found.team.name} · ${found.workspace.name}`];
+    return [found.project.id === project ? found.team.name : `${found.team.name} · ${found.project.name}`];
   });
   if (teams.length) return { words: `In use by ${teams.join(", ")}`, available: true };
   // Its sessions there have no team's name on them: most likely its own.
@@ -178,12 +178,12 @@ export interface TeamPlace {
 }
 
 /** Null while the team's directory is not there. */
-export function teamPlace(ws: Workspace, team: Team, heads: ReadonlyMap<string, GitPosition>): TeamPlace | null {
+export function teamPlace(project: Project, team: Team, heads: ReadonlyMap<string, GitPosition>): TeamPlace | null {
   if (team.location.kind !== "attached") return null;
   const starts = new Map<string, number>();
-  for (const pane of membersOf(ws, team.id)) {
+  for (const pane of membersOf(project, team.id)) {
     // A remote agent's folder is not on this disk.
-    const cwd = remoteEndpointOf(pane) === null ? paneExecutionCwd(ws, pane) : null;
+    const cwd = remoteEndpointOf(pane) === null ? paneExecutionCwd(project, pane) : null;
     if (cwd !== null) starts.set(cwd, (starts.get(cwd) ?? 0) + 1);
   }
   return {
@@ -521,7 +521,7 @@ function briefRefusal(answer: Refused): string {
       return PLACE_WORDS.brief.held;
     case "busy":
       return PLACE_WORDS.brief.busy;
-    case "workspaceChanged":
+    case "projectChanged":
       return PLACE_WORDS.brief.changed;
     default:
       return PLACE_WORDS.brief.other;
@@ -533,7 +533,7 @@ const CHOSEN_REFUSALS: readonly Refused[] = [
   { kind: "usageUnknown", users: [] },
   { kind: "refused", refusal: { kind: "locationHeld" } },
   { kind: "refused", refusal: { kind: "busy" } },
-  { kind: "refused", refusal: { kind: "workspaceChanged" } },
+  { kind: "refused", refusal: { kind: "projectChanged" } },
   { kind: "refused", refusal: { kind: "ambiguousDirectory", path: "" } },
   { kind: "refused", refusal: { kind: "linkedFolder", path: "" } },
   { kind: "refused", refusal: { kind: "folderUnavailable", path: "" } },

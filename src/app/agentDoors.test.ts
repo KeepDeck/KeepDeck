@@ -2,17 +2,17 @@ import { teamPreview } from "../testing/teamPreview";
 import type { PreviewTarget } from "./teamBirth";
 import { describe, expect, it, vi } from "vitest";
 import type { AgentDialogResult } from "../presentation/agentDialog";
-import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
+import { NO_AGENT_MESSAGE, TEAM_FULL_MESSAGE, PROJECT_GONE_MESSAGE, type Project } from "../domain/deck";
 import type { IntentOutcome, OwnerRefusal, Refusal } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import { intentOutcomeText, ownerRefusalText } from "../presentation/lifecycleWords";
 import type { AgentOrchestrator, CreatePaneRequest, CreateTeamRequest } from "./agentOrchestrator";
 import { createAgentDoors } from "./agentDoors";
 
-const workspace = (): Workspace => ({
+const makeProject = (): Project => ({
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "KeepDeck",
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/base",
@@ -32,36 +32,36 @@ const handle = { agent: "claude" as const, sessionId: "s-1", cwd: "/repo", title
 const accepted = (team: string | null = null): IntentOutcome => ({
   kind: "accepted",
   op: 1,
-  minted: { workspace: null, team, panes: team ? [] : ["pane-9"] },
+  minted: { project: null, team, panes: team ? [] : ["pane-9"] },
 });
 const refusedWith = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refusal: { kind: "rejected", why } });
 
-function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = {}) {
+function setup(project: Project = makeProject(), teamsAt: Record<string, string[]> = {}) {
   const createPane = vi.fn(async (_request: CreatePaneRequest) => accepted());
   const createTeam = vi.fn(async (_request: CreateTeamRequest) => accepted("team-2"));
   const changeTeamTarget = vi.fn(async (..._ask: Parameters<AgentOrchestrator["changeTeamTarget"]>) => accepted());
   const resumeSession = vi.fn(async () => accepted());
   const forkSession = vi.fn(async () => accepted());
   const previewTeamTarget = vi.fn<PreviewTarget>(async (_, folderId, target) => {
-    const path = target.kind === "main" ? ws.folders[0].path : target.path;
-    return teamPreview(ws, folderId, target, (teamsAt[path] ?? []).map((team) => ({
-      workspace: ws.id, team, user: { kind: "team", team, path },
+    const path = target.kind === "main" ? project.folders[0].path : target.path;
+    return teamPreview(project, folderId, target, (teamsAt[path] ?? []).map((team) => ({
+      project: project.id, team, user: { kind: "team", team, path },
     })));
   });
   const enterTeam = vi.fn(async () => ({ kind: "done" as const }));
   const rememberModel = vi.fn();
   const doors = createAgentDoors({
     orchestrator: { createPane, createTeam, changeTeamTarget, resumeSession, forkSession },
-    deck: { workspaces: () => [ws], rememberModel },
+    deck: { projects: () => [project], rememberModel },
     stage: { enterTeam },
     previewTeamTarget,
   });
-  const ref = { id: ws.id, instance: ws.instance };
+  const ref = { id: project.id, instance: project.instance };
   const team = (result: Partial<AgentDialogResult> = {}) =>
-    doors.confirm({ workspace: ref, target: { kind: "new-team", suggestedName: "Team 2" }, result: { ...fresh(), location: { kind: "main", folderId: "root" }, ...result } });
+    doors.confirm({ project: ref, target: { kind: "new-team", suggestedName: "Team 2" }, result: { ...fresh(), location: { kind: "main", folderId: "root" }, ...result } });
   const member = (result: Partial<AgentDialogResult> = {}, cwd: string | null = "/repo") =>
     doors.confirm({
-      workspace: ref,
+      project: ref,
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd },
       result: { ...fresh(), ...result },
     });
@@ -70,9 +70,9 @@ function setup(ws: Workspace = workspace(), teamsAt: Record<string, string[]> = 
 
 describe("agent doors — a standing team's place", () => {
   it("moves that team once its new neighbours are agreed to, and neither makes nor enters one", async () => {
-    const h = setup(workspace(), { "/wt/uart": ["team-7"] });
+    const h = setup(makeProject(), { "/wt/uart": ["team-7"] });
     const asked = await h.doors.confirm({
-      workspace: h.ref,
+      project: h.ref,
       target: { kind: "team-place", teamId: "team-1", teamName: "api" },
       result: { ...fresh(), location: { kind: "existing", folderId: "root", path: "/wt/uart", registration: KEY } },
     });
@@ -97,7 +97,7 @@ describe("agent doors — a new team", () => {
     });
     expect(outcome).toEqual({ kind: "done" });
     expect(h.createTeam).toHaveBeenCalledWith({
-      workspace: h.ref,
+      project: h.ref,
       name: "docs",
       site: { kind: "new", place: { path: "/base/kd-KeepDeck-2", branch: "kd/KeepDeck/2" }, base: "develop", source: SOURCE },
     });
@@ -109,7 +109,7 @@ describe("agent doors — a new team", () => {
   });
 
   it("falls back to the suggested name when the dialog gave none", async () => {
-    const h = setup(workspace(), {});
+    const h = setup(makeProject(), {});
     await h.team({ location: { kind: "existing", folderId: "root", path: "/wt/api", registration: KEY } });
     expect(h.createTeam).toHaveBeenCalledWith(expect.objectContaining({ name: "Team 2" }));
   });
@@ -133,21 +133,21 @@ describe("agent doors — a new team", () => {
   });
 
   it("asks instead of refusing when the directory is another team's, and issues the SAME create on the answer", async () => {
-    const h = setup(workspace(), { "/repo": ["team-1"] });
+    const h = setup(makeProject(), { "/repo": ["team-1"] });
     const asked = await h.team({ teamName: "docs" });
     expect(asked).toMatchObject({ kind: "ask-shared", path: "/repo", users: [expect.stringContaining("team-1")] });
     expect(h.createTeam).not.toHaveBeenCalled();
     if (asked.kind !== "ask-shared") throw new Error("expected a question");
 
     expect(await asked.anyway()).toEqual({ kind: "done" });
-    expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ workspace: h.ref, name: "docs", site: expect.objectContaining({ kind: "checked", share: true, users: [expect.objectContaining({ team: "team-1" })] }) });
+    expect(h.createTeam).toHaveBeenCalledExactlyOnceWith({ project: h.ref, name: "docs", site: expect.objectContaining({ kind: "checked", share: true, users: [expect.objectContaining({ team: "team-1" })] }) });
     expect(h.enterTeam).toHaveBeenCalledWith("ws-1", "team-2");
   });
 
   it("makes nothing for a form closed while its folder was being read", async () => {
     const h = setup();
     const outcome = await h.doors.confirm({
-      workspace: h.ref,
+      project: h.ref,
       target: { kind: "new-team", suggestedName: "Team 2" },
       result: { ...fresh(), teamName: "docs", location: { kind: "main", folderId: "root" } },
       wanted: () => false,
@@ -165,7 +165,7 @@ describe("agent doors — a new team", () => {
       return accepted("team-2");
     });
     const outcome = await h.doors.confirm({
-      workspace: h.ref,
+      project: h.ref,
       target: { kind: "new-team", suggestedName: "Team 2" },
       result: { ...fresh(), teamName: "docs", location: { kind: "main", folderId: "root" } },
       wanted: () => standing,
@@ -175,8 +175,8 @@ describe("agent doors — a new team", () => {
     expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
-  it("answers the create's refusal like any other — the workspace can go while the question stands", async () => {
-    const h = setup(workspace(), { "/repo": ["team-1"] });
+  it("answers the create's refusal like any other — the project can go while the question stands", async () => {
+    const h = setup(makeProject(), { "/repo": ["team-1"] });
     const asked = await h.team({ teamName: "docs" });
     if (asked.kind !== "ask-shared") throw new Error("expected a question");
     const gone: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
@@ -185,15 +185,15 @@ describe("agent doors — a new team", () => {
     expect(h.enterTeam).not.toHaveBeenCalled();
   });
 
-  it("refuses a workspace that is gone before the team door is even asked", async () => {
-    const old = workspace();
-    const h = setup({ ...workspace(), instance: createWorkspaceInstance() });
+  it("refuses a project that is gone before the team door is even asked", async () => {
+    const old = makeProject();
+    const h = setup({ ...makeProject(), instance: createProjectInstance() });
     const outcome = await h.doors.confirm({
-      workspace: { id: old.id, instance: old.instance },
+      project: { id: old.id, instance: old.instance },
       target: { kind: "new-team", suggestedName: "Team 2" },
       result: { ...fresh(), teamName: "docs" },
     });
-    expect(outcome).toEqual({ kind: "refused", door: "team", message: WORKSPACE_GONE_MESSAGE });
+    expect(outcome).toEqual({ kind: "refused", door: "team", message: PROJECT_GONE_MESSAGE });
     expect(h.createTeam).not.toHaveBeenCalled();
   });
 
@@ -237,7 +237,7 @@ describe("agent doors — a member", () => {
     // What the person typed, as typed: the member's draft at the
     // orchestrator's door is what trims it and writes it sparse.
     expect(h.createPane).toHaveBeenCalledExactlyOnceWith({
-      workspace: h.ref,
+      project: h.ref,
       pane: { agentType: "claude", name: " Docs ", yolo: true },
       team: "team-1",
       role: "impl-1",
@@ -285,7 +285,7 @@ describe("agent doors — a member", () => {
     });
 
     // The team's directory as it stands now — not as the dialog saw it.
-    const making = setup({ ...workspace(), teams: [{ id: "team-1", name: "api", location: { kind: "provisioning", intent: { repo: "/repo", path: "/base/w", index: 2 } } }] });
+    const making = setup({ ...makeProject(), teams: [{ id: "team-1", name: "api", location: { kind: "provisioning", intent: { repo: "/repo", path: "/base/w", index: 2 } } }] });
     expect(await making.member({ role: "impl-1", session: { mode: "fork", handle } })).toEqual({
       kind: "refused",
       door: "fork",
@@ -316,28 +316,28 @@ describe("agent doors — a member", () => {
     expect(h.createPane).not.toHaveBeenCalled();
   });
 
-  it("refuses a workspace that is gone — or replaced under the same id — without touching the orchestrator", async () => {
-    const old = workspace();
-    const h = setup({ ...workspace(), instance: createWorkspaceInstance() });
+  it("refuses a project that is gone — or replaced under the same id — without touching the orchestrator", async () => {
+    const old = makeProject();
+    const h = setup({ ...makeProject(), instance: createProjectInstance() });
     const outcome = await h.doors.confirm({
-      workspace: { id: old.id, instance: old.instance },
+      project: { id: old.id, instance: old.instance },
       target: { kind: "member", teamId: "team-1", teamName: "api", cwd: "/repo" },
       result: fresh(),
     });
-    expect(outcome).toEqual({ kind: "refused", door: "member", message: WORKSPACE_GONE_MESSAGE });
+    expect(outcome).toEqual({ kind: "refused", door: "member", message: PROJECT_GONE_MESSAGE });
     expect(h.createPane).not.toHaveBeenCalled();
     expect(h.createTeam).not.toHaveBeenCalled();
   });
 });
 
 describe("agent doors — an empty team's sessions list", () => {
-  const empty = (): Workspace => ({
-    ...workspace(),
+  const empty = (): Project => ({
+    ...makeProject(),
     panes: [],
     teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo/wt" } }],
   });
   const resumed = (h: ReturnType<typeof setup>, teamId: string, session: typeof handle = handle) =>
-    h.doors.resumeSession({ workspace: h.ref, teamId, handle: session, role: "lead" });
+    h.doors.resumeSession({ project: h.ref, teamId, handle: session, role: "lead" });
 
   it("resumes onto THIS team, by id, under the role picked — asked for by the person", async () => {
     const h = setup(empty());
@@ -351,7 +351,7 @@ describe("agent doors — an empty team's sessions list", () => {
     expect(await resumed(h, "team-9")).toEqual({
       kind: "refused",
       door: "resume",
-      message: WORKSPACE_GONE_MESSAGE,
+      message: PROJECT_GONE_MESSAGE,
     });
     expect(h.resumeSession).not.toHaveBeenCalled();
   });

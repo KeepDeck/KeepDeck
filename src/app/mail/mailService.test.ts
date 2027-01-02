@@ -1,10 +1,10 @@
 import { createCommandRegistry } from "../commands/registry";
 import { describe, expect, it } from "vitest";
 import type { AgentStatus, MailChannel } from "@keepdeck/plugin-api";
-import type { Pane, Workspace } from "../../domain/deck";
+import type { Pane, Project } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import type { PaneActivity } from "../../domain/status";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { TaskStatus } from "../../ipc/generated/tasks/TaskStatus";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
@@ -19,7 +19,7 @@ const APPROVING: PaneActivity = { state: "waiting", since: 1, reason: "permissio
 const SENDER = {
   kind: "external" as const,
   client: "mcp",
-  pane: { id: "pane-1", workspaceId: "ws-1", label: "Agent 1" },
+  pane: { id: "pane-1", projectId: "ws-1", label: "Agent 1" },
 };
 
 function setup(
@@ -31,7 +31,7 @@ function setup(
   }: { companion?: boolean; forgotten?: (source: WriteSource) => boolean; reports?: boolean } = {},
 ) {
   // pane-1 is on a team of its own, so the standing-presence has something
-  // to re-state; pane-2 runs on the workspace's root team, so a join is a
+  // to re-state; pane-2 runs on the project's root team, so a join is a
   // move onto team-1.
   let panes: Pane[] = [
     { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
@@ -55,10 +55,10 @@ function setup(
   const composerListeners = new Set<(paneId: string) => void>();
   const registry = createCommandRegistry();
 
-  const workspaces = (): Workspace[] => [
+  const projects = (): Project[] => [
     {
       id: "ws-1",
-      instance: createWorkspaceInstance(),
+      instance: createProjectInstance(),
       name: "web",
       folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
@@ -74,7 +74,7 @@ function setup(
     {
       registry,
       deck: {
-        workspaces,
+        projects,
         subscribe: (listener) => {
           paneListeners.add(listener);
           return () => paneListeners.delete(listener);
@@ -215,7 +215,7 @@ describe("mail service — a forgotten pane writes and receives nothing", () => 
     const read = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
-      pane: { id: pane, workspaceId: "ws-1", label: pane },
+      pane: { id: pane, projectId: "ws-1", label: pane },
     });
     return read.ok ? recordsOf(recordOf(read.value, "mail read").messages, "messages") : [];
   };
@@ -257,7 +257,7 @@ describe("createMailService", () => {
     const before = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-2", workspaceId: "ws-1", label: "Agent 2" },
+      pane: { id: "pane-2", projectId: "ws-1", label: "Agent 2" },
     });
     expect(before.ok && recordsOf(recordOf(before.value, "mail read").messages, "messages")).toHaveLength(1);
 
@@ -267,7 +267,7 @@ describe("createMailService", () => {
     const after = await h.registry.execute("mail.inbox", {}, {
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-2", workspaceId: "ws-1", label: "Agent 2" },
+      pane: { id: "pane-2", projectId: "ws-1", label: "Agent 2" },
     });
     expect(after.ok && recordsOf(recordOf(after.value, "mail read").messages, "messages")).toEqual([]);
   });

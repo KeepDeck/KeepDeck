@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Pane, Workspace } from "../../domain/deck";
-import { deckState, team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import type { Pane, Project } from "../../domain/deck";
+import { deckState, team, teamedProject } from "../../domain/deck/reducer.testSupport";
 import type { SessionHandle } from "../../domain/journal";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
@@ -17,25 +17,25 @@ const bound = (pane: Pane, session: string): Pane => ({ ...pane, session: { id: 
  * ws-1: team-1 holding pane-1 — on the conversation s-1 — and pane-2;
  * team-2 holding pane-3, on s-3. Each pane runs claude.
  */
-function deck(): Workspace {
-  const one = teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1");
-  const two = teamedWorkspace("ws-1", ["pane-3"], "team-2");
+function deck(): Project {
+  const one = teamedProject("ws-1", ["pane-1", "pane-2"], "team-1");
+  const two = teamedProject("ws-1", ["pane-3"], "team-2");
   const [first, second] = one.panes;
   return { ...one, teams: [team("team-1"), team("team-2")], panes: [bound(first, "s-1"), second, bound(two.panes[0], "s-3")] };
 }
 
 /** The machine's answer to every intent: taken. */
-const ACCEPTED: Reply = { kind: "answered", answer: { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } } };
+const ACCEPTED: Reply = { kind: "answered", answer: { kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } } };
 
 /** The lifecycle's doors over the deck as a snapshot, their ports stubs:
  * `send` hears each intent the doors ask the machine. */
-function doors(ws: Workspace = deck(), take: string[] = []) {
-  const store = createDeckStore(deckState({ workspaces: [ws], activeId: "ws-1" }));
+function doors(project: Project = deck(), take: string[] = []) {
+  const store = createDeckStore(deckState({ projects: [project], activeId: "ws-1" }));
   const send = vi.fn(async (_intent: Intent): Promise<Reply> => ACCEPTED);
   const askedBack = vi.fn<(paneIds: readonly string[]) => void>();
   const continuations = { expect: vi.fn() };
   const pane: StartPane = {
-    workspace: ws.id, instance: ws.instance, agent: "claude", team: "team-1", remote: false,
+    project: project.id, instance: project.instance, agent: "claude", team: "team-1", remote: false,
     available: true, supportsResume: true, cwd: "/tmp", idle: { kind: "ready" },
     conversation: { agent: "claude", session: "s-1" }, bound: true, choice: null, input: 2, sizeEpoch: 0,
     plan: null, slot: { kind: "live", open: { op: 3, index: 0 }, session: 11 },
@@ -54,7 +54,7 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
     busyOutside: async () => false,
     deck: store,
     send,
-    watchWorkspaceCreation: () => () => {},
+    watchProjectCreation: () => () => {},
     published: () => Promise.resolve(1),
     continuations,
     transcripts: { locateTranscript: async () => null },
@@ -72,24 +72,24 @@ function doors(ws: Workspace = deck(), take: string[] = []) {
   return { store, lifecycle, send, askedBack, landingAsked, continuations, pane, projected, target, probe };
 }
 
-it("can stop a pane elsewhere and suspend the edited workspace’s team while saving", async () => {
-  const ws = deck();
-  const other = teamedWorkspace("ws-2", ["pane-4"], "team-3");
-  const { lifecycle, store, send } = doors(ws);
-  store.dispatch({ type: "createWorkspace", workspace: other, at: "2026-12-01T00:00:00Z" });
+it("can stop a pane elsewhere and suspend the edited project’s team while saving", async () => {
+  const project = deck();
+  const other = teamedProject("ws-2", ["pane-4"], "team-3");
+  const { lifecycle, store, send } = doors(project);
+  store.dispatch({ type: "createProject", project: other, at: "2026-12-01T00:00:00Z" });
   let release!: () => void;
   let started!: () => void;
   const editing = new Promise<void>((resolve) => { started = resolve; });
   const held = new Promise<Reply>((resolve) => { release = () => resolve(ACCEPTED); });
   send.mockImplementation(async (intent) => {
     if (intent.kind === "controlTeam") return { kind: "answered", answer: { kind: "members", decisions: [{ pane: "pane-4", refusal: null }] } };
-    if (intent.kind !== "editWorkspace") return ACCEPTED;
+    if (intent.kind !== "editProject") return ACCEPTED;
     started();
     return held;
   });
-  const pending = lifecycle.updateWorkspace(other, { name: "new" });
+  const pending = lifecycle.updateProject(other, { name: "new" });
   await editing;
-  expect(await lifecycle.stop(ws, "pane-1")).toMatchObject({ kind: "accepted" });
+  expect(await lifecycle.stop(project, "pane-1")).toMatchObject({ kind: "accepted" });
   expect(await lifecycle.suspendTeam(other.id, "team-3", ["pane-4"])).toEqual([
     { paneId: "pane-4", outcome: { kind: "suspending" } },
   ]);
@@ -99,27 +99,27 @@ it("can stop a pane elsewhere and suspend the edited workspace’s team while sa
 
 describe("one intent for a team", () => {
   it("only sends the confirmed members and reports each refusal", async () => {
-    const ws = deck();
-    const { lifecycle, send } = doors(ws, ["pane-1", "pane-2"]);
+    const project = deck();
+    const { lifecycle, send } = doors(project, ["pane-1", "pane-2"]);
     send.mockResolvedValueOnce({ kind: "answered", answer: { kind: "members", decisions: [
       { pane: "pane-1", refusal: { kind: "busy" } },
       { pane: "gone", refusal: { kind: "notFound" } },
     ] } });
-    expect(await lifecycle.suspendTeam(ws.id, "team-1", ["pane-1", "gone"])).toEqual([
+    expect(await lifecycle.suspendTeam(project.id, "team-1", ["pane-1", "gone"])).toEqual([
       { paneId: "pane-1", outcome: { kind: "refused", refusal: { kind: "busy" } } },
       { paneId: "gone", outcome: { kind: "refused", refusal: { kind: "notFound" } } },
     ]);
     expect(send.mock.calls).toEqual([[{
-      kind: "controlTeam", workspace: ws.id, instance: ws.instance, team: "team-1", action: "suspend", named: ["pane-1", "gone"],
+      kind: "controlTeam", project: project.id, instance: project.instance, team: "team-1", action: "suspend", named: ["pane-1", "gone"],
     }]]);
   });
 
   it("reports an unanswered request for every selected member without retrying", async () => {
-    const ws = deck();
+    const project = deck();
     const named = ["pane-1", "pane-2"];
-    const { lifecycle, send, askedBack } = doors(ws, named);
+    const { lifecycle, send, askedBack } = doors(project, named);
     send.mockResolvedValueOnce({ kind: "unknown" });
-    expect(await lifecycle.resumeTeam(ws.id, "team-1")).toEqual(
+    expect(await lifecycle.resumeTeam(project.id, "team-1")).toEqual(
       named.map((paneId) => ({ paneId, outcome: { kind: "unanswered", reply: { kind: "unknown" } } })),
     );
     expect(askedBack).toHaveBeenCalledWith(named);
@@ -133,17 +133,17 @@ const record = (sessionId: string, agent = "claude"): SessionHandle => ({ agent,
 const onto = (team: string) => ({ role: "impl-9", team, asker: "user" as const });
 
 describe("the member a continued session lands as", () => {
-  it("drops pending creations and continuations when the workspace id has a new owner", async () => {
-    const ws = deck();
-    const { store, lifecycle, send, continuations } = doors(ws);
+  it("drops pending creations and continuations when the project id has a new owner", async () => {
+    const project = deck();
+    const { store, lifecycle, send, continuations } = doors(project);
     const pending = [
-      lifecycle.updateWorkspace(ws, { name: "stale" }),
-      lifecycle.createPane({ workspace: ws, pane: { agentType: "claude" }, role: "impl", team: "team-1", asker: "user" }),
-      lifecycle.createTeam({ workspace: ws, name: "Team", site: { kind: "existing", cwd: "/repo" } }),
-      lifecycle.resumeSession(ws.id, record("s-1"), onto("team-1")),
-      lifecycle.forkSession(ws.id, record("s-1"), onto("team-1")),
+      lifecycle.updateProject(project, { name: "stale" }),
+      lifecycle.createPane({ project, pane: { agentType: "claude" }, role: "impl", team: "team-1", asker: "user" }),
+      lifecycle.createTeam({ project, name: "Team", site: { kind: "existing", cwd: "/repo" } }),
+      lifecycle.resumeSession(project.id, record("s-1"), onto("team-1")),
+      lifecycle.forkSession(project.id, record("s-1"), onto("team-1")),
     ];
-    vi.spyOn(store, "getSnapshot").mockReturnValue(deckState({ workspaces: [deck()], activeId: ws.id }));
+    vi.spyOn(store, "getSnapshot").mockReturnValue(deckState({ projects: [deck()], activeId: project.id }));
     for (const result of await Promise.all(pending)) expect(result).toEqual({ kind: "refused", refusal: { kind: "notFound" } });
     expect(send).not.toHaveBeenCalled();
     expect(continuations.expect).not.toHaveBeenCalled();
@@ -171,8 +171,8 @@ describe("the member a continued session lands as", () => {
     const { store, lifecycle, send, landingAsked } = doors();
     await lifecycle.resumeSession("ws-1", record("s-1"), onto("team-1"));
     expect(landingAsked()).toStrictEqual({ asker: "user" });
-    const ws = store.getSnapshot().workspaces[0];
-    await lifecycle.createPane({ workspace: { id: ws.id, instance: ws.instance }, pane: { agentType: "claude" }, role: "impl-9", team: "team-1", asker: "user" });
+    const project = store.getSnapshot().projects[0];
+    await lifecycle.createPane({ project: { id: project.id, instance: project.instance }, pane: { agentType: "claude" }, role: "impl-9", team: "team-1", asker: "user" });
     expect(send.mock.lastCall?.[0].kind).toBe("seat");
     expect(landingAsked()).toStrictEqual({ asker: "user" });
   });
@@ -181,8 +181,8 @@ describe("the member a continued session lands as", () => {
 describe("a stopped pane asked back", () => {
   it("is the machine's wake, whatever stopped it — the page's old notes about it gone before it is asked", async () => {
     for (const idle of [{ reason: "parked" as const }, { reason: "suspended" as const, at: "2026-12-01T00:00:00Z" }]) {
-      const ws = deck();
-      const stopped = { ...ws, panes: ws.panes.map((pane) => (pane.id === "pane-2" ? { ...pane, idle } : pane)) };
+      const project = deck();
+      const stopped = { ...project, panes: project.panes.map((pane) => (pane.id === "pane-2" ? { ...pane, idle } : pane)) };
       const { lifecycle, send, askedBack } = doors(stopped);
       const order: string[] = [];
       askedBack.mockImplementation(() => order.push("notes"));
@@ -191,7 +191,7 @@ describe("a stopped pane asked back", () => {
         return ACCEPTED;
       });
       expect(await lifecycle.resume("ws-1", "pane-2")).toEqual({ kind: "resuming" });
-      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "wake", workspace: "ws-1", pane: "pane-2" }]);
+      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "wake", project: "ws-1", pane: "pane-2" }]);
       expect(order).toEqual(["notes", "wake"]);
     }
   });
@@ -201,14 +201,14 @@ describe("a stopped pane asked back", () => {
       const { store, lifecycle, send, target } = doors();
       const before = store.getSnapshot();
       expect((await lifecycle.restart("ws-1", "pane-1", mode)).kind).toBe("accepted");
-      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", workspace: "ws-1", pane: "pane-1", mode, target }]);
+      expect(send.mock.calls.map(([intent]) => intent)).toEqual([{ kind: "restart", project: "ws-1", pane: "pane-1", mode, target }]);
       expect(store.getSnapshot()).toBe(before);
     }
   });
 });
 
 describe("the observed restart target", () => {
-  it("does not retarget a request while workspace edits settle or take a stale menu action", async () => {
+  it("does not retarget a request while project edits settle or take a stale menu action", async () => {
     const { lifecycle, projected, target, send, probe } = doors();
     const pending = lifecycle.restart("ws-1", "pane-1", "resume");
     projected.mockReturnValue({ ...target, run: target.run + 1 });
@@ -230,10 +230,10 @@ describe("the observed restart target", () => {
           case "conversation": pane.conversation = { agent: "claude", session: "s-2" }; break;
           case "target": projected.mockReturnValue(null); break;
           case "team folder": {
-            const ws = store.getSnapshot().workspaces[0];
-            const teams = ws.teams?.map((row) => row.id === pane.team
+            const project = store.getSnapshot().projects[0];
+            const teams = project.teams?.map((row) => row.id === pane.team
               ? { ...row, location: { kind: "attached" as const, cwd: "/next" } } : row);
-            store.dispatch({ type: "applyWorkspaceEdit", workspace: { ...ws, teams } });
+            store.dispatch({ type: "applyProjectEdit", project: { ...project, teams } });
             break;
           }
         }
@@ -268,6 +268,6 @@ describe("the observed restart target", () => {
       kind: "refused", refusal: { kind: "agentUnavailable" },
     });
     expect(await lifecycle.restart("ws-1", "pane-1", "fresh", exited)).toMatchObject({ kind: "accepted" });
-    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "restart", workspace: "ws-1", pane: "pane-1", mode: "fresh", target: exited });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ kind: "restart", project: "ws-1", pane: "pane-1", mode: "fresh", target: exited });
   });
 });

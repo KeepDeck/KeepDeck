@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { ResumeBlock } from "./sessionResumeView";
 import type { SessionPickRow } from "../domain/agents";
-import type { Pane, Workspace } from "../domain/deck";
+import type { Pane, Project } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { recordedYolo, resumeDropsYolo, sessionPickItems, sessionYolo, sessionPickKey } from "./sessionPickView";
 
 const NOW = 1_000_000;
@@ -39,9 +39,9 @@ describe("sessionYolo", () => {
       team: { roleId: null, teamId: "team-1", role: id },
       session: { id: sessionId, boundAt: "2026-07-19T10:00:00.000Z" },
     });
-    const elsewhere: Workspace = {
+    const elsewhere: Project = {
       id: "away",
-      instance: createWorkspaceInstance(),
+      instance: createProjectInstance(),
       name: "away",
       folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
@@ -49,7 +49,7 @@ describe("sessionYolo", () => {
     };
     const journal = { home: [record("left-yolo", true), record("entered-yolo"), record("closed", true)] };
     const runs = new Set(["entered", "native"]);
-    const asked = sessionYolo({ workspaces: [elsewhere], journal }, "home", storeId, ({ id }) => runs.has(id));
+    const asked = sessionYolo({ projects: [elsewhere], journal }, "home", storeId, ({ id }) => runs.has(id));
     expect(asked({ agent: "claude", sessionId: "left-yolo" })).toBe(false);
     expect(asked({ agent: "claude", sessionId: "entered-yolo" })).toBe(true);
     expect(asked({ agent: "opencode", sessionId: "shared" })).toBe(true);
@@ -89,14 +89,14 @@ describe("recordedYolo", () => {
   );
   const asked = (sessionId: string, agent = "claude") => ran({ agent, sessionId });
 
-  it("answers how a session ran, absent meaning without — the home workspace first, then any other", () => {
+  it("answers how a session ran, absent meaning without — the home project first, then any other", () => {
     expect(asked("on")).toBe(true);
     expect(asked("off")).toBe(false);
     expect(asked("away")).toBe(true);
     expect(asked("both")).toBe(false);
   });
 
-  it("says on for a session other workspaces recorded only when they all ran it so, in either order", () => {
+  it("says on for a session other projects recorded only when they all ran it so, in either order", () => {
     expect(asked("agreed")).toBe(true);
     expect(asked("on-off")).toBe(false);
     expect(asked("off-on")).toBe(false);

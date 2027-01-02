@@ -30,7 +30,7 @@ type Quarters = Blocks<Moment, (f64, Arc<Entry>)>;
 #[derive(Clone, Debug, Default)]
 pub(in crate::domain) struct Rows {
     pub(super) all: Ordered,
-    workspaces: Map<Arc<Identity>, Ordered>,
+    projects: Map<Arc<Identity>, Ordered>,
     agents: Map<String, Ordered>,
     quarters: Map<String, Quarters>,
     pub(super) teams: Teams,
@@ -45,7 +45,7 @@ impl Rows {
     pub(super) fn build(
         &mut self,
         entries: Vec<(Address, f64, Arc<Entry>)>,
-        single_workspace: bool,
+        single_project: bool,
     ) {
         let rows = entries.iter().map(|(_, _, row)| row.as_ref());
         self.sessions = Sessions::of(rows.clone());
@@ -74,7 +74,7 @@ impl Rows {
             .collect();
         ordered.sort_by_key(|((at, _), _)| *at);
         self.all = Blocks::sorted(ordered);
-        self.workspaces = grouped(&self.all, single_workspace, |row| &row.workspace);
+        self.projects = grouped(&self.all, single_project, |row| &row.project);
         self.agents = grouped(&self.all, self.quarters.size() == 1, |row| {
             &row.session.agent
         });
@@ -86,11 +86,11 @@ impl Rows {
 
     pub(super) fn scoped(
         &self,
-        workspace: Option<&Identity>,
+        project: Option<&Identity>,
         agent: Option<&str>,
     ) -> Option<&Ordered> {
-        if let Some(workspace) = workspace {
-            self.workspaces.get(workspace)
+        if let Some(project) = project {
+            self.projects.get(project)
         } else if let Some(agent) = agent {
             self.agents.get(agent)
         } else {
@@ -99,8 +99,8 @@ impl Rows {
     }
 
     pub(super) fn shared(&self, identity: Identity) -> Arc<Identity> {
-        match self.workspaces.get(&identity).and_then(|rows| rows.first()) {
-            Some((_, entry)) => entry.workspace.clone(),
+        match self.projects.get(&identity).and_then(|rows| rows.first()) {
+            Some((_, entry)) => entry.project.clone(),
             None => Arc::new(identity),
         }
     }
@@ -131,8 +131,8 @@ impl Rows {
         self.sessions.change(Change::Add, &row);
         self.all.set(at.clone(), Some(row.clone()));
         insert(
-            &mut self.workspaces,
-            row.workspace.clone(),
+            &mut self.projects,
+            row.project.clone(),
             at.clone(),
             row.clone(),
         );
@@ -151,7 +151,7 @@ impl Rows {
         let agent = &row.session.agent;
         self.teams.change(Change::Remove, row);
         self.sessions.change(Change::Remove, row);
-        remove(&mut self.workspaces, &row.workspace, moment.clone());
+        remove(&mut self.projects, &row.project, moment.clone());
         remove(&mut self.agents, agent, moment.clone());
         remove(
             &mut self.quarters,
@@ -163,7 +163,7 @@ impl Rows {
     }
 }
 
-/// A sole agent or workspace can initially share the entire time index.
+/// A sole agent or project can initially share the entire time index.
 fn grouped<K: Ord + Clone>(
     all: &Ordered,
     single: bool,

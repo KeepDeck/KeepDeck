@@ -11,9 +11,9 @@
  *
  * Z-ORDER, the part that is not obvious from the flags:
  *
- * - Making a workspace has two shapes and only one is a modal layer. The
+ * - Making a project has two shapes and only one is a modal layer. The
  *   CREATE form rides a ModalOverlay portaled over the whole window; the
- *   welcome screen (no workspace, its confirm step included) renders in the
+ *   welcome screen (no project, its confirm step included) renders in the
  *   deck overlay at z 10 and covers neither the top bar nor the strip.
  *   Counting the latter made the modal flag claim a layer the user could tab
  *   straight past.
@@ -79,15 +79,15 @@ export function statsDeepLinkOnScreen(
   return stats.open && !stats.covered && (tab === undefined || stats.tab === tab);
 }
 
-/** Whether the Tasks dialog shows the person this workspace's board: open,
- * nothing painted over it, and the workspace the active one — the dialog
- * shows the active workspace's boards. */
+/** Whether the Tasks dialog shows the person this project's board: open,
+ * nothing painted over it, and the project the active one — the dialog
+ * shows the active project's boards. */
 export function tasksBoardOnScreen(
   tasks: WindowLayering["tasks"],
-  workspaceId: string,
+  projectId: string,
   activeId: string | null,
 ): boolean {
-  return tasks.open && !tasks.covered && workspaceId === activeId;
+  return tasks.open && !tasks.covered && projectId === activeId;
 }
 
 export function layering(input: LayeringInput): WindowLayering {

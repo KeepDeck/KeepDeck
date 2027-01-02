@@ -1,6 +1,6 @@
 //! Permission to write an existing checkout is issued once, to the page
 //! holding this command, after the deck has prepared any new seats.
-use super::{answer_op, finish, Answer, Cmd, Create, Fx, Kind, Minted, Op, OpId, Outcome, Refusal, Site, State, TeamAt, TeamId, TeamPlace, WorkspaceId};
+use super::{answer_op, finish, Answer, Cmd, Create, Fx, Kind, Minted, Op, OpId, Outcome, Refusal, Site, State, TeamAt, TeamId, TeamPlace, ProjectId};
 use crate::domain::{
     ids::{AskId, CommandId},
     machine::{
@@ -81,13 +81,13 @@ pub struct TargetChange {
 }
 
 impl Selection {
-    fn new(state: &State, workspace: &WorkspaceId, team: Option<&TeamId>, site: &Site) -> Result<Self, Refusal> {
+    fn new(state: &State, project: &ProjectId, team: Option<&TeamId>, site: &Site) -> Result<Self, Refusal> {
         let request = match site {
             Site::Checked { checked, users, share } => {
-                if &checked.request.workspace != workspace || checked.request.team.as_ref() != team
+                if &checked.request.project != project || checked.request.team.as_ref() != team
                     || checked.previous.is_some() != team.is_some()
                     || checked.request.attaching() != checked.attach.is_some() {
-                    return Err(Refusal::WorkspaceChanged);
+                    return Err(Refusal::ProjectChanged);
                 }
                 if !users.is_empty() && !share {
                     return Err(Refusal::LocationHeld);
@@ -95,14 +95,14 @@ impl Selection {
                 checked.request.clone()
             }
             Site::Existing { cwd } if team.is_none() => {
-                let root = state.plugin_roots().0.get(workspace).ok_or(Refusal::WorkspaceChanged)?;
-                let folder = state.world.workspaces[workspace].folder_at(cwd).ok_or(Refusal::WorkspaceChanged)?;
+                let root = state.plugin_roots().0.get(project).ok_or(Refusal::ProjectChanged)?;
+                let folder = state.world.projects[project].folder_at(cwd).ok_or(Refusal::ProjectChanged)?;
                 TeamTargetRequest {
-                    workspace: workspace.clone(), instance: root.instance.clone(), team: None,
+                    project: project.clone(), instance: root.instance.clone(), team: None,
                     folder_id: folder.id.clone(), target: ExistingTeamTarget::Main,
                 }
             }
-            Site::Existing { .. } | Site::New { .. } => return Err(Refusal::WorkspaceChanged),
+            Site::Existing { .. } | Site::New { .. } => return Err(Refusal::ProjectChanged),
         };
         request.path(state)?;
         Ok(Self { request, page: state.page, granted: None })
@@ -120,31 +120,31 @@ impl Selection {
 }
 
 impl Create {
-    pub(crate) fn select_target(&mut self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
+    pub(crate) fn select_target(&mut self, state: &State, project: &ProjectId) -> Result<(), Refusal> {
         match &self.site {
             Some(site @ (Site::Existing { .. } | Site::Checked { .. })) => {
-                self.selection = Some(Box::new(Selection::new(state, workspace, None, site)?));
+                self.selection = Some(Box::new(Selection::new(state, project, None, site)?));
                 Ok(())
             }
-            Some(Site::New { .. }) | None => self.check_source(state, workspace),
+            Some(Site::New { .. }) | None => self.check_source(state, project),
         }
     }
 
     /// The project folder behind a place no disk check has confirmed: the one
     /// a new worktree is made from, or the one named by its path. There is
     /// none to fall back on.
-    pub(crate) fn check_source(&self, state: &State, workspace: &WorkspaceId) -> Result<(), Refusal> {
-        let ws = &state.world.workspaces[workspace];
+    pub(crate) fn check_source(&self, state: &State, project: &ProjectId) -> Result<(), Refusal> {
+        let current = &state.world.projects[project];
         let folder = match &self.site {
             Some(Site::New { source, .. }) => {
                 // A page that sends no start facts names no instance to compare.
-                let bound = state.starts.facts.is_none() || roots::live_binding(state, workspace, &source.instance);
-                ws.folder(&source.folder_id).filter(|_| bound)
+                let bound = state.starts.facts.is_none() || roots::live_binding(state, project, &source.instance);
+                current.folder(&source.folder_id).filter(|_| bound)
             }
-            Some(Site::Existing { cwd }) => ws.folder_at(cwd),
+            Some(Site::Existing { cwd }) => current.folder_at(cwd),
             Some(Site::Checked { .. }) | None => None,
         };
-        folder.map(|_| ()).ok_or(Refusal::WorkspaceChanged)
+        folder.map(|_| ()).ok_or(Refusal::ProjectChanged)
     }
 }
 
@@ -155,9 +155,9 @@ fn change_allowed(state: &State, checked: &CheckedTeamTarget) -> bool {
     if previous.cwd != checked.cwd {
         return true;
     }
-    let workspace = &checked.request.workspace;
+    let project = &checked.request.project;
     let current = state.starts.facts.as_ref()
-        .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(team));
+        .and_then(|facts| facts.projects.get(project)?.teams.get(team));
     if current.is_none_or(|at| at.source.is_some()) {
         return false;
     }
@@ -165,7 +165,7 @@ fn change_allowed(state: &State, checked: &CheckedTeamTarget) -> bool {
     // A branch can be renamed. Even a receipt that no longer authorizes
     // removal can contradict the identity now found at the old address.
     !state.receipts.iter().any(|receipt| {
-        &receipt.workspace == workspace && &receipt.team == team
+        &receipt.project == project && &receipt.team == team
             && (receipt.ticket.path == previous.cwd || receipt.ticket.path == checked.resolved
                 || receipt.ticket.plan.as_ref().is_some_and(|plan| plan.destination == checked.resolved))
             && receipt.ticket.birth.as_deref().is_some_and(|birth| Some(&super::birth_key(birth)) != registration)
@@ -173,17 +173,17 @@ fn change_allowed(state: &State, checked: &CheckedTeamTarget) -> bool {
 }
 
 impl TargetChange {
-    pub(crate) fn plan(state: &State, ask: AskId, workspace: WorkspaceId, team: TeamId, site: Site) -> Result<Op, Refusal> {
-        let selection = Selection::new(state, &workspace, Some(&team), &site)?;
-        let Site::Checked { checked, .. } = &site else { return Err(Refusal::WorkspaceChanged) };
-        let previous = checked.previous.as_ref().ok_or(Refusal::WorkspaceChanged)?;
+    pub(crate) fn plan(state: &State, ask: AskId, project: ProjectId, team: TeamId, site: Site) -> Result<Op, Refusal> {
+        let selection = Selection::new(state, &project, Some(&team), &site)?;
+        let Site::Checked { checked, .. } = &site else { return Err(Refusal::ProjectChanged) };
+        let previous = checked.previous.as_ref().ok_or(Refusal::ProjectChanged)?;
         if !change_allowed(state, checked) {
             return Err(Refusal::Changed);
         }
         let cmd = Cmd::ChangeTeamTarget {
-            workspace: workspace.clone(), team: team.clone(), place: selection.place(&site), previous: Box::new(previous.clone()),
+            project: project.clone(), team: team.clone(), place: selection.place(&site), previous: Box::new(previous.clone()),
         };
-        let mut op = Op::new(workspace, ask, false, Kind::ChangeTeamTarget(Box::new(Self { team, site, selection })));
+        let mut op = Op::new(project, ask, false, Kind::ChangeTeamTarget(Box::new(Self { team, site, selection })));
         op.send(cmd);
         Ok(op)
     }
@@ -243,21 +243,21 @@ impl State {
             Kind::ChangeTeamTarget(change) => &change.team,
             _ => return None,
         };
-        let (Cmd::AddTeam { workspace, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }
-            | Cmd::ChangeTeamTarget { workspace, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }) = &sent.cmd else {
+        let (Cmd::AddTeam { project, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }
+            | Cmd::ChangeTeamTarget { project, team: owner, place: TeamPlace::Checking { replay: None, .. }, .. }) = &sent.cmd else {
             return None;
         };
         (selection.granted.is_none() && !sent.answered()
             && selection.page == self.page && read.current(self)
-            && workspace == &read.workspace && team == owner
-            && request.workspace == read.workspace && request.instance == read.instance
+            && project == &read.project && team == owner
+            && request.project == read.project && request.instance == read.instance
             && request.folder_id == read.folder_id).then_some(request)
     }
 }
 
 pub(crate) fn begin_target(state: &mut State, ask: AskId, id: CommandId, read: &FolderUsageRead, disk: &FolderUsageDisk, fx: &mut Fx) {
     let Some(request) = state.pending_target(id, read) else {
-        return fx.answer(ask, Answer::refused(Refusal::WorkspaceChanged));
+        return fx.answer(ask, Answer::refused(Refusal::ProjectChanged));
     };
     let preview = read.target_preview(state, request.team.clone(), request.target.clone(), disk);
     let (_, site) = state.ops[&id.op].kind.target_selection().expect("pending selection");
@@ -334,10 +334,10 @@ mod tests {
     #[test]
     fn share_confirmation_covers_the_user_set_even_if_everyone_leaves() {
         let cwd = Dir::new("/repo");
-        let workspace = WorkspaceId("web".into());
+        let project = ProjectId("web".into());
         let checked = Box::new(CheckedTeamTarget {
             request: TeamTargetRequest {
-                workspace: workspace.clone(), instance: "web#1".into(), team: None, folder_id: "root".into(),
+                project: project.clone(), instance: "web#1".into(), team: None, folder_id: "root".into(),
                 target: ExistingTeamTarget::Main,
             },
             previous: None, attach: None, folder: cwd.clone(), resolved_folder: cwd.clone(),
@@ -347,7 +347,7 @@ mod tests {
         let user = |id: &str| {
             let team = TeamId(id.into());
             LocationUser {
-                workspace: workspace.clone(), team: Some(team.clone()),
+                project: project.clone(), team: Some(team.clone()),
                 user: FolderUser::Team { team, path: cwd.clone() },
             }
         };

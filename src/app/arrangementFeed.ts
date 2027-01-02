@@ -228,17 +228,17 @@ export function createArrangementFeed(deps: ArrangementFeedDeps): ArrangementFee
     members(loaded) {
       if (membersSent || disposed) return;
       membersSent = true;
-      let { workspaces } = deps.deck.getSnapshot();
-      let sent = rostersOf({ workspaces });
+      let { projects } = deps.deck.getSnapshot();
+      let sent = rostersOf({ projects });
       const deck = send({ kind: "deck", loaded, rosters: sent });
       last = deck;
       for (const gate of gates) gate.upTo ??= deck;
       stopDeck = deps.deck.subscribe(() => {
-        const next = deps.deck.getSnapshot().workspaces;
-        // Every roster input lives in workspaces. View changes retain that array.
-        if (next === workspaces) return;
-        workspaces = next;
-        const rosters = rostersOf({ workspaces });
+        const next = deps.deck.getSnapshot().projects;
+        // Every roster input lives in projects. View changes retain that array.
+        if (next === projects) return;
+        projects = next;
+        const rosters = rostersOf({ projects });
         for (const roster of rosterSends(rosters, sent)) last = send({ kind: "roster", ...roster });
         sent = rosters;
       });

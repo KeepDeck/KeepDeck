@@ -1,10 +1,10 @@
-//! The living part of the deck, as the machine keeps it: which workspaces,
+//! The living part of the deck, as the machine keeps it: which projects,
 //! teams and panes there are, where each team runs, who is on it. Boot builds
 //! it from the deck's facts and the journal; after that only the machine's
 //! operations change it, as their deck commands become durable.
 
 use crate::domain::dir::Dir;
-use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{OpId, PaneId, TeamId, ProjectId};
 use crate::domain::journal::Ticket;
 use crate::domain::model::SessionKey;
 use serde::{Deserialize, Serialize};
@@ -15,14 +15,14 @@ use ts_rs::TS;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct DeckFacts {
-    pub workspaces: Vec<WorkspaceFacts>,
+    pub projects: Vec<ProjectFacts>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub struct WorkspaceFacts {
-    pub id: WorkspaceId,
+pub struct ProjectFacts {
+    pub id: ProjectId,
     pub name: String,
     #[serde(default)]
     pub mark: Option<String>,
@@ -88,7 +88,7 @@ pub struct GitIdentity {
     pub identity: Option<String>,
 }
 
-impl WorkspaceFacts {
+impl ProjectFacts {
     pub fn valid_folders(&self) -> bool {
         self.folders.iter().enumerate().all(|(i, folder)| {
             !folder.id.trim().is_empty() && !folder.path.as_str().is_empty()
@@ -141,7 +141,7 @@ pub struct PaneFacts {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Workspace {
+pub struct Project {
     pub name: String,
     #[serde(default)]
     pub mark: Option<String>,
@@ -150,7 +150,7 @@ pub struct Workspace {
     pub archived: bool,
 }
 
-impl Workspace {
+impl Project {
     pub fn folder(&self, id: &str) -> Option<&ProjectFolder> {
         self.folders.iter().find(|folder| folder.id == id)
     }
@@ -206,7 +206,7 @@ impl TeamAt {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Team {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub at: TeamAt,
     /// The repository found at its directory. None: not known.
     #[serde(default)]
@@ -218,7 +218,7 @@ pub struct Pane {
     /// Captured at seating or when the pending checkout is confirmed.
     #[serde(default)]
     pub start: Option<Dir>,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: TeamId,
     pub remote: bool,
     pub suspended: bool,
@@ -226,14 +226,14 @@ pub struct Pane {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct World {
-    pub workspaces: BTreeMap<WorkspaceId, Workspace>,
+    pub projects: BTreeMap<ProjectId, Project>,
     pub teams: BTreeMap<TeamId, Team>,
     pub panes: BTreeMap<PaneId, Pane>,
 }
 
 impl World {
     pub fn folders(&self) -> impl Iterator<Item = &ProjectFolder> {
-        self.workspaces.values().flat_map(|ws| &ws.folders)
+        self.projects.values().flat_map(|project| &project.folders)
     }
 
     /// The deck's facts as the machine's model. A team the deck saved as
@@ -241,12 +241,12 @@ impl World {
     /// journal what it really is.
     pub fn from_facts(facts: &DeckFacts) -> World {
         let mut world = World::default();
-        for ws in &facts.workspaces {
-            world.workspaces.insert(ws.id.clone(), Workspace {
-                name: ws.name.clone(), mark: ws.mark.clone(), base: ws.worktree_base.clone(), archived: ws.archived,
-                folders: ws.folders.clone(),
+        for project in &facts.projects {
+            world.projects.insert(project.id.clone(), Project {
+                name: project.name.clone(), mark: project.mark.clone(), base: project.worktree_base.clone(), archived: project.archived,
+                folders: project.folders.clone(),
             });
-            for team in &ws.teams {
+            for team in &project.teams {
                 let at = match &team.at {
                     TeamAtFacts::Attached { cwd, branch } => TeamAt::Attached { cwd: cwd.clone(), branch: branch.clone() },
                     TeamAtFacts::Provisioning { repo: Some(repo), path, branch: Some(branch), base }
@@ -256,14 +256,14 @@ impl World {
                     }
                     TeamAtFacts::Provisioning { path, branch, .. } => TeamAt::Unplaced { path: Some(path.clone()), branch: branch.clone() },
                 };
-                world.teams.insert(team.id.clone(), Team { workspace: ws.id.clone(), at, common: team.common.clone() });
+                world.teams.insert(team.id.clone(), Team { project: project.id.clone(), at, common: team.common.clone() });
             }
-            for pane in &ws.panes {
+            for pane in &project.panes {
                 // Older decks only carried the team placement.
                 let start = pane.start.clone().or_else(|| world.team_cwd(&pane.team));
                 world.panes.insert(
                     pane.id,
-                    Pane { start, workspace: ws.id.clone(), team: pane.team.clone(), remote: pane.remote, suspended: pane.suspended },
+                    Pane { start, project: project.id.clone(), team: pane.team.clone(), remote: pane.remote, suspended: pane.suspended },
                 );
             }
         }
@@ -292,12 +292,12 @@ impl World {
         self.panes.iter().filter(|(_, pane)| &pane.team == team).map(|(&id, _)| id).collect()
     }
 
-    pub fn teams_of(&self, workspace: &WorkspaceId) -> Vec<TeamId> {
-        self.teams.iter().filter(|(_, team)| &team.workspace == workspace).map(|(id, _)| id.clone()).collect()
+    pub fn teams_of(&self, project: &ProjectId) -> Vec<TeamId> {
+        self.teams.iter().filter(|(_, team)| &team.project == project).map(|(id, _)| id.clone()).collect()
     }
 
-    pub fn panes_of(&self, workspace: &WorkspaceId) -> Vec<PaneId> {
-        self.panes.iter().filter(|(_, pane)| &pane.workspace == workspace).map(|(&id, _)| id).collect()
+    pub fn panes_of(&self, project: &ProjectId) -> Vec<PaneId> {
+        self.panes.iter().filter(|(_, pane)| &pane.project == project).map(|(&id, _)| id).collect()
     }
 }
 
@@ -311,10 +311,10 @@ mod tests {
 
     pub(crate) fn facts() -> DeckFacts {
         DeckFacts {
-            workspaces: vec![WorkspaceFacts {
+            projects: vec![ProjectFacts {
                 folders: vec![folder("app", "/repo")],
                 mark: None,
-                id: WorkspaceId("ws-a".into()),
+                id: ProjectId("ws-a".into()),
                 name: "app".into(),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,

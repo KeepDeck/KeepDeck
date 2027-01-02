@@ -4,7 +4,7 @@
 //! history of agents or conversations.
 use super::valid;
 use crate::domain::command::Cmd;
-use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{OpId, PaneId, TeamId, ProjectId};
 use crate::domain::machine::{snapshot, start::StartFacts, Load, Op, State};
 use crate::domain::world::DeckFacts;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use ts_rs::TS;
 #[ts(export, export_to = "lifecycle/")]
 pub struct SavedSeat {
     pub pane: PaneId,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: TeamId,
     pub uuid: Option<String>,
 }
@@ -25,7 +25,7 @@ pub struct SavedSeat {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct Owner {
     pane: PaneId,
-    workspace: WorkspaceId,
+    project: ProjectId,
     team: TeamId,
     /// The page started empty in place of the deck with this seat, and no
     /// deck since has named it. Its absence there is not a removal.
@@ -35,7 +35,7 @@ struct Owner {
 
 impl Owner {
     fn same_seat(&self, other: &Self) -> bool {
-        self.pane == other.pane && self.workspace == other.workspace && self.team == other.team
+        self.pane == other.pane && self.project == other.project && self.team == other.team
     }
 }
 
@@ -47,11 +47,11 @@ impl Roster {
         &self,
         uuid: &str,
         pane: PaneId,
-        workspace: &WorkspaceId,
+        project: &ProjectId,
         team: &TeamId,
     ) -> bool {
         self.0.get(uuid).is_some_and(|owner| {
-            owner.pane == pane && &owner.workspace == workspace && &owner.team == team
+            owner.pane == pane && &owner.project == project && &owner.team == team
         })
     }
 
@@ -67,7 +67,7 @@ impl Roster {
             if let Some(uuid) = row.uuid.as_deref().filter(|s| valid(s)) {
                 let owner = Owner {
                     pane: row.pane,
-                    workspace: row.workspace.clone(),
+                    project: row.project.clone(),
                     team: row.team.clone(),
                     unseen: false,
                 };
@@ -137,7 +137,7 @@ impl Roster {
     }
 
     /// Only the first complete, pre-registry document is imported. A full
-    /// deck includes archived workspaces. A failed read is not a deletion.
+    /// deck includes archived projects. A failed read is not a deletion.
     pub fn restore(
         previous: Option<Self>,
         deck: &DeckFacts,
@@ -164,18 +164,18 @@ impl Roster {
         let prior = known
             .0
             .iter()
-            .map(|(id, owner)| ((&owner.workspace, owner.pane), id))
+            .map(|(id, owner)| ((&owner.project, owner.pane), id))
             .collect::<BTreeMap<_, _>>();
         let mut rows = Vec::new();
-        for workspace in &deck.workspaces {
-            for pane in &workspace.panes {
+        for project in &deck.projects {
+            for pane in &project.panes {
                 let uuid = match facts.panes.get(&pane.id) {
                     Some(row) => row.assignment_uuid.clone(),
-                    None => prior.get(&(&workspace.id, pane.id)).copied().cloned(),
+                    None => prior.get(&(&project.id, pane.id)).copied().cloned(),
                 };
                 rows.push(SavedSeat {
                     pane: pane.id,
-                    workspace: workspace.id.clone(),
+                    project: project.id.clone(),
                     team: pane.team.clone(),
                     uuid,
                 });
@@ -186,7 +186,7 @@ impl Roster {
             facts
                 .panes
                 .get(&owner.pane)
-                .is_none_or(|row| row.team == owner.team && row.workspace == owner.workspace)
+                .is_none_or(|row| row.team == owner.team && row.project == owner.project)
         });
         (rows, seats)
     }
@@ -199,26 +199,26 @@ pub(crate) fn starts_empty(load: Load, document: bool) -> bool {
 }
 
 /// The places and ids that decks have given to seats. A pane never leaves
-/// its workspace. Earlier builds numbered panes in sequence, so a page that
+/// its project. Earlier builds numbered panes in sequence, so a page that
 /// started with an empty layout could give the same number again in another
-/// workspace. Only the pair of workspace and pane names a place, which old
+/// project. Only the pair of project and pane names a place, which old
 /// rows still need. The host now draws pane numbers at random.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Claims {
-    places: BTreeSet<(WorkspaceId, PaneId)>,
+    places: BTreeSet<(ProjectId, PaneId)>,
     uuids: BTreeSet<String>,
 }
 
 impl Claims {
     fn of(rows: &[SavedSeat]) -> Self {
         Self {
-            places: rows.iter().map(|row| (row.workspace.clone(), row.pane)).collect(),
+            places: rows.iter().map(|row| (row.project.clone(), row.pane)).collect(),
             uuids: rows.iter().filter_map(|row| row.uuid.clone()).collect(),
         }
     }
 
     fn cover(&self, uuid: &str, owner: &Owner) -> bool {
-        self.uuids.contains(uuid) || self.places.contains(&(owner.workspace.clone(), owner.pane))
+        self.uuids.contains(uuid) || self.places.contains(&(owner.project.clone(), owner.pane))
     }
 }
 
@@ -390,13 +390,13 @@ impl State {
             let Some(ids) = self.registration.issued.get(&id.op) else {
                 continue;
             };
-            let mut add = |pane, workspace: &WorkspaceId, team: &TeamId, uuid: &String| {
+            let mut add = |pane, project: &ProjectId, team: &TeamId, uuid: &String| {
                 if ids.contains(uuid) {
                     offered.0.insert(
                         uuid.clone(),
                         Owner {
                             pane,
-                            workspace: workspace.clone(),
+                            project: project.clone(),
                             team: team.clone(),
                             unseen: false,
                         },
@@ -405,37 +405,37 @@ impl State {
             };
             let mut at_seat = |pane: PaneId, uuid: &String| {
                 if let Some(row) = self.world.panes.get(&pane) {
-                    add(pane, &row.workspace, &row.team, uuid);
+                    add(pane, &row.project, &row.team, uuid);
                 }
             };
             match command {
                 Cmd::AddTeam {
-                    workspace,
+                    project,
                     team,
                     members,
                     ..
                 } => {
                     for member in members {
                         if let Some(uuid) = &member.assignment_uuid {
-                            add(member.pane, workspace, team, uuid);
+                            add(member.pane, project, team, uuid);
                         }
                     }
                 }
                 Cmd::AddPane {
-                    workspace,
+                    project,
                     team,
                     pane,
                     assignment_uuid: Some(uuid),
                     ..
                 }
                 | Cmd::MovePane {
-                    workspace,
+                    project,
                     to: team,
                     pane,
                     assignment_uuid: Some(uuid),
                     ..
                 } => {
-                    add(*pane, workspace, team, uuid);
+                    add(*pane, project, team, uuid);
                 }
                 Cmd::AssignSeat {
                     pane,

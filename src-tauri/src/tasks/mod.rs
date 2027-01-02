@@ -58,7 +58,7 @@ struct Tasks {
 impl TasksState {
     /// The tasks of this run, on the lifecycle's commit `gate` and the
     /// `lifecycle` machine's states: the store's standing published from
-    /// now, each board's workspace followed from its start. Call where a
+    /// now, each board's project followed from its start. Call where a
     /// tokio runtime is entered.
     pub fn start(gate: Gate, lifecycle: watch::Receiver<At<Lifecycle>>) -> TasksState {
         prepare_label_pattern();
@@ -100,10 +100,10 @@ impl TasksState {
         link::carry_boards(states, self.tasks().map(|tasks| tasks.registry.clone()), answer);
     }
 
-    /// The board of `ws` opened for the page: the life it is shown.
-    pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
+    /// The board of `project` opened for the page: the life it is shown.
+    pub async fn open(&self, project: &str) -> Result<u64, Unread> {
         match self.tasks() {
-            Some(tasks) => tasks.registry.open(ws).await,
+            Some(tasks) => tasks.registry.open(project).await,
             None => Err(Unread::Off),
         }
     }
@@ -115,7 +115,7 @@ impl TasksState {
         match self.tasks() {
             Some(tasks) => {
                 let intent = Intent { closing: closing(gate, source, &actor), actor, roster, op, guard, at: now_ms() };
-                tasks.registry.intend(&source.workspace, intent).await
+                tasks.registry.intend(&source.project, intent).await
             }
             None => Asked::Off,
         }
@@ -125,34 +125,34 @@ impl TasksState {
     /// team's roles now being `roster`.
     pub async fn agent_read(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.agent_read(&source.workspace, closing(gate, source, actor), actor, roster, ask).await
+        tasks.registry.agent_read(&source.project, closing(gate, source, actor), actor, roster, ask).await
     }
 
     /// `search` of its project's tasks for `actor` from `source`,
     /// the team's roles now being `roster`.
     pub async fn search_tasks(&self, gate: &Gate, source: &Source, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.search_tasks(&source.workspace, closing(gate, source, actor), actor, roster, search).await
+        tasks.registry.search_tasks(&source.project, closing(gate, source, actor), actor, roster, search).await
     }
 
-    /// The person's search of every team's tasks on the board of `ws`.
-    pub async fn person_search(&self, ws: &str, query: &str) -> Result<Answered<Matches>, NotRead> {
+    /// The person's search of every team's tasks on the board of `project`.
+    pub async fn person_search(&self, project: &str, query: &str) -> Result<Answered<Matches>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.person_search(ws, query, SEARCHED_DOCUMENTS).await
+        tasks.registry.person_search(project, query, SEARCHED_DOCUMENTS).await
     }
 
     /// What the page reads of the task `id` a person has open on the board
-    /// of `ws`.
-    pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+    /// of `project`.
+    pub async fn page_read(&self, project: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.page_read(ws, id, ask).await
+        tasks.registry.page_read(project, id, ask).await
     }
 
-    /// The keys a task the person makes now on the board of `ws`,
+    /// The keys a task the person makes now on the board of `project`,
     /// under `epic` or none, could wait on.
-    pub async fn new_blockers(&self, ws: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+    pub async fn new_blockers(&self, project: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
         let tasks = self.tasks().ok_or(NotRead::Board(Unread::Off))?;
-        tasks.registry.new_blockers(ws, epic).await
+        tasks.registry.new_blockers(project, epic).await
     }
 }
 
@@ -166,8 +166,8 @@ impl Tasks {
         let store = TasksStore::new(root);
         let hub = Arc::new(Hub::default());
         tokio::spawn(publish_store(store.base().facts(), Arc::clone(&hub)));
-        let workspaces = link::LifecycleWorkspaces::start(lifecycle);
-        let registry = Registry::new(store.base().clone(), run(), Arc::new(store::GateFence(gate)), Arc::clone(&hub), workspaces);
+        let projects = link::LifecycleProjects::start(lifecycle);
+        let registry = Registry::new(store.base().clone(), run(), Arc::new(store::GateFence(gate)), Arc::clone(&hub), projects);
         Tasks { store, registry, hub }
     }
 }
@@ -209,8 +209,8 @@ pub fn tasks_subscribe(state: State<TasksState>, on_published: Channel<Published
 }
 
 #[tauri::command]
-pub async fn tasks_open(state: State<'_, TasksState>, workspace: String) -> Result<u64, Unread> {
-    state.open(&workspace).await
+pub async fn tasks_open(state: State<'_, TasksState>, project: String) -> Result<u64, Unread> {
+    state.open(&project).await
 }
 
 impl Asker {
@@ -228,7 +228,7 @@ impl Asker {
     }
 }
 
-/// What a caller asks of its workspace's board; never refused here — every
+/// What a caller asks of its project's board; never refused here — every
 /// answer, the board's refusals and the boards not open among them, is `Asked`.
 #[tauri::command]
 pub async fn tasks_intent<R: tauri::Runtime>(
@@ -273,29 +273,29 @@ pub async fn tasks_find(
     state.search_tasks(&gate, &source, &actor, &roster, &search).await
 }
 
-/// A person's search of the workspace's tasks, every team's.
+/// A person's search of the project's tasks, every team's.
 #[tauri::command]
-pub async fn tasks_search(state: State<'_, TasksState>, workspace: String, query: String) -> Result<Answered<Matches>, NotRead> {
-    state.person_search(&workspace, &query).await
+pub async fn tasks_search(state: State<'_, TasksState>, project: String, query: String) -> Result<Answered<Matches>, NotRead> {
+    state.person_search(&project, &query).await
 }
 
 /// Search the board with the team names shown by the deck.
 #[tauri::command]
-pub async fn tasks_palette_search(state: State<'_, TasksState>, workspace: String, query: String, teams: BTreeMap<String, String>, range: Option<PaletteRange>) -> Result<Answered<Matches>, NotRead> {
+pub async fn tasks_palette_search(state: State<'_, TasksState>, project: String, query: String, teams: BTreeMap<String, String>, range: Option<PaletteRange>) -> Result<Answered<Matches>, NotRead> {
     let tasks = state.tasks().ok_or(NotRead::Board(Unread::Off))?;
-    tasks.registry.palette_search(&workspace, query, teams, range.unwrap_or_default()).await
+    tasks.registry.palette_search(&project, query, teams, range.unwrap_or_default()).await
 }
 
 /// What the page reads of the task a person has open.
 #[tauri::command]
-pub async fn tasks_task(state: State<'_, TasksState>, workspace: String, id: String, read: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
-    state.page_read(&workspace, &id, read).await
+pub async fn tasks_task(state: State<'_, TasksState>, project: String, id: String, read: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+    state.page_read(&project, &id, read).await
 }
 
 /// What a task a person is making could wait on, under the epic picked.
 #[tauri::command]
-pub async fn tasks_new_blockers(state: State<'_, TasksState>, workspace: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
-    state.new_blockers(&workspace, epic.as_deref()).await
+pub async fn tasks_new_blockers(state: State<'_, TasksState>, project: String, epic: Option<String>) -> Result<Answered<Vec<String>>, NotRead> {
+    state.new_blockers(&project, epic.as_deref()).await
 }
 
 /// A capped field as a person types it: how long it is kept, its cap, and

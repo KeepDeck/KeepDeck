@@ -895,13 +895,13 @@ mod tests {
                     json!({
                         "page": activated["page"],
                         "load": "loaded",
-                        "deck": {"workspaces": [{
+                        "deck": {"projects": [{
                             "id": "ws-git", "name": "Git", "folders": [{"id": "root", "path": repo}],
                             "archived": false, "teams": [], "panes": []
                         }]},
                         "starts": {
                             "seq": 1, "deckRev": 4, "catalogReady": true, "contextReady": true,
-                            "panes": {}, "workspaces": {"ws-git": {
+                            "panes": {}, "projects": {"ws-git": {
                                 "instance": "first", "assignedAt": 4, "teams": {},
                                 "folders": {"root": {"cwd": repo, "assignedAt": 4}}
                             }}
@@ -911,7 +911,7 @@ mod tests {
                 .unwrap();
                 let owner = call("git_operations_bind", json!({})).unwrap();
                 let target =
-                    json!({"workspace":"ws-git", "instance":"first", "assignedAt":4, "team":null, "folderId":"root"});
+                    json!({"project":"ws-git", "instance":"first", "assignedAt":4, "team":null, "folderId":"root"});
                 let opened = call(
                     "git_operations_discover",
                     json!({
@@ -1318,7 +1318,7 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     use keepdeck_git_operations::domain::wire::{GitHead, GitSetup};
     use keepdeck_lifecycle::domain::{
         command::Revision, dir::Dir,
-        machine::{start::{StartFacts, StartWorkspace}, Event, Load},
+        machine::{start::{StartFacts, StartProject}, Event, Load},
         model::Answer,
     };
     use keepdeck_fsm_runtime::request::Response;
@@ -1330,16 +1330,16 @@ async fn setup_uses_the_lifecycle_root_before_any_git_layout_exists() {
     let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
     let machine = lifecycle.requester();
     let mut deck = deck();
-    let row = &mut deck.workspaces[0];
+    let row = &mut deck.projects[0];
     row.folders[0].path = Dir::new(dir.to_str().unwrap());
     row.teams.clear();
     row.panes.clear();
     let target = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
+        project: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
     };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
-        workspaces: [(row.id.clone(), StartWorkspace {
+        projects: [(row.id.clone(), StartProject {
             archived: None, instance: target.instance.clone(), assigned_at: Revision(0),
             folders: attached(row.folders[0].path.as_str(), 0), teams: Default::default(),
         })].into(),
@@ -1416,13 +1416,13 @@ async fn project(
     use keepdeck_fsm_runtime::request::Response;
     use keepdeck_lifecycle::domain::{
         command::Revision, dir::Dir,
-        machine::{start::{StartFacts, StartFolder, StartWorkspace}, Event, Load},
+        machine::{start::{StartFacts, StartFolder, StartProject}, Event, Load},
         model::Answer, world::{GitIdentity, ProjectFolder},
     };
 
     let lifecycle = Lifecycle::start(std::sync::Arc::new(FakeDoors), claimed(home));
     let mut deck = deck();
-    let row = &mut deck.workspaces[0];
+    let row = &mut deck.projects[0];
     let dir = |path: &std::path::Path| Dir::new(path.to_str().unwrap());
     row.teams.clear();
     row.panes.clear();
@@ -1438,11 +1438,11 @@ async fn project(
         },
     ];
     let first = GitTarget {
-        workspace: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
+        project: row.id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
     };
     let starts = StartFacts {
         seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
-        workspaces: [(row.id.clone(), StartWorkspace {
+        projects: [(row.id.clone(), StartProject {
             archived: None, instance: first.instance.clone(), assigned_at: Revision(0),
             folders: [("root", a), ("second", b)].map(|(id, path)| {
                 (id.to_owned(), StartFolder { cwd: path.to_str().unwrap().into(), assigned_at: Revision(0) })
@@ -1644,7 +1644,7 @@ async fn a_linked_checkout_is_read_and_written_only_while_its_picked_registratio
         tokio::spawn(async move { ops.decide_index(owner, key, id, GitIndexDecision::Apply).await })
     };
     let remove = || machine.request(|ask| Event::Intent { ask, intent: Intent::RemoveUnheld {
-        workspace: first.workspace.clone(), path: Dir::new(uart.to_str().unwrap()), folder_id: "second".into(),
+        project: first.project.clone(), path: Dir::new(uart.to_str().unwrap()), folder_id: "second".into(),
         selection: Some("shown".into()), tag: None, discard: false,
     } });
 

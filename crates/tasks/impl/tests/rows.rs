@@ -15,7 +15,7 @@ use keepdeck_tasks::infrastructure::base::{Base, Claim, ClaimRefusal, Claimed, F
 use keepdeck_tasks::infrastructure::board::doors::Asked;
 use keepdeck_tasks::infrastructure::board::hub::{Channel, Hub};
 use keepdeck_tasks::infrastructure::board::publisher::Published;
-use keepdeck_tasks::infrastructure::board::registry::{Registry, WorkspaceFacts, Workspaces};
+use keepdeck_tasks::infrastructure::board::registry::{Registry, ProjectFacts, Projects};
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
@@ -37,11 +37,11 @@ impl Fence for Open {
     }
 }
 
-/// Every workspace with both teams of these boards.
-struct Teams(watch::Sender<WorkspaceFacts>);
+/// Every project with both teams of these boards.
+struct Teams(watch::Sender<ProjectFacts>);
 
-impl Workspaces for Teams {
-    fn follow(&self, _: &str) -> watch::Receiver<WorkspaceFacts> {
+impl Projects for Teams {
+    fn follow(&self, _: &str) -> watch::Receiver<ProjectFacts> {
         self.0.subscribe()
     }
 }
@@ -53,7 +53,7 @@ impl Channel for Page {
 }
 
 /// One run of the app: the boards opened, each of `ops` asked of its
-/// workspace by the person and saved, everything let go.
+/// project by the person and saved, everything let go.
 /// `name` is this run's own, as each start of the app has: the store knows a
 /// request sent again by it. `at` is when it asks.
 async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
@@ -61,15 +61,15 @@ async fn run(root: &Path, name: &str, at: i64, ops: &[(&str, Value)]) {
     let hub = Arc::new(Hub::default());
     hub.subscribe(Arc::new(Page));
     let teams = BTreeSet::from(["team-1".to_string(), "team-2".to_string()]);
-    let teams = Teams(watch::Sender::new(WorkspaceFacts { teams: Some(teams), leaving: BTreeSet::new(), forgotten: false }));
+    let teams = Teams(watch::Sender::new(ProjectFacts { teams: Some(teams), leaving: BTreeSet::new(), forgotten: false }));
     let registry = Registry::new(Base::new(root, Arc::new(Run(Mutex::new(Some(open))))), name, Arc::new(Open), hub, Arc::new(teams));
     registry.enable().await.unwrap();
-    for ws in ["ws-1", "ws-2"] {
-        registry.open(ws).await.unwrap();
+    for project in ["ws-1", "ws-2"] {
+        registry.open(project).await.unwrap();
     }
-    for (ws, op) in ops {
+    for (project, op) in ops {
         let asked = Intent { actor: Actor::User, closing: false, roster: vec![], op: serde_json::from_value(op.clone()).unwrap(), guard: None, at };
-        let answer = registry.intend(ws, asked).await;
+        let answer = registry.intend(project, asked).await;
         assert!(matches!(answer, Asked::Applied { unsaved: None, .. }), "{op}: {answer:?}");
     }
     drop(registry);
@@ -161,7 +161,7 @@ fn differing(before: &Rows, after: &Rows) -> Vec<String> {
     let texts_of: BTreeMap<&str, &str> = after.iter().filter(|((table, _), _)| table == "fts_docs").map(|(_, row)| (row["doc"].as_str(), row["uid"].as_str())).collect();
     let line = |table: &str, row: &BTreeMap<String, String>, what: String| {
         let whose: Vec<&str> = match table {
-            "boards" => vec![&row["workspace"]],
+            "boards" => vec![&row["project"]],
             "requests" => vec![],
             "search_content" | "search_docsize" => vec![texts_of[row["id"].as_str()]],
             "relations" => vec![&row["kind"], &row["from_uid"], &row["to_uid"]],

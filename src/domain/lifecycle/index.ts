@@ -33,7 +33,7 @@ export type Refusal =
   | { kind: "folderUnavailable"; path: string }
   | { kind: "duplicateFolder"; path: string }
   | { kind: "linkedFolder"; path: string }
-  | { kind: "workspaceChanged" }
+  | { kind: "projectChanged" }
   | { kind: "blankCwd" }
   | { kind: "relativeCwd" }
   | { kind: "directoryRequired" }
@@ -95,7 +95,7 @@ export type PanePhase = "live" | "leaving" | "restarting" | "stopping" | "suspen
 
 /** The ids the machine gave what an accepted intent makes. */
 export interface Minted {
-  workspace: string | null;
+  project: string | null;
   team: string | null;
   panes: string[];
 }
@@ -120,7 +120,7 @@ export interface Folder {
 /** What a close was consented to: exactly the folders the dialog showed,
  * and the creations still running it named — frozen when it opened. */
 export interface Consent {
-  /** The agents the dialog showed it ends: a disband or a workspace close
+  /** The agents the dialog showed it ends: a disband or a project close
    * that would now end one more is asked again. */
   stops: string[];
   folders: Folder[];
@@ -172,25 +172,25 @@ export type DeckLoad = "loaded" | "quarantined" | "newer" | "readFailed" | "quar
  * source is in it is refused at its commit; what was accepted before goes
  * with the cleanup of whatever forgot it. */
 export interface Forgotten {
-  workspaces: string[];
+  projects: string[];
   teams: string[];
   panes: string[];
 }
 
-/** Who a write is for: its workspace and, when it has them, its team and
+/** Who a write is for: its project and, when it has them, its team and
  * pane — as the app knows the writer, never in the writer's own words. */
 export interface WriteSource {
-  workspace: string;
+  project: string;
   team?: string | null;
   pane?: string | null;
 }
 
-/** Whether a write from `source` is refused: its workspace, its team or its
+/** Whether a write from `source` is refused: its project, its team or its
  * pane is forgotten. The page's one reading of the set — the same verdict
  * as Rust's `Forgotten::source`, held to it by the contract test. */
 export function isForgotten(forgotten: Forgotten, source: WriteSource): boolean {
   return (
-    forgotten.workspaces.includes(source.workspace) ||
+    forgotten.projects.includes(source.project) ||
     (source.team != null && forgotten.teams.includes(source.team)) ||
     (source.pane != null && forgotten.panes.includes(source.pane))
   );

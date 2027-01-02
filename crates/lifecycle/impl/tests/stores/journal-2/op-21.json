@@ -1,0 +1,190 @@
+{
+  "format": 2,
+  "op": 21,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "fork",
+    "pane": "pane-8",
+    "source": {
+      "agent": "claude",
+      "session": "5f0c"
+    },
+    "team": null,
+    "ticket": null,
+    "discard": null
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "fork",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-8",
+          "source": {
+            "agent": "claude",
+            "session": "5f0c"
+          },
+          "cwd": "/repo",
+          "draft": null
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "prepareResume",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-9",
+          "source": {
+            "agent": "claude",
+            "session": "5f0c"
+          },
+          "draft": null
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 2
+        },
+        "cmd": {
+          "kind": "markArchived",
+          "project": "ws-a1b2c3d4",
+          "panes": [
+            "pane-3"
+          ],
+          "park": []
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 3
+        },
+        "cmd": {
+          "kind": "markSuspended",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3"
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 4
+        },
+        "cmd": {
+          "kind": "retire",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3"
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 5
+        },
+        "cmd": {
+          "kind": "release",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3",
+          "inPlace": true
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 6
+        },
+        "cmd": {
+          "kind": "settleTeam",
+          "project": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "cwd": "/wt/a",
+          "branch": null,
+          "source": {
+            "folderId": "f-1"
+          }
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 21,
+          "index": 7
+        },
+        "cmd": {
+          "kind": "addTeam",
+          "project": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "draft": {
+            "change": {
+              "target": {
+                "workspace": "ws-draft"
+              }
+            },
+            "kind": "removeWorkspace",
+            "name": "workspace",
+            "nothing": null,
+            "owner": {
+              "workspace": "ws-draft"
+            },
+            "project": "kept",
+            "ratio": 1.5,
+            "removals": [
+              {
+                "owner": {
+                  "workspace": "ws-draft"
+                }
+              }
+            ],
+            "request": {
+              "workspace": "ws-draft"
+            },
+            "target": {
+              "kind": "workspace",
+              "workspace": "ws-draft"
+            },
+            "workspace": "ws-draft"
+          },
+          "place": {
+            "kind": "provisioning",
+            "op": 21,
+            "path": "/wt/a",
+            "branch": "kd/a",
+            "base": null
+          },
+          "members": []
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

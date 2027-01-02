@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import type { Project } from "../domain/deck";
+import { createProjectInstance } from "../domain/projectInstance";
 import { membersNotTakenText, paneLabelsIn, UNKNOWN_PANE } from "./memberAnswersView";
 
-const ws: Workspace = {
+const project: Project = {
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "Web",
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
@@ -20,7 +20,7 @@ const textOf = (outcome: "ok" | "no", label: string) => (outcome === "ok" ? null
 
 describe("membersNotTakenText — a team's act, said member by member", () => {
   it("says each member it did not take, a line each in the act's order", () => {
-    const labels = paneLabelsIn([ws], [], "ws-1");
+    const labels = paneLabelsIn([project], [], "ws-1");
     const text = membersNotTakenText(
       [
         { paneId: "b", outcome: "no" as const },

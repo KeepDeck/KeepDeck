@@ -30,7 +30,7 @@ import { claudeTail, readGoalCheck, type GoalCheck } from "./tail";
  * undocumented are not work this pane is waiting on:
  *
  *     local_agent → subagent          local_workflow → workflow
- *     monitor_mcp → monitor           monitor_ws     → monitor
+ *     monitor_mcp → monitor           monitor_project     → monitor
  *     mcp_task    → "MCP task"        local_bash     → shell
  *     in_process_teammate → teammate  remote_agent   → "cloud session"
  *     dream       → dream             auto_mode_scan → "auto-mode scan"

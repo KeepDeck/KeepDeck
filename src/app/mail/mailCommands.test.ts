@@ -6,8 +6,8 @@ import {
   type CommandRegistry,
   type CommandSource,
 } from "../../domain/commands";
-import { renameTeam, settleRoster, type AgentDown, type AgentLifecycle, type Pane, type Team, type Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { renameTeam, settleRoster, type AgentDown, type AgentLifecycle, type Pane, type Team, type Project } from "../../domain/deck";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { WHEN_MAIL_LANDS, configureRoleCatalog, headAddress, teamRoles, type TeamRole } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import type { AddressBook } from "../../ipc/generated/roles/AddressBook";
@@ -41,13 +41,13 @@ const pane = (id: string, team: { teamId: string; role: string; roleId?: string 
   team: { ...team, roleId: team.roleId ?? null },
 });
 
-/** A workspace's root team: where its agents run in its own folder. */
-const rootTeam = (wsId: string, name: string): Team => ({ id: `root-${wsId}`, name, location: { kind: "attached", cwd: "/repo" } });
-const onRoot = (wsId: string, role: string) => ({ teamId: `root-${wsId}`, role });
+/** A project's root team: where its agents run in its own folder. */
+const rootTeam = (projectId: string, name: string): Team => ({ id: `root-${projectId}`, name, location: { kind: "attached", cwd: "/repo" } });
+const onRoot = (projectId: string, role: string) => ({ teamId: `root-${projectId}`, role });
 
-const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace => ({
+const project = (id: string, name: string, panes: Pane[], teams?: Team[]): Project => ({
   id,
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name,
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
@@ -63,11 +63,11 @@ const TEAMED: Team[] = [
 ];
 
 /** A caller identified as a pane, the way the MCP transport mints it. */
-function from(paneId: string, workspaceId: string, label: string): CommandSource {
+function from(paneId: string, projectId: string, label: string): CommandSource {
   return {
     kind: "external",
     client: "mcp",
-    pane: { id: paneId, workspaceId, label },
+    pane: { id: paneId, projectId, label },
   };
 }
 
@@ -97,9 +97,9 @@ function setup(teamed = false) {
   /** What the orchestrator would answer for each pane; running unless a test
    * says otherwise. */
   const reach = new Map<string, AgentLifecycle>();
-  const workspaces = teamed
+  const projects = teamed
     ? [
-        workspace(
+        project(
           "ws-1",
           "web",
           [
@@ -108,11 +108,11 @@ function setup(teamed = false) {
           ],
           TEAMED,
         ),
-        workspace("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
+        project("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
       ]
     : [
-        workspace("ws-1", "web", [pane("pane-1", onRoot("ws-1", "lead")), pane("pane-2", onRoot("ws-1", "impl-1"))], [rootTeam("ws-1", "web")]),
-        workspace("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
+        project("ws-1", "web", [pane("pane-1", onRoot("ws-1", "lead")), pane("pane-2", onRoot("ws-1", "impl-1"))], [rootTeam("ws-1", "web")]),
+        project("ws-2", "api", [pane("pane-9", onRoot("ws-2", "lead"))], [rootTeam("ws-2", "api")]),
       ];
   // pane-1 is the lead and pane-2 its impl-1, on one team, either way.
   const door = addressDoor({ "pane-1": { "impl-1": "pane-2", lead: "pane-1" }, "pane-2": { lead: "pane-1", "impl-1": "pane-2" } });
@@ -128,34 +128,34 @@ function setup(teamed = false) {
   // Applies the roster to the live fixture, the way the deck store would —
   // so a `team.role` followed by a `mail.send` reads what it just wrote.
   // The deck's own transform, in place: the array keeps its identity so the
-  // `workspaces` closure below reads what was just written.
+  // `projects` closure below reads what was just written.
   // The deck's owner, as the command asks it: by default the target's role
   // written as asked on its team, every member kept. Whose team it is and
   // whether the roster is a team are the owner's and the role catalog's —
   // tested through the owner and in `keepdeck-roles` — so a test that needs
   // a refusal says which one comes back.
-  const reassign = vi.fn(async (workspaceId: string, _caller: string, target: string, role: string): Promise<Reassigned> => {
-    const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-    const teamId = ws?.panes.find((candidate) => candidate.id === target)?.team.teamId;
-    const team = ws?.teams?.find((candidate) => candidate.id === teamId);
-    if (!ws || !team) return { ok: false, refusal: { kind: "gone" } };
-    const members = ws.panes
+  const reassign = vi.fn(async (projectId: string, _caller: string, target: string, role: string): Promise<Reassigned> => {
+    const project = projects.find((candidate) => candidate.id === projectId);
+    const teamId = project?.panes.find((candidate) => candidate.id === target)?.team.teamId;
+    const team = project?.teams?.find((candidate) => candidate.id === teamId);
+    if (!project || !team) return { ok: false, refusal: { kind: "gone" } };
+    const members = project.panes
       .filter((candidate) => candidate.team.teamId === team.id)
       .map((candidate) =>
         candidate.id === target ? { paneId: candidate.id, role: role.trim(), roleId: null } : { paneId: candidate.id, role: candidate.team.role, roleId: candidate.team.roleId },
       );
-    workspaces.splice(0, workspaces.length, ...settleRoster(workspaces, workspaceId, team.id, team.name, members));
+    projects.splice(0, projects.length, ...settleRoster(projects, projectId, team.id, team.name, members));
     return { ok: true, role: role.trim(), roleId: null, team: { id: team.id, name: team.name } };
   });
   const dispose = registerMailCommands(registry, {
     mail,
     forgotten: () => false,
-    workspaces: () => workspaces,
+    projects: () => projects,
     resolve: door.resolve,
     reassign,
     reachOf: (paneId) => reach.get(paneId) ?? { kind: "running" },
   });
-  return { registry, mail, dispose, workspaces, reach, reassign, ...door };
+  return { registry, mail, dispose, projects, reach, reassign, ...door };
 }
 
 async function run(
@@ -197,21 +197,21 @@ describe("mail.send", () => {
   });
 
   it("asks the roles domain who `to` names — the deck as facts, the sender, a letter's reach — and says its refusal in its words", async () => {
-    const { registry, mail, resolve, workspaces } = setup(true);
+    const { registry, mail, resolve, projects } = setup(true);
     const refusal: Resolved = { kind: "noRoleOnTeam", address: "impl-1", team: "team-2", open: [{ address: "lead", team: "team-2", shown: "lead@team-2" }] };
     resolve.mockResolvedValueOnce(refusal);
     const result = await run(registry, "mail.send", { to: " impl-1@team-2 ", kind: "note", body: "hi" }, from("pane-1", "ws-1", "Agent 1"));
-    expect(resolve).toHaveBeenLastCalledWith(addressBook(workspaces), { pane: "pane-1", team: "team-1", workspace: "ws-1" }, "impl-1@team-2", "deck");
+    expect(resolve).toHaveBeenLastCalledWith(addressBook(projects), { pane: "pane-1", team: "team-1", project: "ws-1" }, "impl-1@team-2", "deck");
     // The team is named from the page's own deck, by the id the code carries.
     expect(result).toEqual({ ok: false, error: { code: "failed", message: unresolvedWords(refusal, () => "web") } });
     expect(mail.waiting("pane-2")).toBe(0);
   });
 
   it("reads its sender again after the domain answers: the seat it holds then is the one it speaks from", async () => {
-    const { registry, mail, resolve, workspaces } = setup(true);
+    const { registry, mail, resolve, projects } = setup(true);
     // While the door answers, the lead is made reviewer-1.
     resolve.mockImplementationOnce(async () => {
-      workspaces[0].panes[0] = pane("pane-1", { teamId: "team-1", role: "reviewer-1" });
+      projects[0].panes[0] = pane("pane-1", { teamId: "team-1", role: "reviewer-1" });
       return { kind: "found", pane: "pane-2" };
     });
     const result = await run(registry, "mail.send", { to: "impl-1", kind: "note", body: "ping" }, from("pane-1", "ws-1", "Agent 1"));
@@ -221,13 +221,13 @@ describe("mail.send", () => {
   });
 
   it("judges a task on the role its sender holds, and on its team as it stands, once the domain answered", async () => {
-    const { registry, mail, resolve, workspaces } = setup(true);
+    const { registry, mail, resolve, projects } = setup(true);
     const task = () => run(registry, "mail.send", { to: "impl-1", kind: "task", body: "take it" }, from("pane-1", "ws-1", "Agent 1"));
     // The deck is written anew while the door answers, as the deck store
     // writes it: nothing read before the answer may stand for it.
     const meanwhile = (panes: Pane[]) =>
       resolve.mockImplementationOnce(async () => {
-        workspaces[0] = workspace("ws-1", "web", panes, TEAMED);
+        projects[0] = project("ws-1", "web", panes, TEAMED);
         return { kind: "found", pane: "pane-2" };
       });
     // The lead's seat comes to hold a role the deck lost.
@@ -235,7 +235,7 @@ describe("mail.send", () => {
     expect(await task()).toEqual({ ok: false, error: { code: "failed", message: sendRefusalWords({ kind: "not-yours-to-assign", sender: "unknown" }) } });
     // An impl asks its lead's leave; the lead leaves while the door answers,
     // and nobody is left to hand out work.
-    workspaces[0] = workspace(
+    projects[0] = project(
       "ws-1",
       "web",
       [pane("pane-1", { teamId: "team-1", role: "impl-2" }), pane("pane-2", { teamId: "team-1", role: "impl-1" }), pane("pane-3", { teamId: "team-1", role: "lead" })],
@@ -247,18 +247,18 @@ describe("mail.send", () => {
   });
 
   it("sends nothing from a sender gone, or to a recipient gone, while the domain answered", async () => {
-    const { registry, mail, resolve, workspaces } = setup(true);
-    const lead = workspaces[0].panes[0];
+    const { registry, mail, resolve, projects } = setup(true);
+    const lead = projects[0].panes[0];
     resolve.mockImplementationOnce(async () => {
-      workspaces[0].panes = workspaces[0].panes.filter((candidate) => candidate.id !== "pane-1");
+      projects[0].panes = projects[0].panes.filter((candidate) => candidate.id !== "pane-1");
       return { kind: "found", pane: "pane-2" };
     });
     const senderGone = await run(registry, "mail.send", { to: "impl-1", kind: "note", body: "ping" }, from("pane-1", "ws-1", "Agent 1"));
     expect(senderGone.ok).toBe(false);
     if (!senderGone.ok) expect(senderGone.error.message).toContain("only an agent pane can use mail");
-    workspaces[0].panes = [lead, ...workspaces[0].panes];
+    projects[0].panes = [lead, ...projects[0].panes];
     resolve.mockImplementationOnce(async () => {
-      workspaces[0].panes = workspaces[0].panes.filter((candidate) => candidate.id !== "pane-2");
+      projects[0].panes = projects[0].panes.filter((candidate) => candidate.id !== "pane-2");
       return { kind: "found", pane: "pane-2" };
     });
     const recipientGone = await run(registry, "mail.send", { to: "impl-1", kind: "note", body: "ping" }, from("pane-1", "ws-1", "Agent 1"));
@@ -300,8 +300,8 @@ describe("mail.send", () => {
       "provisioning-failed",
       "agent-unavailable",
       "worktree-missing",
-      "workspace-closed",
-      "workspace-archived",
+      "project-closed",
+      "project-archived",
       "exited",
       "failed-to-start",
       "suspending",
@@ -318,7 +318,7 @@ describe("mail.send", () => {
     expect(unreachableText("x", "agent-unavailable")).not.toContain("ask your user to start it");
     expect(unreachableText("x", "worktree-missing")).toContain("relocate");
     // An archive is the user's to undo, not the agent's to wait out.
-    expect(unreachableText("x", "workspace-archived")).toContain("only your user can restore");
+    expect(unreachableText("x", "project-archived")).toContain("only your user can restore");
   });
 
   it("calls every send QUEUED, and says it needs nothing", async () => {
@@ -395,10 +395,10 @@ describe("mail.send", () => {
   it("says why a task was not sent by where its sender stands: under the head, on a flat team, or in a role the deck lost", async () => {
     // Which reason reaches the sender is the gate's and this command's; the
     // sentence for each is presentation's, pinned there.
-    const { registry, workspaces, mail, names } = setup(true);
+    const { registry, projects, mail, names } = setup(true);
     /** A task from pane-1, holding `sender`, to pane-2 on its team. */
     const refused = async (sender: { role: string; roleId?: string }, to: string) => {
-      workspaces[0] = workspace("ws-1", "web", [pane("pane-1", { teamId: "team-1", ...sender }), pane("pane-2", { teamId: "team-1", role: to })], TEAMED);
+      projects[0] = project("ws-1", "web", [pane("pane-1", { teamId: "team-1", ...sender }), pane("pane-2", { teamId: "team-1", role: to })], TEAMED);
       names("pane-1", to, "pane-2");
       const result = await run(registry, "mail.send", { to, kind: "task", body: "take it" }, from("pane-1", "ws-1", "Agent 1"));
       expect(mail.waiting("pane-2")).toBe(0);
@@ -414,9 +414,9 @@ describe("mail.send", () => {
 
 describe("mail.inbox", () => {
   function reviewFixture(second = false) {
-    const { registry, mail, workspaces } = setup(true);
-    const [ws] = workspaces;
-    const [pane] = ws.panes;
+    const { registry, mail, projects } = setup(true);
+    const [project] = projects;
+    const [pane] = project.panes;
     pane.team.assignmentUuid = "first";
     let live = 7;
     const item = { id: "notice", publication: "batch", review: "thread", number: 12 };
@@ -424,7 +424,7 @@ describe("mail.inbox", () => {
       routes: async () => ["grant-" + live],
       inbox: vi.fn(async () => ({
         pane: pane.id, team: pane.team.teamId, session: live, assignmentUuid: "first",
-        workspace: ws.id, instance: ws.instance,
+        project: project.id, instance: project.instance,
         items: live !== 7 ? [] : second ? [item, { ...item, id: "second", publication: "other" }] : [item],
         recent: live === 7 ? [] : [item],
       })),
@@ -432,9 +432,9 @@ describe("mail.inbox", () => {
       delivered: vi.fn(async () => [item.id]),
       changed: async () => () => {},
     };
-    const carrier = createReviewMail(() => mail, () => workspaces, () => live, port);
+    const carrier = createReviewMail(() => mail, () => projects, () => live, port);
     const read = async (session?: number, all = false) => {
-      const caller = from(pane.id, ws.id, "Agent");
+      const caller = from(pane.id, project.id, "Agent");
       if (caller.kind !== "external") throw new Error();
       const result = await run(registry, "mail.inbox", { all }, { ...caller, session });
       if (!result.ok) throw new Error();
@@ -465,7 +465,7 @@ describe("mail.inbox", () => {
     expect(mail.waiting(pane.id)).toBe(0);
     expect(await read(8)).toEqual([]);
     expect(await read(8, true)).toMatchObject([{
-      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+      reviewLink: { project: "ws-1", review: "thread", publication: "batch" },
     }]);
     carrier.refresh();
     await vi.waitFor(() => expect(port.inbox).toHaveBeenCalledTimes(3));
@@ -491,7 +491,7 @@ describe("mail.inbox", () => {
     expect(mail.waiting(pane.id)).toBe(1);
     expect(await read(7)).toMatchObject([{
       kind: "note", from: { kind: "host" },
-      reviewLink: { workspace: "ws-1", review: "thread", publication: "batch" },
+      reviewLink: { project: "ws-1", review: "thread", publication: "batch" },
     }]);
     expect(await read(7)).toEqual([]);
     port.delivered.mockRejectedValueOnce(new Error());
@@ -589,7 +589,7 @@ describe("mail.inbox", () => {
       kind: "pane",
       pane: {
         paneId: "pane-1",
-        workspaceId: "ws-1",
+        projectId: "ws-1",
         label: "Team structure and the number of direct reports",
         role: "lead",
         // And the team it spoke from: what a receiver on another team is
@@ -669,12 +669,12 @@ describe("mail.inbox", () => {
   });
 });
 
-describe("mail between two teams of one workspace", () => {
+describe("mail between two teams of one project", () => {
   /** api (team-1: pane-1 lead, pane-2 impl-1) and web (team-2) with pane-3
-   * as its lead — two leads in one workspace. */
+   * as its lead — two leads in one project. */
   const twoTeams = () => {
     const host = setup(true);
-    host.workspaces[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
+    host.projects[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
     host.names("pane-1", "lead@team-2", "pane-3");
     host.names("pane-3", "lead@team-1", "pane-1");
     return host;
@@ -693,9 +693,9 @@ describe("mail between two teams of one workspace", () => {
   });
 
   it("shows the sender by its team's id still once that team was renamed — a name is no address", async () => {
-    const { registry, workspaces } = twoTeams();
+    const { registry, projects } = twoTeams();
     await run(registry, "mail.send", { to: "lead@team-2", kind: "question", body: "which port?" }, from("pane-1", "ws-1", "Agent 1"));
-    workspaces.splice(0, workspaces.length, ...renameTeam(workspaces, "ws-1", "team-1", "backend"));
+    projects.splice(0, projects.length, ...renameTeam(projects, "ws-1", "team-1", "backend"));
     const read = await run(registry, "mail.inbox", {}, from("pane-3", "ws-1", "Agent 3"));
     if (!read.ok) throw new Error("inbox refused");
     expect(addressOf(messagesOf(read)[0])).toBe("lead@team-1");
@@ -713,7 +713,7 @@ describe("mail between two teams of one workspace", () => {
 });
 
 describe("team.role", () => {
-  // Every case runs on a workspace where api (team-1) already holds pane-1
+  // Every case runs on a project where api (team-1) already holds pane-1
   // as lead and pane-2 as impl-1: a team is born empty (team.create) and
   // takes agents by team.add, never by this command, which only settles a
   // role on the caller's own team.
@@ -745,11 +745,11 @@ describe("team.role", () => {
     expect(agent).toContain("A pane's title or id is no address");
   });
 
-  it("asks the roles domain who the member is as far as the caller's own workspace, and says its refusal in its words", async () => {
-    const { registry, resolve, reassign, workspaces } = setup(true);
+  it("asks the roles domain who the member is as far as the caller's own project, and says its refusal in its words", async () => {
+    const { registry, resolve, reassign, projects } = setup(true);
     await run(registry, "team.role", { agent: "impl-1", role: "impl-2" }, from("pane-1", "ws-1", "Agent 1"));
     // The deck as facts is the same book a letter is read against.
-    expect(resolve).toHaveBeenLastCalledWith(expect.anything(), { pane: "pane-1", team: "team-1", workspace: "ws-1" }, "impl-1", "workspace");
+    expect(resolve).toHaveBeenLastCalledWith(expect.anything(), { pane: "pane-1", team: "team-1", project: "ws-1" }, "impl-1", "project");
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "impl-2");
     reassign.mockClear();
     const refusal: Resolved = { kind: "noTeam", given: "team-far" };
@@ -757,18 +757,18 @@ describe("team.role", () => {
     const far = await run(registry, "team.role", { agent: "lead@team-far", role: "impl-1" }, from("pane-1", "ws-1", "Agent 1"));
     expect(far).toEqual({ ok: false, error: { code: "failed", message: unresolvedWords(refusal, (id) => id) } });
     expect(reassign).not.toHaveBeenCalled();
-    expect(workspaces[0].panes[1].team.role).toBe("impl-2");
+    expect(projects[0].panes[1].team.role).toBe("impl-2");
   });
 
   it("changes a teammate's role by its old address, and a teammate reaches it by the new one", async () => {
-    const { registry, mail, workspaces, names } = setup(true);
+    const { registry, mail, projects, names } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
     const reroled = await run(registry, "team.role", { agent: "impl-1", role: "impl-2" }, lead);
     expect(reroled.ok && reroled.value).toEqual({
       paneId: "pane-2",
       team: { id: "team-1", name: "api", role: "impl-2" },
     });
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
+    expect(projects[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
     mail.takeAtTurnEnd("pane-2");
     // The address a lead can actually be told to use.
     names("pane-1", "impl-2", "pane-2");
@@ -784,7 +784,7 @@ describe("team.role", () => {
   });
 
   it("asks the deck's owner for the member's team, and says the catalog's refusal of the seat", async () => {
-    const { registry, reassign, workspaces } = setup(true);
+    const { registry, reassign, projects } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
     const open = [{ role: "reviewer", address: "reviewer-1" }];
     reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open } } });
@@ -792,7 +792,7 @@ describe("team.role", () => {
     expect(reassign).toHaveBeenLastCalledWith("ws-1", "pane-1", "pane-2", "lead");
     expect(clash.ok).toBe(false);
     if (!clash.ok) expect(clash.error.message).toContain('"lead" is taken on that team — an address is one member, so it has to be unique; this team is open to reviewer-1');
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
+    expect(projects[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
   });
 
   it("answers the role as the deck's owner wrote it, and the role beside the address when the place holds another", async () => {
@@ -814,11 +814,11 @@ describe("team.role", () => {
     // roster dialog, was deleted with its call. The briefing now follows
     // MEMBERSHIP off the deck (`membershipWatch`), for this door and every
     // other; the command's whole job is the roster write.
-    const { registry, mail, workspaces } = setup(true);
+    const { registry, mail, projects } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
     await run(registry, "team.role", { agent: "impl-1", role: "impl-2" }, lead);
 
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
+    expect(projects[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-2", roleId: null });
     expect(mail.takeAtTurnEnd("pane-2")).toEqual([]);
     expect(mail.takeAtTurnEnd("pane-1")).toEqual([]);
   });
@@ -827,12 +827,12 @@ describe("team.role", () => {
     // The registry accepts "" for a required string; a member with no
     // address is one no teammate can reach, so the blank is refused in words
     // — an agent cannot see a silent no-op and keeps building on it.
-    const { registry, mail, workspaces } = setup(true);
+    const { registry, mail, projects } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
     const blank = await run(registry, "team.role", { agent: "impl-1", role: "  " }, lead);
     expect(blank.ok).toBe(false);
     if (!blank.ok) expect(blank.error.message).toContain("needs a role");
-    expect(workspaces[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
+    expect(projects[0].panes[1].team).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
     expect(mail.takeAtTurnEnd("pane-2")).toEqual([]);
   });
 
@@ -853,8 +853,8 @@ describe("team.role", () => {
     // judged by the owner, in the step that writes it — the caller asking
     // as itself — and the refusal says whose the member is rather than
     // pretending it is nowhere.
-    const { registry, workspaces, reassign, names } = setup(true);
-    workspaces[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
+    const { registry, projects, reassign, names } = setup(true);
+    projects[0].panes.push(pane("pane-3", { teamId: "team-2", role: "lead" }));
     names("pane-1", "lead@team-2", "pane-3");
     reassign.mockResolvedValueOnce({ ok: false, refusal: { kind: "elsewhere", team: "web", mine: "api" } });
     const foreign = await run(registry, "team.role", { agent: "lead@team-2", role: "impl-1" }, from("pane-1", "ws-1", "Agent 1"));
@@ -864,7 +864,7 @@ describe("team.role", () => {
       expect(foreign.error.message).toContain('on team "web"');
       expect(foreign.error.message).toContain('not on "api"');
     }
-    expect(workspaces[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead", roleId: null });
+    expect(projects[0].panes[2].team).toEqual({ teamId: "team-2", role: "lead", roleId: null });
   });
 
   it("names the team a member stood on when named, should it be gone by the time the owner looks", async () => {
@@ -878,10 +878,10 @@ describe("team.role", () => {
   it("keeps every role reachable through a rename — the name is an address, not a key", async () => {
     // The roster is held by team id: renaming the team touches no pane, and
     // a role settled a moment later lands on the same team under its new name.
-    const { registry, workspaces } = setup(true);
+    const { registry, projects } = setup(true);
     const lead = from("pane-1", "ws-1", "Agent 1");
-    workspaces.splice(0, workspaces.length, ...renameTeam(workspaces, "ws-1", "team-1", "platform"));
-    expect(workspaces[0].panes.map((pane) => pane.team)).toEqual([
+    projects.splice(0, projects.length, ...renameTeam(projects, "ws-1", "team-1", "platform"));
+    expect(projects[0].panes.map((pane) => pane.team)).toEqual([
       { teamId: "team-1", role: "lead", roleId: null },
       { teamId: "team-1", role: "impl-1", roleId: null },
     ]);
@@ -1025,18 +1025,18 @@ describe("mail.cancel", () => {
   });
 });
 
-describe("mail between workspaces", () => {
+describe("mail between projects", () => {
   /** Two projects: ws-1 holds api (team-1, lead pane-1); ws-2 holds team-x
    * (lead pane-9). */
   const projects = () => {
-    const workspaces = [
-      workspace(
+    const projects = [
+      project(
         "ws-1",
         "keepdeck",
         [pane("pane-1", { teamId: "team-1", role: "lead" })],
         [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/a" } }],
       ),
-      workspace(
+      project(
         "ws-2",
         "mocha",
         [pane("pane-9", { teamId: "team-x", role: "lead" })],
@@ -1056,7 +1056,7 @@ describe("mail between workspaces", () => {
     registerMailCommands(registry, {
       mail,
       forgotten: () => false,
-      workspaces: () => workspaces,
+      projects: () => projects,
       resolve: door.resolve,
       reassign: async () => ({ ok: false, refusal: { kind: "gone" } }),
       reachOf: () => ({ kind: "running" }),

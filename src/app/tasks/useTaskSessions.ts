@@ -6,7 +6,7 @@ import { log } from "../../ipc/log";
 import { askByStore } from "../useJournalEnrichment";
 import type { BrowserSharedSeam } from "../useSessionsBrowser";
 
-/** What the Tasks dialog reads of a workspace's sessions. */
+/** What the Tasks dialog reads of a project's sessions. */
 export interface TaskSessionReads {
   /** The sessions its journal has. */
   records: readonly SessionRecord[];

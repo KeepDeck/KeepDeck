@@ -7,7 +7,7 @@ interface Draft {
   name: string;
 }
 
-/** One workspace's navigation. A visit can end while a launch is waiting
+/** One project's navigation. A visit can end while a launch is waiting
  * for its port. The manager keeps that run, but its result no longer
  * selects a log in the next visit. */
 export function createRunModel(initial: VisibleView) {
@@ -25,7 +25,7 @@ export function createRunModel(initial: VisibleView) {
 
   function read() {
     return visible && {
-      visit, workspace: visible.workspace, interactive: visible.interactive, targets,
+      visit, project: visible.project, interactive: visible.interactive, targets,
       target: targets.find(({ value }) => value === selection.target), draft, picked,
       logOpen: layout !== "hidden", expanded: layout === "expanded",
     };

@@ -64,7 +64,7 @@ fn add(tx: &Transaction<'_>, home: &Home, revision: i64, root: &str) -> Result<(
           WHERE m.id=?1 AND m.is_reply=0 AND m.visible_at IS NOT NULL",
         params![
             root,
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             place,
@@ -114,7 +114,7 @@ fn answered(
             AND at=(SELECT visible_at FROM messages
                      WHERE review=?6 AND thread=?7 AND is_reply=0 AND visible_at IS NOT NULL)",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             more,
@@ -144,7 +144,7 @@ pub(super) fn erased(tx: &Transaction<'_>, home: &Home, message: &str) -> Result
             "UPDATE discussion_threads SET {set}
               WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3 AND at=?4"
         ),
-        params![home.workspace, home.pair, home.rank, at],
+        params![home.project, home.pair, home.rank, at],
     )?)
 }
 
@@ -190,7 +190,7 @@ pub(super) fn listed(
     )?;
     let found = query
         .query_map(
-            params![home.workspace, home.pair, home.rank, review, threads, until],
+            params![home.project, home.pair, home.rank, review, threads, until],
             |row| {
                 let listed = Listed {
                     replies: row.get("replies")?,
@@ -233,7 +233,7 @@ pub(super) fn decided(
             AND at=(SELECT visible_at FROM messages
                      WHERE review=?4 AND thread=?5 AND is_reply=0 AND visible_at IS NOT NULL)",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             last.current.review_uid,
@@ -250,7 +250,7 @@ pub(super) fn decided(
                 placed=CASE WHEN closed=?6 THEN placed ELSE ?10 END
           WHERE workspace=?1 AND pair=?2 AND closed=?3 AND rank=?4 AND at=?5",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             closed,
             home.rank,
@@ -271,11 +271,11 @@ pub(super) fn moved(tx: &Transaction<'_>, from: &Home, revision: i64, to: &[u8; 
     tx.execute(
         "UPDATE discussion_threads SET pair=?4,placed=?5
           WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3",
-        params![from.workspace, from.pair, from.rank, to, revision],
+        params![from.project, from.pair, from.rank, to, revision],
     )?;
     tx.execute(
         "INSERT INTO discussion_departures(workspace,pair,revision,rank) VALUES(?1,?2,?3,?4)",
-        params![from.workspace, from.pair, revision, from.rank],
+        params![from.project, from.pair, revision, from.rank],
     )?;
     Ok(())
 }

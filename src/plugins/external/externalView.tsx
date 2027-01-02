@@ -4,7 +4,7 @@ import { originOf } from "./url";
 
 /** One instance port to the logic realm. Only the current document can
  * exchange facts and state, never RPC. Port identity scopes all writes to
- * this registration and workspace, even across a reload of the same URL. */
+ * this registration and project, even across a reload of the same URL. */
 export function createExternalView(
   url: string,
   label: string,
@@ -12,7 +12,7 @@ export function createExternalView(
   logic: MessagePort,
 ): ViewInstance {
   const origin = originOf(url);
-  const { id, instance } = initial.workspace;
+  const { id, instance } = initial.project;
   let facts: ViewFacts = initial;
   let disposed = false;
   let mounted: HTMLIFrameElement | null = null;
@@ -84,7 +84,7 @@ export function createExternalView(
     ),
     update(next) {
       if (disposed) return;
-      if (next.place !== "hidden" && (next.workspace.instance !== instance || next.workspace.id !== id)) return;
+      if (next.place !== "hidden" && (next.project.instance !== instance || next.project.id !== id)) return;
       facts = next;
       connected?.postMessage({ kind: "update", facts } satisfies ViewDelivery);
     },

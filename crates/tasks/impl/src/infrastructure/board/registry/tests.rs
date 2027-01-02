@@ -1,5 +1,5 @@
 //! The registry on a real temporary base: what it adds to the boards'
-//! machines — one instance per workspace, lives that never overlap, the
+//! machines — one instance per project, lives that never overlap, the
 //! facts each instance starts on and hears after, and a forget's routes.
 
 use std::sync::atomic::Ordering;
@@ -29,7 +29,7 @@ impl Channel for Page {
     fn send(&self, message: Published) {
         let held = {
             let mut hold = lock(&self.hold);
-            let holds = hold.as_ref().is_some_and(|((ws, at), _)| matches!(&message, Published::Gone { ws: gone, life } if gone == ws && life == at));
+            let holds = hold.as_ref().is_some_and(|((project, at), _)| matches!(&message, Published::Gone { project: gone, life } if gone == project && life == at));
             if holds {
                 hold.take()
             } else {
@@ -44,10 +44,10 @@ impl Channel for Page {
 }
 
 impl Page {
-    /// Holds the `Gone` of `ws`'s `life` until the sender returned is told.
-    fn hold(&self, ws: &str, life: u64) -> std::sync::mpsc::Sender<()> {
+    /// Holds the `Gone` of `project`'s `life` until the sender returned is told.
+    fn hold(&self, project: &str, life: u64) -> std::sync::mpsc::Sender<()> {
         let (go, wait) = std::sync::mpsc::channel();
-        *lock(&self.hold) = Some(((ws.to_string(), life), wait));
+        *lock(&self.hold) = Some(((project.to_string(), life), wait));
         go
     }
 
@@ -63,23 +63,23 @@ fn hub_of(page: Arc<dyn Channel>) -> Arc<Hub> {
     hub
 }
 
-/// The lifecycle's facts, one stream per workspace.
+/// The lifecycle's facts, one stream per project.
 #[derive(Default)]
-struct Deck(Mutex<HashMap<String, watch::Sender<WorkspaceFacts>>>);
+struct Deck(Mutex<HashMap<String, watch::Sender<ProjectFacts>>>);
 
 impl Deck {
-    fn set(&self, ws: &str, facts: WorkspaceFacts) {
+    fn set(&self, project: &str, facts: ProjectFacts) {
         let mut streams = lock(&self.0);
-        streams.entry(ws.to_string()).or_insert_with(|| watch::Sender::new(facts.clone())).send_replace(facts);
+        streams.entry(project.to_string()).or_insert_with(|| watch::Sender::new(facts.clone())).send_replace(facts);
     }
 }
 
-impl Workspaces for Deck {
-    fn follow(&self, ws: &str) -> watch::Receiver<WorkspaceFacts> {
+impl Projects for Deck {
+    fn follow(&self, project: &str) -> watch::Receiver<ProjectFacts> {
         let mut streams = lock(&self.0);
-        streams.entry(ws.to_string()).or_insert_with(|| {
+        streams.entry(project.to_string()).or_insert_with(|| {
             let teams = Some(BTreeSet::from(["team-1".into(), "team-2".into()]));
-            watch::Sender::new(WorkspaceFacts { teams, leaving: BTreeSet::new(), forgotten: false })
+            watch::Sender::new(ProjectFacts { teams, leaving: BTreeSet::new(), forgotten: false })
         }).subscribe()
     }
 }
@@ -129,12 +129,12 @@ fn made(response: Result<Response<Answer>, Off>) -> Vec<String> {
     }
 }
 
-fn instance(registry: &Registry, ws: &str) -> Instance {
-    lock(&registry.0.boards).live.get(ws).cloned().expect("an instance")
+fn instance(registry: &Registry, project: &str) -> Instance {
+    lock(&registry.0.boards).live.get(project).cloned().expect("an instance")
 }
 
-fn lives(registry: &Registry, ws: &str) -> u64 {
-    lock(&registry.0.boards).lives.get(ws).copied().unwrap_or(0)
+fn lives(registry: &Registry, project: &str) -> u64 {
+    lock(&registry.0.boards).lives.get(project).copied().unwrap_or(0)
 }
 
 /// Waits until `board`'s life is at its end.
@@ -169,7 +169,7 @@ async fn a_board_is_read_past_its_loading_and_refused_as_an_ask_is() {
     assert_eq!(read, Ok((true, (1, vec!["a".to_string()]))));
     let closing = world.registry.read("ws-1", true, titles).await;
     assert_eq!(closing.err(), Some(Unread::Refused(BoardRefusal::Closing)), "a caller closing reads nothing");
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
+    world.deck.set("ws-2", ProjectFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     assert_eq!(world.registry.read("ws-2", false, titles).await.err(), Some(Unread::Refused(BoardRefusal::Forgotten)));
 }
 
@@ -195,9 +195,9 @@ async fn free(claims: &Claims) {
     }
 }
 
-/// What opening `ws` answers, in good time.
-async fn opened(registry: &Registry, ws: &str) -> Result<u64, Unread> {
-    tokio::time::timeout(Duration::from_secs(5), registry.open(ws)).await.expect("answered")
+/// What opening `project` answers, in good time.
+async fn opened(registry: &Registry, project: &str) -> Result<u64, Unread> {
+    tokio::time::timeout(Duration::from_secs(5), registry.open(project)).await.expect("answered")
 }
 
 /// A page that holds its first message until told, and then takes it — or
@@ -246,8 +246,8 @@ async fn a_board_is_opened_once_the_page_was_handed_it_and_refused_once_its_publ
     }
 }
 
-/// A board of `ws` the store holds but cannot read: a task in no status.
-fn unreadable(base: &Base, ws: &str) {
+/// A board of `project` the store holds but cannot read: a task in no status.
+fn unreadable(base: &Base, project: &str) {
     use crate::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
     let task = TaskWrite {
         uid: "uid-a".into(),
@@ -273,8 +273,8 @@ fn unreadable(base: &Base, ws: &str) {
         briefs: vec![],
     };
     let board = BoardChange {
-        board: format!("b-{ws}"),
-        workspace: ws.into(),
+        board: format!("b-{project}"),
+        project: project.into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],
@@ -293,7 +293,7 @@ async fn a_board_that_cannot_be_read_is_opened_and_a_forgotten_one_is_refused() 
     assert_eq!(opened(&world.registry, "ws-1").await, Ok(1), "shown so to the page");
     let read = world.registry.read("ws-1", false, titles).await;
     assert!(matches!(read, Err(Unread::Refused(BoardRefusal::Unreadable { .. }))), "but not read");
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
+    world.deck.set("ws-2", ProjectFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     assert_eq!(opened(&world.registry, "ws-2").await, Err(Unread::Refused(BoardRefusal::Forgotten)));
 }
 
@@ -396,11 +396,11 @@ async fn a_board_is_told_only_of_changes_that_are_its_own() {
     made(world.registry.ask("ws-1", create("a")).await);
     let board = instance(&world.registry, "ws-1");
     let version = board.asks.machine().state().borrow().version;
-    // The store's housekeeping says the same again; another workspace moves.
+    // The store's housekeeping says the same again; another project moves.
     world.base.status().unwrap();
     world.base.status().unwrap();
-    world.deck.set("ws-2", WorkspaceFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), forgotten: false });
-    world.deck.set("ws-1", WorkspaceFacts { teams: Some(BTreeSet::from(["team-1".to_string()])), leaving: BTreeSet::new(), forgotten: false });
+    world.deck.set("ws-2", ProjectFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), forgotten: false });
+    world.deck.set("ws-1", ProjectFacts { teams: Some(BTreeSet::from(["team-1".to_string()])), leaving: BTreeSet::new(), forgotten: false });
     let mut states = board.asks.machine().state();
     let at = states.wait_for(|at| at.value.facts.teams.as_ref().is_some_and(|teams| teams.len() == 1)).await.unwrap().version;
     assert_eq!(at, version + 1, "one change, its own");
@@ -419,7 +419,7 @@ async fn a_new_life_starts_only_once_the_last_is_let_go() {
     assert_eq!(made(world.registry.ask("ws-1", create("b")).await), ["task-1"], "a board of its own: the first life's was deleted");
     assert_eq!(lives(&world.registry, "ws-1"), 2);
     let heard = world.page.heard();
-    let gone = heard.iter().position(|message| *message == Published::Gone { ws: "ws-1".into(), life: 1 }).expect("the first life gone");
+    let gone = heard.iter().position(|message| *message == Published::Gone { project: "ws-1".into(), life: 1 }).expect("the first life gone");
     let first_of_next = heard.iter().position(|message| matches!(message, Published::Board { life: 2, .. })).expect("the next life");
     let of_life = |message: &Published| match message {
         Published::Board { life, .. } | Published::Withdrawn { life, .. } | Published::Gone { life, .. } => *life,
@@ -434,7 +434,7 @@ async fn a_new_life_starts_only_once_the_last_is_let_go() {
 async fn a_forget_meeting_a_life_never_read_goes_to_the_next() {
     let world = world();
     on(&world).await;
-    world.deck.set("ws-2", WorkspaceFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
+    world.deck.set("ws-2", ProjectFacts { teams: None, leaving: BTreeSet::new(), forgotten: true });
     let go = world.page.hold("ws-2", 1);
     let refused = world.registry.ask("ws-2", create("a")).await;
     assert!(matches!(refused, Ok(Response::Replied(Answer::Refused { refusal: Refusal::Board(BoardRefusal::Forgotten) }))), "{refused:?}");
@@ -523,7 +523,7 @@ async fn a_life_whose_publisher_breaks_is_said_gone_and_goes_on_to_its_end() {
         assert!(start.elapsed() < Duration::from_secs(5), "the page is told the life is gone");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert_eq!(*lock(&page.heard), [Published::Gone { ws: "ws-1".into(), life: 1 }], "said by its end, since the publisher could not");
+    assert_eq!(*lock(&page.heard), [Published::Gone { project: "ws-1".into(), life: 1 }], "said by its end, since the publisher could not");
     assert!(lock(&registry.0.boards).live.contains_key("ws-1"), "the life stands until it ends");
     let board = instance(&registry, "ws-1");
     assert_eq!(registry.forget("ws-1").await, Response::Replied(Forgot::Dropped));
@@ -572,13 +572,13 @@ async fn a_life_is_told_released_only_together_with_its_entry_taken_out() {
     free.send(()).unwrap();
     holder.join().unwrap();
     tokio::time::timeout(patience, board.released()).await.expect("released once the lock is free");
-    assert!(lock(&world.registry.0.boards).live.is_empty(), "whoever hears it released finds the workspace free");
+    assert!(lock(&world.registry.0.boards).live.is_empty(), "whoever hears it released finds the project free");
 }
 
-/// Else every workspace closed would keep its board's machine until the app
+/// Else every project closed would keep its board's machine until the app
 /// quits.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_life_let_go_leaves_nobody_following_its_workspace() {
+async fn a_life_let_go_leaves_nobody_following_its_project() {
     let world = world();
     on(&world).await;
     made(world.registry.ask("ws-1", create("a")).await);

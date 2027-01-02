@@ -3,7 +3,7 @@ import { publishingTree } from "@keepdeck/plugin-api/testing";
 import { describe, expect, it } from "vitest";
 import { paletteCommand, skillsConfigDirs } from "./layout";
 
-const workspace = { id: "ws-1", instance: "i-1" };
+const project = { id: "ws-1", instance: "i-1" };
 const STAGED = "/pw/keepdeck.opencode/ws-1/config/skills/review/SKILL.md";
 
 describe("paletteCommand — the bytes opencode reads", () => {
@@ -69,7 +69,7 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
   /** Nothing published yet: every read finds nothing. */
   const unread: PublishingRead = { readFile: async (path) => Promise.reject(new Error(`no such file: ${path}`)) };
   const ports = (fsWrite: PublishingFsWrite, fs: PublishingRead = unread) => ({
-    workspaces: { dir: async (ws: { id: string }) => `/pw/keepdeck.opencode/${ws.id}` },
+    projects: { dir: async (project: { id: string }) => `/pw/keepdeck.opencode/${project.id}` },
     services: { fsWrite, fs },
   });
   const dir = "/kd/skills/staging/ws-1/skills";
@@ -81,7 +81,7 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
 
   it("builds both subtrees aside in the plugin's own directory and publishes each whole", async () => {
     const w = recordingWrites();
-    const built = await skillsConfigDirs(ports(w.fsWrite)).build(workspace, staged());
+    const built = await skillsConfigDirs(ports(w.fsWrite)).build(project, staged());
     const config = "/pw/keepdeck.opencode/ws-1/config";
     expect(built).toBe(config);
     expect(w.calls).toEqual([
@@ -111,7 +111,7 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
       [`${config}/skills/gone/SKILL.md`]: "removed from the library",
       [`${config}/command/gone.md`]: "removed from the library",
     });
-    await skillsConfigDirs(ports(tree.fsWrite, tree.fs)).build(workspace, staged([skills[1]]));
+    await skillsConfigDirs(ports(tree.fsWrite, tree.fs)).build(project, staged([skills[1]]));
 
     expect(tree.files(config)).toEqual([
       "command/.keepdeck-published",
@@ -134,7 +134,7 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
       [`${dir}/review/SKILL.md`]: skills[1].content,
     });
     const dirs = skillsConfigDirs(ports(tree.fsWrite, tree.fs));
-    await dirs.build(workspace, staged([skills[1]]));
+    await dirs.build(project, staged([skills[1]]));
     // Nothing a build writes: each survives only a build that left its
     // subtree as it was.
     const mark = async () => {
@@ -144,19 +144,19 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
     const marked = () => ["skills", "command"].filter((sub) => tree.files(`${config}/${sub}`).includes("mark"));
     await mark();
 
-    await dirs.build(workspace, staged([skills[1]]));
+    await dirs.build(project, staged([skills[1]]));
     expect(marked()).toEqual(["skills", "command"]);
 
     // The skill's description changed in the view and in its text alike.
     const edited = { name: "review", content: "---\ndescription: Reviews code\n---\nR\n" };
     await tree.fsWrite.writeFile(`${dir}/review/SKILL.md`, edited.content);
     await tree.fsWrite.writeFile(`${dir}/${VIEW_FINGERPRINT_FILE}`, "sha256:2");
-    await dirs.build(workspace, staged([edited]));
+    await dirs.build(project, staged([edited]));
     expect(marked()).toEqual([]);
     expect(tree.read(`${config}/command/review.md`)).toContain("description: Reviews code");
   });
 
-  it("builds one workspace's directory at a time — two launches never share a half-built set", async () => {
+  it("builds one project's directory at a time — two launches never share a half-built set", async () => {
     const w = recordingWrites();
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
@@ -170,8 +170,8 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
       return slowMove(src, dst);
     };
     const dirs = skillsConfigDirs(ports(w.fsWrite));
-    const a = dirs.build(workspace, staged(skills.slice(0, 1)));
-    const b = dirs.build(workspace, staged(skills.slice(1)));
+    const a = dirs.build(project, staged(skills.slice(0, 1)));
+    const b = dirs.build(project, staged(skills.slice(1)));
     await new Promise((resolve) => setTimeout(resolve, 5));
     // The second build has not started: its cleanup would have run by now.
     expect(w.calls.filter((call) => call.startsWith("remove"))).toHaveLength(1);
@@ -184,7 +184,7 @@ describe("skillsConfigDirs — the 1.x config directory", () => {
     const w = recordingWrites();
     const failing = { ...w.fsWrite, move: async () => Promise.reject(new Error("disk full")) };
     const dirs = skillsConfigDirs({ ...ports(w.fsWrite), services: { fsWrite: failing, fs: unread } });
-    await expect(dirs.build(workspace, staged())).rejects.toThrow("disk full");
-    await expect(dirs.build(workspace, staged())).rejects.toThrow("disk full");
+    await expect(dirs.build(project, staged())).rejects.toThrow("disk full");
+    await expect(dirs.build(project, staged())).rejects.toThrow("disk full");
   });
 });

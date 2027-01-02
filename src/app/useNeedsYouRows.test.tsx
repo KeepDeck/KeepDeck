@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { teamedProject } from "../domain/deck/reducer.testSupport";
 import type { PaneActivity } from "../domain/status";
 import type { NeedsYouRow } from "../presentation/needsYouView";
 import type { BoardView, HeldBoard } from "../presentation/tasks/boardView";
@@ -10,7 +10,7 @@ import { heldAt, LAST_LIFE } from "../presentation/tasks/published.test-support"
 import { useNeedsYouRows } from "./useNeedsYouRows";
 
 const { board } = heldAt(LAST_LIFE.life, LAST_LIFE.version);
-const WORKSPACES = [teamedWorkspace("ws-1", ["p1"]), teamedWorkspace("ws-2", ["p2"])];
+const PROJECTS = [teamedProject("ws-1", ["p1"]), teamedProject("ws-2", ["p2"])];
 const waiting: PaneActivity = { state: "waiting", since: 1, reason: "permission" };
 const ACTIVITIES = new Map([["p1", waiting], ["p2", waiting]]);
 const AGENTS = [{ id: "claude", label: "Claude" }];
@@ -25,7 +25,7 @@ const holding = (title: string): HeldBoard => ({
     ]),
   ),
 });
-const viewOf = (held: HeldBoard): BoardView => ({ ws: "ws-1", life: LAST_LIFE.life, version: LAST_LIFE.version, stage: { kind: "ready", board: held } });
+const viewOf = (held: HeldBoard): BoardView => ({ project: "ws-1", life: LAST_LIFE.life, version: LAST_LIFE.version, stage: { kind: "ready", board: held } });
 
 describe("useNeedsYouRows", () => {
   let root: Root;
@@ -41,7 +41,7 @@ describe("useNeedsYouRows", () => {
     watch.mockClear();
     root = createRoot(document.createElement("div"));
     const feed = {
-      view: (ws: string) => views[ws] ?? null,
+      view: (project: string) => views[project] ?? null,
       subscribe: (listener: () => void) => {
         listeners.add(listener);
         return () => listeners.delete(listener);
@@ -49,7 +49,7 @@ describe("useNeedsYouRows", () => {
       watch,
     };
     function Probe() {
-      drawn.push(useNeedsYouRows(feed, WORKSPACES, ACTIVITIES, AGENTS));
+      drawn.push(useNeedsYouRows(feed, PROJECTS, ACTIVITIES, AGENTS));
       return null;
     }
     act(() => root.render(createElement(Probe)));

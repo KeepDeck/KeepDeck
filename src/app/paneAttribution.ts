@@ -5,7 +5,7 @@ import {
   type BindingOrigin,
   type BindingVerdict,
 } from "../domain/agents";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { paneAddress } from "./paneAddress";
 import type { AgentBindingReport } from "@keepdeck/plugin-api";
 import { log } from "../ipc/log";
@@ -93,7 +93,7 @@ export function bindingOrigin(
 export interface PaneAttributionDeps {
   /** The deck as it is NOW: a pane's agent is read per call, because the
    * pane may have been closed or replaced since the report was written. */
-  workspaces(): Workspace[];
+  projects(): Project[];
   /** Whether the pane holds a plan that reports (`planReports`): none when
    * it armed no reporter, or once a teardown has retired its plan — before it
    * stops the process, which can still speak in between. */
@@ -121,7 +121,7 @@ export function createPaneAttribution(
   const companionChanged = (paneId: string) => {
     for (const listener of [...companionListeners]) listener(paneId);
   };
-  const agentOf = (paneId: string) => paneAddress(deps.workspaces(), paneId)?.pane.agentType;
+  const agentOf = (paneId: string) => paneAddress(deps.projects(), paneId)?.pane.agentType;
 
   /** The pane's agent on this report, asked safely: its contribution is a
    * plugin's code, and a throw there must cost the binding nothing but the

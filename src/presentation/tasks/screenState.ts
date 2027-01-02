@@ -50,7 +50,7 @@ export interface FoundLayer {
 export interface SpotlightPlace {
   text: string;
   row: string;
-  pages?: { starts: number[]; ws: string; life: number; version: number; readVersion?: number; teams: Record<string, string> };
+  pages?: { starts: number[]; project: string; life: number; version: number; readVersion?: number; teams: Record<string, string> };
 }
 
 /** What a new task was begun as before its form is up: the task it goes

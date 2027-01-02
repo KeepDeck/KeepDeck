@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionHandle } from "../../domain/journal";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { roleById } from "../../domain/mail";
 import { ROLE_WORDS } from "../../presentation/roleChoiceView";
 import { TEAM_SESSIONS_WORDS } from "../../presentation/stageView";
@@ -18,7 +18,7 @@ interface BrowserProps {
 }
 const browser = vi.hoisted(() => ({ props: null as null | BrowserProps }));
 vi.mock("../history/SessionsBrowser", () => ({
-  WorkspaceSessionsBrowser: (props: BrowserProps) => {
+  ProjectSessionsBrowser: (props: BrowserProps) => {
     browser.props = props;
     return null;
   },
@@ -44,9 +44,9 @@ describe("TeamSessions — an empty team's sessions list", () => {
     act(() =>
       root.render(
         createElement(TeamSessions, {
-          ws: {
+          project: {
             id: "ws-1",
-            instance: createWorkspaceInstance(),
+            instance: createProjectInstance(),
             name: "ws",
             folders: [{ id: "root", path: "/repo" }],
             worktreeBaseDir: null,

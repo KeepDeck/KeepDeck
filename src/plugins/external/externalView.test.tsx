@@ -15,7 +15,7 @@ function next(port: MessagePort): Promise<unknown> {
   });
 }
 
-it("binds a fresh document to the current workspace and restores state from its logic realm", async () => {
+it("binds a fresh document to the current project and restores state from its logic realm", async () => {
   const manifest = fakeManifest("dev.test", {
     contributes: { views: [{ id: "panel", label: "Panel" }] },
   });
@@ -43,7 +43,7 @@ it("binds a fresh document to the current workspace and restores state from its 
   await plugin.activate(host.ctx);
   const initial: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { id: "w", instance: "one", name: "W", cwd: "/w", panes: [], teams: [] },
+    project: { id: "w", instance: "one", name: "W", cwd: "/w", panes: [], teams: [] },
   };
   const view = host.views[0].create(initial);
   // Drive load and navigation explicitly. A detached frame keeps happy-dom
@@ -88,7 +88,7 @@ it("binds a fresh document to the current workspace and restores state from its 
     const replacement = load();
     first.port2.postMessage("stale");
     answer(challenge, first.port1);
-    view.update({ ...initial, workspace: { ...initial.workspace, instance: "reused-id" } });
+    view.update({ ...initial, project: { ...initial.project, instance: "reused-id" } });
     answer(replacement, second.port1, origin, url + "#tree");
     expect(await next(second.port2)).toEqual({ kind: "init", facts: initial, state });
   } finally {

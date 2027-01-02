@@ -1,4 +1,4 @@
-/* Empty-workspace session history ([F8]) */
+/* Empty-project session history ([F8]) */
 .deck__setup {
   position: absolute;
   inset: 0;
@@ -186,7 +186,7 @@
   color: var(--kd-text-3);
 }
 
-/* The unified sessions surface: the workspace's journal pinned above the
+/* The unified sessions surface: the project's journal pinned above the
  * global, searchable index hits — one column, one scrolling list. */
 .deck__setup-col {
   display: flex;

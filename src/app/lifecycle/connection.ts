@@ -11,7 +11,7 @@
  * registered, or the commands it carries reach nobody until the next one.
  */
 import { deckFactsOf, type DeckFacts, type DeckLoad } from "../../domain/lifecycle";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import type { StoredJournal } from "../journalPersistence";
 import type { BindingFacts } from "../../ipc/generated/lifecycle/BindingFacts";
 import type { DeckMigration } from "../../ipc/generated/lifecycle/DeckMigration";
@@ -30,7 +30,7 @@ export interface LifecycleConnectionPorts {
 }
 
 interface LoadedDeck {
-  workspaces: readonly Workspace[];
+  projects: readonly Project[];
   load: DeckLoad;
   legacy?: boolean;
   unverified?: readonly string[];
@@ -46,12 +46,12 @@ export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete
   };
 }
 
-function bindingFacts({ workspaces, legacy, unverified = [] }: LoadedDeck, read: StoredJournal | null): BindingFacts {
+function bindingFacts({ projects, legacy, unverified = [] }: LoadedDeck, read: StoredJournal | null): BindingFacts {
   return {
-    unresolved: legacy ? undefined : Object.fromEntries(workspaces.flatMap(ws =>
-      ws.panes.flatMap(pane => pane.start?.kind === "unresolved" ? [[pane.id, pane.start.original]] : []))),
-    sessions: Object.fromEntries(workspaces.flatMap(ws =>
-      ws.panes.flatMap(pane => pane.session ? [[pane.id, pane.session.id]] : []))),
+    unresolved: legacy ? undefined : Object.fromEntries(projects.flatMap(project =>
+      project.panes.flatMap(pane => pane.start?.kind === "unresolved" ? [[pane.id, pane.start.original]] : []))),
+    sessions: Object.fromEntries(projects.flatMap(project =>
+      project.panes.flatMap(pane => pane.session ? [[pane.id, pane.session.id]] : []))),
     history: read && sessionHistory(read),
     unverified: [...unverified],
   };
@@ -84,7 +84,7 @@ export interface LifecycleConnection {
   /** The latest acknowledgement, withheld until this page is connected. */
   taken(): number | null;
   failed(): boolean;
-  /** Wait until the machine knows the current workspace lifetimes on this page. */
+  /** Wait until the machine knows the current project lifetimes on this page. */
   published(): Promise<number | null>;
   subscribe(listener: () => void): () => void;
   dispose(): void;
@@ -200,13 +200,13 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
     const history = deps.history ? await deps.history : null;
     if (ended) return;
     const deck = await whenLoaded();
-    const { workspaces, load, legacy } = deck;
+    const { projects, load, legacy } = deck;
     if (ended) return;
     let handshakeSeq: number | null = null;
     if (!hasBoot()) {
       const facts = deps.starts.current();
       const bindings = legacy || deps.history ? bindingFacts(deck, history) : undefined;
-      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts, bindings).catch(async (error: unknown) => {
+      const reply = await deps.ports.handshake(deckFactsOf(projects), load, facts, bindings).catch(async (error: unknown) => {
         if (load !== "loaded" && load !== "quarantined") throw error;
         // A transport failure can precede the snapshot proving the write
         // landed. No second handshake, and no new facts until that proof.

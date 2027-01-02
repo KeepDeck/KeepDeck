@@ -7,7 +7,7 @@ const SEP = String.fromCharCode(0);
 
 /**
  * Directories checked present/absent — probed per distinct cwd. Shared by
- * the workspace journal and the global browser (both gate Resume on it).
+ * the project journal and the global browser (both gate Resume on it).
  * Unknown (probe pending or failed) counts as PRESENT: a wrong "present"
  * merely lets Resume try and fail visibly; a wrong "missing" would block
  * a working resume. An empty cwd is always absent — there is no

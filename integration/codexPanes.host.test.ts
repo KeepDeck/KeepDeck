@@ -162,12 +162,12 @@ describe.each([
             }
             if (!answer("list")) name = "list_threads";
             else if (nativeCall) name = nativeCall.name;
-            else if (key !== "native" && !answer("workspace")) name = "workspace_list";
+            else if (key !== "native" && !answer("project")) name = "project_list";
             else results.set(key, JSON.stringify(answer("list")?.output));
           } else if (again) {
-            if (!answer("after")) name = "workspace_list";
+            if (!answer("after")) name = "project_list";
             else results.set("after", JSON.stringify(answer("after")?.output));
-          } else if (!answer("workspace")) name = "workspace_list";
+          } else if (!answer("project")) name = "project_list";
           else if (!answer("assign")) name = "task_create";
           else if (!answer("memory")) name = "read";
           else if (shared && !answer("private")) name = "read";
@@ -181,7 +181,7 @@ describe.each([
         const hold = key === "warm" && !name && !releaseWarmReply;
         const call = name === "list_threads" ? { id: "list", args: {} } : nativeCall;
         const privateRead = name === "read" && !!answer("memory");
-        const callId = prefix + (call?.id ?? (again ? "after" : privateRead ? "private" : name === "read" ? "memory" : name === "task_create" ? "assign" : "workspace"));
+        const callId = prefix + (call?.id ?? (again ? "after" : privateRead ? "private" : name === "read" ? "memory" : name === "task_create" ? "assign" : "project"));
         const item = name ? {
           type: "function_call", id: "fc_" + callId, name,
           namespace: call ? "codex_tui" : privateRead ? "mcp__personal" : name === "read" ? "mcp__memory" : "mcp__keepdeck",
@@ -224,7 +224,7 @@ describe.each([
       if (!shared) await d.closeAgent(baseline.paneId);
       await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(base, true)("shared"), null);
       if (shared) await d.runtime.mcpLibrary.create(
-        { kind: "workspace", wsId: (await d.workspaceUp()).id },
+        { kind: "project", projectId: (await d.projectUp()).id },
         { ...memoryFixture(base)("private"), name: "personal" }, null,
       );
       const env = {
@@ -314,7 +314,7 @@ describe.each([
         await d.press(pane, keys.enter);
       }
       async function approveTools(pane: string) {
-        const tools = [["keepdeck", "workspace_list"], ["keepdeck", "task_create"], ["memory", "read"]];
+        const tools = [["keepdeck", "project_list"], ["keepdeck", "task_create"], ["memory", "read"]];
         if (shared) tools.push(["personal", "read"]);
         for (const [server, tool] of tools) await approveTool(pane, server, tool);
       }
@@ -344,7 +344,7 @@ describe.each([
         expect(nativeTools.get(key)).toEqual(shared ? [] : directTools);
         if (shared) expect(deferred.has(key)).toBe(true);
       }
-      const calls = d.journal().filter((entry) => entry.commandId === "workspace.list");
+      const calls = d.journal().filter((entry) => entry.commandId === "project.list");
       expect(calls).toHaveLength(2);
       for (const pane of [a, b]) {
         expect(calls).toContainEqual(expect.objectContaining({
@@ -375,8 +375,8 @@ describe.each([
         expect(alive(pid)).toBe(true);
       }
       await d.closeAgent(b);
-      function checkWorkspaceCall(pane: string) {
-        expect(d.journal().filter((entry) => entry.commandId === "workspace.list").pop()).toMatchObject({
+      function checkProjectCall(pane: string) {
+        expect(d.journal().filter((entry) => entry.commandId === "project.list").pop()).toMatchObject({
           source: { pane: { id: pane } },
         });
       }
@@ -391,7 +391,7 @@ describe.each([
         await h.until(key + " ready", () => d.output(pane).includes("gpt-5.4"), 15000);
         await d.type(pane, "fixture-" + key);
         // A regular fork must not inherit the source pane's YOLO policy.
-        if (key === "forked") await approveTool(pane, "keepdeck", "workspace_list");
+        if (key === "forked") await approveTool(pane, "keepdeck", "project_list");
         await h.until(key + " tools answered", () => results.has(key), 12000);
         await h.until(key + " finished", () => d.output(pane).includes("fixture result " + key), 10000);
         expect(deferred.has(key)).toBe(true);
@@ -413,7 +413,7 @@ describe.each([
         }
         if (key !== "native") {
           expect(catalogs.get(key)).toEqual(offered);
-          checkWorkspaceCall(pane);
+          checkProjectCall(pane);
           const bound = await d.upAndBound(pane);
           expect(bound).toBeTruthy();
           if (key === "dynamic") prepared = bound;
@@ -475,7 +475,7 @@ describe.each([
         const server = Number(readFileSync(starts + ".pid", "utf8"));
         expect(alive(server)).toBe(true);
         expect(server === pid).toBe(mode === "warm");
-        checkWorkspaceCall(pane);
+        checkProjectCall(pane);
         await h.until(mode + " turn complete", () => d.output(pane).includes("fixture result " + mode), 10000);
         if (mode === "warm") {
           const continued = prompts.get(mode)?.filter((text) => text.includes(stopMail)) ?? [];
@@ -503,10 +503,10 @@ describe.each([
         await checkNative("native");
         await d.type(a, "after-close");
         await h.until("the remaining pane asks for its own approval", () =>
-          d.output(a).includes('Allow the keepdeck MCP server to run tool "workspace_list"'), 10000);
+          d.output(a).includes('Allow the keepdeck MCP server to run tool "project_list"'), 10000);
         await d.press(a, keys.enter);
         await h.until("the remaining pane receives the result", () => results.has("after"), 10000);
-        expect(d.journal().filter((entry) => entry.commandId === "workspace.list")).toHaveLength(7);
+        expect(d.journal().filter((entry) => entry.commandId === "project.list")).toHaveLength(7);
         expect(alive(pid)).toBe(true);
       }
       await d.closeAgent(a);

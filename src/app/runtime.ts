@@ -1,4 +1,4 @@
-import { paneFolders, remoteEndpointOf, type Pane, type ProjectFolder, type Workspace } from "../domain/deck";
+import { paneFolders, remoteEndpointOf, type Pane, type ProjectFolder, type Project } from "../domain/deck";
 import { listApplications, openPath, openUrl, resolveLinkPath } from "../ipc/app";
 import { readImageTempPath, readText, writeText } from "../ipc/clipboard";
 import { log } from "../ipc/log";
@@ -91,7 +91,7 @@ import type { DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
 import { createCloseResolution } from "./lifecycle/closeResolution";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";
 import type { FolderUsageRead } from "../ipc/generated/lifecycle/FolderUsageRead";
 import type { FolderChange } from "../ipc/generated/lifecycle/FolderChange";
@@ -206,8 +206,8 @@ function paneAgentTypeOf(
   deck: ReturnType<typeof createDeckStore>,
   paneId: string,
 ): string | null {
-  for (const workspace of deck.getSnapshot().workspaces) {
-    const pane = workspace.panes.find((candidate) => candidate.id === paneId);
+  for (const project of deck.getSnapshot().projects) {
+    const pane = project.panes.find((candidate) => candidate.id === paneId);
     if (pane) return pane.agentType;
   }
   return null;
@@ -243,23 +243,23 @@ export function createAppRuntime(
 ) {
   const reviews = createReviewNotices(notify);
   const downloads = new DownloadManager(downloadBackend);
-  // A plugin's own process belongs to the workspace on screen when it is
+  // A plugin's own process belongs to the project on screen when it is
   // started; the deck store is built below, and read only at a launch. A
   // terminal a plugin keeps waits for the window's claim, built below too.
   const plugins = createPluginManager(
     downloads,
     {
       lease: askLease,
-      workspace: () => {
-        const { activeId, workspaces } = deckStore.getSnapshot();
-        const active = workspaces.find((ws) => ws.id === activeId);
+      project: () => {
+        const { activeId, projects } = deckStore.getSnapshot();
+        const active = projects.find((project) => project.id === activeId);
         return active ? { id: active.id, instance: active.instance } : null;
       },
       claimed: () => terminals.claimed(),
     },
     registry,
     builtins,
-    createGitOperations(() => deckStore.workspaceRoots(), undefined, {
+    createGitOperations(() => deckStore.projectRoots(), undefined, {
       requested: (): number => orchestrator.startFacts.seq(),
       taken: (): number | null => lifecycleConnection.taken(),
       failed: (): boolean => lifecycleConnection.failed(),
@@ -309,15 +309,15 @@ export function createAppRuntime(
   const arrangementFeed = createArrangementFeed({ feed: feedArrangement, subscribe: arrangementSubscribe, deck: deckStore });
   /** What a pane's first size is asked by: its tile in its team's frame —
    * open on the stage or not — at the stage as last measured. */
-  const tileAskFor = (ws: Workspace, pane: Pane) => {
-    const view = deckStore.getSnapshot().viewByWs[ws.id];
-    return tileAskOf(ws, view, pane, stageMeasure.current());
+  const tileAskFor = (project: Project, pane: Pane) => {
+    const view = deckStore.getSnapshot().viewByProject[project.id];
+    return tileAskOf(project, view, pane, stageMeasure.current());
   };
   /** What a first size is measured by beyond its ask. */
   const sizeMoves = createSizeMoves({ window: windowPhase, arrangement: arrangementFeed });
   // The frames the stage lays its teams in, by key: those of every
-  // workspace on the stage filled once the machine took this page's deck,
-  // so a workspace is shown at once; those of a deck about to be written
+  // project on the stage filled once the machine took this page's deck,
+  // so a project is shown at once; those of a deck about to be written
   // prepared before it is.
   const stageFrames = createStageFrames({ deck: deckStore, door: arrangementFrame, feed: arrangementFeed });
   // The deck's one queue of writes: its writers write through it one step at
@@ -367,7 +367,7 @@ export function createAppRuntime(
   // The MCP feature: the transport service and the user's library, wired to
   // each other once behind one door.
   const builtinAccess: BuiltinAccess = {
-    workspaces: () => deckStore.getSnapshot().workspaces,
+    projects: () => deckStore.getSnapshot().projects,
     liveSession: livePaneSession,
     shared: paneUsesSharedService,
     panel: panePanel,
@@ -380,7 +380,7 @@ export function createAppRuntime(
     registry,
     builtinAccess: { ...builtinAccess, epoch: seats.epoch },
     identify: createPaneIdentity({
-      workspaces: () => deckStore.getSnapshot().workspaces,
+      projects: () => deckStore.getSnapshot().projects,
       agents: agentLabels,
     }),
   });
@@ -435,7 +435,7 @@ export function createAppRuntime(
           deck: () => deckStore.getSnapshot(),
           announce: (event) =>
             announceArtifact(event, {
-              workspaces: () => deckStore.getSnapshot().workspaces,
+              projects: () => deckStore.getSnapshot().projects,
             }),
           changed: () => artifactChanges.changed(),
         },
@@ -456,7 +456,7 @@ export function createAppRuntime(
   // The boards are their machines', and so is whether a caller is closing.
   const tasks = createTasksFeature({
     registry,
-    workspaces: () => deckStore.getSnapshot().workspaces,
+    projects: () => deckStore.getSnapshot().projects,
     doors: {
       read: tasksRead,
       find: tasksFind,
@@ -474,7 +474,7 @@ export function createAppRuntime(
     channel: { subscribe: tasksSubscribe, open: tasksOpen, warn: (message) => log.warn("web:tasks", message) },
     socket: { up: () => mcp.service.status().socket !== null, subscribe: mcp.service.subscribe },
     enable: tasksEnable,
-    announce: (landed, board) => announceLanded(landed, board, { workspaces: () => deckStore.getSnapshot().workspaces }),
+    announce: (landed, board) => announceLanded(landed, board, { projects: () => deckStore.getSnapshot().projects }),
     status: tasksEnableStatus,
   });
   const journalPersistence = createJournalPersistence(
@@ -485,7 +485,7 @@ export function createAppRuntime(
   void handOverTeams({
     deckLoaded,
     journalRead: journalPersistence.read,
-    workspaces: () => deckStore.getSnapshot().workspaces,
+    projects: () => deckStore.getSnapshot().projects,
     send: usageTeamsKnown,
     warn: (message) => log.warn("web:usage", message),
   });
@@ -550,7 +550,7 @@ export function createAppRuntime(
   // to each as a value, so identity, usage and status cannot drift apart on
   // a question all three have to answer the same way.
   const attribution = createPaneAttribution({
-    workspaces: () => deckStore.getSnapshot().workspaces,
+    projects: () => deckStore.getSnapshot().projects,
     reports: paneReports,
     slot: paneSessionState,
     restartsConversation: (agentId, report) =>
@@ -608,7 +608,7 @@ export function createAppRuntime(
   // Every deck transition, including a journal flush, advances the
   // start facts. An agent declaration can change even without a pane.
   async function withFolderFacts<T>(
-    { id, instance }: WorkspaceRef, folderId: string, unavailable: T,
+    { id, instance }: ProjectRef, folderId: string, unavailable: T,
     check: (read: FolderUsageRead, current: () => boolean) => Promise<T>,
     scope: "project" | "all" = "project",
   ): Promise<T> {
@@ -621,7 +621,7 @@ export function createAppRuntime(
     try {
       const supportsResume = Object.fromEntries([...agents.entries()].map(([key, entry]) => [key, entry.supportsResume]));
       const current = () => !changed && !lifecycleConnection.failed() && seq === orchestrator.startFacts.seq();
-      return await check({ page, seq, workspace: id, instance, folderId, history, journalLines, supportsResume }, current);
+      return await check({ page, seq, project: id, instance, folderId, history, journalLines, supportsResume }, current);
     } finally {
       stop();
     }
@@ -629,17 +629,17 @@ export function createAppRuntime(
 
   const deckOwner = createDeckCommands(deckStore, deckWrites, rosterDoors, {
     assignments,
-    confirmTeam(id, ws, folderId, write) {
+    confirmTeam(id, project, folderId, write) {
       const failed: Outcome = { kind: "rejected", why: { kind: "historyUnavailable" } };
-      return withFolderFacts<Outcome>(ws, folderId, failed, async (read, current) => {
+      return withFolderFacts<Outcome>(project, folderId, failed, async (read, current) => {
         const reply = await beginDetach(id, read);
         if (reply.kind !== "answered" || reply.answer.kind !== "teamTarget" || reply.answer.op !== id.op) return failed;
         return write(current, reply.answer.destination);
       }, "all");
     },
-    confirmDetach(id, ws, folderId, write) {
+    confirmDetach(id, project, folderId, write) {
       const failed: Outcome = { kind: "rejected", why: { kind: "historyUnavailable" } };
-      return withFolderFacts<Outcome>(ws, folderId, failed, async (read, current) => {
+      return withFolderFacts<Outcome>(project, folderId, failed, async (read, current) => {
         const reply = await beginDetach(id, read);
         if (reply.kind !== "answered" || reply.answer.kind !== "accepted" || reply.answer.op !== id.op) return failed;
         return write(current);
@@ -656,8 +656,8 @@ export function createAppRuntime(
     due: (id) => lifecycleSnapshot.due(id),
   });
   const rolePane = (id: string) => {
-    for (const ws of deckStore.getSnapshot().workspaces) {
-      const pane = ws.panes.find((candidate) => candidate.id === id);
+    for (const project of deckStore.getSnapshot().projects) {
+      const pane = project.panes.find((candidate) => candidate.id === id);
       if (pane) return pane;
     }
     return null;
@@ -678,7 +678,7 @@ export function createAppRuntime(
       roles: roleDelivery,
       registry,
       deck: {
-        workspaces: () => deckStore.getSnapshot().workspaces,
+        projects: () => deckStore.getSnapshot().projects,
         subscribe: deckStore.subscribe,
         restoring: () => deckPersistence.getSnapshot().restoring,
         reassign: deckOwner.reassign,
@@ -689,7 +689,7 @@ export function createAppRuntime(
         reachOf: (paneId) => orchestrator.reachOf(paneId),
       },
       roleCatalog: getRoleCatalog,
-      boardOf: (workspaceId) => heldBoard(tasks.access.feed.view(workspaceId)),
+      boardOf: (projectId) => heldBoard(tasks.access.feed.view(projectId)),
       agents: {
         statusOf: (agentId) => agentEntry(agentId)?.status,
         // Through the agent's DECLARED bin. The walk from an agent id to
@@ -726,12 +726,12 @@ export function createAppRuntime(
       lifecycle: { forgotten: (source) => lifecycleSnapshot.forgotten(source) },
     },
   );
-  const reviewInbox = createReviewMail(mail.current, () => deckStore.getSnapshot().workspaces, livePaneSession);
+  const reviewInbox = createReviewMail(mail.current, () => deckStore.getSnapshot().projects, livePaneSession);
   // Where an arming pass's refusals land for the skills surface to read.
   // A standing condition, not an event: republished on every pass, so the
   // list ends the moment the user's own file moves out of the way.
   const worktrees = createWorktreePlantings(
-    createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().workspaces), stagingTrims),
+    createSkillsStaging(deckViewOf(() => deckStore.getSnapshot().projects), stagingTrims),
   );
   // The machine's snapshot, and the owners its commands are carried by. The
   // launch-state and fork-step owners are the orchestrator's, built below;
@@ -744,7 +744,7 @@ export function createAppRuntime(
         retain: (liveIds) => mail.current()?.retain(liveIds),
       }),
       notices: createNoticesOwner({ notify }),
-      plugins: createPluginsOwner({ releaseWorkspace: plugins.releasePluginTerminals }),
+      plugins: createPluginsOwner({ releaseProject: plugins.releasePluginTerminals }),
       runState: { carry: (due) => orchestrator.runState.runState.carry(due) },
       forkStep: { carry: (due) => orchestrator.runState.forkStep.carry(due) },
     },
@@ -795,7 +795,7 @@ export function createAppRuntime(
     machine: {
       published: (): Promise<number | null> => lifecycleConnection.published(),
       send: sendIntent,
-      watchWorkspaceCreation: lifecycleSnapshot.watchWorkspaceCreation,
+      watchProjectCreation: lifecycleSnapshot.watchProjectCreation,
       snapshot: lifecycleSnapshot.current,
       subscribe: lifecycleSnapshot.subscribe,
       hookEnded: lifecycleSnapshot.hookEnded,
@@ -808,8 +808,8 @@ export function createAppRuntime(
     // window's phase and the shell laid by it, the stage's measure, and the
     // machine's snapshot — heard after it took the display's cell too.
     firstSize: {
-      ask: (ws, pane) => arrangementTile(tileAskFor(ws, pane)),
-      key: (ws, pane) => firstSizeKey(ws, deckStore.getSnapshot().viewByWs[ws.id], pane.team.teamId, stageMeasure.current(), sizeMoves.current()),
+      ask: (project, pane) => arrangementTile(tileAskFor(project, pane)),
+      key: (project, pane) => firstSizeKey(project, deckStore.getSnapshot().viewByProject[project.id], pane.team.teamId, stageMeasure.current(), sizeMoves.current()),
       claimed: () => terminals.claimed().then(() => {}),
       subscribe(listener) {
         const stops = [
@@ -842,7 +842,7 @@ export function createAppRuntime(
     loaded: () => {
       const load = deckPersistence.getSnapshot().load;
       if (load === null) return null;
-      return { workspaces: deckStore.getSnapshot().workspaces, load, legacy: deckPersistence.legacy(), unverified: deckPersistence.unverified() };
+      return { projects: deckStore.getSnapshot().projects, load, legacy: deckPersistence.legacy(), unverified: deckPersistence.unverified() };
     },
     subscribeLoaded: deckPersistence.subscribe,
     starts: orchestrator.startFacts,
@@ -859,19 +859,19 @@ export function createAppRuntime(
     const snapshot = lifecycleSnapshot.current();
     if (snapshot) standing.heard(snapshot);
   });
-  // What was said about the deck's folders and workspaces stands only while
+  // What was said about the deck's folders and projects stands only while
   // they do: an arming pass's refusals while a pane runs in the folder (the
   // lifecycle takes the plantings back with the last of them), a skills
-  // stage's trims while the workspace lifetime it staged lives.
+  // stage's trims while the project lifetime it staged lives.
   const stopStandingWords = deckStore.subscribe(() => {
-    const workspaces = deckStore.getSnapshot().workspaces;
-    armRefusals.retain(paneFolders(workspaces));
-    stagingTrims.keep(workspaces.map((ws) => ws.instance));
+    const projects = deckStore.getSnapshot().projects;
+    armRefusals.retain(paneFolders(projects));
+    stagingTrims.keep(projects.map((project) => project.instance));
   });
   /** The checked directory and everyone who uses it, across projects. */
-  async function previewTarget(workspace: WorkspaceRef, folderId: string, target: ExistingTeamTarget, team: TeamId | null = null): Promise<TeamTargetPreview> {
-    const stale: TeamTargetPreview = { kind: "refused", refusal: { kind: "workspaceChanged" } };
-    return withFolderFacts<TeamTargetPreview>(workspace, folderId, stale, async (read, current) => {
+  async function previewTarget(project: ProjectRef, folderId: string, target: ExistingTeamTarget, team: TeamId | null = null): Promise<TeamTargetPreview> {
+    const stale: TeamTargetPreview = { kind: "refused", refusal: { kind: "projectChanged" } };
+    return withFolderFacts<TeamTargetPreview>(project, folderId, stale, async (read, current) => {
       const answer = await previewTeamTarget(read, team, target);
       return current() ? answer : stale;
     }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
@@ -897,15 +897,15 @@ export function createAppRuntime(
     previewClose: previewIntent,
     models: modelCatalogs,
     roles: { catalog: getRoleCatalog, create: createRole },
-    mcpWorktrees: (workspace) => withFolderFacts<string[] | null>(workspace, "", null, async (read, current) => {
-      const paths = await mcpWorktrees(read, workspace.folders);
+    mcpWorktrees: (project) => withFolderFacts<string[] | null>(project, "", null, async (read, current) => {
+      const paths = await mcpWorktrees(read, project.folders);
       return current() ? paths : null;
     }).catch(() => null),
-    previewMcpTeam: async (workspace, directory) => {
-      const { folders } = workspace;
-      const stale = { kind: "refused", refusal: { kind: "workspaceChanged" } } as const;
+    previewMcpTeam: async (project, directory) => {
+      const { folders } = project;
+      const stale = { kind: "refused", refusal: { kind: "projectChanged" } } as const;
       // No source folder is known until the lifecycle verifies this path.
-      return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(workspace, "", stale, async (read, current) => {
+      return withFolderFacts<Awaited<ReturnType<typeof previewMcpTeam>>>(project, "", stale, async (read, current) => {
         const answer = await previewMcpTeam(read, folders, directory);
         return current() ? answer : stale;
       }, "all").catch(() => ({ kind: "usageUnknown", users: [] }));
@@ -972,16 +972,16 @@ export function createAppRuntime(
     notificationPermission,
     directoryProbe,
     previewTeamTarget: previewTarget,
-    async previewFolderChange(workspace: WorkspaceRef, from: ProjectFolder, path: string): Promise<FolderChange> {
-      const stale: FolderChange = { kind: "refused", refusal: { kind: "workspaceChanged" } };
-      return withFolderFacts<FolderChange>(workspace, from.id, stale, async (read, current) => {
+    async previewFolderChange(project: ProjectRef, from: ProjectFolder, path: string): Promise<FolderChange> {
+      const stale: FolderChange = { kind: "refused", refusal: { kind: "projectChanged" } };
+      return withFolderFacts<FolderChange>(project, from.id, stale, async (read, current) => {
         const answer = await previewFolderChange(read, from, path);
         return current() ? answer : stale;
       });
     },
-    async folderUsage(workspace: WorkspaceRef, folderId: string): Promise<FolderUsage> {
+    async folderUsage(project: ProjectRef, folderId: string): Promise<FolderUsage> {
       const unknown: FolderUsage = { kind: "unknown", users: [] };
-      return withFolderFacts<FolderUsage>(workspace, folderId, unknown, async (read, current) => {
+      return withFolderFacts<FolderUsage>(project, folderId, unknown, async (read, current) => {
         const answer = await readFolderUsage(read);
         return current() ? answer : unknown;
       }).catch(() => unknown);
@@ -1156,7 +1156,7 @@ export function createAppRuntime(
     agentDoors: createAgentDoors({
       orchestrator,
       deck: {
-        workspaces: () => deckStore.getSnapshot().workspaces,
+        projects: () => deckStore.getSnapshot().projects,
         rememberModel: createDeckActions(deckStore).rememberModel,
       },
       stage: stageActions,

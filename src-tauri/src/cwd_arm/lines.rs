@@ -205,7 +205,7 @@ impl Lines {
         gone.into_iter()
             .enumerate()
             .filter(|(index, _)| stays(*index))
-            .filter_map(|(_, (ws, place))| self.line_left(place).map(|place| (ws, place)))
+            .filter_map(|(_, (project, place))| self.line_left(place).map(|place| (project, place)))
             .collect()
     }
 

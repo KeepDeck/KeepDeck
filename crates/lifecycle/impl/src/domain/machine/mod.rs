@@ -31,7 +31,7 @@ mod teardown;
 
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, ProjectId};
 use crate::domain::journal::{Entry, Receipt, Step, Ticket};
 use crate::domain::model::{Answer, ExitReport, Intent, Refusal, RunId};
 use crate::domain::world::{DeckFacts, World};
@@ -70,17 +70,17 @@ pub const HOOK_DEADLINE: Duration = Duration::from_secs(120);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct Forgotten {
-    pub workspaces: BTreeSet<WorkspaceId>,
+    pub projects: BTreeSet<ProjectId>,
     pub teams: BTreeSet<TeamId>,
     pub panes: BTreeSet<PaneId>,
 }
 
 impl Forgotten {
     /// The commit check: a write from this source is refused. The source is
-    /// the writer's trusted one — its workspace and, when it has them, its
+    /// the writer's trusted one — its project and, when it has them, its
     /// team and pane — so the check needs nothing but the set.
-    pub fn source(&self, workspace: &WorkspaceId, team: Option<&TeamId>, pane: Option<&PaneId>) -> bool {
-        self.workspaces.contains(workspace)
+    pub fn source(&self, project: &ProjectId, team: Option<&TeamId>, pane: Option<&PaneId>) -> bool {
+        self.projects.contains(project)
             || team.is_some_and(|team| self.teams.contains(team))
             || pane.is_some_and(|pane| self.panes.contains(pane))
     }
@@ -90,7 +90,7 @@ impl Forgotten {
             return true;
         }
         world.panes.get(pane).is_some_and(|row| {
-            self.workspaces.contains(&row.workspace) || self.teams.contains(&row.team)
+            self.projects.contains(&row.project) || self.teams.contains(&row.team)
         })
     }
 }
@@ -183,7 +183,7 @@ pub struct Book {
 /// One operation of the machine.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Op {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     /// The door waiting for this operation's answer; gone once answered, and
     /// absent for an operation restored from the journal.
     pub ask: Option<AskId>,
@@ -199,7 +199,7 @@ pub struct Op {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Kind {
     InspectProject(Box<project::Pending>),
-    CreateWorkspace,
+    CreateProject,
     AddFolder,
     #[serde(alias = "detachFolder")]
     EditFolders {
@@ -207,7 +207,7 @@ pub enum Kind {
         #[serde(default)]
         change: Option<Box<project::Change>>,
     },
-    EditWorkspace,
+    EditProject,
     Create(Box<Create>),
     ChangeTeamTarget(Box<create::TargetChange>),
     MoveTeam(Box<create::TeamMove>),
@@ -227,8 +227,8 @@ pub enum Kind {
 }
 
 impl Op {
-    pub fn new(workspace: WorkspaceId, ask: AskId, journaled: bool, kind: Kind) -> Op {
-        Op { workspace, ask: Some(ask), book: journaled.then(Book::default), sent: Vec::new(), kind, owed: false }
+    pub fn new(project: ProjectId, ask: AskId, journaled: bool, kind: Kind) -> Op {
+        Op { project, ask: Some(ask), book: journaled.then(Book::default), sent: Vec::new(), kind, owed: false }
     }
 
     /// Send a command; its id is its place among this operation's commands.
@@ -265,9 +265,9 @@ impl Op {
             Kind::RemoveUnheld(unheld) => unheld.journaled(),
             Kind::ManageWorktree(job) => crate::domain::journal::Work::ManageWorktree { request: job.request.clone(), space: job.space.clone() },
             Kind::InspectProject(_)
-            | Kind::CreateWorkspace
+            | Kind::CreateProject
             | Kind::AddFolder | Kind::EditFolders { .. }
-            | Kind::EditWorkspace
+            | Kind::EditProject
             | Kind::ChangeTeamTarget(_)
             | Kind::Seat(_)
             | Kind::Fresh(_)
@@ -293,7 +293,7 @@ impl Op {
             Kind::Fork(fork) => (Vec::new(), fork.done.clone()),
             _ => (Vec::new(), Vec::new()),
         };
-        Some(Entry { op: id, workspace: self.workspace.clone(), work, joined, commands, done })
+        Some(Entry { op: id, project: self.project.clone(), work, joined, commands, done })
     }
 }
 
@@ -403,11 +403,11 @@ pub enum Event {
     /// A planting lease handed back, or a launch that did not start.
     Release { permit: PermitId },
     /// Under the planting lock, immediately before the first write.
-    BeginArm { ask: AskId, permit: PermitId, command: CommandId, workspace: WorkspaceId, dir: Dir },
+    BeginArm { ask: AskId, permit: PermitId, command: CommandId, project: ProjectId, dir: Dir },
     /// The native worker already holds the repository locks, and has read
     /// under them which linked checkout stands in the directory.
     BeginRootWrite {
-        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        ask: AskId, project: ProjectId, team: Option<TeamId>, generation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -417,7 +417,7 @@ pub enum Event {
     },
     /// One relative gitlink in the leased checkout, never an arbitrary root.
     BeginNestedWrite {
-        ask: AskId, workspace: WorkspaceId, team: Option<TeamId>, generation: u64,
+        ask: AskId, project: ProjectId, team: Option<TeamId>, generation: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         folder_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,7 +430,7 @@ pub enum Event {
     /// native worker holds the repository locks and proves the registration
     /// before it publishes anything.
     BeginLinkedWrite {
-        ask: AskId, workspace: WorkspaceId, folder_id: Option<String>, generation: u64,
+        ask: AskId, project: ProjectId, folder_id: Option<String>, generation: u64,
         dir: Dir,
         target: WriteTarget,
     },
@@ -480,7 +480,7 @@ pub enum Effect {
     InspectProject { op: OpId, check: Box<crate::domain::doors::FolderCheck> },
     Probe { op: OpId, repo: Dir, path: Dir, branch: String, base: Option<String> },
     VerifyCreated { op: OpId, ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
-    CreateWorktree { op: OpId, workspace: WorkspaceId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
+    CreateWorktree { op: OpId, project: ProjectId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
     ReadBranches { op: OpId, repo: Dir, path: Dir },
     /// One removal or cleanup step; its result comes back as `StepDone`.
     Clean { op: OpId, #[serde(default)] attempt: u32, #[serde(default)] slot: Option<usize>, step: Step, how: Clean },
@@ -512,14 +512,14 @@ pub enum Warning {
     RegistrationOverdue { op: OpId },
     /// One step of an operation failed.
     StepFailed { op: OpId, step: Step, reason: String },
-    /// The stores kept data of workspaces that are gone: the next launch
+    /// The stores kept data of projects that are gone: the next launch
     /// tries again.
     StoresKept { op: OpId, reason: String },
     CreationUncertain { op: OpId, path: Dir, reason: String },
     /// A ticket's worktree was not created at `path`.
     WorktreeNotCreated { op: OpId, path: Dir, reason: String },
-    /// The workspace an operation adds to is gone: nothing more is added.
-    WorkspaceGone { op: OpId },
+    /// The project an operation adds to is gone: nothing more is added.
+    ProjectGone { op: OpId },
     /// A seat's answer named panes its command did not add, or one twice:
     /// it was taken for a refusal.
     SeatStrayed { command: CommandId, panes: Vec<PaneId> },
@@ -534,13 +534,13 @@ pub enum Clean {
     Checkout { ticket: Box<Ticket>, protected: Arc<crate::domain::doors::Protection> },
     BranchAt { ticket: Box<Ticket>, protected: Arc<crate::domain::doors::Protection> },
     Disarm { dir: Dir },
-    /// This workspace's data, out of the stores of Rust.
-    Stores { workspace: WorkspaceId },
+    /// This project's data, out of the stores of Rust.
+    Stores { project: ProjectId },
     /// A checkout's HEAD kept as a tag; a tag name in use is refused.
     TagHead { target: Box<crate::domain::doors::UnheldTarget> },
     Discard { plugin: String, paths: Vec<String> },
-    /// Boot's reconciliation: the stores keep only these workspaces' data.
-    Retain { workspaces: Vec<WorkspaceId> },
+    /// Boot's reconciliation: the stores keep only these projects' data.
+    Retain { projects: Vec<ProjectId> },
 }
 
 impl State {
@@ -672,15 +672,15 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         }
         Event::Lease { ask, lease } => launch::lease(state, ask, lease, fx),
         Event::Release { permit } => launch::release(state, permit),
-        Event::BeginArm { ask, permit, command, workspace, dir } => launch::begin_arm(state, ask, permit, command, workspace, dir, fx),
-        Event::BeginRootWrite { ask, workspace, team, folder_id, generation, registration, claim } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Root(claim), fx,
+        Event::BeginArm { ask, permit, command, project, dir } => launch::begin_arm(state, ask, permit, command, project, dir, fx),
+        Event::BeginRootWrite { ask, project, team, folder_id, generation, registration, claim } => launch::begin_root_write(
+            state, ask, project, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Root(claim), fx,
         ),
-        Event::BeginNestedWrite { ask, workspace, team, folder_id, generation, registration, relative, resolved } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Nested { relative, resolved }, fx,
+        Event::BeginNestedWrite { ask, project, team, folder_id, generation, registration, relative, resolved } => launch::begin_root_write(
+            state, ask, project, launch::Assignment { team, folder_id, generation, registration, linked: None }, launch::WriteTarget::Nested { relative, resolved }, fx,
         ),
-        Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target } => launch::begin_root_write(
-            state, ask, workspace, launch::Assignment { team: None, folder_id, generation, registration: None, linked: Some(dir) }, target, fx,
+        Event::BeginLinkedWrite { ask, project, folder_id, generation, dir, target } => launch::begin_root_write(
+            state, ask, project, launch::Assignment { team: None, folder_id, generation, registration: None, linked: Some(dir) }, target, fx,
         ),
         Event::WriteEnded { permit } => {
             state.writers.remove(&permit);
@@ -744,7 +744,7 @@ fn answered(state: &mut State, id: CommandId, outcome: Outcome, from_page: bool,
     let receipt = matches!(outcome,
         Outcome::Applied { revision: Some(_) } | Outcome::Unchanged { revision: Some(_) } | Outcome::Rejected { .. }
     );
-    if matches!(sent.cmd, Cmd::AddWorkspace { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. } | Cmd::ChangeFolder { .. } | Cmd::MoveTeam { .. }) && !receipt {
+    if matches!(sent.cmd, Cmd::AddProject { .. } | Cmd::AddFolder { .. } | Cmd::DetachFolder { .. } | Cmd::ChangeFolder { .. } | Cmd::MoveTeam { .. }) && !receipt {
         return;
     }
     if sent.needs_receipt {
@@ -833,7 +833,7 @@ fn rollback(op: &mut Op) {
         Kind::Fork(fork) => fork.stage = ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back = true,
         Kind::ManageWorktree(job) => job.rolling_back = true,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
+        Kind::InspectProject(_) | Kind::CreateProject | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditProject | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => {}
     }
 }
 
@@ -845,7 +845,7 @@ fn rolling_back(op: &Op) -> bool {
         Kind::Fork(fork) => fork.stage == ForkStage::RollingBack,
         Kind::RemoveUnheld(unheld) => unheld.rolling_back,
         Kind::ManageWorktree(job) => job.rolling_back,
-        Kind::InspectProject(_) | Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
+        Kind::InspectProject(_) | Kind::CreateProject | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditProject | Kind::ChangeTeamTarget(_) | Kind::Seat(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Reconcile(_) | Kind::Start { .. } => false,
     }
 }
 
@@ -919,8 +919,8 @@ fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match &op.kind {
         Kind::InspectProject(_) => {}
-        Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } => project::advance(state, id, fx),
-        Kind::EditWorkspace => edit::advance(state, id, fx),
+        Kind::CreateProject | Kind::AddFolder | Kind::EditFolders { .. } => project::advance(state, id, fx),
+        Kind::EditProject => edit::advance(state, id, fx),
         Kind::ChangeTeamTarget(_) => create::advance_target(state, id, fx),
         Kind::MoveTeam(_) => create::advance_move(state, id, fx),
         Kind::Create(_) => create::advance_create(state, id, fx),
@@ -1027,7 +1027,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
             Kind::Reconcile(reconcile) => boot::work(id, reconcile, owed),
             Kind::Seat(seat) => create::owe_plan_deadline(id, op, seat.plan_expired, owed),
             Kind::InspectProject(project) => owed.run(Effect::InspectProject { op: id, check: project.check.clone() }),
-            Kind::CreateWorkspace | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditWorkspace | Kind::ChangeTeamTarget(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
+            Kind::CreateProject | Kind::AddFolder | Kind::EditFolders { .. } | Kind::EditProject | Kind::ChangeTeamTarget(_) | Kind::Fresh(_) | Kind::Relocate(_) | Kind::Restore | Kind::Resume { .. } | Kind::Start { .. } => owed,
         };
     }
     removals_only_once_loaded(state, launch::work(state, owed))

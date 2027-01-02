@@ -9,7 +9,7 @@ import { createSession } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+  project: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
 };
 const head = { kind: "branch", branch: "topic", oid: "a".repeat(40) } as const;
 const initial = "b".repeat(40);
@@ -156,7 +156,7 @@ it("restores only the named branch for this checkout, resolving its new tip afte
     async get<T>(_key: string, accepts: (value: unknown) => value is T) { return accepts(saved) ? saved : undefined; },
     async set(_key, value) { saved = value; }, delete: vi.fn(),
   };
-  const storage: PluginStorage = { workspace: () => slot, global: slot };
+  const storage: PluginStorage = { project: () => slot, global: slot };
   const first = fixture(snapshot([ref(local)]), storage);
   await vi.waitFor(() => expect(first.model.getSnapshot().missing).toBe("default"));
   first.model.choose({ kind: "ref", name: local });

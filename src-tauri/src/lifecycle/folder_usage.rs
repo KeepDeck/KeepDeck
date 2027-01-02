@@ -6,7 +6,7 @@ use crate::{journal, worktree};
 use keepdeck_lifecycle::domain::{
     dir::Dir,
     doors::{FolderCheck, InspectionError},
-    ids::{CommandId, TeamId, WorkspaceId},
+    ids::{CommandId, TeamId, ProjectId},
     machine::{
         migration::RecordedStart,
         queries::{
@@ -29,14 +29,14 @@ use std::{
 struct StoredStart {
     e: String,
     v: u32,
-    ws_id: WorkspaceId,
+    project_id: ProjectId,
     record: RecordedStart,
 }
 
 /// Check provenance only. No replay of seals, deletes or other events here.
 fn journal_paths(
     read: &FolderUsageRead,
-    project: Option<&WorkspaceId>,
+    project: Option<&ProjectId>,
     paths: &mut BTreeSet<Dir>,
 ) -> bool {
     let Ok(lines) = journal::journal_load() else {
@@ -68,7 +68,7 @@ fn journal_paths(
         };
         if start.v != 1
             || !matches!(start.e.as_str(), "bound" | "record")
-            || project.is_some_and(|id| id != &start.ws_id)
+            || project.is_some_and(|id| id != &start.project_id)
         {
             continue;
         }
@@ -81,7 +81,7 @@ fn journal_paths(
             ..
         } = start.record;
         let key = (
-            start.ws_id,
+            start.project_id,
             SessionKey {
                 agent,
                 session: session_id,
@@ -121,7 +121,7 @@ pub(super) fn read_usage(lifecycle: &Lifecycle, read: &FolderUsageRead) -> Folde
     }
     let answer = read.answer(
         state,
-        &usage_disk(lifecycle, read, state, Some(&read.workspace), folder_paths(state, read)),
+        &usage_disk(lifecycle, read, state, Some(&read.project), folder_paths(state, read)),
     );
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderUsage::Unknown { users: Vec::new() };
@@ -144,7 +144,7 @@ pub(super) fn preview_change(
     });
     if states.has_changed().is_err() || states.borrow().version != at.version {
         return FolderChange::Refused {
-            refusal: Refusal::WorkspaceChanged,
+            refusal: Refusal::ProjectChanged,
         };
     }
     answer.unwrap_or_else(|refusal| FolderChange::Refused { refusal })
@@ -171,7 +171,7 @@ fn change_disk(
     state: &State,
     check: &FolderCheck,
 ) -> FolderChangeDisk {
-    let usage = usage_disk(lifecycle, read, state, Some(&read.workspace), folder_paths(state, read));
+    let usage = usage_disk(lifecycle, read, state, Some(&read.project), folder_paths(state, read));
     FolderChangeDisk {
         candidate: lifecycle.doors().inspect_project(check),
         worktree_links: worktree_links(&usage),
@@ -226,7 +226,7 @@ pub(super) fn preview_target(
         Err(refusal) => return TeamTargetPreview::Refused { refusal },
     };
     let stale = TeamTargetPreview::Refused {
-        refusal: Refusal::WorkspaceChanged,
+        refusal: Refusal::ProjectChanged,
     };
     if !read.current(state) {
         return stale;
@@ -250,7 +250,7 @@ pub(super) fn preview_mcp_team(
 ) -> McpTeamSite {
     let states = lifecycle.requester().machine().state();
     let at = states.borrow().clone();
-    let stale = || McpTeamSite::Refused { refusal: Refusal::WorkspaceChanged };
+    let stale = || McpTeamSite::Refused { refusal: Refusal::ProjectChanged };
     let request = match read.mcp_team_request(&at.value, folders, directory) {
         Ok(request) => request,
         Err(refusal) => return McpTeamSite::Refused { refusal },
@@ -268,7 +268,7 @@ pub(super) fn preview_mcp_team(
 
 /// Where the folder the read names is attached.
 fn folder_paths(state: &State, read: &FolderUsageRead) -> Option<FolderCheck> {
-    let folder = state.world.workspaces.get(&read.workspace)?.folder(&read.folder_id)?;
+    let folder = state.world.projects.get(&read.project)?.folder(&read.folder_id)?;
     Some(FolderCheck {
         paths: vec![folder.path.clone()],
         known: state.world.folders().cloned().collect(),
@@ -280,20 +280,20 @@ fn usage_disk(
     lifecycle: &Lifecycle,
     read: &FolderUsageRead,
     state: &State,
-    project: Option<&WorkspaceId>,
+    project: Option<&ProjectId>,
     inspected: Option<FolderCheck>,
 ) -> FolderUsageDisk {
     let world = &state.world;
     let mut paths: BTreeSet<_> = world
         .teams
         .values()
-        .filter(|team| project.is_none_or(|id| id == &team.workspace))
+        .filter(|team| project.is_none_or(|id| id == &team.project))
         .filter_map(|team| team.at.folder().cloned())
         .chain(
             world
                 .panes
                 .values()
-                .filter(|pane| project.is_none_or(|id| id == &pane.workspace))
+                .filter(|pane| project.is_none_or(|id| id == &pane.project))
                 .filter_map(|pane| pane.start.clone()),
         )
         .collect();
@@ -335,7 +335,7 @@ fn usage_disk(
         let doors = lifecycle.doors();
         match project {
             Some(_) => doors.inspect_project(&check),
-            None => doors.inspect_team(&check, &world.workspaces.get(&read.workspace)?.folders),
+            None => doors.inspect_team(&check, &world.projects.get(&read.project)?.folders),
         }.ok()
     });
     FolderUsageDisk {

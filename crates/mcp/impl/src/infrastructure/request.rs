@@ -315,7 +315,7 @@ mod tests {
         Grant {
             pane: "pane".into(),
             session: 8,
-            workspace: "workspace".into(),
+            project: "project".into(),
             instance: "instance".into(),
             team: "team".into(),
             role: "member".into(),
@@ -402,7 +402,7 @@ mod tests {
                 ..grant()
             }),
             Some(Grant {
-                workspace: "other".into(),
+                project: "other".into(),
                 ..grant()
             }),
             Some(Grant {

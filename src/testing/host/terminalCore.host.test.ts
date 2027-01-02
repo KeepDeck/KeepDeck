@@ -43,7 +43,7 @@ describe("the window's terminal core, through its doors", () => {
    * channel told the page, and every fact the terminals told it. */
   async function program(script: string, claimed: () => Promise<unknown> = async () => {}) {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     const heard: TerminalFact[] = [];
     d.runtime.terminals.subscribe((fact) => heard.push(fact));
     await d.runtime.terminals.claimed();

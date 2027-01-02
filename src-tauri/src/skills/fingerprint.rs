@@ -264,7 +264,7 @@ mod tests {
     #[test]
     fn a_fingerprint_that_is_a_pipe_answers_at_once() {
         // A writer-less FIFO in its place used to block every stage of the
-        // workspace — holding its lock and the launch queue behind it.
+        // project — holding its lock and the launch queue behind it.
         let (_tmp, dir, _) = published(&[("a/SKILL.md", "one")]);
         fs::remove_file(dir.join(FINGERPRINT_FILE)).unwrap();
         let fifo = std::ffi::CString::new(dir.join(FINGERPRINT_FILE).as_os_str().as_encoded_bytes()).unwrap();

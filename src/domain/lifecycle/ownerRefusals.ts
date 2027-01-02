@@ -24,9 +24,9 @@ export type TeamProblem =
 
 export type OwnerRefusal =
   /** What the command changes is no longer on the deck. */
-  | { kind: "gone"; what: "workspace" | "team" | "agent" }
+  | { kind: "gone"; what: "project" | "team" | "agent" }
   /** A draft the command carries could not be read. */
-  | { kind: "unreadable"; what: "workspace" | "team" | "agent" }
+  | { kind: "unreadable"; what: "project" | "team" | "agent" }
   /** The deck did not take the change its own way: a write that did not land. */
   | { kind: "notTaken"; what: "team" | "agent" | "move" }
   /** The team already holds as many agents as a team may. */
@@ -56,7 +56,7 @@ export function roleRefused(why: RoleRefusal, role: string, open: readonly strin
   return { kind: "role", why, role, open, ...(problem && { problem }) };
 }
 
-const WHATS = ["workspace", "team", "agent"] as const;
+const WHATS = ["project", "team", "agent"] as const;
 const ROLE_REFUSALS: readonly RoleRefusal[] = ["missing", "taken", "unknown", "misfit"];
 const text = (value: unknown): value is string => typeof value === "string";
 const UNKNOWN: OwnerRefusal = { kind: "unknown" };

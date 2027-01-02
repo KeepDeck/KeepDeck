@@ -57,7 +57,7 @@ describe("useTerminalHole", () => {
     act(() => root.render(createElement(TerminalSurfaceProvider, { surface }, createElement(Holed, { session, form }))));
 
   it("hands a remounted plugin log the same retention owner across both attachments", () => {
-    const owner = createTerminalRetention("workspace", true);
+    const owner = createTerminalRetention("project", true);
     const owners: unknown[] = [];
     const { surface } = recordingSurface();
     const attach = surface.hole;

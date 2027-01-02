@@ -13,8 +13,8 @@ pub(super) fn folder(id: &str, path: &str) -> ProjectFolder {
 /// The fixture's project, opened on /repo, with /src/k0 beside it.
 pub(super) fn project() -> DeckFacts {
     let mut facts = start_deck();
-    facts.workspaces[0].worktree_base = None;
-    facts.workspaces[0].folders = vec![folder("root", "/repo"), folder("k0", "/src/k0")];
+    facts.projects[0].worktree_base = None;
+    facts.projects[0].folders = vec![folder("root", "/repo"), folder("k0", "/src/k0")];
     facts
 }
 
@@ -37,8 +37,8 @@ pub(super) fn plan(op: OpId, at: &str, path: Dir) -> Box<CreationPlan> {
 }
 
 pub(super) fn shown(sim: &Sim) -> TreeSource {
-    let k0 = sim.state.world.workspaces[&ws()].folder("k0").unwrap();
-    queries::tree_source(&sim.state, &ws(), k0, &plan(OpId(0), "/src/k0", Dir::new("/any"))).expect("the folders are confirmed")
+    let k0 = sim.state.world.projects[&test_project_id()].folder("k0").unwrap();
+    queries::tree_source(&sim.state, &test_project_id(), k0, &plan(OpId(0), "/src/k0", Dir::new("/any"))).expect("the folders are confirmed")
 }
 
 pub(super) fn review() -> Place {
@@ -46,7 +46,7 @@ pub(super) fn review() -> Place {
 }
 
 fn create(source: TreeSource, place: Option<Place>) -> Intent {
-    Intent::CreateTeam { workspace: ws(), team: team("n"), site: Site::New { place, base: None, source }, draft: draft(), members: vec![] }
+    Intent::CreateTeam { project: test_project_id(), team: team("n"), site: Site::New { place, base: None, source }, draft: draft(), members: vec![] }
 }
 
 pub(super) fn probing(sim: &Sim) -> (OpId, Dir, Dir) {
@@ -61,14 +61,14 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
     let mut sim = opened();
     let mut attached = |id: &str, common: &str| {
         let at = TeamAt::Attached { cwd: Dir::new(&format!("/wt/{id}")), branch: Some("review".into()) };
-        sim.state.world.teams.insert(team(id), Team { workspace: ws(), at, common: Some(Dir::new(common)) });
+        sim.state.world.teams.insert(team(id), Team { project: test_project_id(), at, common: Some(Dir::new(common)) });
     };
     // No receipt says whose checkout it is: the disk did.
     attached("uart", "/repo/.git");
-    let suggested = |sim: &Sim, folder| queries::suggest(&sim.state, &ws(), folder, 1).map(|(_, place)| (place.path, place.branch));
+    let suggested = |sim: &Sim, folder| queries::suggest(&sim.state, &test_project_id(), folder, 1).map(|(_, place)| (place.path, place.branch));
     assert_eq!(suggested(&sim, "k0"), Some((Dir::new("/src/kd-k0-1"), "kd/k0/1".into())));
-    assert!(queries::check(&sim.state, &ws(), "root", &review()).is_some());
-    assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()), None);
+    assert!(queries::check(&sim.state, &test_project_id(), "root", &review()).is_some());
+    assert_eq!(queries::check(&sim.state, &test_project_id(), "k0", &review()), None);
 
     let source = shown(&sim);
     let refused = |sim: &mut Sim, intent, why| {
@@ -77,8 +77,8 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
         assert!(sim.state.ops.is_empty());
     };
     // No other folder is taken for the one that is gone.
-    refused(&mut sim, create(TreeSource { instance: "ws-a#0".into(), ..source.clone() }, None), Refusal::WorkspaceChanged);
-    refused(&mut sim, create(TreeSource { folder_id: "gone".into(), ..source.clone() }, None), Refusal::WorkspaceChanged);
+    refused(&mut sim, create(TreeSource { instance: "ws-a#0".into(), ..source.clone() }, None), Refusal::ProjectChanged);
+    refused(&mut sim, create(TreeSource { folder_id: "gone".into(), ..source.clone() }, None), Refusal::ProjectChanged);
 
     let ask = sim.intent(create(source.clone(), Some(review())));
     let (op, repo, path) = probing(&sim);
@@ -86,13 +86,13 @@ fn a_new_worktree_is_placed_in_the_chosen_repository_or_refused() {
     let mut replaced = plan(op, "/src/k0", path.clone());
     replaced.root_id = (1, 11);
     sim.send(Event::Probed { op, path, result: Ok(replaced) });
-    assert_eq!(sim.refusal(ask), Some(Refusal::WorkspaceChanged));
+    assert_eq!(sim.refusal(ask), Some(Refusal::ProjectChanged));
     sim.drive();
     assert!(sim.disk.is_empty() && sim.carried.is_empty(), "nothing was written: {:?}", sim.carried);
 
     let twin = TeamAt::Attached { cwd: Dir::new("/wt/k0-review"), branch: Some("review".into()) };
-    sim.state.world.teams.insert(team("twin"), Team { workspace: ws(), at: twin, common: Some(Dir::new("/src/k0/.git")) });
-    assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()), Some(queries::PlaceHeld::Team));
+    sim.state.world.teams.insert(team("twin"), Team { project: test_project_id(), at: twin, common: Some(Dir::new("/src/k0/.git")) });
+    assert_eq!(queries::check(&sim.state, &test_project_id(), "k0", &review()), Some(queries::PlaceHeld::Team));
     let ask = sim.intent(create(source, Some(review())));
     assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld), "another checkout of the same repository");
 }
@@ -129,7 +129,7 @@ fn a_worktree_of_a_second_folder_settles_on_it_even_after_a_crash() {
     // Git answered, and the app ended before the deck heard.
     for (repo, expected) in [("/src/k0", vec![bound]), ("/repo", vec![])] {
         let mut deck = project();
-        deck.workspaces[0].teams.push(TeamFacts { common: None, id: team("n"), at: TeamAtFacts::Provisioning {
+        deck.projects[0].teams.push(TeamFacts { common: None, id: team("n"), at: TeamAtFacts::Provisioning {
             repo: Some(Dir::new(repo)), path: review().path, branch: Some(review().branch), base: None,
         } });
         let mut next = Sim::new(vec![entry.clone()]);

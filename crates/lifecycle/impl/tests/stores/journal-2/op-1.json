@@ -1,0 +1,293 @@
+{
+  "format": 2,
+  "op": 1,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "close",
+    "progress": {
+      "name": "workspace",
+      "attempt": 2,
+      "failures": [
+        {
+          "kind": "checkout",
+          "path": "/workspace/wt",
+          "reason": {
+            "kind": "refused",
+            "code": "Dirty"
+          }
+        },
+        {
+          "kind": "branch",
+          "repo": "/repo",
+          "name": "workspace",
+          "reason": {
+            "kind": "partial"
+          }
+        },
+        {
+          "kind": "checkout",
+          "path": "/wt-2",
+          "reason": {
+            "kind": "unknown"
+          }
+        }
+      ],
+      "disarm": [
+        "/workspace/wt"
+      ],
+      "keep": true
+    },
+    "target": {
+      "kind": "project"
+    },
+    "teams": [
+      "team-b2"
+    ],
+    "panes": [
+      "pane-3",
+      "pane-4"
+    ],
+    "consent": {
+      "stops": [
+        "pane-3",
+        "pane-4"
+      ],
+      "folders": [
+        {
+          "repo": "/repo",
+          "path": "/workspace/wt",
+          "branch": "kd/workspace/1"
+        },
+        {
+          "repo": "/repo",
+          "path": "/repo",
+          "branch": null,
+          "stays": true
+        }
+      ],
+      "tickets": [
+        4
+      ]
+    },
+    "removals": [
+      {
+        "repo": "/repo",
+        "path": "/workspace/wt",
+        "branches": [
+          "kd/workspace/1"
+        ],
+        "owner": {
+          "op": 4,
+          "project": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "ticket": {
+            "plan": {
+              "attempt": "0a1b-2c3d",
+              "common": "/repo/.git",
+              "common_id": [
+                16777234,
+                18000000000000000001
+              ],
+              "root_id": [
+                16777234,
+                2
+              ],
+              "destination": "/workspace/wt",
+              "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "base_ref": "refs/heads/main"
+            },
+            "birth": {
+              "checkout": {
+                "device": 16777234,
+                "inode": 18000000000000000003,
+                "created": [
+                  1798000000,
+                  999999999
+                ]
+              },
+              "admin": {
+                "device": 16777234,
+                "inode": 4,
+                "created": [
+                  1798000000,
+                  999999999
+                ]
+              },
+              "made_directory": true,
+              "branch_proven": true,
+              "branch_observation": "born workspace"
+            },
+            "repo": "/repo",
+            "path": "/workspace/wt",
+            "branch": "kd/workspace/1",
+            "base": "main"
+          }
+        },
+        "observations": {
+          "workspace": "seen"
+        }
+      },
+      {
+        "repo": "/repo",
+        "path": "/wt-2",
+        "branches": []
+      }
+    ],
+    "space": "/repo/.git"
+  },
+  "joined": [
+    2,
+    4
+  ],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "retire",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3",
+          "expectedOpen": {
+            "op": 9,
+            "index": 1
+          }
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "removeProject",
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 2
+        },
+        "cmd": {
+          "kind": "release",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3",
+          "inPlace": false
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 3
+        },
+        "cmd": {
+          "kind": "releasePlugins",
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 4
+        },
+        "cmd": {
+          "kind": "forgetBoards",
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true,
+      "rejected": {
+        "command": "removeWorkspace",
+        "kind": "wrongOwner"
+      }
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 5
+        },
+        "cmd": {
+          "kind": "forgetPaneMail",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-3"
+        }
+      },
+      "settled": true,
+      "rejected": {
+        "kind": "gone",
+        "what": "workspace"
+      }
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 6
+        },
+        "cmd": {
+          "kind": "forgetPaneMail",
+          "project": "ws-a1b2c3d4",
+          "pane": "pane-4"
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 7
+        },
+        "cmd": {
+          "kind": "worktreeNotDeleted",
+          "project": "ws-a1b2c3d4",
+          "path": "/wt-2",
+          "reason": "workspace busy"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": [
+    {
+      "kind": "checkout",
+      "path": "/workspace/wt"
+    },
+    {
+      "kind": "branch",
+      "repo": "/repo",
+      "name": "kd/workspace/1"
+    },
+    {
+      "kind": "disarm",
+      "dir": "/workspace/wt"
+    },
+    {
+      "kind": "stores"
+    },
+    {
+      "kind": "tag",
+      "path": "/workspace/wt",
+      "name": "workspace"
+    },
+    {
+      "kind": "discard"
+    }
+  ]
+}

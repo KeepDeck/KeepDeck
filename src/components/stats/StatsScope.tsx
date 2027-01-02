@@ -1,18 +1,18 @@
 import { Dropdown } from "@keepdeck/ui-kit";
-import { scopeWorkspace, type ScopeOptionView, type StatsScopeView } from "../../presentation/stats/statsScopeView";
-import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import { scopeProject, type ScopeOptionView, type StatsScopeView } from "../../presentation/stats/statsScopeView";
+import type { UsedProject } from "../../ipc/generated/usage/UsedProject";
 import { RemoveButton } from "../../ui/RemoveButton";
 
-/** The workspace scope beside the period menu: the menu its view
+/** The project scope beside the period menu: the menu its view
  * settles (presentation/stats/statsScopeView.ts), and the way back to
- * every workspace beside it. */
-export function StatsScope({ scope, onPick }: { scope: StatsScopeView; onPick(workspace: UsedWorkspace | null): void }) {
+ * every project beside it. */
+export function StatsScope({ scope, onPick }: { scope: StatsScopeView; onPick(project: UsedProject | null): void }) {
   return (
     <div className="stats__scope">
       <Dropdown
         options={scope.options.map((option) => ({ value: option.value, label: <ScopeOption option={option} />, current: option.whole }))}
         value={scope.value}
-        onChange={(value) => onPick(scopeWorkspace(scope, value))}
+        onChange={(value) => onPick(scopeProject(scope, value))}
         ariaLabel={scope.label}
         size="sm"
         disabled={scope.idle}

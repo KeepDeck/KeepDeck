@@ -48,14 +48,14 @@ export function panePositionalTitle(pane: Pane, index: number, label: string | u
 }
 
 /** The display title (`paneDisplayTitle`) of the pane `paneId` names, by its
- * place in `ws`'s panes — or null for a pane `ws` does not have. */
+ * place in `project`'s panes — or null for a pane `project` does not have. */
 export function paneTitleIn(
-  ws: { readonly panes: readonly Pane[] },
+  project: { readonly panes: readonly Pane[] },
   paneId: string,
   agents: readonly TitleAgent[],
 ): string | null {
-  const index = ws.panes.findIndex((pane) => pane.id === paneId);
-  return index < 0 ? null : paneDisplayTitle(ws.panes[index], index, agents);
+  const index = project.panes.findIndex((pane) => pane.id === paneId);
+  return index < 0 ? null : paneDisplayTitle(project.panes[index], index, agents);
 }
 
 /** The title a pane's journal record freezes at seal time: the manual name,

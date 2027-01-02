@@ -10,19 +10,19 @@
  * while the request crossed, answers null, and the call is refused.
  */
 import type { McpCaller } from "../../domain/mcp";
-import { findWorkspaceOfPane, paneDisplayTitle, type Workspace } from "../../domain/deck";
+import { findProjectOfPane, paneDisplayTitle, type Project } from "../../domain/deck";
 
 /** How a pane reads in the journal at the moment it acted. */
 export interface McpPaneIdentity {
   id: string;
-  workspaceId: string;
+  projectId: string;
   label: string;
 }
 
 export interface PaneIdentityDeps {
   /** The deck as it is NOW: the label is a snapshot taken at CALL time, so
    * a journal entry stays readable after the pane is renamed or closed. */
-  workspaces(): Workspace[];
+  projects(): Project[];
   /** The agent catalog's pretty labels, read per call — a plugin can be
    * installed or removed while the deck is up. */
   agents(): readonly { id: string; label: string }[];
@@ -32,14 +32,14 @@ export function createPaneIdentity(
   deps: PaneIdentityDeps,
 ): (caller: McpCaller) => McpPaneIdentity | null {
   return ({ pane: paneId }) => {
-    const workspaces = deps.workspaces();
-    const workspace = findWorkspaceOfPane(workspaces, paneId);
-    const index = workspace?.panes.findIndex((pane) => pane.id === paneId) ?? -1;
-    const pane = index >= 0 ? workspace?.panes[index] : undefined;
-    if (!workspace || !pane) return null;
+    const projects = deps.projects();
+    const project = findProjectOfPane(projects, paneId);
+    const index = project?.panes.findIndex((pane) => pane.id === paneId) ?? -1;
+    const pane = index >= 0 ? project?.panes[index] : undefined;
+    if (!project || !pane) return null;
     return {
       id: paneId,
-      workspaceId: workspace.id,
+      projectId: project.id,
       label: paneDisplayTitle(pane, index, deps.agents()),
     };
   };

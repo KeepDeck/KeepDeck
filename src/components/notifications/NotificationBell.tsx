@@ -18,7 +18,7 @@ import { TipLines } from "../../ui/TipLines";
 import { Tooltip } from "../../ui/Tooltip";
 
 interface NotificationBellProps {
-  /** The agents blocked on the person, across every workspace — listed at
+  /** The agents blocked on the person, across every project — listed at
    * the top of the panel. `onOpen` brings the agent forward. */
   needsYou: {
     rows: readonly NeedsYouRow[];

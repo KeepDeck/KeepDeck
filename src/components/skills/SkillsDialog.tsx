@@ -30,9 +30,9 @@ function BannerList({ title, lines }: { title: string; lines: readonly { key: st
 }
 
 interface SkillsDialogProps {
-  /** The active workspace, hosting the "This workspace" scope; `null` (no
-   * workspace yet) leaves only the global scope. */
-  activeWs: { id: string; name: string } | null;
+  /** The active project, hosting the "This project" scope; `null` (no
+   * project yet) leaves only the global scope. */
+  activeProject: { id: string; name: string } | null;
   onClose(): void;
   /** False while a transaction is stacked over this dialog: `onClose` refuses
    * then, so Escape must not be claimed either. Distinct from this dialog's
@@ -54,11 +54,11 @@ interface SkillsDialogProps {
  * no-system-dialogs rule.
  */
 export function SkillsDialog({
-  activeWs,
+  activeProject,
   onClose,
   canClose = true,
 }: SkillsDialogProps) {
-  const editor = useSkillsEditor({ activeWs, onClose, canClose });
+  const editor = useSkillsEditor({ activeProject, onClose, canClose });
   const { error, groups, selection, form, verdicts, busy } = editor;
   const { agents } = useAgents();
   // Where an agent could not be set up — skills not reaching it among the

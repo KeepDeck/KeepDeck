@@ -31,7 +31,7 @@ struct GridChrome {
     tray_row: f64,
 }
 
-/// One stage box (`.deck__workspace`), whether the tray showed under the
+/// One stage box (`.deck__project`), whether the tray showed under the
 /// grid, how many members stood on it, and each tile as
 /// `[x, y, width, height]` from the stage's top left.
 #[derive(Deserialize)]

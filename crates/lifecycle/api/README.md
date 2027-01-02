@@ -5,7 +5,7 @@ nothing else. Another feature depends on the lifecycle only through this
 crate, never its `impl`.
 
 It holds the following models:
-- `WorkspaceId` and `LiveRoots`, the local workspace and team directories
+- `ProjectId` and `LiveRoots`, the local project and team directories
   with their attachment generations within this launch.
 - `SessionId`, the id of a session the lifecycle launched — what the terminal
   feature keys its table by;

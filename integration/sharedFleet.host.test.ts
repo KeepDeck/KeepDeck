@@ -172,7 +172,7 @@ function startRecord(line: string): [string, number] {
 describe("service pool with synthetic adapters", () => {
   const host = useHost();
   it.skipIf(process.platform !== "darwin" || ids.some((id) => !clients[id]))(
-    "keeps exactly one process per plugin across two workspaces and releases all three", async () => {
+    "keeps exactly one process per plugin across two projects and releases all three", async () => {
       const h = host();
       const log = join(h.work, "starts");
       const provider = openCodeModel();
@@ -195,22 +195,22 @@ describe("service pool with synthetic adapters", () => {
         plugins: ids.map((id) => adapter(id, fleet)), lay: "tiles", stage: { width: 3600, height: 1600 },
       });
       try {
-        const first = await d.workspaceUp();
+        const first = await d.projectUp();
         await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
         fleet.socket = d.runtime.mcp.status().socket ?? undefined;
         const baseline = await d.agentUp();
         const offered = [...await d.tools(baseline.paneId), "library_list", "library_call"].sort();
-        const second = await d.anotherWorkspace("two", fleet.other);
+        const second = await d.anotherProject("two", fleet.other);
         await d.runtime.mcpLibrary.create({ kind: "global" }, memoryFixture(h.work, true)("global"), null);
-        await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: second.id }, memoryFixture(h.work)("private"), null);
+        await d.runtime.mcpLibrary.create({ kind: "project", projectId: second.id }, memoryFixture(h.work)("private"), null);
         const groups: string[][] = [];
-        for (const workspace of [first, second]) {
+        for (const project of [first, second]) {
           const panes = [];
           for (const agentType of ids) {
-            const member = workspace === first && agentType === "opencode";
+            const member = project === first && agentType === "opencode";
             const pane = await d.addAgent({
               ...(member ? { team: d.pane(baseline.paneId).team.teamId, role: "impl-1" } : { role: "lead" }),
-              asker: "user", agentType, workspace, yolo: workspace === second,
+              asker: "user", agentType, project, yolo: project === second,
             });
             panes.push(pane);
             await h.until(agentType + " ready", () => d.output(pane).includes(agentType === "codex" ? "gpt-5.4" : "Synthetic"), 30000);
@@ -234,7 +234,7 @@ describe("service pool with synthetic adapters", () => {
         // A changed skill set in the same location must not change the
         // live sessions or start another server to satisfy the new launch.
         fleet.changed = true;
-        const conflict = await d.addAgent({ role: "lead", agentType: "opencode", workspace: first, asker: "user" });
+        const conflict = await d.addAgent({ role: "lead", agentType: "opencode", project: first, asker: "user" });
         await h.until("incompatible skill set rejected", () =>
           stripVTControlCharacters(d.output(conflict)).includes("different KeepDeck skills"), 30000);
         await d.type(conflict, "rejected-probe");
@@ -291,7 +291,7 @@ describe("service pool with synthetic adapters", () => {
         expect(readFileSync(log, "utf8")).toBe(starts);
         for (const pane of groups[0]) await d.closeAgent(pane);
         expect(pids.every(alive)).toBe(true);
-        console.info("fleet: first workspace closed, all three alive");
+        console.info("fleet: first project closed, all three alive");
         for (const [index, pane] of groups[1].entries()) {
           await d.closeAgent(pane);
           const pid = rows.find(([id]) => id === ids[index])?.[1];
@@ -302,7 +302,7 @@ describe("service pool with synthetic adapters", () => {
         }
         await h.until("all servers reaped", () => pids.every((pid) => !alive(pid)), 15000);
         expect(readFileSync(log, "utf8")).toBe(starts);
-        const next = await d.addAgent({ role: "lead", asker: "user", agentType: "codex", workspace: second });
+        const next = await d.addAgent({ role: "lead", asker: "user", agentType: "codex", project: second });
         await h.until("new Codex generation", () => d.output(next).includes("gpt-5.4"), 30000);
         const history = readFileSync(log, "utf8");
         const [id, pid] = startRecord(history.slice(starts.length).trim());

@@ -17,7 +17,7 @@ interface Search {
 }
 
 /**
- * What the search of `ws`'s tasks found for `text`, as a person types it:
+ * What the search of `project`'s tasks found for `text`, as a person types it:
  * asked once they pause, and again when the `board` changes — another
  * object, a change of what is saved too, for the search sees what is saved.
  * An answer is taken for the text as it is now, and never over a newer
@@ -27,17 +27,17 @@ interface Search {
  */
 export function useTaskSearch(
   { doors, warn }: Pick<BoardAccess, "doors" | "warn">,
-  ws: string | null,
+  project: string | null,
   text: string,
   board: unknown,
   palette?: { teams: Record<string, string>; life: number; range?: PaletteRange },
   version?: number,
 ): (TextAnswer & { version?: number }) | null {
-  const [answer, setAnswer] = useState<{ workspace: string; scope: typeof palette; version?: number; value: TextAnswer } | null>(null);
+  const [answer, setAnswer] = useState<{ project: string; scope: typeof palette; version?: number; value: TextAnswer } | null>(null);
   const asked = text.trim();
   const search = useRef<Search | null>(null);
   useEffect(() => {
-    if (ws === null || asked === "") {
+    if (project === null || asked === "") {
       setAnswer(null);
       return;
     }
@@ -47,33 +47,33 @@ export function useTaskSearch(
       if (one.timer !== null) clearTimeout(one.timer);
       search.current = null;
     };
-  }, [doors, warn, ws, asked, palette]);
+  }, [doors, warn, project, asked, palette]);
   // After the one above: for a new text, too.
   useEffect(() => {
     const one = search.current;
     // An ask that waits already will see this board.
-    if (ws === null || one === null || one.timer !== null) return;
+    if (project === null || one === null || one.timer !== null) return;
     one.timer = setTimeout(() => {
       one.timer = null;
       const turn = ++one.asked;
       const land = (matches: TextAnswer["matches"], version?: number) => {
         if (search.current !== one || turn < one.answered) return;
         one.answered = turn;
-        setAnswer({ workspace: ws, scope: palette, version, value: { text: one.text, matches } });
+        setAnswer({ project, scope: palette, version, value: { text: one.text, matches } });
       };
-      const pending = !palette ? doors.search(ws, one.text)
-        : palette.range ? doors.paletteSearch(ws, one.text, palette.teams, palette.range)
-        : doors.paletteSearch(ws, one.text, palette.teams);
+      const pending = !palette ? doors.search(project, one.text)
+        : palette.range ? doors.paletteSearch(project, one.text, palette.teams, palette.range)
+        : doors.paletteSearch(project, one.text, palette.teams);
       pending.then(
         (read) => land(palette && read.life !== palette.life ? null : read.answer, read.version),
         (error: unknown) => {
-          warn(`tasks: a search of ${ws} was not answered — ${errorMessage(error)}`);
+          warn(`tasks: a search of ${project} was not answered — ${errorMessage(error)}`);
           land(null);
         },
       );
     }, palette?.range?.start ? 0 : SEARCH_DELAY_MS);
-  }, [doors, warn, ws, asked, board, palette, version]);
-  if (!asked || answer?.workspace !== ws || answer.scope !== palette) return null;
+  }, [doors, warn, project, asked, board, palette, version]);
+  if (!asked || answer?.project !== project || answer.scope !== palette) return null;
   // Unlike the board's live filter the palette can act on its current result.
   if (palette && answer.value.text !== asked) return null;
   if (palette && version !== undefined && answer.version !== undefined && answer.version < version) return null;

@@ -1,6 +1,6 @@
-import type { Pane, Team, Workspace } from "../../domain/deck";
+import type { Pane, Team, Project } from "../../domain/deck";
 import type { CommandSource } from "../../domain/commands";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { details } from "../../ipc/generated/tasks/feedExamples";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
 import type { Asked } from "../../ipc/generated/tasks/Asked";
@@ -21,10 +21,10 @@ export const pane = (id: string, team: { teamId: string; role: string; roleId?: 
   team: { ...team, roleId: team.roleId ?? null },
 });
 
-export const workspace = (id: string, name: string, panes: Pane[], teams?: Team[]): Workspace =>
+export const project = (id: string, name: string, panes: Pane[], teams?: Team[]): Project =>
   ({
     id,
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name,
     folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
@@ -40,9 +40,9 @@ export const TEAMS: Team[] = [
 /** ws-1: team api = pane-1 lead, pane-2 impl-1, pane-3 impl-2; team web =
  * pane-5 lead; its root team keepdeck = pane-7 lead. ws-2 holds pane-9
  * alone, on its root team site. */
-export function teamedWorkspaces(): Workspace[] {
+export function teamedProjects(): Project[] {
   return [
-    workspace(
+    project(
       "ws-1",
       "keepdeck",
       [
@@ -54,15 +54,15 @@ export function teamedWorkspaces(): Workspace[] {
       ],
       [...TEAMS, { id: "team-r", name: "keepdeck", location: { kind: "attached", cwd: "/repo" } }],
     ),
-    workspace("ws-2", "site", [pane("pane-9", { teamId: "team-s", role: "lead" })], [
+    project("ws-2", "site", [pane("pane-9", { teamId: "team-s", role: "lead" })], [
       { id: "team-s", name: "site", location: { kind: "attached", cwd: "/repo" } },
     ]),
   ];
 }
 
 /** A caller identified as a pane, the way the MCP transport mints it. */
-export function from(paneId: string, workspaceId = "ws-1"): CommandSource {
-  return { kind: "external", client: "mcp", pane: { id: paneId, workspaceId, label: paneId } };
+export function from(paneId: string, projectId = "ws-1"): CommandSource {
+  return { kind: "external", client: "mcp", pane: { id: paneId, projectId, label: paneId } };
 }
 
 /** A caller that is no pane's: a plugin the person drives. */
@@ -87,19 +87,19 @@ export function appliedAs(made: string | null, like: TaskView | null = null): As
 }
 
 /** What the boards' examples hold of task `id` on the board `feed` shows of
- * `ws`, as the task door answers it; never answered for a task they hold
+ * `project`, as the task door answers it; never answered for a task they hold
  * no read of. */
-export function exampleDetails(feed: BoardFeed, ws: string, id: string): Promise<Answered<PageAnswer>> {
-  const view = feed.view(ws);
+export function exampleDetails(feed: BoardFeed, project: string, id: string): Promise<Answered<PageAnswer>> {
+  const view = feed.view(project);
   const found = view && details.find((one) => one.life === view.life && one.version === view.version && one.task.id === id);
   if (!view || !found) return new Promise(() => {});
   return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "details", task: found.task } });
 }
 
-/** A plan of `act` of the board `feed` shows of `ws`, as the
+/** A plan of `act` of the board `feed` shows of `project`, as the
  * task door answers it: the task is copied, to the queue. */
-export function planOf(feed: BoardFeed, ws: string, act: PlannedAct): Promise<Answered<PageAnswer>> {
-  const view = feed.view(ws);
+export function planOf(feed: BoardFeed, project: string, act: PlannedAct): Promise<Answered<PageAnswer>> {
+  const view = feed.view(project);
   if (!view) return new Promise(() => {});
   const plan: Plan = { act, lands: "todo", epic: null, leavesEpic: null };
   return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "plan", plan } });
@@ -130,7 +130,7 @@ export function boardRig(doors: Partial<BoardDoors> = {}) {
     feed,
     open: () => Promise.resolve(),
     doors: {
-      task: (ws, id, read) => (read.kind === "plan" ? planOf(feed, ws, read.act) : exampleDetails(feed, ws, id)),
+      task: (project, id, read) => (read.kind === "plan" ? planOf(feed, project, read.act) : exampleDetails(feed, project, id)),
       newBlockers: () => new Promise(() => {}),
       search: () => new Promise(() => {}),
       paletteSearch: doors.search ?? (() => new Promise(() => {})),
@@ -176,9 +176,9 @@ export function boardsShut(): BoardAccess {
   };
 }
 
-export function boardNavigation(workspace: Workspace | null): import("../useGoTo").PaletteNavigation {
+export function boardNavigation(project: Project | null): import("../useGoTo").PaletteNavigation {
   return {
-    facts: { workspaces: workspace ? [workspace] : [], activeId: workspace?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", teamActs: () => null, teamFilter: null },
+    facts: { projects: project ? [project] : [], activeId: project?.id ?? "", recentTeams: [], openTeamId: null, markOf: () => "idle", teamActs: () => null, teamFilter: null },
     controlTeam: () => {}, rename: () => {}, toggle: () => {}, alert: () => {}, onGo: () => {}, onTask: () => {},
   };
 }

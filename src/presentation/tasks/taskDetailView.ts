@@ -150,7 +150,7 @@ export interface TaskDetailView {
     openTitle: string;
     detachLabel: string;
   }[];
-  /** What the brief and the comments name of the workspace's artifacts and
+  /** What the brief and the comments name of the project's artifacts and
    * the task does not hold, each to be opened or attached; null with none. */
   named: { heading: string; artifacts: { slug: string; title: string; openTitle: string; attachLabel: string }[] } | null;
   /** The task's labels, each with the name of its × . */
@@ -363,7 +363,7 @@ export interface ArtifactRef {
   updatedAt: number;
 }
 
-/** The workspace's artifacts registry as the page has it: switched off, its
+/** The project's artifacts registry as the page has it: switched off, its
  * answer not here yet, refused (another KeepDeck may hold the store), or
  * read. Only one that was read says what is published. */
 export type ArtifactsRegistry = { kind: "off" | "reading" | "failed" } | { kind: "read"; artifacts: readonly ArtifactRef[] };
@@ -399,7 +399,7 @@ export function taskDetailViewOf(
   registry: ArtifactsRegistry,
   /** The activity opened under its heading. */
   activityOpen: boolean,
-  /** The workspace's live teams — where a transfer may go (the deck's). */
+  /** The project's live teams — where a transfer may go (the deck's). */
   teams: readonly { id: string; name: string }[],
   /** The list beside it has tasks of several teams: the card says whose
    * this one is. */

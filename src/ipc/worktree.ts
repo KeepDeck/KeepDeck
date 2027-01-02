@@ -81,7 +81,7 @@ export function watchWorktree(path: string): Promise<void> {
   return invoke("worktree_watch", { path });
 }
 
-/** Stop watching a worktree's HEAD (pane closed / workspace gone). */
+/** Stop watching a worktree's HEAD (pane closed / project gone). */
 export function unwatchWorktree(path: string): Promise<void> {
   return invoke("worktree_unwatch", { path });
 }

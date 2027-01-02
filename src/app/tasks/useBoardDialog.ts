@@ -18,7 +18,7 @@ import { useBoardFocus, useFocusCarried } from "./useBoardFocus";
 import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { useArtifactOpener } from "../artifacts/useArtifactOpener";
 import { mintTaskUid } from "../ids";
-import { membersOf, teamsOf, type Workspace } from "../../domain/deck";
+import { membersOf, teamsOf, type Project } from "../../domain/deck";
 import { seatsOnTeam } from "../../domain/mail";
 import type { WriteSource } from "../../domain/lifecycle";
 import { writeText } from "../../ipc/clipboard";
@@ -178,18 +178,18 @@ import { useTaskSearch } from "./useTaskSearch";
 
 /** The boards' doors the dialog asks through. */
 export interface BoardDoors {
-  /** An intent, decided by the board of `source`'s workspace. */
+  /** An intent, decided by the board of `source`'s project. */
   intent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: IntentGuard): Promise<Asked>;
-  /** What the page reads of task `id` on the board of `ws`; refused with a
+  /** What the page reads of task `id` on the board of `project`; refused with a
    * `NotRead`. */
-  task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
+  task(project: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
   /** What a task made now under `parent` or none, could wait on;
    * refused with a `NotRead`. */
-  newBlockers(ws: string, parent: string | null): Promise<Answered<string[]>>;
-  /** A person's search of the tasks of `ws`, every team's; refused with a
+  newBlockers(project: string, parent: string | null): Promise<Answered<string[]>>;
+  /** A person's search of the tasks of `project`, every team's; refused with a
    * `NotRead`. */
-  search(ws: string, query: string): Promise<Answered<Matches>>;
-  paletteSearch(ws: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>>;
+  search(project: string, query: string): Promise<Answered<Matches>>;
+  paletteSearch(project: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>>;
   /** A capped field as it is typed, as the board measures it. */
   measure(field: CappedField, text: string): Promise<Measure>;
   /** A label as it is typed, as the board would keep it. */
@@ -253,10 +253,10 @@ function useStoreRecovery(access: BoardAccess): Recovery | null {
   return asked !== null && asked.at === unusable ? asked.recovery : null;
 }
 
-/** The task open on the board of `ws`, followed by uid: opened when one is,
+/** The task open on the board of `project`, followed by uid: opened when one is,
  * closed when another is or none, and read again at each change of it. */
-function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string; id: string } | null): OpenTask | null {
-  const [open, setOpen] = useState<{ ws: string; uid: string; task: OpenTask } | null>(null);
+function useOpenTask(access: BoardAccess, project: string | null, task: { uid: string; id: string } | null): OpenTask | null {
+  const [open, setOpen] = useState<{ project: string; uid: string; task: OpenTask } | null>(null);
   const [, setRead] = useState(0);
   // Followed by uid: a key the task is given later is the open task's to
   // follow, not a reason to open it again — the key it is opened under is
@@ -270,11 +270,11 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
   const { memory } = access;
   const read = access.doors.task;
   useEffect(() => {
-    if (ws === null || uid === null || key.current === null) return;
-    const places = memory.places(ws);
+    if (project === null || uid === null || key.current === null) return;
+    const places = memory.places(project);
     let known = places.read(uid)?.mentions ?? null;
-    const opened = openTask({ feed, task: read, warn }, ws, key.current, known);
-    setOpen({ ws, uid, task: opened });
+    const opened = openTask({ feed, task: read, warn }, project, key.current, known);
+    setOpen({ project, uid, task: opened });
     const unsubscribe = opened.subscribe(() => {
       const read = opened.mentions();
       if (read?.kind === "read" && read !== known) places.keep(uid, { mentions: (known = read) });
@@ -285,22 +285,22 @@ function useOpenTask(access: BoardAccess, ws: string | null, task: { uid: string
       opened.close();
       setOpen((now) => (now?.task === opened ? null : now));
     };
-  }, [feed, read, warn, memory, ws, uid]);
+  }, [feed, read, warn, memory, project, uid]);
   // Until its effect opens the task asked for now, the one opened before
   // is another task's: nothing of it is handed out.
-  return open !== null && open.ws === ws && open.uid === uid ? open.task : null;
+  return open !== null && open.project === project && open.uid === uid ? open.task : null;
 }
 
 export function useBoardDialog(
   access: BoardAccess,
-  workspace: Workspace | null,
+  project: Project | null,
   /** The team the dialog's door named and the one the stage has open, as
    * the board opens; later values are not read. */
   openedOn: { target: BoardTarget | null; stageTeam: string | null },
-  /** The task the dialog is on, of whichever workspace it was opened in. */
+  /** The task the dialog is on, of whichever project it was opened in. */
   dialogFocus: TaskFocus | null,
-  /** The board of `workspaceId` opened a task, or put its own away. */
-  onFocus: (workspaceId: string, taskId: string | null) => void,
+  /** The board of `projectId` opened a task, or put its own away. */
+  onFocus: (projectId: string, taskId: string | null) => void,
   /** The dialog's own close — what an Escape with nothing left to peel does. */
   onClose: () => void,
   panes: PaneDoors,
@@ -314,28 +314,28 @@ export function useBoardDialog(
   surface: RefObject<HTMLElement | null>,
 ) {
   const { feed, doors } = access;
-  const workspaceId = workspace?.id ?? null;
-  const focus = focusOn(dialogFocus, workspaceId);
+  const projectId = project?.id ?? null;
+  const focus = focusOn(dialogFocus, projectId);
   const focusHere = useCallback(
     (taskId: string | null) => {
-      if (workspaceId !== null) onFocus(workspaceId, taskId);
+      if (projectId !== null) onFocus(projectId, taskId);
     },
-    [onFocus, workspaceId],
+    [onFocus, projectId],
   );
-  const view = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.view(workspaceId)));
-  const refused = useSyncExternalStore(feed.subscribe, () => (workspaceId === null ? null : feed.refused(workspaceId)));
+  const view = useSyncExternalStore(feed.subscribe, () => (projectId === null ? null : feed.view(projectId)));
+  const refused = useSyncExternalStore(feed.subscribe, () => (projectId === null ? null : feed.refused(projectId)));
   const on = useSyncExternalStore(feed.subscribe, feed.on);
   // Boards that did not open are tried again for the person who came to
   // see them.
   useEffect(() => void access.open(), [access]);
-  // The dialog shows the workspace: the feed opens its board, now or once
+  // The dialog shows the project: the feed opens its board, now or once
   // the boards are open.
-  useEffect(() => (workspaceId === null ? undefined : feed.watch(workspaceId)), [feed, workspaceId]);
+  useEffect(() => (projectId === null ? undefined : feed.watch(projectId)), [feed, projectId]);
   const enableRefusal = useTasksEnableRefusal();
   /** The way out a database that cannot be used offers, or null. */
   const offer = restoreView(useStoreRecovery(access), now);
 
-  const deckTeams = workspace?.teams;
+  const deckTeams = project?.teams;
   /** The teams the deck has, by name: the same until one of them changes. */
   const teams = useMemo(() => {
     const all = teamsOf({ teams: deckTeams });
@@ -346,20 +346,20 @@ export function useBoardDialog(
   // Asked once, as the board opens: what it starts on, and the place
   // left there that the person comes back to.
   const [start] = useState(() => {
-    const kept = workspaceId === null ? null : { last: access.memory.lastTeam(workspaceId).read(), left: access.memory.leftPlace(workspaceId).read(), trail: access.memory.trail(workspaceId).read(), treeTop: access.memory.treeTop(workspaceId).read() };
-    const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, workspaceId, teamIds);
-    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, workspaceId, team), kept: { trail: kept?.trail ?? null, treeTop: kept?.treeTop ?? null } };
+    const kept = projectId === null ? null : { last: access.memory.lastTeam(projectId).read(), left: access.memory.leftPlace(projectId).read(), trail: access.memory.trail(projectId).read(), treeTop: access.memory.treeTop(projectId).read() };
+    const team = startingTeam({ ...openedOn, last: kept?.last ?? null }, projectId, teamIds);
+    return { team, place: placeToOpen(kept?.left ?? null, { target: openedOn.target, focus: dialogFocus }, projectId, team), kept: { trail: kept?.trail ?? null, treeTop: kept?.treeTop ?? null } };
   });
   const { screen, run: step, onScreen } = useBoardScreen(() => initialScreen(start.team, start.place, start.kept), focusHere, onClose);
   // Its task is the router's to hold, given before the board is first seen;
   // and the place is gone back to once.
   const arrives = useRef(true);
   useLayoutEffect(() => {
-    if (!arrives.current || workspaceId === null) return;
+    if (!arrives.current || projectId === null) return;
     arrives.current = false;
-    access.memory.leftPlace(workspaceId).forget();
+    access.memory.leftPlace(projectId).forget();
     if (start.place !== null && start.place.taskId !== null) focusHere(start.place.taskId);
-  }, [access, workspaceId, start, focusHere]);
+  }, [access, projectId, start, focusHere]);
   const keyboard = useBoardFocus(surface, focus ?? start.place?.taskId ?? null);
   const { note, owe } = keyboard;
   const run = useCallback(
@@ -367,17 +367,17 @@ export function useBoardDialog(
       note(action);
       const outcome = step(action);
       owe(outcome.focusOn);
-      if (workspaceId !== null) {
-        if (outcome.state.trail !== null) access.memory.trail(workspaceId).keep(outcome.state.trail);
+      if (projectId !== null) {
+        if (outcome.state.trail !== null) access.memory.trail(projectId).keep(outcome.state.trail);
         // None is told too: all the tasks were asked for.
-        access.memory.treeTop(workspaceId).keep(outcome.state.treeTop);
+        access.memory.treeTop(projectId).keep(outcome.state.treeTop);
       }
       return outcome;
     },
-    [step, note, owe, access, workspaceId],
+    [step, note, owe, access, projectId],
   );
   const { chosenTeam, composing, hover } = screen;
-  const knownArtifacts = useTaskArtifacts(artifactReads, workspaceId, focus ?? foundOn(screen)?.id ?? null, composing);
+  const knownArtifacts = useTaskArtifacts(artifactReads, projectId, focus ?? foundOn(screen)?.id ?? null, composing);
   const { sending: copying, send: sendCopy } = useOneSend();
   const { sending: transferring, send: sendTransfer } = useOneSend();
   const { sending: telling, send: sendTelling } = useOneSend();
@@ -386,7 +386,7 @@ export function useBoardDialog(
   const held = heldBoard(view);
   // What is on screen follows the task the dialog is on, then the choice.
   const focused = held && focus !== null ? taskByKey(held, focus) : undefined;
-  const choice = workspaceId === null ? null : teamOnScreen(teamIds, chosenTeam, focused?.head.teamId);
+  const choice = projectId === null ? null : teamOnScreen(teamIds, chosenTeam, focused?.head.teamId);
   const listKey = choiceKey(choice);
   /** The teams whose tasks are on screen. */
   const publishedTeams = held?.teams;
@@ -402,9 +402,9 @@ export function useBoardDialog(
   useEffect(
     () =>
       feed.listen((landed) => {
-        if (landed.kind === "withdrawn" && landed.ws === workspaceId) withdrawn(landed.notices);
+        if (landed.kind === "withdrawn" && landed.project === projectId) withdrawn(landed.notices);
       }),
-    [feed, workspaceId, withdrawn],
+    [feed, projectId, withdrawn],
   );
   // Taken before anything the page shows can be acted on.
   useLayoutEffect(() => {
@@ -413,15 +413,15 @@ export function useBoardDialog(
   // Whatever brought it on screen, it is the one shown last.
   useEffect(() => {
     const last = listKey === null ? null : choiceOf(listKey, teamIds);
-    if (workspaceId !== null && last !== null) access.memory.lastTeam(workspaceId).keep(last);
-  }, [access, workspaceId, listKey, teamIds]);
+    if (projectId !== null && last !== null) access.memory.lastTeam(projectId).keep(last);
+  }, [access, projectId, listKey, teamIds]);
   /** Where a role of the team `of` works, as the deck has it now. */
   const agentsOf = (of: string | null) => {
-    const members = workspace && of !== null && teamIds.includes(of) ? membersOf(workspace, of) : [];
+    const members = project && of !== null && teamIds.includes(of) ? membersOf(project, of) : [];
     return (role: string) => agentAmong(members, role);
   };
   const query = queryOn(screen, listKey);
-  const searched = useTaskSearch(access, workspaceId, query.text, held);
+  const searched = useTaskSearch(access, projectId, query.text, held);
   const narrowing = useMemo(() => ({ label: query.label, assignee: query.assignee, found: searched?.matches ? foundByKey(searched.matches) : null }), [query.label, query.assignee, searched]);
   const openedClosed = openedClosedOn(screen, listKey);
   // Narrowed, the list starts open whole, and what is shut in it is not kept.
@@ -453,15 +453,15 @@ export function useBoardDialog(
   const intend = useCallback(
     (touched: Touched, op: Op, then?: (applied: Applied) => void): Promise<Written> =>
       act(touched, async () => {
-        if (!workspace || !view || !held) return notDone({ kind: "not-sent" });
+        if (!project || !view || !held) return notDone({ kind: "not-sent" });
         const target = op.kind !== "create" ? taskByKey(held, op.id)?.head : undefined;
         if (op.kind !== "create" && !target) return notDone({ kind: "not-sent" });
-        const asked = await personIntent(access, workspace, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId ?? undefined });
+        const asked = await personIntent(access, project, op, { life: view.life, uid: target?.uid ?? null, teamId: target?.teamId ?? undefined });
         if (asked.kind !== "applied") return notDone(asked);
         then?.(asked);
         return { ok: true };
       }),
-    [access, act, workspace, held, view],
+    [access, act, project, held, view],
   );
   /** Ask with the version and parent shown when this action was offered.
    * For reverse links the task being changed is the other end. */
@@ -503,7 +503,7 @@ export function useBoardDialog(
   );
 
   const ladder = tasksLadderOf({
-    workspaceId,
+    projectId,
     ownerUp: on,
     enableRefusal,
     view,
@@ -513,8 +513,8 @@ export function useBoardDialog(
 
   const open = viewOnScreen(held, focus, shown);
   const openTeam = open?.head.teamId ?? null;
-  const seats = useMemo(() => (workspace && openTeam !== null ? seatsOnTeam(workspace, openTeam) : []), [workspace, openTeam]);
-  const opened = useOpenTask(access, workspaceId, open?.head ?? null);
+  const seats = useMemo(() => (project && openTeam !== null ? seatsOnTeam(project, openTeam) : []), [project, openTeam]);
+  const opened = useOpenTask(access, projectId, open?.head ?? null);
   // Of the card alone: one the spotlight found shows no links.
   useEffect(() => opened?.readMentions(), [opened]);
   const cardOf = (task: TaskView, read: OpenTask | null, inTeam: readonly string[]) =>
@@ -539,7 +539,7 @@ export function useBoardDialog(
       linksOn(screen, task.head.uid),
       recentTasks.uids,
     );
-  const detail = open && workspace ? cardOf(open, opened, teamRoster(workspace, open.head.teamId)) : null;
+  const detail = open && project ? cardOf(open, opened, teamRoster(project, open.head.teamId)) : null;
   // One the spotlight found, changed without being opened.
   const foundLayer = foundOn(screen);
   const selected = held && foundLayer ? taskByKey(held, foundLayer.id) : undefined;
@@ -547,8 +547,8 @@ export function useBoardDialog(
   useEffect(() => {
     if (held && foundLayer && !found) run({ type: "closeLayer" });
   }, [held, foundLayer, found, run]);
-  const foundRead = useOpenTask(access, workspaceId, found?.head ?? null);
-  const foundCard = found && workspace ? cardOf(found, foundRead, teamRoster(workspace, found.head.teamId)) : null;
+  const foundRead = useOpenTask(access, projectId, found?.head ?? null);
+  const foundCard = found && project ? cardOf(found, foundRead, teamRoster(project, found.head.teamId)) : null;
   // Stable by identity between renders that change nothing it shows: the
   // windowed list anchors the reader's place on a CHANGE of its items.
   const openId = detail?.id ?? null;
@@ -559,10 +559,10 @@ export function useBoardDialog(
   useLayoutEffect(() => {
     openNow.current = openId;
   });
-  const glances = useGlances(access, workspaceId, held, open?.head.teamId, teams, now);
-  const listGlances = useGlances(access, workspaceId, held, undefined, teams, now);
+  const glances = useGlances(access, projectId, held, open?.head.teamId, teams, now);
+  const listGlances = useGlances(access, projectId, held, undefined, teams, now);
   const { memory } = access;
-  const commentDraft = useMemo(() => (workspaceId === null || openUid === null ? null : memory.comment(workspaceId, openUid)), [memory, workspaceId, openUid]);
+  const commentDraft = useMemo(() => (projectId === null || openUid === null ? null : memory.comment(projectId, openUid)), [memory, projectId, openUid]);
   const layer = layerOn(screen, detail);
   // A confirm says what its act would do as the board stands, all the while.
   const planned = plannedAct(layer);
@@ -610,7 +610,7 @@ export function useBoardDialog(
   const filterPicked = filterOpen(screen);
   const choosingTeam = teamPickOpen(screen);
   const newTaskBegun = newTaskBegunOn(screen);
-  const people = useMemo(() => (held && workspace ? assigneeChoices(held, shown, (id) => teamRoster(workspace, id)) : []), [held, shown, workspace]);
+  const people = useMemo(() => (held && project ? assigneeChoices(held, shown, (id) => teamRoster(project, id)) : []), [held, shown, project]);
   const labels = useMemo(() => labelsOf(held, shown), [held, shown]);
   // A link, the board or the deck may change these by itself.
   useEffect(() => void run({ type: "shown", task: openId === null || openUid === null ? null : { id: openId, uid: openUid }, teams: teamIds }), [run, openId, openUid, teamIds]);
@@ -618,7 +618,7 @@ export function useBoardDialog(
   const returned = returnedTo(screen, openUid);
   // Told by the card and by the list as they stand, each for the task it is
   // drawn beside: one told late lands under its own task still.
-  const places = useMemo(() => memory.places(workspaceId ?? ""), [memory, workspaceId]);
+  const places = useMemo(() => memory.places(projectId ?? ""), [memory, projectId]);
   const listItems = useMemo(() => {
     if (held === null || shown.length === 0) return [];
     const inTree = by === "parent";
@@ -655,9 +655,9 @@ export function useBoardDialog(
   const dropped = useDropEcho(held, shown, listItems);
   const formTeam = formTeamOf(screen, shown);
   const formTeamId = formTeam ? assignmentOf(formTeam.id) : null;
-  const form = held && workspace && formTeam ? newTaskFormViewOf(teamRoster(workspace, formTeamId), held, formTeam, knownArtifacts, teams) : null;
+  const form = held && project && formTeam ? newTaskFormViewOf(teamRoster(project, formTeamId), held, formTeam, knownArtifacts, teams) : null;
   // The task being written outlives the form: it goes with Create or Discard.
-  const newTask = useMemo(() => memory.newTask(workspaceId ?? ""), [memory, workspaceId]);
+  const newTask = useMemo(() => memory.newTask(projectId ?? ""), [memory, projectId]);
   const written = useSyncExternalStore(newTask.subscribe, newTask.read);
   const creating = useSyncExternalStore(newTask.subscribe, newTask.sending);
   const empty = held ? emptyDraft(held.facts.defaultPriority) : null;
@@ -683,15 +683,15 @@ export function useBoardDialog(
    * dialog's place then. */
   const newBlockers = useCallback(
     async (parent: string | null): Promise<readonly string[] | null> => {
-      if (workspaceId === null) return null;
+      if (projectId === null) return null;
       try {
-        return (await doors.newBlockers(workspaceId, parent)).answer;
+        return (await doors.newBlockers(projectId, parent)).answer;
       } catch (error: unknown) {
-        if (!isNotRead(error)) access.warn(`tasks: what a new task in ${workspaceId} could wait on was not read — ${errorMessage(error)}`);
+        if (!isNotRead(error)) access.warn(`tasks: what a new task in ${projectId} could wait on was not read — ${errorMessage(error)}`);
         return null;
       }
     },
-    [access, doors, workspaceId],
+    [access, doors, projectId],
   );
 
   /** The task `id` as the board on screen holds it. */
@@ -712,9 +712,9 @@ export function useBoardDialog(
   /** Whether the search finds the task `id` for `text`; null when there is
    * no text, or no answer. */
   const searchFinds = async (text: string, id: string): Promise<boolean | null> => {
-    if (workspaceId === null || text.trim() === "") return null;
+    if (projectId === null || text.trim() === "") return null;
     try {
-      return foundByKey((await doors.search(workspaceId, text.trim())).answer).has(id);
+      return foundByKey((await doors.search(projectId, text.trim())).answer).has(id);
     } catch (error: unknown) {
       access.warn(`tasks: whether a search finds ${id} was not answered — ${errorMessage(error)}`);
       return null;
@@ -734,13 +734,13 @@ export function useBoardDialog(
 
   /** To an agent's pane: the board is left at this place, to come back to. */
   const rememberPlace = () => {
-    if (workspaceId === null || choice === null) return;
-    memory.leftPlace(workspaceId).keep({ shown: choice, teamId: teamKey(openTeam), taskId: openId, wide, query });
+    if (projectId === null || choice === null) return;
+    memory.leftPlace(projectId).keep({ shown: choice, teamId: teamKey(openTeam), taskId: openId, wide, query });
   };
   const goToPane = (paneId: string) => {
-    if (workspaceId === null || choice === null) return;
+    if (projectId === null || choice === null) return;
     rememberPlace();
-    panes.goTo(workspaceId, paneId);
+    panes.goTo(projectId, paneId);
   };
   return {
     ladder,
@@ -755,9 +755,9 @@ export function useBoardDialog(
       if (to !== null) run({ type: "team", to });
     },
     /** The choice of whose board is shown, while it is open. */
-    teamPick: choosingTeam && workspace && choice !== null ? teamPick(workspace.name, choice, teams, held) : null,
+    teamPick: choosingTeam && project && choice !== null ? teamPick(project.name, choice, teams, held) : null,
     /** The choice of the team a new task goes to, while it is open. */
-    newTaskTeamPick: newTaskBegun && workspace ? newTaskTeamPick(workspace.name, teamsOf(workspace), held, openedOn.stageTeam) : null,
+    newTaskTeamPick: newTaskBegun && project ? newTaskTeamPick(project.name, teamsOf(project), held, openedOn.stageTeam) : null,
     pickNewTaskTeam: (id: string) => {
       if (newTaskBegun && (id === NO_TEAM.id || teamIds.includes(id))) composeOn(id, newTaskBegun);
     },
@@ -765,9 +765,9 @@ export function useBoardDialog(
     /** The spotlight, while it is open: what it offers for a text, and what a
      * pick there does. */
     spotlight:
-      opensOn !== null && held && choice !== null && workspaceId !== null
+      opensOn !== null && held && choice !== null && projectId !== null
         ? {
-            workspaceId,
+            projectId,
             stageTeam: openedOn.stageTeam,
             choice,
             managed,
@@ -1071,8 +1071,8 @@ export function useBoardDialog(
     /** Open an artifact attached to `taskId` in the browser — the registry's
      * own ladder resolves the live address at the click. */
     openArtifact: (taskId: string, slug: string) => {
-      if (workspaceId === null) return;
-      attempt(onTask(taskId, "artifact"), { kind: "artifact-not-opened" }, () => openArtifactAt(workspaceId, slug));
+      if (projectId === null) return;
+      attempt(onTask(taskId, "artifact"), { kind: "artifact-not-opened" }, () => openArtifactAt(projectId, slug));
     },
     copyCode: writeText,
     /** Put a task's key on the clipboard, to be named to an agent. */

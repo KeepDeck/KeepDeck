@@ -31,8 +31,8 @@ const index = vi.hoisted(() => {
 });
 vi.mock("../../app/runtimeContext", async () =>
   (await import("../../app/runtimeContext.test-support")).runtimePartsModule({ sessionIndex: index.manager }));
-const projects = vi.hoisted(() => ({ current: [] as { root: string; sessions: number; lastAt: number }[] }));
-vi.mock("../../ipc/history", () => ({ recentProjects: () => Promise.resolve({ home: "/Users/me", projects: projects.current }) }));
+const folders = vi.hoisted(() => ({ current: [] as { root: string; sessions: number; lastAt: number }[] }));
+vi.mock("../../ipc/history", () => ({ recentFolders: () => Promise.resolve({ home: "/Users/me", folders: folders.current }) }));
 
 const agents: AgentInfo[] = [
   { id: "claude", label: "claude", command: "claude", features: [], installed: true, path: "/bin/claude" },
@@ -45,12 +45,12 @@ describe("WelcomeStage", () => {
   let unpin: () => void;
   beforeEach(() => {
     installResizeObserver();
-    unpin = pinListViewport("welcome__projects", 400, 600, 52);
+    unpin = pinListViewport("welcome__folders", 400, 600, 52);
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     onCreate.mockClear();
     index.needs = 0;
-    projects.current = [];
+    folders.current = [];
   });
   afterEach(() => {
     unpin();
@@ -75,21 +75,21 @@ describe("WelcomeStage", () => {
     return createElement(WelcomeStage, props);
   }
   const mount = () => act(async () => root.render(createElement(Harness)));
-  const names = () => [...host.querySelectorAll(".welcome__project-name")].map((n) => n.textContent);
+  const names = () => [...host.querySelectorAll(".welcome__folder-name")].map((n) => n.textContent);
 
   it("asks the index to be fresh, and fills the list as the index publishes", async () => {
     await mount();
     expect(index.needs).toBe(1);
     expect(names()).toEqual([]);
-    projects.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
+    folders.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
     await act(async () => index.publish());
     expect(names()).toEqual(["KeepDeck"]);
   });
 
-  it("takes a recent project straight to confirming it", async () => {
-    projects.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
+  it("takes a recent folder straight to confirming it", async () => {
+    folders.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
     await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__project"), "the .welcome__project element").click());
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__folder"), "the .welcome__folder element").click());
     expect(host.querySelector<HTMLInputElement>('fieldset > input')?.value).toBe("KeepDeck");
     // The recent folder names the project and is not attached to it.
     await act(async () => present(host.querySelector<HTMLButtonElement>(".form__create"), "Create project").click());

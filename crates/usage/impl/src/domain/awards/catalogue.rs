@@ -33,7 +33,7 @@ pub enum Metric {
     StreakDays,
     Providers,
     Models,
-    Workspaces,
+    Projects,
 }
 
 impl Metric {
@@ -55,7 +55,7 @@ impl Metric {
             Metric::StreakDays => "streakDays",
             Metric::Providers => "providers",
             Metric::Models => "models",
-            Metric::Workspaces => "workspaces",
+            Metric::Projects => "workspaces",
         }
     }
 }
@@ -143,7 +143,7 @@ pub static LADDERS: [Ladder; 16] = [
     Ladder { metric: Metric::StreakDays, steps: Paced { a_day: 1.0, thresholds: &[1, 3, 14, 45, 90], again: &[] } },
     Ladder { metric: Metric::Providers, steps: Rated(&[(2, Common), (3, Uncommon), (4, Rare)]) },
     Ladder { metric: Metric::Models, steps: Rated(&[(3, Common), (10, Uncommon), (25, Epic)]) },
-    Ladder { metric: Metric::Workspaces, steps: Rated(&[(2, Common), (5, Uncommon), (10, Rare)]) },
+    Ladder { metric: Metric::Projects, steps: Rated(&[(2, Common), (5, Uncommon), (10, Rare)]) },
 ];
 
 impl Ladder {

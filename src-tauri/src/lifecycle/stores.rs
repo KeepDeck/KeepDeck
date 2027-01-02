@@ -8,22 +8,22 @@ use crate::artifacts::ArtifactsState;
 use crate::forgotten::Gate;
 use crate::mcp::library::McpLibraryLock;
 use crate::plugin_permissions::PluginGrants;
-use crate::plugin_workspaces::PluginDirsLock;
+use crate::plugin_projects::PluginDirsLock;
 use crate::skills::{SkillsLibraryLock, SkillsLocks};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::WorkspaceId;
+use keepdeck_lifecycle::domain::ids::ProjectId;
 use tauri::{Emitter, Manager};
 
 pub trait StoreDoors: Send + Sync + 'static {
     /// Take back everything planted in a folder a close takes back.
     fn disarm(&self, dir: &Dir) -> Result<(), String>;
-    /// A closed workspace's data goes from every store that keeps it: its
+    /// A closed project's data goes from every store that keeps it: its
     /// artifacts, its MCP scope, its authored skills and their staging, every
     /// plugin's folder of it, what was planted for it.
-    fn forget(&self, workspace: &WorkspaceId) -> Result<(), String>;
-    /// Boot's reconciliation: the derived data of every workspace not among
+    fn forget(&self, project: &ProjectId) -> Result<(), String>;
+    /// Boot's reconciliation: the derived data of every project not among
     /// these goes. Boards and artifacts never go by absence.
-    fn retain(&self, workspaces: &[WorkspaceId]) -> Result<(), String>;
+    fn retain(&self, projects: &[ProjectId]) -> Result<(), String>;
     /// A fork's scaffolding goes, removed the way its plugin would remove it.
     fn discard(&self, plugin: &str, paths: &[String]) -> Result<(), String>;
 }
@@ -53,32 +53,32 @@ impl<R: tauri::Runtime> StoreDoors for AppStores<R> {
         crate::cwd_arm::disarm_dir(dir.as_str())
     }
 
-    fn forget(&self, workspace: &WorkspaceId) -> Result<(), String> {
-        let ws = workspace.0.as_str();
+    fn forget(&self, project: &ProjectId) -> Result<(), String> {
+        let id = project.0.as_str();
         let (dirs_lock, grants) = (self.app.state::<PluginDirsLock>(), self.app.state::<PluginGrants>());
-        let discussions = self.app.state::<crate::discussions::Discussions>().forget(ws);
+        let discussions = self.app.state::<crate::discussions::Discussions>().forget(id);
         if discussions.is_ok() {
             // The deck row can disappear before this store releases its bytes.
             let _ = self.app.emit_to(crate::window_frame::MAIN, "discussion-storage-cleaned", ());
         }
         each([
             ("discussions", discussions),
-            ("artifacts", self.app.state::<ArtifactsState>().drop_workspace(ws)),
-            ("MCP library", crate::mcp::library::forget_scope(&self.app.state::<McpLibraryLock>(), ws)),
-            ("skills staging", crate::skills::forget_staging(&self.app.state::<SkillsLocks>(), ws)),
-            ("skills library", crate::skills::forget_library(&self.app.state::<SkillsLibraryLock>(), ws)),
-            ("plugin folders", crate::plugin_workspaces::forget_workspace(&dirs_lock, &grants, ws)),
-            ("plantings", crate::cwd_arm::forget(ws)),
+            ("artifacts", self.app.state::<ArtifactsState>().drop_project(id)),
+            ("MCP library", crate::mcp::library::forget_scope(&self.app.state::<McpLibraryLock>(), id)),
+            ("skills staging", crate::skills::forget_staging(&self.app.state::<SkillsLocks>(), id)),
+            ("skills library", crate::skills::forget_library(&self.app.state::<SkillsLibraryLock>(), id)),
+            ("plugin folders", crate::plugin_projects::forget_project(&dirs_lock, &grants, id)),
+            ("plantings", crate::cwd_arm::forget(id)),
         ])
     }
 
-    fn retain(&self, workspaces: &[WorkspaceId]) -> Result<(), String> {
-        let live: Vec<String> = workspaces.iter().map(|ws| ws.0.clone()).collect();
+    fn retain(&self, projects: &[ProjectId]) -> Result<(), String> {
+        let live: Vec<String> = projects.iter().map(|id| id.0.clone()).collect();
         let (dirs_lock, grants) = (self.app.state::<PluginDirsLock>(), self.app.state::<PluginGrants>());
         each([
             ("MCP library", crate::mcp::library::retain_scopes(&self.app.state::<McpLibraryLock>(), &live)),
             ("skills staging", crate::skills::retain_stagings(&self.app.state::<SkillsLocks>(), &live)),
-            ("plugin folders", crate::plugin_workspaces::retain_workspaces(&dirs_lock, &grants, &live)),
+            ("plugin folders", crate::plugin_projects::retain_projects(&dirs_lock, &grants, &live)),
             ("plantings", crate::cwd_arm::retain(&live)),
         ])
     }

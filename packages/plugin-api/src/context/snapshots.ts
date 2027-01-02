@@ -5,14 +5,14 @@
  * RPC boundary on the external tier unchanged.
  */
 
-/** Serializable identity of one workspace lifetime. The public `id` may be
+/** Serializable identity of one project lifetime. The public `id` may be
  * reused after close; `instance` never is. */
-export interface WorkspaceRef {
+export interface ProjectRef {
   readonly id: string;
   readonly instance: string;
 }
 
-export interface WorkspaceSnapshot extends WorkspaceRef {
+export interface ProjectSnapshot extends ProjectRef {
   name: string;
   /** The project's folder while it has exactly one. A project can have none
    * or several equal ones: then nothing stands for it as a whole. */

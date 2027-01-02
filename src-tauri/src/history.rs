@@ -401,7 +401,7 @@ pub struct SearchPageDto {
     pub total: i64,
 }
 
-/// Directory membership carried IN a search: the workspace block asks
+/// Directory membership carried IN a search: the project block asks
 /// `only`, the global block `except`. Exact cwd paths both ways.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "mode", rename_all = "lowercase")]

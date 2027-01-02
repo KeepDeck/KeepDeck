@@ -167,8 +167,8 @@ export function createAgentStatusChannel(
     // re-activation replaces the normalizer and clears nothing.
     for (const agentId of previous.keys()) {
       if (current.has(agentId)) continue;
-      for (const workspace of deck.getSnapshot().workspaces) {
-        for (const pane of workspace.panes) {
+      for (const project of deck.getSnapshot().projects) {
+        for (const pane of project.panes) {
           if (pane.agentType === agentId) tracker.clear(pane.id);
         }
       }
@@ -183,7 +183,7 @@ export function createAgentStatusChannel(
     syncProcesses();
   });
 
-  const paneOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.pane;
+  const paneOf = (paneId: string) => paneAddress(deck.getSnapshot().projects, paneId)?.pane;
 
   function traceStatus(id: string | null, session: SessionId | undefined, message: string) {
     log.info("web:status", `${id ?? "unmapped pane"}: pty=${session ?? "unknown"} ${message}`);
@@ -388,8 +388,8 @@ export function createAgentStatusChannel(
   // Only initial registration and a changed set of agent contributions
   // need the whole roster. Process and conversation signals name one pane.
   function syncProcesses(): void {
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const pane of workspace.panes) syncProcess(pane.id, pane.agentType);
+    for (const project of deck.getSnapshot().projects) {
+      for (const pane of project.panes) syncProcess(pane.id, pane.agentType);
     }
   }
   const unsubscribeSessions = sessions.subscribe((id) => syncProcess(id, paneOf(id)?.agentType));

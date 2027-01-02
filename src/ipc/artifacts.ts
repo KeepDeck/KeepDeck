@@ -9,7 +9,7 @@ export type { ArtifactMetaRow, ArtifactVersionRow, ArtifactsEnabling };
 /**
  * The artifacts feature's Rust surface — the enable pair (§B11: the
  * store claim and the display server ride together) and the artifact_*
- * command handlers (§D1: the workspace is host fact in the payload,
+ * command handlers (§D1: the project is host fact in the payload,
  * never an agent argument). Throws on failure — callers decide how loudly to
  * react. Read and publish reject with generated ArtifactFailure tags.
  */
@@ -34,7 +34,7 @@ export async function artifactsDisable(): Promise<void> {
   await invoke("artifacts_disable");
 }
 
-/** Who writes, beside the workspace: an agent's team and pane, which the
+/** Who writes, beside the project: an agent's team and pane, which the
  * store's commit gate asks about — absent for the person at the UI. */
 export interface ArtifactWriter {
   team?: string | null;
@@ -42,7 +42,7 @@ export interface ArtifactWriter {
 }
 
 export interface ArtifactPublishPayload extends ArtifactWriter {
-  workspaceId: string;
+  projectId: string;
   cwd: string | null;
   slug?: string;
   title: string;
@@ -72,7 +72,7 @@ export interface PublishIpcResult {
 }
 
 export async function artifactList(payload: {
-  workspaceId: string;
+  projectId: string;
 }): Promise<ArtifactMetaRow[]> {
   return await invoke("artifact_list", { payload });
 }
@@ -81,7 +81,7 @@ export async function artifactList(payload: {
  * purpose: a row shows a count, and only the row a user opens pays for
  * its versions. */
 export async function artifactVersions(payload: {
-  workspaceId: string;
+  projectId: string;
   slug: string;
 }): Promise<ArtifactVersionRow[]> {
   return await invoke("artifact_versions", { payload });
@@ -109,7 +109,7 @@ export type ArtifactReadResult =
     };
 
 export async function artifactRead(payload: {
-  workspaceId: string;
+  projectId: string;
   slug: string;
   version?: number;
 }): Promise<ArtifactReadResult> {
@@ -126,7 +126,7 @@ export interface ArtifactDeleteResult {
 }
 
 export async function artifactDelete(payload: ArtifactWriter & {
-  workspaceId: string;
+  projectId: string;
   slug: string;
   /** Refuse unless the id still names this incarnation — for a caller
    * acting on an answer about a row it showed. The store compares under
@@ -138,10 +138,10 @@ export async function artifactDelete(payload: ArtifactWriter & {
 }
 
 /** The notification router's identifier-only URL entry (B10): no token
- * in hand — the server resolves via the ws scan. Dead artifact →
+ * in hand — the server resolves via the project scan. Dead artifact →
  * `url: null` (the router falls back to the index). */
 export async function artifactResolveUrls(
-  payload: { workspaceId: string },
+  payload: { projectId: string },
   slug: string,
 ): Promise<{ url: string | null; indexUrl: string }> {
   return await invoke("artifact_resolve_urls", { payload, slug });

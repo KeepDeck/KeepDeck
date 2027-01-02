@@ -1,6 +1,6 @@
 use crate::domain::{
-    ids::WorkspaceId,
-    session_history::{JournalCleanupLine, WorkspaceHistory},
+    ids::ProjectId,
+    session_history::{JournalCleanupLine, ProjectHistory},
 };
 use keepdeck_fs::jsonl;
 use std::{
@@ -63,7 +63,7 @@ pub fn prune(
     path: &Path,
     expected: &[String],
     decoded: &[JournalCleanupLine],
-    eligible: &HashSet<WorkspaceId>,
+    eligible: &HashSet<ProjectId>,
 ) -> io::Result<usize> {
     let _guard = lock()?;
     let text = read(path)?;
@@ -74,16 +74,16 @@ pub fn prune(
             "journal cleanup needs one verdict per line",
         ));
     }
-    let mut histories = HashMap::<_, WorkspaceHistory>::new();
+    let mut histories = HashMap::<_, ProjectHistory>::new();
     for line in decoded {
-        if let Some(workspace) = line
-            .workspace()
-            .filter(|workspace| eligible.contains(*workspace))
+        if let Some(project) = line
+            .project()
+            .filter(|project| eligible.contains(*project))
         {
-            histories.entry(workspace).or_default().observe(line);
+            histories.entry(project).or_default().observe(line);
         }
     }
-    if !histories.values().any(WorkspaceHistory::expired) {
+    if !histories.values().any(ProjectHistory::expired) {
         return Ok(expected.len());
     }
 
@@ -99,9 +99,9 @@ pub fn prune(
             }
             let drop = rows
                 .next()
-                .and_then(JournalCleanupLine::workspace)
-                .and_then(|workspace| histories.get(workspace))
-                .is_some_and(WorkspaceHistory::expired);
+                .and_then(JournalCleanupLine::project)
+                .and_then(|project| histories.get(project))
+                .is_some_and(ProjectHistory::expired);
             removed += usize::from(drop);
             !drop
         })
@@ -141,15 +141,15 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("journal.jsonl");
-        let gone = WorkspaceId("gone".into());
-        let archived = WorkspaceId("archived".into());
-        let disputed = WorkspaceId("disputed".into());
-        let reopened = WorkspaceId("reopened".into());
-        let history = |workspace: &WorkspaceId| History {
-            workspace: workspace.clone(),
+        let gone = ProjectId("gone".into());
+        let archived = ProjectId("archived".into());
+        let disputed = ProjectId("disputed".into());
+        let reopened = ProjectId("reopened".into());
+        let history = |project: &ProjectId| History {
+            project: project.clone(),
         };
-        let close = |workspace: &WorkspaceId| Close {
-            workspace: workspace.clone(),
+        let close = |project: &ProjectId| Close {
+            project: project.clone(),
         };
         let before = concat!(
             "history of gone\n archived history \r\nclose archived\r\n",
@@ -162,11 +162,11 @@ mod tests {
             history(&gone),
             history(&archived),
             close(&archived),
-            Protected { workspace: None },
+            Protected { project: None },
             close(&gone),
             history(&disputed),
             Protected {
-                workspace: Some(disputed.clone()),
+                project: Some(disputed.clone()),
             },
             close(&disputed),
             history(&reopened),
@@ -183,7 +183,7 @@ mod tests {
 
         let current = load(&path).unwrap();
         decoded.push(History {
-            workspace: WorkspaceId("active".into()),
+            project: ProjectId("active".into()),
         });
         let tmp = dir.path().join("journal.jsonl.tmp");
         fs::create_dir(&tmp).unwrap();

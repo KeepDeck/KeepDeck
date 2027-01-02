@@ -3,7 +3,7 @@
 //! The machine itself on its runtime, handler, journal and requester is the
 //! crate's to test.
 
-use super::testing::{booted, owners_until_idle_but, ws, FakeDoors};
+use super::testing::{booted, owners_until_idle_but, test_project_id, FakeDoors};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::ids::PaneId;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
@@ -19,7 +19,7 @@ async fn owners_until_idle(lifecycle: &super::Lifecycle) {
 }
 
 fn close_agent(pane: u64) -> Intent {
-    Intent::CloseAgent { workspace: ws(), pane: PaneId(pane), consent: Consent::default() }
+    Intent::CloseAgent { project: test_project_id(), pane: PaneId(pane), consent: Consent::default() }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -28,7 +28,7 @@ async fn the_stores_gate_refuses_a_closed_panes_writes_and_no_one_elses() {
     let dir = tempfile::tempdir().unwrap();
     let lifecycle = booted(dir.path(), Arc::new(FakeDoors)).await;
     let gate = Gate::new(super::MachineForgetting::new(lifecycle.requester()));
-    let from = |pane: &str| Source { workspace: "ws-a".into(), team: Some("team-r".into()), pane: Some(pane.into()) };
+    let from = |pane: &str| Source { project: "ws-a".into(), team: Some("team-r".into()), pane: Some(pane.into()) };
     assert!(gate.admit(&from("pane-2")).is_ok(), "nothing is forgotten yet");
 
     let response = lifecycle.requester().request(|ask| Event::Intent { ask, intent: close_agent(2) }).await;
@@ -36,7 +36,7 @@ async fn the_stores_gate_refuses_a_closed_panes_writes_and_no_one_elses() {
     owners_until_idle(&lifecycle).await;
     assert!(gate.admit(&from("pane-2")).is_err(), "the closed pane");
     assert!(gate.admit(&from("pane-1")).is_ok(), "its teammate");
-    assert!(gate.admit(&Source::from("ws-a")).is_ok(), "its workspace");
+    assert!(gate.admit(&Source::from("ws-a")).is_ok(), "its project");
 }
 
 /// The page is shown every command due but those of the owners the app

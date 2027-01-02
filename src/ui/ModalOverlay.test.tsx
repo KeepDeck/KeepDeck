@@ -157,7 +157,7 @@ describe("ModalOverlay", () => {
 
   it("stacks: the confirm covers the dialog, which comes back when it goes", () => {
     // The real shape — a ConfirmDialog renders its own ModalOverlay from
-    // inside an already-open one (SkillsDialog's delete, WorkspaceForm's
+    // inside an already-open one (SkillsDialog's delete, ProjectForm's
     // nudge). Only exercised at the module level until now, and the module
     // cannot see React's mount order or its portals.
     function Stack({ confirm }: { confirm: boolean }) {

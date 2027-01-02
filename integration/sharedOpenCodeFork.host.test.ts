@@ -48,7 +48,7 @@ describe("OpenCode relocating fork", () => {
     };
     const deck = await startDeck(h);
     try {
-      await deck.workspaceUp();
+      await deck.projectUp();
       const sessions = deck.stub.sessions;
       if (!sessions) throw new Error("Missing session service");
       if (!service.handoff) throw new Error("Missing handoff");

@@ -30,7 +30,7 @@ export const PLUGIN_WIRE_VERSION = 100;
 // --------------------------------------------------------------- guest → host
 
 /** A method invocation on the host's real `PluginContext`. `path` is a dot-path
- * into the context surface (`"storage.workspace.get"`, `"log.info"`,
+ * into the context surface (`"storage.project.get"`, `"log.info"`,
  * `"services.sessions.spawn"`); `args` are the leading positional arguments,
  * with any callback position modelled separately (see the module docs). Each
  * call carries a monotonic `id` the host echoes back on its `result`. */
@@ -112,7 +112,7 @@ export function speechLevelChannel(id: number): string {
  * builders) because a plugin holds many of each at once.
  */
 export type EventChannel =
-  | "workspaceClosed"
+  | "projectClosed"
   | "paneSelected"
   | "deckChanged"
   | "settingsChanged"
@@ -129,7 +129,7 @@ export type EventChannel =
  * `events.subscribe`. Kept as a value so the host can validate an incoming
  * channel name instead of trusting the guest. */
 export const DECK_EVENT_CHANNELS = [
-  "workspaceClosed",
+  "projectClosed",
   "paneSelected",
   "deckChanged",
 ] as const;

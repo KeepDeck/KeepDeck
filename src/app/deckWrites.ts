@@ -41,7 +41,7 @@
  * once, even while an answer is still owed by a door or a gate that will
  * never give it now.
  */
-import type { DeckAction, DeckState, WorkspaceView } from "../domain/deck";
+import type { DeckAction, DeckState, ProjectView } from "../domain/deck";
 import type { FrameFault } from "../ipc/arrangement";
 import type { ArrangementFeed, ForkArrival } from "./arrangementFeed";
 import { draftActions, type AllDeckActions } from "./deckActions";
@@ -69,16 +69,16 @@ export type Written<T> =
   | { kind: "gone" };
 
 interface StageLocation {
-  readonly workspaceId: string;
+  readonly projectId: string;
   readonly team: string | undefined;
 }
 
 export interface DeckWrites {
-  /** The current visit to a workspace's cards or team. A return to the
+  /** The current visit to a project's cards or team. A return to the
    * same place is a new visit. */
   location(): StageLocation;
-  /** The workspace view as it stands when a write is acknowledged. */
-  viewOf(workspaceId: string): WorkspaceView | undefined;
+  /** The project view as it stands when a write is acknowledged. */
+  viewOf(projectId: string): ProjectView | undefined;
   /** Plan a write on a draft of the deck, and write it once every step
    * before it is done, the forks it seats are answered by the arrangement,
    * and the frames of the deck it makes are in — with `renew`, those of the
@@ -133,9 +133,9 @@ export function createDeckWrites(
 ): DeckWrites {
   let location: StageLocation;
   function trackLocation() {
-    const { activeId, viewByWs } = store.getSnapshot();
-    const team = viewByWs[activeId]?.teamOpen;
-    if (location?.workspaceId !== activeId || location.team !== team) location = { workspaceId: activeId, team };
+    const { activeId, viewByProject } = store.getSnapshot();
+    const team = viewByProject[activeId]?.teamOpen;
+    if (location?.projectId !== activeId || location.team !== team) location = { projectId: activeId, team };
   }
   trackLocation();
   const stopTracking = store.subscribe(trackLocation);
@@ -175,7 +175,7 @@ export function createDeckWrites(
 
   return {
     location: () => location,
-    viewOf: (workspaceId) => store.getSnapshot().viewByWs[workspaceId],
+    viewOf: (projectId) => store.getSnapshot().viewByProject[projectId],
     write(plan, renew, basis) {
       const run = tail.then(() => step(plan, renew, basis));
       tail = run.catch(() => undefined);

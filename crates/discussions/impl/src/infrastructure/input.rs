@@ -20,7 +20,7 @@ pub(super) fn install(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 
 pub(super) struct Scope<'a> {
-    pub workspace: &'a str,
+    pub project: &'a str,
     pub source: &'a str,
     pub author: &'a str,
 }
@@ -31,7 +31,7 @@ impl Scope<'_> {
             "SELECT coalesce((SELECT revision FROM input_revisions
                    WHERE workspace=?1 AND source=?2 AND author=?3), revision)
              FROM input_session",
-            params![self.workspace, self.source, self.author],
+            params![self.project, self.source, self.author],
             |row| row.get(0),
         )
         .map_err(unavailable)
@@ -42,7 +42,7 @@ impl Scope<'_> {
         tx.execute(
             "INSERT INTO input_revisions VALUES (?1,?2,?3,?4)
              ON CONFLICT(workspace,source,author) DO UPDATE SET revision=excluded.revision",
-            params![self.workspace, self.source, self.author, revision],
+            params![self.project, self.source, self.author, revision],
         )
         .map_err(unavailable)?;
         Ok(revision)
@@ -55,7 +55,7 @@ impl Scope<'_> {
         let dropped = tx
             .execute(
                 "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND message=?4",
-                params![self.workspace, self.source, self.author, message],
+                params![self.project, self.source, self.author, message],
             )
             .map_err(unavailable)?;
         if dropped > 0 {
@@ -77,7 +77,7 @@ impl Scope<'_> {
                      ORDER BY rowid",
                 ).map_err(unavailable)?;
                 let items = query
-                    .query_map(params![self.workspace, self.source, self.author], |row| {
+                    .query_map(params![self.project, self.source, self.author], |row| {
                         row.get::<_, String>(0)
                     })
                     .map_err(unavailable)?
@@ -94,7 +94,7 @@ impl Scope<'_> {
             .query_row(
                 "SELECT count(*), coalesce(max(id=?4),0) FROM review_inputs
              WHERE workspace=?1 AND source=?2 AND author=?3",
-                params![self.workspace, self.source, self.author, id],
+                params![self.project, self.source, self.author, id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(unavailable)?;
@@ -105,7 +105,7 @@ impl Scope<'_> {
                             JOIN reviews r ON r.uid=m.review
              WHERE v.request_key=?4 AND r.workspace=?1 AND r.source=?2 AND m.author=?3)",
                     params![
-                        self.workspace,
+                        self.project,
                         self.source,
                         self.author,
                         format!("{}{id}", input::SAVE_PREFIX)
@@ -123,7 +123,7 @@ impl Scope<'_> {
                       WHERE r.workspace=?1 AND r.source=?2 AND m.author=?3 AND m.review=?4
                         AND m.id=?5 AND m.discarded=1)",
                         params![
-                            self.workspace,
+                            self.project,
                             self.source,
                             self.author,
                             edit.message.review_uid,
@@ -157,14 +157,14 @@ impl Scope<'_> {
                     "INSERT INTO review_inputs VALUES (?1,?2,?3,?4,?5,?6,?7)
                      ON CONFLICT(workspace,source,author,id) DO UPDATE SET
                        snapshot=excluded.snapshot,message=excluded.message,payload=excluded.payload",
-                    params![self.workspace, self.source, self.author, input.id, input.snapshot,
+                    params![self.project, self.source, self.author, input.id, input.snapshot,
                         input.edit.as_ref().map(|edit| &edit.message.message_id), payload],
                 ).map_err(unavailable)?;
             }
             InputRequest::DiscardInput { id, .. } => {
                 tx.execute(
                     "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND id=?4",
-                    params![self.workspace, self.source, self.author, id],
+                    params![self.project, self.source, self.author, id],
                 ).map_err(unavailable)?;
             }
             InputRequest::PrivateInputs => return Err(Failure::Unavailable),
@@ -190,20 +190,20 @@ pub(super) fn promoted(
     };
     let source = serde_json::to_string(&target.resource.source).map_err(unavailable)?;
     let scope = Scope {
-        workspace: &target.resource.workspace,
+        project: &target.resource.project,
         source: &source,
         author,
     };
     tx.execute(
         "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND id=?4 AND snapshot=?5",
-        params![scope.workspace, scope.source, author, id, snapshot],
+        params![scope.project, scope.source, author, id, snapshot],
     ).map_err(unavailable)?;
     if opened {
         tx.execute(
             "UPDATE review_inputs SET payload=json_set(payload,'$.round',json_object('reviewUid',?5,'number',?6))
              WHERE workspace=?1 AND source=?2 AND author=?3 AND snapshot=?4
                AND json_extract(payload,'$.round') IS NULL",
-            params![scope.workspace, scope.source, author, snapshot, draft.message.review_uid, draft.round],
+            params![scope.project, scope.source, author, snapshot, draft.message.review_uid, draft.round],
         ).map_err(unavailable)?;
     }
     scope.advance(tx)?;

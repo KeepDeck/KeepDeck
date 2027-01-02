@@ -1,0 +1,53 @@
+{
+  "format": 2,
+  "op": 6,
+  "work": {
+    "kind": "archive",
+    "panes": [
+      "pane-3"
+    ]
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 6,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "markArchived",
+          "panes": [
+            "pane-3"
+          ],
+          "park": [
+            "pane-4"
+          ],
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 6,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "settleArchive",
+          "disarmOwed": true,
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": [
+    {
+      "kind": "disarm",
+      "dir": "/repo"
+    }
+  ],
+  "project": "ws-a1b2c3d4"
+}

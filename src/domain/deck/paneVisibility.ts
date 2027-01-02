@@ -1,9 +1,9 @@
-import type { WorkspaceView } from "./workspaceView";
+import type { ProjectView } from "./projectView";
 import { keyList } from "../json";
 
 /** The view fields that determine whether a pane body participates in layout. */
 export type PaneVisibilityView = Pick<
-  WorkspaceView,
+  ProjectView,
   "focus" | "select" | "minimized" | "suspendedTray"
 >;
 
@@ -42,7 +42,7 @@ export function listsPane(ids: readonly string[] | undefined, paneId: string): b
  * reading of the view's two lists: the layout keeps a pane with no reason,
  * and a reveal removes each reason it finds by that reason's own action. */
 export function hiddenBy(
-  view: Pick<WorkspaceView, HideReason> | undefined,
+  view: Pick<ProjectView, HideReason> | undefined,
   paneId: string,
 ): readonly HideReason[] {
   return REASONS_IN_ORDER.filter((reason) => listsPane(view?.[reason], paneId));

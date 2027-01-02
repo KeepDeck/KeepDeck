@@ -50,7 +50,7 @@ export type CommandSource =
        * refuses a caller that is no live pane's before anything runs
        * (src-tauri/src/mcp/bridge.rs). Handlers may use the current label.
        * The journal keeps stable IDs only. */
-      pane: { id: string; workspaceId: string; label: string };
+      pane: { id: string; projectId: string; label: string };
     };
 
 export interface JournalEntry {
@@ -58,7 +58,7 @@ export interface JournalEntry {
   at: number;
   source:
     | { kind: "plugin"; pluginId: string }
-    | { kind: "external"; client: string; pane: { id: string; workspaceId: string } };
+    | { kind: "external"; client: string; pane: { id: string; projectId: string } };
   /** Only a registered identity is safe to retain. The request, its
    * arguments and diagnostic text can contain private code or credentials. */
   commandId: string | null;

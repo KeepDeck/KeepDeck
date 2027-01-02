@@ -23,7 +23,7 @@ const read = (folders: Record<string, Partial<FolderFacts>>, over: Partial<Place
 const note = (view: ReturnType<typeof placeView>, id: string) =>
   view.groups.find(({ folder: { pick } }) => pick?.kind === "folder" && pick.folderId === id)?.note?.text;
 const checked = (cwd: string, over: Partial<CheckedTeamTarget>): CheckedTeamTarget => ({
-  request: { workspace: "ws-1", instance: "i", team: null, folderId: "new", target: { kind: "attach", path: cwd } },
+  request: { project: "ws-1", instance: "i", team: null, folderId: "new", target: { kind: "attach", path: cwd } },
   previous: null, folder: cwd, resolvedFolder: cwd, folderKey: "1:2", folderIdentity: null,
   cwd, resolved: cwd, directoryKey: null, directoryIdentity: null, source: { folderId: "new" }, git: null, ...over,
 });

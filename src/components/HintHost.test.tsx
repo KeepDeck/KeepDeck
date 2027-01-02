@@ -8,7 +8,7 @@ import { HintHost } from "./HintHost";
 
 const HINT: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 /** The plaque of the team laid around its lead, pane-1. */
-const PLAQUE: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
+const PLAQUE: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
 
 describe("HintHost", () => {
   let root: Root;

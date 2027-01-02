@@ -33,7 +33,7 @@ function fromWire(event: WireSessionEvent): SessionEvent {
 }
 
 export interface SpawnOptions {
-  library?: Array<McpServerBody & { name: string; workspace?: string }>;
+  library?: Array<McpServerBody & { name: string; project?: string }>;
   service?: SpawnSpec["service"];
   /** Program to run; omit/null to use the user's shell. */
   command?: string | null;

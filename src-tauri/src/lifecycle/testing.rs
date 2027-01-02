@@ -1,5 +1,5 @@
 //! The machine as the app's tests hold it: booted behind a claim on a test
-//! home, on the deck of one workspace, with doors that do what is asked and
+//! home, on the deck of one project, with doors that do what is asked and
 //! owners a test plays.
 
 use super::Lifecycle;
@@ -7,13 +7,13 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::Doors;
-use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::start::StartFolder;
 use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
 use keepdeck_lifecycle::domain::model::Answer;
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, ProjectFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -62,10 +62,10 @@ impl super::StoreDoors for NoStores {
     fn disarm(&self, _dir: &Dir) -> Result<(), String> {
         Ok(())
     }
-    fn forget(&self, _workspace: &WorkspaceId) -> Result<(), String> {
+    fn forget(&self, _project: &ProjectId) -> Result<(), String> {
         Ok(())
     }
-    fn retain(&self, _workspaces: &[WorkspaceId]) -> Result<(), String> {
+    fn retain(&self, _projects: &[ProjectId]) -> Result<(), String> {
         Ok(())
     }
     fn discard(&self, _plugin: &str, _paths: &[String]) -> Result<(), String> {
@@ -73,8 +73,8 @@ impl super::StoreDoors for NoStores {
     }
 }
 
-pub fn ws() -> WorkspaceId {
-    WorkspaceId("ws-a".into())
+pub fn test_project_id() -> ProjectId {
+    ProjectId("ws-a".into())
 }
 
 /// A project folder with nothing recorded of its repository.
@@ -87,12 +87,12 @@ pub fn attached(path: &str, revision: u64) -> std::collections::BTreeMap<String,
     [("root".to_owned(), StartFolder { cwd: path.into(), assigned_at: Revision(revision) })].into()
 }
 
-/// The workspace `ws-a` on /repo, its team-r in that folder with panes 1 and 2.
+/// The project `ws-a` on /repo, its team-r in that folder with panes 1 and 2.
 pub fn deck() -> DeckFacts {
     DeckFacts {
-        workspaces: vec![WorkspaceFacts {
+        projects: vec![ProjectFacts {
             mark: None,
-            id: ws(),
+            id: test_project_id(),
             name: "app".into(),
             folders: vec![folder("root", "/repo")],
             worktree_base: Some(Dir::new("/wt")),

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { HistoryEntry } from "../controller";
 
 /** A reading position contains no transcript text. New entries arrive at
- * the top, including while another workspace is visible. */
+ * the top, including while another project is visible. */
 interface VoiceLogPlace {
   top: number;
   anchor?: { entry: WeakSet<HistoryEntry>; offset: number };

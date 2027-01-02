@@ -54,47 +54,47 @@ export type StageOutcome = { kind: "done" } | { kind: "failed"; fault: FrameFaul
 export type MinimizeOutcome = StageOutcome | { kind: "refused"; refusal: MinimizeRefusal };
 
 export interface StageActions {
-  /** Open `team` on the workspace's stage. */
-  enterTeam(workspaceId: string, team: string): Promise<StageOutcome>;
+  /** Open `team` on the project's stage. */
+  enterTeam(projectId: string, team: string): Promise<StageOutcome>;
   /** Open `team` from its card (`openFromCardOn`): as `enterTeam`, unless
-   * a rename started on the workspace's cards before it is written. */
-  enterFromCard(workspaceId: string, team: string): Promise<StageOutcome>;
-  /** Back from the open team to the workspace's team cards. */
-  leaveTeam(workspaceId: string): Promise<StageOutcome>;
+   * a rename started on the project's cards before it is written. */
+  enterFromCard(projectId: string, team: string): Promise<StageOutcome>;
+  /** Back from the open team to the project's team cards. */
+  leaveTeam(projectId: string): Promise<StageOutcome>;
   /** Minimize a pane (`minimizeOn`) as one write; refused while it is the
    * last on its grid — nothing written, the refusal said in the hint
    * channel. A pane comes back by a show. */
-  minimize(workspaceId: string, paneId: string): Promise<MinimizeOutcome>;
+  minimize(projectId: string, paneId: string): Promise<MinimizeOutcome>;
   /** Maximize a pane on its team's grid, or bring the grid back
    * (`flipSpotlightOn`) — a member on loan to the maximize back on the
    * shelf, the selection off it. */
-  flipMaximized(workspaceId: string, paneId: string): Promise<StageOutcome>;
+  flipMaximized(projectId: string, paneId: string): Promise<StageOutcome>;
   /** Keep a member on loan to its grid's maximize on the stage (`keepOn`):
    * the reasons it was hidden by taken off, the maximize left as it is —
    * as one write. */
-  keep(workspaceId: string, paneId: string): Promise<StageOutcome>;
-  /** Show a pane to the person (`inFrontOn` with `showOn`) — its workspace
+  keep(projectId: string, paneId: string): Promise<StageOutcome>;
+  /** Show a pane to the person (`inFrontOn` with `showOn`) — its project
    * on screen, its team open, in the maximize when one is up on its grid
    * (on loan to it, its reasons kept), else every reason it is hidden off,
    * and selected — as one write. */
-  show(workspaceId: string, paneId: string): Promise<StageOutcome>;
+  show(projectId: string, paneId: string): Promise<StageOutcome>;
   /** Bring a pane into view for an agent's ask (`inFrontOn` with
-   * `revealOn`) — its workspace on screen, its team open, every reason it is
+   * `revealOn`) — its project on screen, its team open, every reason it is
    * hidden off, the spotlight on it when one is up, and selected — as one
    * write. */
-  reveal(workspaceId: string, paneId: string): Promise<StageOutcome>;
+  reveal(projectId: string, paneId: string): Promise<StageOutcome>;
   /** Ask `team`'s arrangement what an item of its shape asks — its intent,
    * from where it was chosen — and write the view after the outcome, once
    * the frame of the shape it made is in; then show the hint its end
    * shows. */
-  shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
+  shape(projectId: string, team: string, ask: ShapeAsk): Promise<ShapeResult>;
   /** The plaque's Undo: the plaque down at once, then its team's change
    * taken back as an item of its shape asks it (`PLAQUE_UNDO`). */
   undoPlaque(plaque: Plaque): Promise<ShapeResult>;
-  /** A rename started on a team card of the workspace: a team an item of a
+  /** A rename started on a team card of the project: a team an item of a
    * card's shape asked before it is not opened over the field
    * (`afterShapeOn`). */
-  renameStarted(workspaceId: string): void;
+  renameStarted(projectId: string): void;
 }
 
 /** The steps a show, a reveal, a landing and a minimize take, each its
@@ -106,14 +106,14 @@ export function stageSteps(draft: DeckDraft): RevealSteps & PaneSelectionPort & 
     unminimize: draft.toggleMinimize,
     unsuspend: draft.restoreSuspendedPane,
     spotlight: draft.toggleFocus,
-    selectWorkspace: draft.selectWorkspace,
+    selectProject: draft.selectProject,
     selectPane: draft.selectPane,
     minimize: draft.toggleMinimize,
   };
 }
 
 interface PendingVisibility {
-  workspaceId: string;
+  projectId: string;
   fact: Extract<Intent, { kind: "visibilityWritten" }>;
   hint?: Hint;
   sending?: Promise<ShapeResult>;
@@ -147,27 +147,27 @@ export function createStageActions(
   const delayedFocus = new Map<string, AbortSignal>();
   // If the IPC answer is lost after the write, replay its fact before the next ask.
   const unconfirmed = new Map<string, PendingVisibility>();
-  /** The renames started on each workspace's team cards, counted. */
+  /** The renames started on each project's team cards, counted. */
   const renames = new Map<string, number>();
-  const renamesOn = (workspaceId: string) => renames.get(workspaceId) ?? 0;
-  /** Whether a rename started on the workspace's cards since now: what an
+  const renamesOn = (projectId: string) => renames.get(projectId) ?? 0;
+  /** Whether a rename started on the project's cards since now: what an
    * open asked from its cards reads as it is planned, and — as its write's
    * basis — again once its frames are in, so one started while they were
    * on the way has it planned anew. */
-  const renamedSince = (workspaceId: string) => {
-    const asked = renamesOn(workspaceId);
-    return () => renamesOn(workspaceId) !== asked;
+  const renamedSince = (projectId: string) => {
+    const asked = renamesOn(projectId);
+    return () => renamesOn(projectId) !== asked;
   };
 
-  function focusViewAt(workspaceId: string, team: string, owner: AbortSignal, renamed?: () => boolean) {
+  function focusViewAt(projectId: string, team: string, owner: AbortSignal, renamed?: () => boolean) {
     const from = writes.location();
-    const spotlights = writes.viewOf(workspaceId)?.focus;
+    const spotlights = writes.viewOf(projectId)?.focus;
     return () => {
       const here = writes.location();
-      const focus = writes.viewOf(workspaceId)?.focus;
+      const focus = writes.viewOf(projectId)?.focus;
       // Preserve a newer maximize and its keyboard owner. Only the original
       // visit to the cards may still open the team on the person's behalf.
-      return delayedFocus.get(team) === owner && !shaping.has(team) && (!focus || focus === spotlights) && here.workspaceId === workspaceId &&
+      return delayedFocus.get(team) === owner && !shaping.has(team) && (!focus || focus === spotlights) && here.projectId === projectId &&
         (here.team === team || (here === from && here.team === undefined && !renamed?.()));
     };
   }
@@ -200,8 +200,8 @@ export function createStageActions(
 
   /** `paneId` minimized as one write (`minimizeOn`); refused — nothing
    * written, so answered at once — the refusal said in the hint channel. */
-  async function minimize(workspaceId: string, paneId: string): Promise<MinimizeOutcome> {
-    const outcome = await written((draft) => minimizeOn(stageSteps(draft), workspaceId, paneId));
+  async function minimize(projectId: string, paneId: string): Promise<MinimizeOutcome> {
+    const outcome = await written((draft) => minimizeOn(stageSteps(draft), projectId, paneId));
     if (outcome.kind !== "done") return outcome;
     const refusal = outcome.value;
     if (refusal === null) return DONE;
@@ -253,7 +253,7 @@ export function createStageActions(
     unconfirmed.delete(team);
     if (pending.hint && hints.current() === pending.hint) {
       hints.dismiss(pending.hint);
-      const end = hintOfShape(pending.workspaceId, team, result, writes.viewOf(pending.workspaceId));
+      const end = hintOfShape(pending.projectId, team, result, writes.viewOf(pending.projectId));
       if (end) hints.shaped(end);
     }
     return result;
@@ -277,7 +277,7 @@ export function createStageActions(
   /** `team`'s arrangement asked `intent`, and the view after its outcome
    * written as one write — with the team renewed at the state the outcome
    * was answered in. */
-  async function shaped(workspaceId: string, team: string, { intent, asker, moveSelectionIsCurrent }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
+  async function shaped(projectId: string, team: string, { intent, asker, moveSelectionIsCurrent }: ShapeAsk, turn: ShapeTurn, renamed?: () => boolean): Promise<ShapeResult> {
     if (disposed) return { kind: "gone" };
     const previous = unconfirmed.get(team);
     if (previous) {
@@ -299,7 +299,7 @@ export function createStageActions(
         return [];
       }
       return afterShapeOn(
-        stageSteps(draft), workspaceId, team, outcome, asker,
+        stageSteps(draft), projectId, team, outcome, asker,
         renamed?.() ?? false, moveSelectionIsCurrent?.() ?? true, intent,
       );
     };
@@ -318,7 +318,7 @@ export function createStageActions(
         if (outcome.kind !== "visibility") return { kind: "done", outcome };
         if (disposed) return { kind: "gone" };
         const fact = { kind: "visibilityWritten", attempt: outcome.attempt, panes: view.value } as const;
-        const pending = { workspaceId, fact };
+        const pending = { projectId, fact };
         unconfirmed.set(team, pending);
         const result = await confirm(team, pending);
         if (result.kind === "confirming") retryConfirmation(team, pending);
@@ -333,10 +333,10 @@ export function createStageActions(
 
   /** `team`'s shape asked `ask`, the view written after it, and the hint
    * its end shows shown — or the plaque it takes down taken down. */
-  async function shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
-    const renamed = ask.asker === "card" ? renamedSince(workspaceId) : undefined;
+  async function shape(projectId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
+    const renamed = ask.asker === "card" ? renamedSince(projectId) : undefined;
     const successor = new AbortController();
-    const canApplyFocus = ask.intent.kind === "leadOthers" ? focusViewAt(workspaceId, team, successor.signal, renamed) : undefined;
+    const canApplyFocus = ask.intent.kind === "leadOthers" ? focusViewAt(projectId, team, successor.signal, renamed) : undefined;
     const run = () => new Promise<ShapeResult>((resolve, reject) => {
       const turn: ShapeTurn = {
         successor: successor.signal,
@@ -345,7 +345,7 @@ export function createStageActions(
           resolve({ kind: "unanswered" });
         },
       };
-      shaped(workspaceId, team, ask, turn, renamed).finally(() => {
+      shaped(projectId, team, ask, turn, renamed).finally(() => {
         if (delayedFocus.get(team) === turn.successor) delayedFocus.delete(team);
       }).then(resolve, reject);
     });
@@ -360,7 +360,7 @@ export function createStageActions(
       if (shaping.get(team)?.result === current) shaping.delete(team);
     }
     if (disposed) return { kind: "gone" };
-    const end = hintOfShape(workspaceId, team, result, writes.viewOf(workspaceId));
+    const end = hintOfShape(projectId, team, result, writes.viewOf(projectId));
     if (end !== null) {
       const pending = unconfirmed.get(team);
       if (result.kind === "confirming" && pending && end.kind === "show") pending.hint = end.hint;
@@ -376,24 +376,24 @@ export function createStageActions(
       unconfirmed.clear();
       delayedFocus.clear();
     },
-    enterTeam: (workspaceId, team) => act((draft) => draft.openTeam(workspaceId, team)),
-    enterFromCard(workspaceId, team) {
-      const renamed = renamedSince(workspaceId);
-      return act((draft) => openFromCardOn(stageSteps(draft), workspaceId, team, renamed()), renamed);
+    enterTeam: (projectId, team) => act((draft) => draft.openTeam(projectId, team)),
+    enterFromCard(projectId, team) {
+      const renamed = renamedSince(projectId);
+      return act((draft) => openFromCardOn(stageSteps(draft), projectId, team, renamed()), renamed);
     },
-    leaveTeam: (workspaceId) => act((draft) => draft.closeTeam(workspaceId)),
+    leaveTeam: (projectId) => act((draft) => draft.closeTeam(projectId)),
     minimize,
-    flipMaximized: (workspaceId, paneId) => act((draft) => flipSpotlightOn(stageSteps(draft), workspaceId, paneId)),
-    keep: (workspaceId, paneId) => act((draft) => keepOn(stageSteps(draft), workspaceId, paneId)),
-    show: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, showOn)),
-    reveal: (workspaceId, paneId) => act((draft) => inFrontOn(stageSteps(draft), workspaceId, paneId, revealOn)),
+    flipMaximized: (projectId, paneId) => act((draft) => flipSpotlightOn(stageSteps(draft), projectId, paneId)),
+    keep: (projectId, paneId) => act((draft) => keepOn(stageSteps(draft), projectId, paneId)),
+    show: (projectId, paneId) => act((draft) => inFrontOn(stageSteps(draft), projectId, paneId, showOn)),
+    reveal: (projectId, paneId) => act((draft) => inFrontOn(stageSteps(draft), projectId, paneId, revealOn)),
     shape,
     undoPlaque(plaque) {
       hints.dismiss(plaque);
-      return shape(plaque.workspaceId, plaque.team, PLAQUE_UNDO);
+      return shape(plaque.projectId, plaque.team, PLAQUE_UNDO);
     },
-    renameStarted(workspaceId) {
-      renames.set(workspaceId, renamesOn(workspaceId) + 1);
+    renameStarted(projectId) {
+      renames.set(projectId, renamesOn(projectId) + 1);
     },
   };
 }

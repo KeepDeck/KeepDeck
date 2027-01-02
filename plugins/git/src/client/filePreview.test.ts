@@ -6,7 +6,7 @@ import { createSession } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+  project: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
 };
 const from = { name: "refs/tags/v1", oid: "a".repeat(40) };
 const to = { name: "refs/tags/v2", oid: "b".repeat(40) };

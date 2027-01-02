@@ -20,16 +20,16 @@ import { createMcpService } from ".";
 describe("mcp webview chain", () => {
   /** The deck holds pane-1; any other pane has left it. */
   const identify = ({ pane }: { pane: string }) =>
-    pane === "pane-1" ? { id: pane, workspaceId: "ws-1", label: "Claude 1" } : null;
+    pane === "pane-1" ? { id: pane, projectId: "ws-1", label: "Claude 1" } : null;
 
   function chain() {
     const registry = createCommandRegistry();
-    const run = vi.fn((args: Record<string, unknown>) => ({ switched: args.workspace }));
+    const run = vi.fn((args: Record<string, unknown>) => ({ switched: args.project }));
     registry.register({
-      id: "workspace.switch",
-      title: "Switch to a workspace",
+      id: "project.switch",
+      title: "Switch to a project",
       args: [
-        { name: "workspace", type: "string", required: true, description: "Name" },
+        { name: "project", type: "string", required: true, description: "Name" },
       ],
       run,
     });
@@ -72,13 +72,13 @@ describe("mcp webview chain", () => {
     c.registry.onDidExecute((entry) => seen.push(entry));
     const call = (id: number, args: Record<string, unknown>) => c.request(id, JSON.stringify({
       jsonrpc: "2.0", id, method: "tools/call",
-      params: { name: "workspace_switch", arguments: args },
+      params: { name: "project_switch", arguments: args },
     }));
     await flush();
-    call(1, { workspace: marker });
+    call(1, { project: marker });
     call(2, { [marker]: marker });
     c.run.mockImplementationOnce(() => { throw new Error(marker); });
-    call(3, { workspace: marker });
+    call(3, { project: marker });
     await flush();
     expect(c.respond).toHaveBeenCalledTimes(3);
     expect(seen).toEqual(c.registry.journal());
@@ -104,7 +104,7 @@ describe("mcp webview chain", () => {
     c.request(3, '{"jsonrpc":"2.0","id":2,"method":"tools/list"}');
     c.request(
       4,
-      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workspace_switch","arguments":{"workspace":"api"}}}',
+      '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"project_switch","arguments":{"project":"api"}}}',
     );
     await flush();
 
@@ -116,7 +116,7 @@ describe("mcp webview chain", () => {
     // The fetched identity, by its distinguishing field — the fallback is
     // {version: "unknown"}, so this fails if the fetch never landed.
     expect(byTransport.get(1)?.result.serverInfo.version).toBe("1.0.0");
-    expect(byTransport.get(3)?.result.tools[0].name).toBe("workspace_switch");
+    expect(byTransport.get(3)?.result.tools[0].name).toBe("project_switch");
     const call = byTransport.get(4);
     expect(call?.id).toBe(3); // JSON-RPC id, not the transport's 4
     expect(JSON.parse(call?.result.content[0].text)).toEqual({ switched: "api" });
@@ -126,7 +126,7 @@ describe("mcp webview chain", () => {
     expect(journal[journal.length - 1]?.source).toEqual({
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-1", workspaceId: "ws-1" },
+      pane: { id: "pane-1", projectId: "ws-1" },
     });
   });
 
@@ -135,7 +135,7 @@ describe("mcp webview chain", () => {
     await flush();
     c.request(
       5,
-      '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"workspace_switch","arguments":{"workspace":"api"}}}',
+      '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"project_switch","arguments":{"project":"api"}}}',
       "pane-gone-meanwhile",
     );
     await flush();
@@ -162,7 +162,7 @@ describe("mcp webview chain", () => {
     await flush();
     c.request(
       7,
-      '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"workspace_switch","arguments":{"workspace":5}}}',
+      '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"project_switch","arguments":{"project":5}}}',
     );
     await flush();
     const [transportId, reply] = c.respond.mock.calls[0];
@@ -170,6 +170,6 @@ describe("mcp webview chain", () => {
     const parsed = JSON.parse(reply);
     expect(parsed.id).toBe(11);
     expect(parsed.error.code).toBe(-32602);
-    expect(parsed.error.message).toContain("workspace");
+    expect(parsed.error.message).toContain("project");
   });
 });

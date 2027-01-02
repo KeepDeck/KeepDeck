@@ -1,4 +1,4 @@
-import type { ProjectPlace, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ProjectPlace, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useState } from "react";
 import type { Session, SessionState } from "./session";
@@ -27,7 +27,7 @@ function feedback(status: SessionState["setupStatus"]) {
 }
 
 export function RepositorySetup({ workspace, folders = [], selectedPath, teamId, cwd, status, session }: {
-  workspace: WorkspaceSnapshot;
+  workspace: ProjectSnapshot;
   folders?: readonly ProjectPlace[];
   selectedPath?: string;
   teamId?: string;

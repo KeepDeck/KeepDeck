@@ -14,7 +14,7 @@ import { createPaneModels } from "../src/app/paneModels";
 import { createPaneUsage } from "../src/app/paneUsage";
 import { createUsageChannel } from "../src/app/usageChannel";
 import { seatOnRoot } from "../src/domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import { createProjectInstance } from "../src/domain/projectInstance";
 import { limitsClaim, limitsPaneAnew, limitsSubscribe } from "../src/ipc/limits";
 import { unwatchSessionFile, watchSessionFile } from "../src/ipc/usage";
 import { useHost } from "../src/testing/host/host";
@@ -56,7 +56,7 @@ describe("Codex account limits across a plan change", () => {
     const intake = createLimitsIntake({ claim: limitsClaim, anew: limitsPaneAnew });
     const usage = createPaneUsage(intake.anew);
     const attribution = createPaneAttribution({
-      workspaces: () => deck.getSnapshot().workspaces,
+      projects: () => deck.getSnapshot().projects,
       reports: () => true,
       swapSources: () => [],
     });
@@ -76,8 +76,8 @@ describe("Codex account limits across a plan change", () => {
         { meter: "codex/secondary", usedPct: 1, readAt: sentAt - 200 },
       ]);
 
-      createDeckActions(deck).createWorkspace(seatOnRoot({
-        id: "ws", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: work }], worktreeBaseDir: null,
+      createDeckActions(deck).createProject(seatOnRoot({
+        id: "ws", instance: createProjectInstance(), name: "ws", folders: [{ id: "root", path: work }], worktreeBaseDir: null,
         panes: ids.map((id) => ({ id, agentType: "codex" })),
       }));
       await until("the live poll replaced both weeks", () => codex()?.reportedAt === sentAt);

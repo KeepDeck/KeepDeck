@@ -19,7 +19,7 @@ import {
   ctx,
   W1,
   adopting,
-  ws,
+  project,
   settle,
   planHarness,
 } from "./planTestSupport";
@@ -66,12 +66,12 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess },
+      { paneId: "pane-9", project: W1, cwd: "/repo", stagedSkills, mcpAccess },
       ctx,
       "old-id",
       "restore",
@@ -95,7 +95,7 @@ describe("MCP servers through the plan", () => {
       source: "external",
       capabilities: [{ kind: "exec", commands: ["claude"] }],
     })];
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(inputs).toEqual([{ servers: specsOf(mcpState.entries) }]);
     expect(h.seen["pane-1"].env).toContainEqual(GH_TOKEN);
@@ -116,7 +116,7 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(inputs).toEqual([{ servers: [github.spec] }]);
     expect(h.seen["pane-1"].env).toContainEqual(GH_TOKEN);
@@ -137,7 +137,7 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     const names = h.seen["pane-1"].env.map(([name]) => name);
     expect(names.indexOf("CLAUDE_CONFIG_DIR")).toBeLessThan(
@@ -158,7 +158,7 @@ describe("MCP servers through the plan", () => {
     // still yields a plan whose environment carries them.
     mcpState.entries = [github];
     h.register(adopting);
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(h.seen["pane-1"].env).toContainEqual(["GH_TOKEN", "ghp_secret"]);
 
@@ -172,7 +172,7 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(h.seen["pane-1"].args).toEqual([]);
     expect(h.seen["pane-1"].env).toContainEqual(["GH_TOKEN", "ghp_secret"]);
@@ -188,7 +188,7 @@ describe("MCP servers through the plan", () => {
       dropPaneSpawnSpec("pane-9");
       await buildResumeSpec(
         plugins, "claude",
-        { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills,
+        { paneId: "pane-9", project: W1, cwd: "/repo", stagedSkills,
           mcpAccess: async ({ client }) => { asked.push(client); return { entries: [] }; } },
         { ...ctx, ...over }, "old-id", "restore",
       );
@@ -222,7 +222,7 @@ describe("MCP servers through the plan", () => {
     dropPaneSpawnSpec("pane-9");
     await buildResumeSpec(
       plugins, "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess: async () => ({ entries }) },
+      { paneId: "pane-9", project: W1, cwd: "/repo", stagedSkills, mcpAccess: async () => ({ entries }) },
       { ...ctx, bridgeSocket: "" }, "old-id", "restore",
     );
     const plan = present(peekPaneSpawnSpec("pane-9"), "the plan");
@@ -244,7 +244,7 @@ describe("MCP servers through the plan", () => {
       ...adopting,
       hooks: { "spawn.plan": () => { throw new Error("hook broke"); } },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     const plan = h.seen["pane-1"];
     expect(plan.unconnected?.cause).toBe("plan-failed");
@@ -264,7 +264,7 @@ describe("MCP servers through the plan", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(inputs).toEqual([undefined]);
   });

@@ -13,7 +13,7 @@ import {
   skillsState,
   stagedSkills,
   W1,
-  ws,
+  project as makeProject,
 } from "./planTestSupport";
 
 /**
@@ -41,7 +41,7 @@ describe("cwd plantings through the plan", () => {
       ...over,
     },
   });
-  const facts = { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess, armCwd };
+  const facts = { paneId: "pane-9", project: W1, cwd: "/repo", stagedSkills, mcpAccess, armCwd };
 
   it("plants what the plugin declares for a spawn, as one complete set for that cwd", async () => {
     skillsState.views = {
@@ -49,11 +49,11 @@ describe("cwd plantings through the plan", () => {
       skills: [{ name: "a", content: "---\ndescription: A\n---\n" }],
     };
     h.register(arming());
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     expect(armState.calls).toEqual([
       [
         "claude",
-        { pluginId: "test-plugin", workspaceId: "ws-1", cwd: "/repo", arms: planted, skillsDir: "/staged/skills" },
+        { pluginId: "test-plugin", projectId: "ws-1", cwd: "/repo", arms: planted, skillsDir: "/staged/skills" },
       ],
     ]);
   });
@@ -90,7 +90,7 @@ describe("cwd plantings through the plan", () => {
         },
       }),
     );
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     expect(armState.calls).toHaveLength(1);
   });
 
@@ -109,7 +109,7 @@ describe("cwd plantings through the plan", () => {
   it("never plants for a remote pane — its agent's directory is on the remote host", async () => {
     h.register(arming());
     await h.mount(
-      ws([{ id: "pane-1", agentType: "claude", location: { kind: "remote", endpoint: "ws://vps:4500" } }]),
+      makeProject([{ id: "pane-1", agentType: "claude", location: { kind: "remote", endpoint: "ws://vps:4500" } }]),
     );
     expect(armState.calls).toEqual([]);
   });
@@ -122,19 +122,19 @@ describe("cwd plantings through the plan", () => {
         },
       }),
     );
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     expect(armState.calls).toEqual([]);
   });
 
   it("asks nothing of an agent that declares no plantings", async () => {
     h.register(adopting);
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     expect(armState.calls).toEqual([]);
   });
 
   it("hands over an empty set too — it takes back what an earlier launch planted", async () => {
     h.register(arming({ "arm.plan": () => {} }));
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(makeProject([{ id: "pane-1", agentType: "claude" }]));
     expect(armState.calls.map(([, request]) => request.arms)).toEqual([[]]);
   });
 
@@ -142,8 +142,8 @@ describe("cwd plantings through the plan", () => {
     let release!: () => void;
     const held = new Promise<void>((resolve) => (release = resolve));
     h.register(arming({ "spawn.plan": async () => held }));
-    const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
-    const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills, mcpAccess, armCwd });
+    const [project] = makeProject([{ id: "pane-1", agentType: "claude" }]);
+    const facts = paneSpawnFacts(project, project.panes[0], "/repo", { stagedSkills, mcpAccess, armCwd });
     const building = buildStartPlan(plugins, "claude", facts, ctx, null, null, { op: 1, index: 0 }, () => true);
     dropPaneSpawnSpec("pane-1");
     release();

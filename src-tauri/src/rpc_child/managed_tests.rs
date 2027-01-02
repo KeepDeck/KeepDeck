@@ -39,7 +39,7 @@ fn held_service() {
     });
     let root = Path::new(&dir);
     let address = std::env::args().next_back().unwrap();
-    let listener = UnixListener::bind(address.strip_prefix("ws+unix://").unwrap()).unwrap();
+    let listener = UnixListener::bind(address.strip_prefix("project+unix://").unwrap()).unwrap();
     let pid = std::process::id();
     fs::write(root.join("pid"), pid.to_string()).unwrap();
     let initialize = || {
@@ -100,7 +100,7 @@ fn plan(root: &Path) -> SharedService {
         env: vec![("RPC_TEST_DIR".into(), root.to_str().unwrap().into())],
         inherit_env: None,
         ready: Readiness::UnixSocket {
-            prefix: "ws+unix://".into(),
+            prefix: "project+unix://".into(),
             probe: Some(WebSocketProbe {
                 method: "initialize".into(),
                 params: "{}".into(),

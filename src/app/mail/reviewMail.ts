@@ -1,5 +1,5 @@
 import { createReviewFeed } from "../reviewFeed";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import { reviewMail, type ReviewInbox } from "../../ipc/reviewMail";
 import { reviewMailBody } from "../../presentation/reviewNoticeWords";
 import type { MailManager, ReviewRoute } from "./mailManager";
@@ -8,7 +8,7 @@ type Address = Omit<ReviewInbox, "items" | "recent">;
 
 export function createReviewMail(
   manager: () => MailManager | null,
-  workspaces: () => readonly Workspace[],
+  projects: () => readonly Project[],
   session: (pane: string) => number | null,
   port = reviewMail,
 ) {
@@ -16,12 +16,12 @@ export function createReviewMail(
   const feed = createReviewFeed(port.changed, collect);
 
   function bind(key: string, address: Address): ReviewRoute {
-    const { workspace, instance, team, pane, assignmentUuid } = address;
+    const { project: projectId, instance, team, pane, assignmentUuid } = address;
     const route: ReviewRoute = {
       session: address.session,
       current() {
         if (!feed.active() || routes.get(key) !== route || session(pane) !== route.session) return false;
-        const seat = workspaces().find(ws => ws.id === workspace && ws.instance === instance)
+        const seat = projects().find(project => project.id === projectId && project.instance === instance)
           ?.panes.find(candidate => candidate.id === pane);
         return seat?.team.teamId === team && seat.team.assignmentUuid === assignmentUuid;
       },
@@ -50,7 +50,7 @@ export function createReviewMail(
       const route = routes.get(key) ?? bind(key, address);
       function accept(item: ReviewInbox["items"][number], mode: "history" | "unread") {
         if (!route.current()) return;
-        const link = { workspace: address.workspace, review: item.review, publication: item.publication };
+        const link = { project: address.project, review: item.review, publication: item.publication };
         return manager()?.acceptReview(address.pane, route, item.id, link, reviewMailBody(item), mode);
       }
       // Restore newest first, only into free slots. Pending mail can evict

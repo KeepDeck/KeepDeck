@@ -1,6 +1,6 @@
 //! Execute one explicit action on a stopped, ordinary two-head merge or
 //! linear pick rebase. The caller serializes the whole repository and pins
-//! the active workspace for the duration of this call.
+//! the active project for the duration of this call.
 use super::plan::Kind as Integration;
 use super::{exists, marker, oid, Operation, Progress, RebaseBackend};
 use crate::checkout::Checkout;

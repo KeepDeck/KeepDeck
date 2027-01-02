@@ -76,8 +76,8 @@ impl Doors for AppDoors {
             Clean::BranchAt { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Branch),
             Clean::TagHead { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Tag).map_err(Into::into),
             Clean::Disarm { dir } => self.stores.disarm(dir).map_err(Into::into),
-            Clean::Stores { workspace } => self.stores.forget(workspace).map_err(Into::into),
-            Clean::Retain { workspaces } => self.stores.retain(workspaces).map_err(Into::into),
+            Clean::Stores { project } => self.stores.forget(project).map_err(Into::into),
+            Clean::Retain { projects } => self.stores.retain(projects).map_err(Into::into),
             Clean::Discard { plugin, paths } => self.stores.discard(plugin, paths).map_err(Into::into),
         }
     }

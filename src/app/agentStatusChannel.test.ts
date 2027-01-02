@@ -3,14 +3,14 @@ import { isJsonRecord, type AgentStatus } from "@keepdeck/plugin-api";
 import { onAgentStatus } from "../ipc/status";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import type { TerminalFact } from "../ipc/generated/terminal/TerminalFact";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import { createAgentStatusChannel } from "./agentStatusChannel";
 import type { HookReplies } from "./mail/hookReply";
 import { createAgentStatusTracker } from "./agentStatusTracker";
 import { createPaneAttribution } from "./paneAttribution";
 import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 
 vi.mock("../ipc/status", () => ({ onAgentStatus: vi.fn() }));
@@ -35,10 +35,10 @@ describe("a compaction on its way to the role", () => {
       return () => {};
     });
     const deck = createDeckStore();
-    createDeckActions(deck).createWorkspace(
+    createDeckActions(deck).createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
         folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
@@ -52,7 +52,7 @@ describe("a compaction on its way to the role", () => {
       { list: () => [{ entry: { id: "kimi", status } }], subscribe: () => () => {} },
       tracker,
       { paneOf: () => "pane-1", subscribe: () => () => {}, state: () => ({ kind: "live", session: 7 }), canReport: () => true },
-      createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, slot: () => ({ kind: "live", session: 7 }), swapSources: () => [] }),
+      createPaneAttribution({ projects: () => deck.getSnapshot().projects, reports: () => true, slot: () => ({ kind: "live", session: 7 }), swapSources: () => [] }),
       { subscribe: () => () => {} },
       undefined,
       undefined,
@@ -90,7 +90,7 @@ describe("a compaction on its way to the role", () => {
 
 it("reads only the named slot for process, conversation and terminal updates", () => {
   vi.mocked(onAgentStatus).mockResolvedValue(() => {});
-  const deck = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["p", "q"])] }));
+  const deck = createDeckStore(deckState({ projects: [teamedProject("ws-1", ["p", "q"])] }));
   let changed!: (id: string) => void;
   let began!: (id: string) => void;
   let tell!: (fact: TerminalFact) => void;
@@ -99,7 +99,7 @@ it("reads only the named slot for process, conversation and terminal updates", (
     subscribe(fn) { changed = fn; return () => {}; },
     onSessionBegan(fn) { began = fn; return () => {}; },
     paneOf: (id) => id === 8 ? "q" : null, state, canReport: () => true,
-  }, createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
+  }, createPaneAttribution({ projects: () => deck.getSnapshot().projects, reports: () => true, swapSources: () => [] }),
   { subscribe: () => () => {} }, undefined, undefined, { subscribe(fn) { tell = fn; return () => {}; } });
   state.mockClear();
   changed("q");
@@ -127,8 +127,8 @@ describe("a failure belongs to one launch and conversation", () => {
       return { kind } as const;
     };
     const deck = createDeckStore();
-    createDeckActions(deck).createWorkspace(seatOnRoot({
-      id: "ws-1", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
+    createDeckActions(deck).createProject(seatOnRoot({
+      id: "ws-1", instance: createProjectInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
       panes: [{ id: "p", agentType: "test", session: { id: "same", boundAt: "2026-12-25T00:00:00Z" } }],
     }));
     const tracker = createAgentStatusTracker();
@@ -139,7 +139,7 @@ describe("a failure belongs to one launch and conversation", () => {
         : { kind: "turn-failed", at, error: "APIError", httpStatus: 429 },
     };
     const attribution = createPaneAttribution({
-      workspaces: () => deck.getSnapshot().workspaces, reports: available, slot, swapSources: () => [],
+      projects: () => deck.getSnapshot().projects, reports: available, slot, swapSources: () => [],
     });
     createAgentStatusChannel(deck,
       { list: () => [{ entry: { id: "test", status: reports } }], subscribe: () => () => {} }, tracker,

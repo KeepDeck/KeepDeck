@@ -55,8 +55,8 @@ import {
 } from "../../presentation/tasks";
 import type { HeldBoard } from "../../presentation/tasks/boardView";
 
-/** How the list of the workspace's board is laid out, as the deck keeps it —
- * the workspace's view: what it is grouped by and what is folded in it, with
+/** How the list of the project's board is laid out, as the deck keeps it —
+ * the project's view: what it is grouped by and what is folded in it, with
  * the writes of both. */
 export interface BoardFolds {
   by: TasksBy;
@@ -94,7 +94,7 @@ export function useBoardScreen(opensOn: () => ScreenState, onFocus: (taskId: str
     },
     [onFocus, onClose],
   );
-  // Off the screen — Tasks closed, or on another workspace — its form is
+  // Off the screen — Tasks closed, or on another project — its form is
   // left like any other way: an answer on its way to it opens nothing.
   useLayoutEffect(
     () => () => {
@@ -105,40 +105,40 @@ export function useBoardScreen(opensOn: () => ScreenState, onFocus: (taskId: str
   return { screen, run, onScreen };
 }
 
-/** The workspace's artifacts, for the attachments of the open task and of
+/** The project's artifacts, for the attachments of the open task and of
  * the one in the form: read while either is open and again when the registry
  * changes. A list once read stands until the next answer. */
 export function useTaskArtifacts(
   artifactReads: ArtifactsRegistryReadPort,
-  workspaceId: string | null,
+  projectId: string | null,
   focus: string | null,
   composing: boolean,
 ): ArtifactsRegistry {
   const on = artifactsDoorOpen(useSettings());
-  const [artifacts, setArtifacts] = useState<{ ws: string; registry: ArtifactsRegistry } | null>(null);
+  const [artifacts, setArtifacts] = useState<{ project: string; registry: ArtifactsRegistry } | null>(null);
   const artifactRevision = useSyncExternalStore(artifactChanges.subscribe, artifactChanges.revision, artifactChanges.revision);
   useEffect(() => {
-    if (!on || workspaceId === null || (focus === null && !composing)) return;
+    if (!on || projectId === null || (focus === null && !composing)) return;
     let live = true;
     void artifactReads
-      .list({ workspaceId })
+      .list({ projectId })
       .then((rows) => {
-        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "read", artifacts: rows } });
+        if (live) setArtifacts({ project: projectId, registry: { kind: "read", artifacts: rows } });
       })
       .catch(() => {
-        if (live) setArtifacts({ ws: workspaceId, registry: { kind: "failed" } });
+        if (live) setArtifacts({ project: projectId, registry: { kind: "failed" } });
       });
     return () => {
       live = false;
     };
-  }, [on, artifactReads, workspaceId, focus, composing, artifactRevision]);
+  }, [on, artifactReads, projectId, focus, composing, artifactRevision]);
   if (!on) return { kind: "off" };
-  return artifacts !== null && artifacts.ws === workspaceId ? artifacts.registry : { kind: "reading" };
+  return artifacts !== null && artifacts.project === projectId ? artifacts.registry : { kind: "reading" };
 }
 
 /**
  * What the list `key` folds, a team's or that of all (`choiceKey`): its status groups,
- * the workspace's view, kept across openings and launches. A
+ * the project's view, kept across openings and launches. A
  * team whose groups the person has not touched folds what the app-wide
  * setting of earlier builds holds, or the default; the setting is read and
  * never written. `folded` is one token of the person's folds too: the list

@@ -62,7 +62,7 @@ fn ready() -> State {
     step(&opened(), Event::Loaded { generation: 1, attempt: 0, read: Read::Nothing })
 }
 
-/// A ready board's life ended: its workspace forgotten, its rows deleted.
+/// A ready board's life ended: its project forgotten, its rows deleted.
 fn done() -> State {
     let forgetting = step(&ready(), Event::Forget { command: CommandId(1) });
     step(&forgetting, Event::Dropped { generation: 1, attempt: 0, result: Ok(Deleted::Cold) })
@@ -83,14 +83,14 @@ fn at(version: u64, value: State) -> At<State> {
 }
 
 fn board(version: u64, stage: BoardStage) -> Published {
-    Published::Board { ws: "ws-1".into(), life: 1, version, stage }
+    Published::Board { project: "ws-1".into(), life: 1, version, stage }
 }
 
 fn withdrawn(ids: &[u64]) -> Published {
-    Published::Withdrawn { ws: "ws-1".into(), life: 1, notices: ids.iter().map(|&id| notice(id)).collect() }
+    Published::Withdrawn { project: "ws-1".into(), life: 1, notices: ids.iter().map(|&id| notice(id)).collect() }
 }
 
-const GONE: fn() -> Published = || Published::Gone { ws: "ws-1".into(), life: 1 };
+const GONE: fn() -> Published = || Published::Gone { project: "ws-1".into(), life: 1 };
 
 /// What `sent` sends of `state` at `version`.
 fn next(sent: &mut Sent, version: u64, state: State) -> Vec<Published> {
@@ -300,7 +300,7 @@ impl Lives {
         let theirs = NewTask { team_id: Some("team-2".into()), title: "Ship the site".into(), ..NewTask::default() };
         taken_and_saved(&mut second, ask(3, Op::Create { task: theirs, uid: "uid-site".into(), blocks: None }), 9);
         let teams = Some(std::collections::BTreeSet::from(["team-1".to_string()]));
-        let released = Event::WorkspaceFacts { teams, leaving: Default::default(), observed_at: 1_035, forgotten: false };
+        let released = Event::ProjectFacts { teams, leaving: Default::default(), observed_at: 1_035, forgotten: false };
         second.push(step(second.last().expect("a state"), released));
 
         // The first task copied; the write refused with a conflict, another's
@@ -471,7 +471,7 @@ impl Lives {
             for (version, state) in states.iter().enumerate() {
                 heard.extend(next(&mut sent, version as u64, state.clone()));
             }
-            heard.push(Published::Gone { ws: states[0].ws.clone(), life: states[0].life });
+            heard.push(Published::Gone { project: states[0].project.clone(), life: states[0].life });
         }
         heard
     }
@@ -658,7 +658,7 @@ fn each_change_withdrawn_is_told_once() {
 #[test]
 fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     let json = |message: Published| serde_json::to_value(message).unwrap();
-    assert_eq!(json(board(3, BoardStage::Loading)), serde_json::json!({ "kind": "board", "ws": "ws-1", "life": 1, "version": 3, "stage": { "kind": "loading" } }));
+    assert_eq!(json(board(3, BoardStage::Loading)), serde_json::json!({ "kind": "board", "project": "ws-1", "life": 1, "version": 3, "stage": { "kind": "loading" } }));
     let fault = BoardStage::Unreadable { fault: LoadFault::Inconsistent { detail: "rows".into() } };
     assert_eq!(json(board(3, fault))["stage"], serde_json::json!({ "kind": "unreadable", "fault": { "kind": "inconsistent", "detail": "rows" } }));
     let mut sent = Sent::of(&opened());
@@ -666,13 +666,13 @@ fn what_is_published_reads_on_the_page_as_its_generated_types_say() {
     assert_eq!((ready["stage"]["kind"].clone(), ready["stage"]["board"]["rev"].clone()), (serde_json::json!("ready"), serde_json::json!(0)));
     let delta = json(next(&mut sent, 2, made(&self::ready(), "first")).remove(0));
     let fields: Vec<&str> = delta.as_object().unwrap().keys().map(String::as_str).collect();
-    let mut expected = ["kind", "ws", "life", "from", "to", "rev", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
+    let mut expected = ["kind", "project", "life", "from", "to", "rev", "changed", "born", "removed", "teams", "teamsGone", "log", "details", "news", "queue", "saving"];
     expected.sort_unstable();
     assert_eq!(fields, expected, "the delta's own fields and its changes, side by side");
     assert_eq!(delta["kind"], serde_json::json!("delta"));
     let notice = serde_json::json!({ "id": 1, "rev": 1, "tasks": ["task-1"], "by": { "kind": "person" }, "asked": { "kind": "edit" }, "refusal": { "kind": "unknown-task", "id": "task-1" } });
-    assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "ws": "ws-1", "life": 1, "notices": [notice] }));
-    assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "ws": "ws-1", "life": 1 }));
+    assert_eq!(json(withdrawn(&[1])), serde_json::json!({ "kind": "withdrawn", "project": "ws-1", "life": 1, "notices": [notice] }));
+    assert_eq!(json(GONE()), serde_json::json!({ "kind": "gone", "project": "ws-1", "life": 1 }));
 }
 
 #[tokio::test]

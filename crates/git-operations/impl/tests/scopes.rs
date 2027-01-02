@@ -6,7 +6,7 @@ use keepdeck_git_operations::domain::wire::{
 };
 use keepdeck_git_operations::domain::Roots;
 use keepdeck_git_operations::infrastructure::GitOperations;
-use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, TeamId, WorkspaceId};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveProject, TeamId, ProjectId};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -43,7 +43,7 @@ fn stamp(path: &Path) -> Option<String> {
 
 fn target() -> GitTarget {
     GitTarget {
-        workspace: WorkspaceId("ws-1".into()),
+        project: ProjectId("ws-1".into()),
         instance: "first".into(),
         assigned_at: 4,
         team: None, folder_id: Some("root".into()), linked: None,
@@ -51,7 +51,7 @@ fn target() -> GitTarget {
 }
 
 fn roots(dir: &Path) -> Roots {
-    let workspace = LiveWorkspace {
+    let project = LiveProject {
         instance: "first".into(),
         assigned_at: 4,
         generation: 1,
@@ -68,8 +68,8 @@ fn roots(dir: &Path) -> Roots {
     Roots {
         version: 1,
         live: LiveRoots(Arc::new(BTreeMap::from([(
-            target().workspace,
-            Arc::new(workspace),
+            target().project,
+            Arc::new(project),
         )]))),
     }
 }
@@ -96,7 +96,7 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     fs::write(core.join("change"), b"local to core").unwrap();
 
     let mut before = roots(&core);
-    let project = Arc::make_mut(Arc::make_mut(&mut before.live.0).get_mut(&target().workspace).unwrap());
+    let project = Arc::make_mut(Arc::make_mut(&mut before.live.0).get_mut(&target().project).unwrap());
     let common = k0.join(".git");
     for (id, path, generation) in [("k0", &k0, 3), ("same-common", &occupied, 4)] {
         project.git_folders.insert(id.into(), LiveGitFolder {
@@ -166,7 +166,7 @@ async fn project_worktrees_reads_verified_repositories_without_changing_the_loca
     let updated = {
         let mut next = published.lock().unwrap();
         next.version += 1;
-        let project = Arc::make_mut(Arc::make_mut(&mut next.live.0).get_mut(&target().workspace).unwrap());
+        let project = Arc::make_mut(Arc::make_mut(&mut next.live.0).get_mut(&target().project).unwrap());
         project.git_folders.clear();
         next.clone()
     };
@@ -190,7 +190,7 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     let team = TeamId("team-a".into());
     selected.team = Some(GitTeam { id: team.clone(), assigned_at: 4 });
     selected.folder_id = None;
-    let row = Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&selected.workspace).unwrap());
+    let row = Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&selected.project).unwrap());
     row.teams.insert(team.clone(), row.folders["root"].clone());
     let latest = state.clone();
     let service = GitOperations::start(
@@ -213,7 +213,7 @@ async fn review_access_expires_with_the_original_worktree_and_activation() {
     std::fs::remove_file(&alias).unwrap();
     std::os::unix::fs::symlink(dir, &alias).unwrap();
     let mut moved = state.live.clone();
-    let row = Arc::make_mut(Arc::make_mut(&mut moved.0).get_mut(&selected.workspace).unwrap());
+    let row = Arc::make_mut(Arc::make_mut(&mut moved.0).get_mut(&selected.project).unwrap());
     row.teams.get_mut(&team).unwrap().generation += 1;
     assert!(permit.hold(&moved).is_none());
     let key = service.discover(owner.clone(), selected, 2).await.unwrap().scope;
@@ -572,7 +572,7 @@ async fn discovery_reports_an_unreadable_local_head_and_can_retry_after_repair()
 }
 
 #[tokio::test]
-async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallback() {
+async fn a_team_has_its_own_detached_checkout_and_never_uses_a_project_fallback() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     git(dir, &["init", "-q", "-b", "main"]);
@@ -584,7 +584,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
     let team = TeamId("team-a".into());
     Arc::make_mut(
         Arc::make_mut(&mut state.live.0)
-            .get_mut(&target().workspace)
+            .get_mut(&target().project)
             .unwrap(),
     )
     .teams
@@ -715,7 +715,7 @@ async fn a_team_has_its_own_detached_checkout_and_never_uses_a_workspace_fallbac
         next.version += 1;
         Arc::make_mut(
             Arc::make_mut(&mut next.live.0)
-                .get_mut(&target().workspace)
+                .get_mut(&target().project)
                 .unwrap(),
         )
         .teams
@@ -1728,11 +1728,11 @@ async fn opening_a_locked_worktree_checks_the_selected_registration_on_disk() {
     let path = linked.to_str().unwrap();
     git(&dir, &["worktree", "add", "--lock", "--detach", path]);
     let mut state = roots(&dir);
-    let workspace = Arc::make_mut(&mut state.live.0).get_mut(&target().workspace).unwrap();
-    let workspace = Arc::make_mut(workspace);
+    let project = Arc::make_mut(&mut state.live.0).get_mut(&target().project).unwrap();
+    let project = Arc::make_mut(project);
     let common = dir.join(".git");
-    workspace.git_folders.insert("root".into(), LiveGitFolder {
-        directory: workspace.folders["root"].clone(),
+    project.git_folders.insert("root".into(), LiveGitFolder {
+        directory: project.folders["root"].clone(),
         identity: stamp(&dir).unwrap(),
         root: dir.to_str().unwrap().into(),
         common: common.to_str().unwrap().into(),
@@ -3384,13 +3384,13 @@ async fn setup_only_writes_the_selected_live_root_and_consumes_approval_once() {
     use keepdeck_git_operations::domain::wire::{GitConflictOutcome, GitSetup};
     use keepdeck_git_operations::infrastructure::Write;
     let home = tempfile::tempdir().unwrap();
-    let workspace = home.path().join("project");
+    let project = home.path().join("project");
     let other = home.path().join("team");
-    std::fs::create_dir(&workspace).unwrap();
+    std::fs::create_dir(&project).unwrap();
     std::fs::create_dir(&other).unwrap();
     let team = TeamId("team".into());
-    let mut state = roots(&workspace);
-    Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&target().workspace).unwrap())
+    let mut state = roots(&project);
+    Arc::make_mut(Arc::make_mut(&mut state.live.0).get_mut(&target().project).unwrap())
         .teams.insert(team.clone(), LiveDirectory {
             cwd: other.to_str().unwrap().into(), assigned_at: 5, generation: 2,
         });
@@ -3421,14 +3421,14 @@ async fn setup_only_writes_the_selected_live_root_and_consumes_approval_once() {
     assert_eq!(discover(selected.clone(), 3).await, Err(GitFailure::NotCheckout));
     assert_eq!(init(3).await, Ok(GitConflictOutcome::Completed));
     assert_eq!(init(3).await, Err(GitFailure::Revoked));
-    assert!(!workspace.join(".git").exists());
+    assert!(!project.join(".git").exists());
     let scope = discover(selected, 4).await.unwrap();
     assert!(matches!(scope.head, GitHead::Unborn { .. }));
     assert_eq!(init(4).await, Err(GitFailure::Revoked));
-    std::fs::write(workspace.join(".git"), b"broken").unwrap();
+    std::fs::write(project.join(".git"), b"broken").unwrap();
     assert_eq!(discover(target(), 5).await, Err(GitFailure::Unavailable));
     assert_eq!(init(5).await, Err(GitFailure::Revoked));
-    assert_eq!(std::fs::read(workspace.join(".git")).unwrap(), b"broken");
+    assert_eq!(std::fs::read(project.join(".git")).unwrap(), b"broken");
 }
 
 #[tokio::test]

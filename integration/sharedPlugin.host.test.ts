@@ -126,7 +126,7 @@ describe("a fourth built-in shared agent", () => {
     await host().until("the terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
     expect(paneUsesSharedService(pane)).toBe(false);
-    expect(await d.tools(pane)).toContain("workspace_list");
+    expect(await d.tools(pane)).toContain("project_list");
   });
 
   it("refuses clientConfig without a registered native adapter", async () => {

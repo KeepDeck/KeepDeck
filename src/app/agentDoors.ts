@@ -17,9 +17,9 @@ import type { AgentDialogResult, AgentLocation } from "../presentation/agentDial
 import type { SessionHandle } from "../domain/journal";
 import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
-import { findTeam, findWorkspaceByRef, NO_AGENT_MESSAGE, WORKSPACE_GONE_MESSAGE, type Workspace } from "../domain/deck";
+import { findTeam, findProjectByRef, NO_AGENT_MESSAGE, PROJECT_GONE_MESSAGE, type Project } from "../domain/deck";
 import { agentDraftFromRequest, type IntentOutcome } from "../domain/lifecycle";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { teamPlaceOutcomeText } from "../presentation/newTeamPlace";
 import type { AgentOrchestrator, ContinueOptions } from "./agentOrchestrator";
@@ -29,9 +29,9 @@ import { directoryUsers, unavailableTarget } from "../presentation/sharedDirecto
 
 /** A confirmed dialog: what it was opened for, and what the person chose. */
 export interface DoorRequest {
-  /** The exact workspace lifetime the dialog opened for — a replacement
+  /** The exact project lifetime the dialog opened for — a replacement
    * under the same public id is not it. */
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   target: AgentDialogTarget;
   result: AgentDialogResult;
   /** Whether the person still waits for the team's form. Asked once its place
@@ -56,7 +56,7 @@ export type DoorOutcome =
 /** A recorded session resumed onto a team without the dialog — the empty
  * team's sessions list, where the role is the one thing asked. */
 export interface ResumeRequest {
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   teamId: string;
   handle: SessionHandle;
   role: string;
@@ -67,15 +67,15 @@ export interface AgentDoors {
   resumeSession(request: ResumeRequest): Promise<DoorOutcome>;
   /** The word on a folder picked for a new team, or for the standing `team`.
    * Asked while the form stands: nothing is saved by it. */
-  directory(workspace: WorkspaceRef, path: string, team?: string): Promise<TeamTargetPreview>;
+  directory(project: ProjectRef, path: string, team?: string): Promise<TeamTargetPreview>;
 }
 
 export interface AgentDoorsDeps {
   orchestrator: Pick<AgentOrchestrator, "createTeam" | "changeTeamTarget" | "createPane" | "resumeSession" | "forkSession">;
   deck: {
-    workspaces(): Workspace[];
+    projects(): Project[];
     /** The dialog opens on it next time; null = the CLI's own settings. */
-    rememberModel(ref: WorkspaceRef, agentType: string, choice: ModelChoice | null): void;
+    rememberModel(ref: ProjectRef, agentType: string, choice: ModelChoice | null): void;
   };
   /** The stage's writer: the team just made is entered — where the
    * person's attention is. */
@@ -115,32 +115,32 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   async function land(door: DoorName, site: TeamSite, send: (site: TeamSite) => Promise<IntentOutcome>): Promise<DoorOutcome> {
     const go = async (share: boolean) => answered(door, await send(site.kind === "checked" ? { ...site, share } : site));
     if (site.kind === "checked" && site.users.length) {
-      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), site.users), path: site.checked.cwd, head: site.checked.git?.head ?? null, anyway: () => go(true) };
+      return { kind: "ask-shared", users: directoryUsers(deck.projects(), site.users), path: site.checked.cwd, head: site.checked.git?.head ?? null, anyway: () => go(true) };
     }
     return go(false);
   }
 
   /** The "+ Team" door: a team and nothing else — no agent lands here. */
-  async function makeTeam(ws: Workspace, workspace: WorkspaceRef, name: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
-    const birth = await teamBirth(ws, name, location, deps.previewTeamTarget);
+  async function makeTeam(currentProject: Project, project: ProjectRef, name: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
+    const birth = await teamBirth(currentProject, name, location, deps.previewTeamTarget);
     if (!wanted()) return DONE;
     if (birth.kind === "taken") return refused("team", `A team called “${birth.name}” already exists here.`);
     if (birth.kind !== "ready") return refused("team", unavailableTarget(birth));
     return land("team", birth.site, async (site) => {
-      const made = await orchestrator.createTeam({ workspace, name, site });
-      if (made.kind === "accepted" && made.minted.team !== null && wanted()) void stage.enterTeam(workspace.id, made.minted.team);
+      const made = await orchestrator.createTeam({ project, name, site });
+      if (made.kind === "accepted" && made.minted.team !== null && wanted()) void stage.enterTeam(project.id, made.minted.team);
       return made;
     });
   }
 
   /** The "Change working directory…" door: the team's next sessions start
    * there, and the ones it has keep their own folders. */
-  async function moveTeam(workspace: WorkspaceRef, teamId: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
-    const place = await placeSite(workspace, location, deps.previewTeamTarget, teamId);
+  async function moveTeam(project: ProjectRef, teamId: string, location: AgentLocation, wanted: () => boolean): Promise<DoorOutcome> {
+    const place = await placeSite(project, location, deps.previewTeamTarget, teamId);
     if (!wanted()) return DONE;
     if (place.kind !== "ready") return refused("place", unavailableTarget(place));
     const previous = location.kind === "new" ? location.previous : undefined;
-    return land("place", place.site, (site) => orchestrator.changeTeamTarget(workspace, teamId, site, previous));
+    return land("place", place.site, (site) => orchestrator.changeTeamTarget(project, teamId, site, previous));
   }
 
   /** A recorded session continued onto a member's team — resumed in place,
@@ -149,41 +149,41 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
    * now, not as a dialog saw it. The role rides along, and the landing
    * honours it or refuses it. The person asked for it. */
   async function continueOnto(
-    workspace: WorkspaceRef,
+    project: ProjectRef,
     teamId: string,
     session: NonNullable<AgentDialogResult["session"]>,
     opts: { name?: string; yolo?: boolean; role: string },
   ): Promise<DoorOutcome> {
-    const ws = findWorkspaceByRef(deck.workspaces(), workspace);
-    const live = ws ? findTeam(ws, teamId) : undefined;
-    if (!live) return refused(session.mode, WORKSPACE_GONE_MESSAGE);
+    const currentProject = findProjectByRef(deck.projects(), project);
+    const live = currentProject ? findTeam(currentProject, teamId) : undefined;
+    if (!live) return refused(session.mode, PROJECT_GONE_MESSAGE);
     const options: ContinueOptions = { ...opts, team: teamId, asker: "user" };
     if (session.mode === "resume") {
-      return answered("resume", await orchestrator.resumeSession(workspace.id, session.handle, options));
+      return answered("resume", await orchestrator.resumeSession(project.id, session.handle, options));
     }
     if (live.location.kind !== "attached") return refused("fork", "the team's directory is not there yet");
-    return answered("fork", await orchestrator.forkSession(workspace.id, session.handle, options));
+    return answered("fork", await orchestrator.forkSession(project.id, session.handle, options));
   }
 
   return {
-    directory: (workspace, path, team) => chosenDirectory(workspace, path, deps.previewTeamTarget, team),
+    directory: (project, path, team) => chosenDirectory(project, path, deps.previewTeamTarget, team),
 
-    resumeSession: ({ workspace, teamId, handle, role }) => continueOnto(workspace, teamId, { mode: "resume", handle }, { role }),
+    resumeSession: ({ project, teamId, handle, role }) => continueOnto(project, teamId, { mode: "resume", handle }, { role }),
 
-    async confirm({ workspace, target, result, wanted = () => true }) {
-      const ws = findWorkspaceByRef(deck.workspaces(), workspace);
-      if (!ws) {
+    async confirm({ project, target, result, wanted = () => true }) {
+      const currentProject = findProjectByRef(deck.projects(), project);
+      if (!currentProject) {
         // Said rather than returned quietly: the dialog has already closed,
         // so silence is an agent the person asked for that never appears.
-        return refused(doorOf(target), WORKSPACE_GONE_MESSAGE);
+        return refused(doorOf(target), PROJECT_GONE_MESSAGE);
       }
       if (target.kind === "team-place") {
         if (!result.location) throw new Error("a team's place was confirmed without one");
-        return moveTeam(workspace, target.teamId, result.location, wanted);
+        return moveTeam(project, target.teamId, result.location, wanted);
       }
       if (target.kind === "new-team") {
         if (!result.location) throw new Error("a new team was confirmed without a place");
-        return makeTeam(ws, workspace, result.teamName ?? target.suggestedName, result.location, wanted);
+        return makeTeam(currentProject, project, result.teamName ?? target.suggestedName, result.location, wanted);
       }
       const { agentType } = result;
       if (!agentType?.trim()) return refused("member", NO_AGENT_MESSAGE);
@@ -193,7 +193,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       // Lifecycle rechecks the selected session at the door.
       const { session } = result;
       if (session) {
-        return continueOnto(workspace, target.teamId, session, {
+        return continueOnto(project, target.teamId, session, {
           name: result.name,
           yolo: result.yolo,
           role,
@@ -202,7 +202,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       // A fresh member, joining its team by id — the directory is the
       // team's, not the dialog's to choose. The person asked for it.
       const seated = await orchestrator.createPane({
-        workspace,
+        project,
         pane: agentDraftFromRequest(agentType, result),
         team: target.teamId,
         role,
@@ -210,7 +210,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
       });
       const { modelChoice, remoteEndpoint } = result;
       if (seated.kind === "accepted" && modelChoice !== undefined && !remoteEndpoint) {
-        deck.rememberModel(workspace, agentType, modelChoice);
+        deck.rememberModel(project, agentType, modelChoice);
       }
       return answered("member", seated);
     },

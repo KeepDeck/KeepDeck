@@ -214,7 +214,7 @@ export async function dismissUpdate(): Promise<void> {
 }
 
 /** Swap the downloaded bundle into place and relaunch. Only meaningful from
- * `ready`; deck and sessions survive through workspace persistence. */
+ * `ready`; deck and sessions survive through project persistence. */
 export async function restartToUpdate(): Promise<void> {
   const pending = update;
   if (state.phase !== "ready" || !pending) return;

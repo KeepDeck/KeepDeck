@@ -331,10 +331,10 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
     });
 
     /** Usage from before teams were recorded: only the session journal knows
-     * its team, and forgets the workspace when that is closed. */
-    it("keeps the team of old usage when its workspace is closed", async () => {
+     * its team, and forgets the project when that is closed. */
+    it("keeps the team of old usage when its project is closed", async () => {
       const d = await open();
-      const { ws, paneId, session } = await agentFollowed(d);
+      const { project, paneId, session } = await agentFollowed(d);
       await writes(d, paneId, line([{ id: "a", tokens: { input: 100, output: 20 } }]));
       await until("the call is counted", () => d.usage.spent(session).calls === 1);
       const [recorded] = d.usage.teams(session);
@@ -342,12 +342,12 @@ describe("usage and limits kept, on the host", { timeout: 60_000 }, () => {
       expect(recorded.source).toBe("recorded");
       await d.closeAgent(paneId);
       const next = await again(d, "quit", () => forgetTeams(host().home));
-      const consent = await next.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
-      const workspace = { id: ws.id, instance: next.workspace().instance };
-      expect((await next.runtime.orchestrator.close({ kind: "workspace", workspace, consent })).kind).toBe("accepted");
-      await until("the workspace is gone, and its journal with it", () => {
-        const { journal, workspaces } = next.runtime.deckStore.getSnapshot();
-        return workspaces.length === 0 && !(ws.id in journal.records) && journal.tail.length === 0;
+      const consent = await next.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } });
+      const projectRef = { id: project.id, instance: next.project().instance };
+      expect((await next.runtime.orchestrator.close({ kind: "project", project: projectRef, consent })).kind).toBe("accepted");
+      await until("the project is gone, and its journal with it", () => {
+        const { journal, projects } = next.runtime.deckStore.getSnapshot();
+        return projects.length === 0 && !(project.id in journal.records) && journal.tail.length === 0;
       });
       const kept = [{ kind: "member", name: recorded.name, source: "journal" }];
       await until("the ledger has taken the team over", () => next.usage.teams(session)[0]?.kind === "member");

@@ -17,7 +17,7 @@ import { SCOPE, libraryScopeOf, libraryWriterOf } from "./scope";
  * exactly a skill written through the editor.
  *
  * Its own file rather than more lines in `coreCommands/index.ts`, which is
- * already 557 lines of registrations; the remaining areas (workspaces, panes,
+ * already 557 lines of registrations; the remaining areas (projects, panes,
  * spawn, surfaces) want the same split, and their suites are already separated
  * that way.
  */

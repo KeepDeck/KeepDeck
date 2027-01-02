@@ -7,11 +7,11 @@ describe("senderOf", () => {
     const source: CommandSource = {
       kind: "external",
       client: "mcp",
-      pane: { id: "pane-1", workspaceId: "ws-1", label: "Agent 1" },
+      pane: { id: "pane-1", projectId: "ws-1", label: "Agent 1" },
     };
     expect(senderOf(source)).toEqual({
       paneId: "pane-1",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       label: "Agent 1",
     });
   });
@@ -24,7 +24,7 @@ describe("senderOf", () => {
 describe("senderAddress", () => {
   const onApi = {
     paneId: "pane-1",
-    workspaceId: "ws-1",
+    projectId: "ws-1",
     label: "Claude 3",
     role: "impl-1",
     team: { id: "team-1" },
@@ -59,7 +59,7 @@ describe("senderName", () => {
     // its own copy is the one that drifted.
     const sender = {
       paneId: "pane-1",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       label: "Claude 3",
       role: "lead",
       team: { id: "team-1" },

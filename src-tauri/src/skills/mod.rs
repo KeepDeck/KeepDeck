@@ -4,13 +4,13 @@
 //! KeepDeck's own home — never inside a repo and never in any CLI's dotfiles:
 //!
 //! - `<keepdeck_home>/skills/library/global/<skill>/SKILL.md`
-//! - `<keepdeck_home>/skills/library/ws/<wsId>/<skill>/SKILL.md`
+//! - `<keepdeck_home>/skills/library/ws/<projectId>/<skill>/SKILL.md`
 //!
 //! The work itself lives one level down, each half in its own module:
 //!
 //! - [`library`] — what the user authored: listing, saving, renaming, and the
 //!   path-segment safety every name goes through
-//! - [`staging`] — the per-workspace skills a spawning agent is handed,
+//! - [`staging`] — the per-project skills a spawning agent is handed,
 //!   rebuilt from scratch on every request, and how much of them fits
 //! - [`tree`] — what of a skill's folder an agent may be handed at all: read
 //!   beneath the folder, no link out of it, nothing waited on
@@ -40,7 +40,7 @@ pub use staging::{SkillsLocks, StagingAnswer};
 pub(crate) use bundled::BUNDLED;
 pub(crate) use gates::{GateKey, GateRegistry};
 
-/// Every skill in the library, global scope first, then workspaces, names
+/// Every skill in the library, global scope first, then projects, names
 /// alphabetical — a deterministic order the UI can render as-is.
 #[tauri::command(async)]
 pub fn skills_list() -> Result<Vec<SkillDto>, String> {
@@ -99,18 +99,18 @@ struct Library<'a> {
 impl Library<'_> {
     /// One write into a scope: under the library's lock, the commit gate
     /// asked first — a closed agent writes nowhere, and a forgotten
-    /// workspace's scope takes nothing more.
+    /// project's scope takes nothing more.
     fn write_in(
         &self,
         writer: Option<&Source>,
         scope: &str,
-        ws_id: Option<&str>,
+        project_id: Option<&str>,
         write: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<(), String> {
-        self.gate.write_under(&self.lock.0, writer, ws_id, || write(&library::scope_dir(self.root, scope, ws_id)?))
+        self.gate.write_under(&self.lock.0, writer, project_id, || write(&library::scope_dir(self.root, scope, project_id)?))
     }
 
-    fn save(&self, writer: Option<&Source>, scope: &str, ws_id: Option<&str>, name: &str, content: &str, expect_new: bool) -> Result<(), String> {
+    fn save(&self, writer: Option<&Source>, scope: &str, project_id: Option<&str>, name: &str, content: &str, expect_new: bool) -> Result<(), String> {
         if scope == "bundled" {
             // The tier has no directory to write — the teaching text points
             // at the copy-into-your-own flow (a scope:'bundled' ARGUMENT is
@@ -119,7 +119,7 @@ impl Library<'_> {
                 "bundled skills ship with KeepDeck and update with it — create your own in Global (the text is selectable, copy any part)".into(),
             );
         }
-        self.write_in(writer, scope, ws_id, |dir| {
+        self.write_in(writer, scope, project_id, |dir| {
             if expect_new {
                 // Arm 3: create with a bundled name SUCCEEDS — the shadow path.
                 library::create(dir, name, content).map_err(|e| e.to_string())
@@ -134,25 +134,25 @@ impl Library<'_> {
         })
     }
 
-    fn delete(&self, writer: Option<&Source>, scope: &str, ws_id: Option<&str>, name: &str) -> Result<(), String> {
+    fn delete(&self, writer: Option<&Source>, scope: &str, project_id: Option<&str>, name: &str) -> Result<(), String> {
         if scope == "bundled" {
             return Err(
                 "bundled skills ship with KeepDeck and update with it — nothing to delete here".into(),
             );
         }
-        self.write_in(writer, scope, ws_id, |dir| {
+        self.write_in(writer, scope, project_id, |dir| {
             bundled_arm_check(dir, name)?;
             library::delete(dir, name).map_err(|e| e.to_string())
         })
     }
 
-    fn rename(&self, writer: Option<&Source>, scope: &str, ws_id: Option<&str>, from: &str, to: &str) -> Result<(), String> {
+    fn rename(&self, writer: Option<&Source>, scope: &str, project_id: Option<&str>, from: &str, to: &str) -> Result<(), String> {
         if scope == "bundled" {
             return Err(
                 "bundled skills ship with KeepDeck and update with it — nothing to rename here".into(),
             );
         }
-        self.write_in(writer, scope, ws_id, |dir| {
+        self.write_in(writer, scope, project_id, |dir| {
             bundled_arm_check(dir, from)?;
             library::rename(dir, from, to).map_err(|e| e.to_string())
         })
@@ -168,7 +168,7 @@ pub fn skills_save<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     name: String,
     content: String,
     expect_new: bool,
@@ -176,7 +176,7 @@ pub fn skills_save<R: tauri::Runtime>(
     use tauri::Manager;
     let root = skills_root()?;
     let (lock, gate) = (app.state::<SkillsLibraryLock>(), app.state::<Gate>());
-    Library { lock: &lock, gate: &gate, root: &root }.save(writer.as_ref(), &scope, ws_id.as_deref(), &name, &content, expect_new)
+    Library { lock: &lock, gate: &gate, root: &root }.save(writer.as_ref(), &scope, project_id.as_deref(), &name, &content, expect_new)
 }
 
 /// Remove one skill's directory entirely (assets included). Missing is fine.
@@ -186,11 +186,11 @@ pub fn skills_delete(
     gate: tauri::State<'_, Gate>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     name: String,
 ) -> Result<(), String> {
     let root = skills_root()?;
-    Library { lock: &lock, gate: &gate, root: &root }.delete(writer.as_ref(), &scope, ws_id.as_deref(), &name)
+    Library { lock: &lock, gate: &gate, root: &root }.delete(writer.as_ref(), &scope, project_id.as_deref(), &name)
 }
 
 /// Rename one skill by moving its whole directory — assets travel with it,
@@ -206,15 +206,15 @@ pub fn skills_rename(
     gate: tauri::State<'_, Gate>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     from: String,
     to: String,
 ) -> Result<(), String> {
     let root = skills_root()?;
-    Library { lock: &lock, gate: &gate, root: &root }.rename(writer.as_ref(), &scope, ws_id.as_deref(), &from, &to)
+    Library { lock: &lock, gate: &gate, root: &root }.rename(writer.as_ref(), &scope, project_id.as_deref(), &from, &to)
 }
 
-/// Rebuild and return the staging for one workspace — no view when the
+/// Rebuild and return the staging for one project — no view when the
 /// library holds nothing for it (callers then inject no skills at all) — and
 /// what it could not hand out whole. `excluded` are the rows the host judged
 /// to have no usable description: they stage nowhere, and never shadow a fit
@@ -224,35 +224,35 @@ pub fn skills_stage(
     locks: tauri::State<'_, SkillsLocks>,
     gates: tauri::State<'_, GateRegistry>,
     forgotten: tauri::State<'_, Gate>,
-    ws_id: String,
+    project_id: String,
     excluded: Vec<staging::ExcludedSource>,
 ) -> Result<StagingAnswer, String> {
     let root = skills_root()?;
-    keepdeck_fs::require_safe(&ws_id, "workspace id").map_err(|e| e.to_string())?;
+    keepdeck_fs::require_safe(&project_id, "project id").map_err(|e| e.to_string())?;
     // The composition root owns the feature dependency; this command sees a
     // fresh bool from the registry and staging below stays artifacts-free.
     let claimed = gates.resolve(GateKey::Artifacts);
-    let asked = staging::Asked { ws_id: &ws_id, tier: BUNDLED, claimed, excluded: &excluded };
+    let asked = staging::Asked { project_id: &project_id, tier: BUNDLED, claimed, excluded: &excluded };
     staging::stage(&locks, &forgotten, &root, tree::VIEW_MAX, &asked).map_err(|e| e.to_string())
 }
 
-/// Keep only the `live` workspaces' stagings — boot's reconciliation. The
+/// Keep only the `live` projects' stagings — boot's reconciliation. The
 /// library is user content and is never touched here.
 pub(crate) fn retain_stagings(locks: &SkillsLocks, live: &[String]) -> Result<(), String> {
     staging::prune_views(locks, &skills_root()?, live).map_err(|e| e.to_string())
 }
 
-/// One closed workspace's staging goes.
-pub(crate) fn forget_staging(locks: &SkillsLocks, ws_id: &str) -> Result<(), String> {
-    staging::forget_views(locks, &skills_root()?, ws_id).map_err(|e| e.to_string())
+/// One closed project's staging goes.
+pub(crate) fn forget_staging(locks: &SkillsLocks, project_id: &str) -> Result<(), String> {
+    staging::forget_views(locks, &skills_root()?, project_id).map_err(|e| e.to_string())
 }
 
-/// One closed workspace's authored skills go, under the library's lock: a
+/// One closed project's authored skills go, under the library's lock: a
 /// write the gate let in has landed by now, and the next one is refused.
-pub(crate) fn forget_library(lock: &SkillsLibraryLock, ws_id: &str) -> Result<(), String> {
+pub(crate) fn forget_library(lock: &SkillsLibraryLock, project_id: &str) -> Result<(), String> {
     let root = skills_root()?;
     let _held = lock.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    library::forget_workspace(&root, ws_id).map_err(|e| e.to_string())
+    library::forget_project(&root, project_id).map_err(|e| e.to_string())
 }
 
 /// Run `read` while the staged view holding `path` (a real path) stays whole
@@ -260,8 +260,8 @@ pub(crate) fn forget_library(lock: &SkillsLibraryLock, ws_id: &str) -> Result<()
 /// when `path` is inside no staged view.
 pub(crate) fn reading_staged_view<T>(locks: &SkillsLocks, path: &Path, read: impl FnOnce() -> T) -> Option<T> {
     let staging = std::fs::canonicalize(staging::staging_dir(&skills_root().ok()?)).ok()?;
-    let ws_id = staging::view_workspace(&staging, path)?;
-    Some(locks.holding(&ws_id, read))
+    let project_id = staging::view_project(&staging, path)?;
+    Some(locks.holding(&project_id, read))
 }
 
 fn skills_root() -> Result<PathBuf, String> {
@@ -274,17 +274,17 @@ pub(crate) fn root_in(home: &Path) -> PathBuf {
     home.join("skills")
 }
 
-/// Where `ws_id`'s staging lives under `home`: its view and nothing else of
-/// another workspace's.
-pub(crate) fn staging_in(home: &Path, ws_id: &str) -> PathBuf {
-    staging::staging_dir(&root_in(home)).join(ws_id)
+/// Where `project_id`'s staging lives under `home`: its view and nothing else of
+/// another project's.
+pub(crate) fn staging_in(home: &Path, project_id: &str) -> PathBuf {
+    staging::staging_dir(&root_in(home)).join(project_id)
 }
 
-/// Whether `path` is exactly a workspace's staged view under `home` — the
+/// Whether `path` is exactly a project's staged view under `home` — the
 /// folder a CLI is pointed at, not a place inside it.
 pub(crate) fn is_view_in(home: &Path, path: &Path) -> bool {
     let staging = staging::staging_dir(&root_in(home));
-    staging::view_workspace(&staging, path).is_some_and(|ws| staging::view_of(&staging.join(&ws)) == path)
+    staging::view_project(&staging, path).is_some_and(|project| staging::view_of(&staging.join(&project)) == path)
 }
 
 #[cfg(test)]
@@ -303,7 +303,7 @@ pub(crate) mod test_support {
         root.join("library").join("global")
     }
 
-    pub(crate) fn ws(root: &Path, id: &str) -> PathBuf {
+    pub(crate) fn project(root: &Path, id: &str) -> PathBuf {
         root.join("library").join("ws").join(id)
     }
 }
@@ -322,12 +322,12 @@ mod tests {
         let lib = Library { lock: &lock, gate: &gate, root: &root };
         forget.forget("ws-gone");
         forget.forget("pane-7");
-        let closed = Source { workspace: "ws-1".into(), team: None, pane: Some("pane-7".into()) };
-        let into = |writer: Option<&Source>, ws_id: &str| lib.save(writer, "workspace", Some(ws_id), "review", "---\nname: review\n---\n", true);
+        let closed = Source { project: "ws-1".into(), team: None, pane: Some("pane-7".into()) };
+        let into = |writer: Option<&Source>, project_id: &str| lib.save(writer, "project", Some(project_id), "review", "---\nname: review\n---\n", true);
         assert!(into(None, "ws-gone").unwrap_err().contains("closed"));
         assert!(into(Some(&closed), "ws-1").is_err());
         assert!(!root.join("library/ws").exists(), "nothing written");
-        into(None, "ws-1").expect("the person writes into a live workspace");
+        into(None, "ws-1").expect("the person writes into a live project");
         assert!(root.join("library/ws/ws-1/review/SKILL.md").is_file());
     }
 
@@ -358,7 +358,7 @@ mod tests {
             gate: None,
         }];
         let gate = crate::forgotten::testing::Forget::default().gate();
-        let views = staging::stage(&SkillsLocks::default(), &gate, &root, tree::VIEW_MAX, &staging::Asked { ws_id: "ws-1", tier: &tier, claimed: false, excluded: &[] })
+        let views = staging::stage(&SkillsLocks::default(), &gate, &root, tree::VIEW_MAX, &staging::Asked { project_id: "ws-1", tier: &tier, claimed: false, excluded: &[] })
             .unwrap()
             .view
             .unwrap();

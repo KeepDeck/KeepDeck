@@ -57,7 +57,7 @@ impl Discussions {
         checkout.verify().map_err(|_| Failure::Denied)?;
         let target = Target {
             resource: Resource {
-                workspace: original.workspace.clone(),
+                project: original.project.clone(),
                 instance: original.instance.clone(),
                 source: identify(&checkout).map_err(|_| Failure::Denied)?,
             },
@@ -121,7 +121,7 @@ pub(crate) enum Response {
         pane: String,
         assignment_uuid: String,
         session: u64,
-        workspace: String,
+        project: String,
         instance: String,
         team: String,
         items: Vec<Item>,
@@ -237,7 +237,7 @@ pub(super) fn collect(
                     pane: grant.pane.clone(),
                     session: grant.session,
                     assignment_uuid: uuid,
-                    workspace: grant.workspace.clone(),
+                    project: grant.project.clone(),
                     instance: grant.instance.clone(),
                     team: grant.team.clone(),
                     items,

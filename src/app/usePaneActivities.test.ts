@@ -18,7 +18,7 @@ import { statusEdge } from "../testing/values.test-support";
  * the marks in `presentation/stripView` — so what is left to hold here is the
  * one thing neither can: that an edge landing reaches a render at all, and
  * that the snapshot keeps its identity when nothing lands, which is what
- * lets one subscription serve a whole list of workspaces holding lists of
+ * lets one subscription serve a whole list of projects holding lists of
  * teams without folding them again on every unrelated render.
  */
 describe("usePaneActivities", () => {

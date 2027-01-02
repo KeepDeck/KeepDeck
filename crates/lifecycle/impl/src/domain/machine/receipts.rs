@@ -37,7 +37,7 @@ pub(super) fn spent(entry: &Entry) -> Vec<Receipt> {
             };
             let receipt = Receipt {
                 op: entry.op,
-                workspace: entry.workspace.clone(),
+                project: entry.project.clone(),
                 team: team.clone(),
                 ticket: ticket.clone(),
             };

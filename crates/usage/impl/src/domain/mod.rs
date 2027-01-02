@@ -16,7 +16,7 @@
 //! - [`files`] — what the machines of the small files have in common;
 //! - [`ledger`] — the machine that books, and holds what was booked;
 //! - [`models`] — which model a booked key means, and its name;
-//! - [`places`] — which workspace a row belongs to, and which team old usage
+//! - [`places`] — which project a row belongs to, and which team old usage
 //!   gets;
 //! - [`port`] — what it needs of the app around it;
 //! - [`prices`] — the machine that says when the makers' price list is

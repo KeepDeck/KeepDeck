@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { paneBody, type PaneBodyEnv } from "./paneBody";
 import type { Pane } from "./panes";
 
-/** A workspace with its root team, in a directory that stands. */
+/** A project with its root team, in a directory that stands. */
 const ROOT = { teams: [{ id: "team-r", name: "root", location: { kind: "attached" as const, cwd: "/repo" } }] };
 /** An agent on ROOT's team. */
 const pane = (over: Partial<Pane> = {}): Pane => ({

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createJournalPersistence } from "./journalPersistence";
 import { draftActions } from "./deckActions";
 import type { DeckLoad } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createDeckStore } from "./deckStore";
 import { createDeckPersistence } from "./deckPersistence";
 
@@ -49,7 +49,7 @@ const STORED = JSON.stringify({
     },
   ],
 });
-const NEWER = JSON.stringify({ version: 9_999, minVersion: 9_999, workspaces: [] });
+const NEWER = JSON.stringify({ version: 9_999, minVersion: 9_999, projects: [] });
 
 /** The deck's handshake facts are read off what it loaded, and how. */
 describe("the deck's boot snapshot and saved revisions", () => {
@@ -112,7 +112,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
       json: expect.any(String),
       page: 2,
       revision: store.revision(),
-      seats: [{ workspace: "ws-1", team: "team-1", pane: "pane-1", uuid: null }],
+      seats: [{ project: "ws-1", team: "team-1", pane: "pane-1", uuid: null }],
     });
   });
 
@@ -127,7 +127,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(saved).toHaveBeenLastCalledWith(store.revision());
 
     ipc.saveDeckState.mockRejectedValueOnce(new Error("disk full"));
-    store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "api" });
+    store.dispatch({ type: "renamePane", projectId: "ws-1", paneId: "pane-1", name: "api" });
     const changed = store.revision();
     saved.mockClear();
     await vi.runOnlyPendingTimersAsync();
@@ -200,10 +200,10 @@ describe("the deck's boot snapshot and saved revisions", () => {
     ipc.saveDeckState.mockClear();
     saved.mockClear();
 
-    store.dispatch({ type: "requestPanesWake", wsId: "ws-1", paneIds: ["pane-1"] });
+    store.dispatch({ type: "requestPanesWake", projectId: "ws-1", paneIds: ["pane-1"] });
     expect(saved).toHaveBeenLastCalledWith(store.revision());
-    store.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-1"], at: "2026-11-21T00:00:00.000Z" });
-    expect(store.getSnapshot().workspaces[0].panes[0].idle?.reason).toBe("suspended");
+    store.dispatch({ type: "suspendPanes", projectId: "ws-1", paneIds: ["pane-1"], at: "2026-11-21T00:00:00.000Z" });
+    expect(store.getSnapshot().projects[0].panes[0].idle?.reason).toBe("suspended");
     expect(saved).toHaveBeenLastCalledWith(store.revision());
     await vi.runAllTimersAsync();
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
@@ -234,15 +234,15 @@ describe("the deck's boot snapshot and saved revisions", () => {
     saved.mockClear();
 
     // A pause while a binding is being saved belongs to that same snapshot.
-    store.dispatch({ type: "requestPanesWake", wsId: "ws-1", paneIds: ["pane-1"] });
-    store.dispatch({ type: "clearPaneIdle", wsId: "ws-1", paneId: "pane-1" });
+    store.dispatch({ type: "requestPanesWake", projectId: "ws-1", paneIds: ["pane-1"] });
+    store.dispatch({ type: "clearPaneIdle", projectId: "ws-1", paneId: "pane-1" });
     saved.mockClear();
     let land = () => {};
     ipc.saveDeckState.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
     const at = "2026-11-21T00:00:00.000Z";
-    store.dispatch({ type: "setPaneSession", wsId: "ws-1", paneId: "pane-1", session: { id: "s-1", boundAt: at }, at });
+    store.dispatch({ type: "setPaneSession", projectId: "ws-1", paneId: "pane-1", session: { id: "s-1", boundAt: at }, at });
     const bound = store.revision();
-    store.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-1"], at });
+    store.dispatch({ type: "suspendPanes", projectId: "ws-1", paneIds: ["pane-1"], at });
     expect(store.revision()).toBeGreaterThan(bound);
     expect(saved).not.toHaveBeenCalled();
 
@@ -283,7 +283,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
   it("recovers a failed close on restart and waits for a new close to be saved", async () => {
     vi.useFakeTimers();
     const record = JSON.stringify({
-      e: "record", v: 1, wsId: "ws-1",
+      e: "record", v: 1, projectId: "ws-1",
       record: { agent: "claude", sessionId: "history", state: "closed", cwd: "/repo", boundAt: "1", endedAt: "2" },
     });
     const lines = [record];
@@ -303,10 +303,10 @@ describe("the deck's boot snapshot and saved revisions", () => {
       owner.connected();
       await vi.runAllTimersAsync();
       ipc.saveDeckState.mockClear().mockRejectedValueOnce(new Error("disk full"));
-      draftActions(store).closeWorkspace("ws-1");
+      draftActions(store).closeProject("ws-1");
       expect(ipc.saveDeckState).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(0);
-      expect(lines).toEqual([record, expect.stringContaining('"wsClosing"')]);
+      expect(lines).toEqual([record, expect.stringContaining('"projectClosing"')]);
       expect(owner.getSnapshot().failedRevision).not.toBeNull();
       expect(ipc.pruneJournal).not.toHaveBeenCalled();
 
@@ -323,13 +323,13 @@ describe("the deck's boot snapshot and saved revisions", () => {
 
         let finish!: (count: number) => void;
         ipc.pruneJournal.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-        draftActions(restored).closeWorkspace("ws-1");
+        draftActions(restored).closeProject("ws-1");
         await vi.runAllTimersAsync();
-        expect(restoredOwner.getSnapshot().savedWorkspaces?.has("ws-1")).toBe(false);
-        const close = { kind: "close", workspace: "ws-1" };
-        expect(lines).toEqual([record, expect.stringContaining('"wsClosing"'), expect.stringContaining('"wsClosing"')]);
+        expect(restoredOwner.getSnapshot().savedProjects?.has("ws-1")).toBe(false);
+        const close = { kind: "close", project: "ws-1" };
+        expect(lines).toEqual([record, expect.stringContaining('"projectClosing"'), expect.stringContaining('"projectClosing"')]);
         expect(ipc.pruneJournal).toHaveBeenCalledExactlyOnceWith({
-          expected: lines, decoded: [{ kind: "history", workspace: "ws-1" }, close, close], eligible: ["ws-1"],
+          expected: lines, decoded: [{ kind: "history", project: "ws-1" }, close, close], eligible: ["ws-1"],
         });
         expect(restoredJournal.current().journalLines).toBeNull();
         finish(0);
@@ -355,8 +355,8 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(persistence.getSnapshot()).toMatchObject({ restoring: false, waitingForHost: false, frozen: { kind: "unreadable" }, load: "quarantineFailed" });
 
     store.dispatch({
-      type: "createWorkspace",
-      workspace: { id: "ws-2", instance: createWorkspaceInstance(), name: "api", folders: [{ id: "root", path: "/api" }], worktreeBaseDir: null, panes: [] },
+      type: "createProject",
+      project: { id: "ws-2", instance: createProjectInstance(), name: "api", folders: [{ id: "root", path: "/api" }], worktreeBaseDir: null, panes: [] },
       at: "2026-01-01T00:00:00.000Z",
     });
     await vi.runAllTimersAsync();

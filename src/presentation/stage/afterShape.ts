@@ -59,60 +59,60 @@ export type ShapeSteps = UnhideSteps & MinimizeSteps & Pick<RevealSteps, "open">
  * header (`afterMoveOn`) while its selection is still current. */
 export function afterShapeOn(
   steps: ShapeSteps,
-  workspaceId: string,
+  projectId: string,
   team: string,
   outcome: Exclude<Outcome, { kind: "refused" }>,
   asker: ShapeAsker,
-  /** A rename started on the workspace's team cards since the item was
+  /** A rename started on the project's team cards since the item was
    * asked. */
   renamed = false,
   selectMovedPane = true,
   intent?: Intent,
 ): string[] {
   const before = steps.getSnapshot();
-  const onTeam = (pane: string) => findPane(before.workspaces, workspaceId, pane)?.team.teamId === team;
+  const onTeam = (pane: string) => findPane(before.projects, projectId, pane)?.team.teamId === team;
   // The team first, as a show opens it: a team keeps its own maximize, and
   // the one it is opened with is ended below; the selection the opening
   // repairs lands on the team then in view. Only from the cards level: a
   // team the person opened while the answer was on its way is the one
   // they are looking at.
-  if (asker === "card" && steps.getSnapshot().viewByWs[workspaceId]?.teamOpen === undefined) openFromCardOn(steps, workspaceId, team, renamed);
+  if (asker === "card" && steps.getSnapshot().viewByProject[projectId]?.teamOpen === undefined) openFromCardOn(steps, projectId, team, renamed);
   // Before anyone comes back beside a loan the grid shows no maximize for:
   // that maximize would spring up, and its end below send the member to
   // the shelf the person never saw it leave.
-  settleLoneLoanOn(steps, workspaceId, team);
+  settleLoneLoanOn(steps, projectId, team);
   // Older hosts omit the lead when Focus keeps the shape. An explicitly
   // requested pane on loan stays visible when its maximize ends.
   if (outcome.kind === "unchanged" && outcome.lead === undefined &&
       intent?.kind === "leadOthers" && intent.selected !== undefined && onTeam(intent.selected)) {
-    keepOn(steps, workspaceId, intent.selected);
+    keepOn(steps, projectId, intent.selected);
   }
   const visibility = visibilityOf(outcome);
   const panes = visibility?.panes.filter(onTeam) ?? [];
   for (const pane of panes) {
-    if (visibility?.change === "hide") minimizeOn(steps, workspaceId, pane);
-    else unhideOn(steps, workspaceId, pane, "leave");
+    if (visibility?.change === "hide") minimizeOn(steps, projectId, pane);
+    else unhideOn(steps, projectId, pane, "leave");
   }
   // Every outcome, unchanged too: each item ends the maximize, so what it
   // made — or kept — is seen.
-  endMaximizeOn(steps, workspaceId, team);
-  if (selectMovedPane) afterMoveOn(steps, workspaceId, outcome);
+  endMaximizeOn(steps, projectId, team);
+  if (selectMovedPane) afterMoveOn(steps, projectId, outcome);
   if (outcome.kind !== "visibility") return [];
-  const after = steps.getSnapshot().viewByWs[workspaceId];
+  const after = steps.getSnapshot().viewByProject[projectId];
   return panes.filter((pane) => {
     const reasons = hiddenBy(after, pane);
     if (outcome.change === "show") return reasons.length === 0;
     // Ending a loan may return a member to the shelf for reasons it already had.
-    return hiddenBy(before.viewByWs[workspaceId], pane).length === 0 && reasons.includes("minimized");
+    return hiddenBy(before.viewByProject[projectId], pane).length === 0 && reasons.includes("minimized");
   });
 }
 
 /** `team` opened as its card asked — by a click, or an item of its shape
- * once answered — unless the person started a rename on the workspace's
+ * once answered — unless the person started a rename on the project's
  * cards since it was asked (`renamed`): the team opened would take its
  * field, and the keyboard, from them. */
-export function openFromCardOn(steps: Pick<ShapeSteps, "open">, workspaceId: string, team: string, renamed: boolean): void {
-  if (!renamed) steps.open(workspaceId, team);
+export function openFromCardOn(steps: Pick<ShapeSteps, "open">, projectId: string, team: string, renamed: boolean): void {
+  if (!renamed) steps.open(projectId, team);
 }
 
 /** Visibility requested by the initial answer, including hosts that report

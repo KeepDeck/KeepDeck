@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { FileOpenHandler } from "@keepdeck/plugin-api";
 import type { Contribution } from "../plugins/registries/contributions";
-import { initialDeckState, type Pane, type Workspace } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { initialDeckState, type Pane, type Project } from "../domain/deck";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createDeckStore } from "./deckStore";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 
@@ -106,13 +106,13 @@ describe("createFileOpenManager", () => {
 });
 
 describe("terminal link ownership", () => {
-  const workspace = (id: string, cwd: string) => ({
-    id, folders: [{ id: "root", path: cwd }], name: id, instance: createWorkspaceInstance(), worktreeBaseDir: null, panes: [],
+  const makeProject = (id: string, cwd: string) => ({
+    id, folders: [{ id: "root", path: cwd }], name: id, instance: createProjectInstance(), worktreeBaseDir: null, panes: [],
   });
 
   it("checks the resolved owner before handlers or system fallback and keeps outside links", async () => {
-    const ws = workspace("ws", "/a");
-    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws, workspace("b", "/b")] });
+    const project = makeProject("ws", "/a");
+    const deck = createDeckStore({ ...initialDeckState, activeId: project.id, projects: [project, makeProject("b", "/b")] });
     const files = createFileAccess(deck);
     const system = vi.fn(async () => {});
     const open = vi.fn(async () => false);
@@ -147,15 +147,15 @@ describe("terminal link ownership", () => {
     expect(system.mock.calls).toEqual([["/new"]]);
   });
 
-  it("retires a pending expansion even if the original workspace returns", async () => {
-    const ws = workspace("ws", "/a");
-    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws, workspace("b", "/b")] });
+  it("retires a pending expansion even if the original project returns", async () => {
+    const project = makeProject("ws", "/a");
+    const deck = createDeckStore({ ...initialDeckState, activeId: project.id, projects: [project, makeProject("b", "/b")] });
     const files = createFileAccess(deck);
     const system = vi.fn(async () => {});
     const chain = createFileOpenManager(() => [], system, vi.fn(), files, async () => "/a/file");
     const slow = chain.open({ path: "~/a/file" });
-    deck.dispatch({ type: "selectWorkspace", id: "b" });
-    deck.dispatch({ type: "selectWorkspace", id: ws.id });
+    deck.dispatch({ type: "selectProject", id: "b" });
+    deck.dispatch({ type: "selectProject", id: project.id });
     expect((await slow).via).toBe("superseded");
     expect(system).not.toHaveBeenCalled();
     files.dispose();
@@ -164,53 +164,53 @@ describe("terminal link ownership", () => {
   it.each(["tmp", "var", "etc"])("matches macOS /%s names without changing the owner", async alias => {
     const short = "/" + alias;
     const full = "/private" + short;
-    const outer = workspace("ws", short + "/project");
-    const inner = workspace("inner", full + "/project/nested");
-    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
+    const outer = makeProject("ws", short + "/project");
+    const inner = makeProject("inner", full + "/project/nested");
+    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, projects: [outer, inner] });
     const files = createFileAccess(deck, "MacIntel");
-    expect(files.capture(full + "/project/a").target?.workspace).toBe(outer.id);
+    expect(files.capture(full + "/project/a").target?.project).toBe(outer.id);
     expect(files.capture(full + "-other/project/a").target).toBeUndefined();
     const system = vi.fn(async () => {});
     const chain = createFileOpenManager(() => [], system, vi.fn(), files);
     const path = short + "/project/nested/a";
     expect((await chain.open({ path })).via).toBe("superseded");
     expect(system).not.toHaveBeenCalled();
-    deck.dispatch({ type: "selectWorkspace", id: inner.id });
-    expect(files.capture(path).target?.workspace).toBe(inner.id);
+    deck.dispatch({ type: "selectProject", id: inner.id });
+    expect(files.capture(path).target?.project).toBe(inner.id);
     files.dispose();
   });
 
   it.each(["Linux x86_64", ""])("keeps /tmp and /private/tmp separate on platform %s", platform => {
-    const ws = workspace("ws", "/tmp");
-    const deck = createDeckStore({ ...initialDeckState, activeId: ws.id, workspaces: [ws] });
+    const project = makeProject("ws", "/tmp");
+    const deck = createDeckStore({ ...initialDeckState, activeId: project.id, projects: [project] });
     const files = createFileAccess(deck, platform);
-    expect(files.capture("/tmp/a").target?.workspace).toBe(ws.id);
+    expect(files.capture("/tmp/a").target?.project).toBe(project.id);
     expect(files.capture("/private/tmp/a").target).toBeUndefined();
     files.dispose();
   });
 
-  it("uses only the unique owner in the active workspace, including nested roots", async () => {
-    const outer = workspace("outer", "/repo");
-    const inner = workspace("inner", "/repo/nested");
-    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, workspaces: [outer, inner] });
+  it("uses only the unique owner in the active project, including nested roots", async () => {
+    const outer = makeProject("outer", "/repo");
+    const inner = makeProject("inner", "/repo/nested");
+    const deck = createDeckStore({ ...initialDeckState, activeId: outer.id, projects: [outer, inner] });
     const files = createFileAccess(deck);
     const system = vi.fn(async () => {});
     const chain = createFileOpenManager(() => [], system, vi.fn(), files);
     const path = "/repo/nested/document";
     expect((await chain.open({ path })).via).toBe("superseded");
     expect(system).not.toHaveBeenCalled();
-    expect(files.capture("/repo/nested-other/document").target?.workspace).toBe(outer.id);
-    deck.dispatch({ type: "selectWorkspace", id: inner.id });
+    expect(files.capture("/repo/nested-other/document").target?.project).toBe(outer.id);
+    deck.dispatch({ type: "selectProject", id: inner.id });
     expect(files.capture(path).target?.instance).toBe(inner.instance);
-    deck.dispatch({ type: "createWorkspace", workspace: workspace("alias", inner.folders[0].path), at: "2026-01-01T00:00:00.000Z" });
+    deck.dispatch({ type: "createProject", project: makeProject("alias", inner.folders[0].path), at: "2026-01-01T00:00:00.000Z" });
     expect(files.capture(path).current()).toBe(false);
     expect((await chain.open({ path: "/outside/document" })).via).toBe("system");
     files.dispose();
   });
 
   it("retires only overlapping scopes when a temporary nested owner leaves before the answer", async () => {
-    const outer = workspace("ws", "/repo");
-    const state = { ...initialDeckState, activeId: outer.id, workspaces: [outer] };
+    const outer = makeProject("ws", "/repo");
+    const state = { ...initialDeckState, activeId: outer.id, projects: [outer] };
     const deck = createDeckStore(state);
     const files = createFileAccess(deck, "MacIntel");
     const path = "/repo/nested/file";
@@ -219,8 +219,8 @@ describe("terminal link ownership", () => {
     const system = vi.fn(async () => {});
     const chain = createFileOpenManager(() => [], system, vi.fn(), files, async () => path);
     const pending = chain.open({ path: "~/file" });
-    const nested = workspace("other", "/repo/nested");
-    deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [outer, nested] } });
+    const nested = makeProject("other", "/repo/nested");
+    deck.dispatch({ type: "hydrate", state: { ...state, projects: [outer, nested] } });
     deck.dispatch({ type: "hydrate", state });
     expect((await pending).via).toBe("superseded");
     expect(system).not.toHaveBeenCalled();
@@ -231,13 +231,13 @@ describe("terminal link ownership", () => {
   });
 
   it("coalesces repeated claims and fails closed only for scopes that missed an eviction", () => {
-    const outer = workspace("ws", "/repo");
-    const state = { ...initialDeckState, activeId: outer.id, workspaces: [outer] };
+    const outer = makeProject("ws", "/repo");
+    const state = { ...initialDeckState, activeId: outer.id, projects: [outer] };
     const deck = createDeckStore(state);
     const files = createFileAccess(deck);
     const visit = (cwd: string) => {
-      const nested = workspace("other", cwd);
-      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [outer, nested] } });
+      const nested = makeProject("other", cwd);
+      deck.dispatch({ type: "hydrate", state: { ...state, projects: [outer, nested] } });
       deck.dispatch({ type: "hydrate", state });
     };
     const idle = files.capture("/repo/file");
@@ -261,15 +261,15 @@ describe("terminal link ownership", () => {
       id, agentType: "claude", location, start: { kind: "fixed", cwd: "/old" },
       team: { roleId: null, teamId: "team-1", role: "lead" },
     });
-    const base = workspace("ws", "/repo");
-    const other = { ...workspace("other", "/other"), teams: [
+    const base = makeProject("ws", "/repo");
+    const other = { ...makeProject("other", "/other"), teams: [
       { id: "team-1", name: "b", location: { kind: "attached" as const, cwd: "/other" } },
     ] };
-    const deck = createDeckStore({ ...initialDeckState, activeId: base.id, workspaces: [base] });
+    const deck = createDeckStore({ ...initialDeckState, activeId: base.id, projects: [base] });
     const files = createFileAccess(deck);
-    const show = (cwd: string, panes: Pane[], ...rest: Workspace[]) => {
-      const ws: Workspace = { ...base, panes, teams: [{ id: "team-1", name: "a", location: { kind: "attached", cwd } }] };
-      deck.dispatch({ type: "hydrate", state: { ...initialDeckState, activeId: base.id, workspaces: [ws, ...rest] } });
+    const show = (cwd: string, panes: Pane[], ...rest: Project[]) => {
+      const project: Project = { ...base, panes, teams: [{ id: "team-1", name: "a", location: { kind: "attached", cwd } }] };
+      deck.dispatch({ type: "hydrate", state: { ...initialDeckState, activeId: base.id, projects: [project, ...rest] } });
     };
     const path = "/old/file";
     show("/old", [pane("p1"), pane("p2")]);
@@ -280,7 +280,7 @@ describe("terminal link ownership", () => {
     show("/new", [pane("p1"), pane("p2")]);
     expect(before.current()).toBe(false);
     const held = files.capture(path);
-    expect(held.target).toMatchObject({ workspace: base.id, team: null, start: "/old" });
+    expect(held.target).toMatchObject({ project: base.id, team: null, start: "/old" });
     expect(files.capture("/older/file").target).toBeUndefined();
     show("/new", [pane("p2")]);
     expect(held.current()).toBe(true);
@@ -299,9 +299,9 @@ describe("terminal link ownership", () => {
   });
 
   it.each(["switch", "reattach", "replace"])("drops the old assignment after a %s even at the same path", async reason => {
-    const ws = workspace("ws", "/repo");
-    const other = workspace("other", "/other");
-    const state = { ...initialDeckState, activeId: ws.id, workspaces: [ws, other] };
+    const project = makeProject("ws", "/repo");
+    const other = makeProject("other", "/other");
+    const state = { ...initialDeckState, activeId: project.id, projects: [project, other] };
     const deck = createDeckStore(state);
     const files = createFileAccess(deck);
     const path = "/repo/file";
@@ -313,13 +313,13 @@ describe("terminal link ownership", () => {
     const chain = createFileOpenManager(() => [entry], system, vi.fn(), files);
     const slow = chain.open({ path });
     if (reason === "switch") {
-      deck.dispatch({ type: "selectWorkspace", id: other.id });
-      deck.dispatch({ type: "selectWorkspace", id: ws.id });
+      deck.dispatch({ type: "selectProject", id: other.id });
+      deck.dispatch({ type: "selectProject", id: project.id });
     } else if (reason === "reattach") {
-      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [{ ...ws, folders: [{ id: "root", path: "/tmp/other" }] }] } });
+      deck.dispatch({ type: "hydrate", state: { ...state, projects: [{ ...project, folders: [{ id: "root", path: "/tmp/other" }] }] } });
       deck.dispatch({ type: "hydrate", state });
     } else {
-      deck.dispatch({ type: "hydrate", state: { ...state, workspaces: [workspace(ws.id, ws.folders[0].path)] } });
+      deck.dispatch({ type: "hydrate", state: { ...state, projects: [makeProject(project.id, project.folders[0].path)] } });
     }
     finish(false);
     expect((await slow).via).toBe("superseded");

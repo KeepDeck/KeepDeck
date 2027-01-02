@@ -47,7 +47,7 @@ import type { SkillsInvalidation } from "./worktrees";
  * One stored skill as THIS layer speaks of it: a scope, a name, its bytes.
  *
  * Not the wire DTO. `StoredSkill` mirrors the Rust struct field for field
- * (`scope: "global" | "workspace"` beside a nullable `wsId`), and letting it
+ * (`scope: "global" | "project"` beside a nullable `projectId`), and letting it
  * through made it the currency of the library's public `list`, the editor's view
  * state, both views and a React key — four layers a backend field rename would
  * reach. The domain already refuses to touch it for exactly this reason
@@ -152,9 +152,9 @@ export interface SkillsLibrary {
   subscribe(listener: () => void): () => void;
 }
 
-/** How a scope reads inside a refusal. Deliberately WITHOUT the workspace id:
+/** How a scope reads inside a refusal. Deliberately WITHOUT the project id:
  * no surface in the app shows one, so naming it would identify the library to
- * nobody, and the caller already knows which workspace it asked about. */
+ * nobody, and the caller already knows which project it asked about. */
 const describeScope = (scope: SkillScope): string =>
   scope.kind === "global" ? "the global library" : "this project's library";
 

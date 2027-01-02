@@ -21,9 +21,9 @@ pub fn session(id: &str) -> Session {
 
 pub fn place() -> Place {
     Place {
-        workspace_id: "ws".into(),
-        workspace_name: "Workspace".into(),
-        workspace_cwd: "/w".into(),
+        project_id: "ws".into(),
+        project_name: "Workspace".into(),
+        project_cwd: "/w".into(),
         pane_id: "pane-1".into(),
         pane_name: "claude".into(),
         worktree: None,

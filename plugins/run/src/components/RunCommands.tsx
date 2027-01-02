@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ProjectSnapshot } from "@keepdeck/plugin-api";
 import { CloseIcon, EditIcon } from "@keepdeck/ui-kit/icons";
 import { shortPath } from "@keepdeck/ui-kit/paths";
 import {
@@ -12,7 +12,7 @@ import { RunCommandForm } from "./RunCommandForm";
 import { RunCommandRow } from "./RunCommandRow";
 
 interface RunCommandsProps {
-  workspace: WorkspaceSnapshot;
+  project: ProjectSnapshot;
   target: NonNullable<RunSnapshot["target"]>;
   attached(session: RunSession): boolean;
   presets: RunPreset[];
@@ -24,7 +24,7 @@ interface RunCommandsProps {
   ready: boolean;
 }
 
-export function RunCommands({ workspace, target, attached, presets, savePresets, sessions, shownId, model, draft, ready }: RunCommandsProps) {
+export function RunCommands({ project, target, attached, presets, savePresets, sessions, shownId, model, draft, ready }: RunCommandsProps) {
   const { manager } = useRunRuntime();
   const { setDraft, pick } = model;
   const [focusDraft, setFocusDraft] = useState(false);
@@ -50,17 +50,17 @@ export function RunCommands({ workspace, target, attached, presets, savePresets,
 
   function remove(preset: RunPreset) {
     savePresets(removePreset(presets, preset.id));
-    manager.removeDeadRunsFor(workspace, preset.id);
+    manager.removeDeadRunsFor(project, preset.id);
     if (draft?.presetId === preset.id) setDraft(null);
   }
 
   function launch(preset: RunPreset, elsewhere?: RunSession) {
     const { worktree, place, branch } = elsewhere ?? {
       worktree: target.cwd, place: target.value,
-      branch: workspace.panes.find((pane) => pane.cwd === target.cwd)?.branch ?? target.branch,
+      branch: project.panes.find((pane) => pane.cwd === target.cwd)?.branch ?? target.branch,
     };
     void manager.launchRun(
-      workspace,
+      project,
       { worktree, place, ...(branch && { branch }) },
       { presetId: preset.id, name: preset.name, command: preset.command },
     ).then(model.afterLaunch());
@@ -127,7 +127,7 @@ export function RunCommands({ workspace, target, attached, presets, savePresets,
                 ) : <RemoveRun session={session} label={name} />}
               </RunCommandRow>
               {elsewhere.map((other) => {
-                const label = other.worktree === workspace.cwd ? "project folder" : other.branch ?? shortPath(other.worktree);
+                const label = other.worktree === project.cwd ? "project folder" : other.branch ?? shortPath(other.worktree);
                 return (
                   <RunCommandRow
                     key={other.id}

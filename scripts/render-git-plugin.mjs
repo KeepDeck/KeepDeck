@@ -68,8 +68,8 @@ function gitHost() {
   let clean = false;
   /** @type {Pick<GitOperations, "discover" | "snapshot" | "graph" | "branchSummary" | "syncOptions" | "worktrees" | "remotes" | "waitForChange" | "compareLocal" | "close">} */
   const service = {
-    async discover(workspace) {
-      assert.equal(workspace.id, "ws-build");
+    async discover(project) {
+      assert.equal(project.id, "ws-build");
       assert.equal(active, undefined);
       active = "scope-" + ++calls.discover;
       return { ok: true, value: { scope: active, extent: "checkout", head, linked: false } };
@@ -207,7 +207,7 @@ export async function checkGitRender(realm) {
   /** @type {ViewInstance | undefined} */
   let view;
   const git = gitHost();
-  const workspace = {
+  const project = {
     id: "ws-build", instance: "instance-build", name: "Build test",
     cwd: "/repo", teams: [], panes: [],
   };
@@ -238,7 +238,7 @@ export async function checkGitRender(realm) {
     assert.ok(tab);
     assert.equal(tab.id, "git");
     assert.deepEqual(git.calls, { discover: 0, snapshot: 0, graph: 0, compare: 0, close: 0 });
-    const facts = { place: "panel", interactive: true, workspace, selectedPaneId: null };
+    const facts = { place: "panel", interactive: true, project, selectedPaneId: null };
     view = tab.create(facts);
     const { Component } = view;
     reactDom.flushSync(() => root.render(react.createElement(Component, {})));

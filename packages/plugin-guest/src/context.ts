@@ -1,4 +1,4 @@
-import { errorMessage, type AgentHistory, type AgentLiveSession, type AgentHooks, type Disposable, type WatchHandle, type FileOpenRequest, type PluginContext, type PluginManifest, type PluginSessionEvent, type SpeechLevel, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { errorMessage, type AgentHistory, type AgentLiveSession, type AgentHooks, type Disposable, type WatchHandle, type FileOpenRequest, type PluginContext, type PluginManifest, type PluginSessionEvent, type SpeechLevel, type ProjectRef } from "@keepdeck/plugin-api";
 
 import { RemoteDownloadStream } from "./downloadStream";
 import { createGuestServices } from "./guestServices";
@@ -26,7 +26,7 @@ import {
   decodeForkPlanInput,
   decodeModelCatalogInput,
   isSpeechLevel,
-  isWorkspaceEvent,
+  isProjectEvent,
   str,
 } from "./decode";
 
@@ -310,23 +310,23 @@ export function buildGuestContext(
           .then((value) => decodeWith(value, isNullableString, "resources.path")),
     },
     storage: {
-      workspace: ({ id, instance }) => {
+      project: ({ id, instance }) => {
         // Snapshot the identity when the handle is created. The built-in tier
         // has the same value semantics; later mutation of a caller-owned
         // object must not retarget an existing external handle.
-        const workspace: WorkspaceRef = { id, instance };
+        const project: ProjectRef = { id, instance };
         return {
           get: <T>(
             key: string,
             accepts: (value: unknown) => value is T,
           ): Promise<T | undefined> =>
-            stored("storage.workspace.get", [workspace, key], key, accepts),
+            stored("storage.project.get", [project, key], key, accepts),
           set: (key, value) =>
             rpc
-              .call("storage.workspace.set", [workspace, key, value])
+              .call("storage.project.set", [project, key, value])
               .then(noop),
           delete: (key) =>
-            rpc.call("storage.workspace.delete", [workspace, key]).then(noop),
+            rpc.call("storage.project.delete", [project, key]).then(noop),
         };
       },
       global: {
@@ -340,20 +340,20 @@ export function buildGuestContext(
       },
     },
 
-    workspaces: {
+    projects: {
       dir: ({ id, instance }) =>
         rpc
-          .call("workspaces.dir", [{ id, instance }])
-          .then((value) => str(value, "workspaces.dir")),
+          .call("projects.dir", [{ id, instance }])
+          .then((value) => str(value, "projects.dir")),
     },
 
     events: {
-      onWorkspaceClosed: (cb) =>
+      onProjectClosed: (cb) =>
         subscribeChannel(
-          "workspaceClosed",
-          (payload) => cb(decodeWith(payload, isWorkspaceEvent, "workspace closed event")),
-          () => void rpc.call("events.subscribe", ["workspaceClosed"]).catch(noop),
-          () => void rpc.call("events.unsubscribe", ["workspaceClosed"]).catch(noop),
+          "projectClosed",
+          (payload) => cb(decodeWith(payload, isProjectEvent, "project closed event")),
+          () => void rpc.call("events.subscribe", ["projectClosed"]).catch(noop),
+          () => void rpc.call("events.unsubscribe", ["projectClosed"]).catch(noop),
         ),
       onPaneSelected: (cb) =>
         subscribeChannel(

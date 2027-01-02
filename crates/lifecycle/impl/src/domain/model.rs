@@ -4,11 +4,11 @@
 use crate::domain::command::{Revision, Why};
 use crate::domain::machine::start::RestartTarget;
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, ProjectId};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-/// A row the deck owns — a workspace, a team or a pane as the deck spells it —
+/// A row the deck owns — a project, a team or a pane as the deck spells it —
 /// carried verbatim. The lifecycle never reads it: the deck's applicator
 /// builds its row from it, with the ids the machine gave.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
@@ -128,7 +128,7 @@ pub enum ExitAction {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct ExitReport {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub pane: PaneId,
     pub run: RunId,
     pub open: CommandId,
@@ -186,7 +186,7 @@ pub enum Landing {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct Consent {
-    /// The agents the dialog showed it ends. A disband or a workspace close
+    /// The agents the dialog showed it ends. A disband or a project close
     /// that would now end one more is asked again.
     #[serde(default)]
     pub stops: Vec<PaneId>,
@@ -225,7 +225,7 @@ pub enum TeamAction {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub struct WorkspaceSettings {
+pub struct ProjectSettings {
     pub name: String,
     pub mark: Option<String>,
     pub worktree_base_dir: Option<String>,
@@ -235,7 +235,7 @@ pub struct WorkspaceSettings {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub struct WorkspacePatch {
+pub struct ProjectPatch {
     #[ts(optional)]
     pub name: Option<String>,
     #[ts(optional)]
@@ -255,14 +255,14 @@ pub enum CloseAction { Retry, Keep }
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Intent {
-    CreateWorkspace {
-        workspace: WorkspaceId,
+    CreateProject {
+        project: ProjectId,
         name: String,
         folders: Vec<String>,
         worktree_base: Option<Dir>,
     },
     AddFolder {
-        workspace: WorkspaceId,
+        project: ProjectId,
         #[ts(type = "number")]
         page: u64,
         instance: String,
@@ -270,23 +270,23 @@ pub enum Intent {
     },
     ChangeFolder { plan: Box<crate::domain::machine::queries::FolderChangePlan> },
     DetachFolder {
-        workspace: WorkspaceId,
+        project: ProjectId,
         #[ts(type = "number")]
         page: u64,
         instance: String,
         folder_id: String,
     },
-    EditWorkspace {
-        workspace: WorkspaceId,
+    EditProject {
+        project: ProjectId,
         #[ts(type = "number")]
         page: u64,
         instance: String,
-        expected: Box<WorkspaceSettings>,
-        patch: Box<WorkspacePatch>,
+        expected: Box<ProjectSettings>,
+        patch: Box<ProjectPatch>,
     },
-    CreateTeam { workspace: WorkspaceId, team: TeamId, site: Site, draft: Draft, members: Vec<Draft> },
+    CreateTeam { project: ProjectId, team: TeamId, site: Site, draft: Draft, members: Vec<Draft> },
     ChangeTeamTarget {
-        workspace: WorkspaceId,
+        project: ProjectId,
         team: TeamId,
         site: Site,
         /// The target shown to the person. A new worktree requires it. A
@@ -295,10 +295,10 @@ pub enum Intent {
         #[ts(optional)]
         previous: Option<Box<super::machine::queries::PreviousTeamTarget>>,
     },
-    Retry { workspace: WorkspaceId, team: TeamId },
-    Seat { workspace: WorkspaceId, team: TeamId, member: Draft },
+    Retry { project: ProjectId, team: TeamId },
+    Seat { project: ProjectId, team: TeamId, member: Draft },
     Continue {
-        workspace: WorkspaceId,
+        project: ProjectId,
         landing: Landing,
         source: SessionKey,
         how: Continuation,
@@ -310,21 +310,21 @@ pub enum Intent {
     /// the role the person picked for it there, when its own cannot come
     /// along; none keeps its own.
     Relocate {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         to: TeamId,
         #[serde(default)]
         role: Option<String>,
     },
-    CloseAgent { workspace: WorkspaceId, pane: PaneId, consent: Consent },
-    Disband { workspace: WorkspaceId, team: TeamId, consent: Consent },
-    CloseWorkspace { workspace: WorkspaceId, consent: Consent },
-    ResolveClose { workspace: WorkspaceId, op: OpId, attempt: u32, action: CloseAction },
-    Archive { workspace: WorkspaceId },
-    Restore { workspace: WorkspaceId },
-    Reassign { workspace: WorkspaceId, pane: PaneId, assignment: Assignment },
+    CloseAgent { project: ProjectId, pane: PaneId, consent: Consent },
+    Disband { project: ProjectId, team: TeamId, consent: Consent },
+    CloseProject { project: ProjectId, consent: Consent },
+    ResolveClose { project: ProjectId, op: OpId, attempt: u32, action: CloseAction },
+    Archive { project: ProjectId },
+    Restore { project: ProjectId },
+    Reassign { project: ProjectId, pane: PaneId, assignment: Assignment },
     Restart {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         target: RestartTarget,
         mode: RestartMode,
@@ -335,28 +335,28 @@ pub enum Intent {
         folder_id: String,
         #[serde(default)]
         selection: Option<String>,
-        workspace: WorkspaceId,
+        project: ProjectId,
         path: Dir,
         tag: Option<String>,
         #[serde(default)]
         discard: bool,
     },
-    Stop { workspace: WorkspaceId, instance: String, pane: PaneId },
-    Suspend { workspace: WorkspaceId, pane: PaneId },
-    Resume { workspace: WorkspaceId, pane: PaneId },
+    Stop { project: ProjectId, instance: String, pane: PaneId },
+    Suspend { project: ProjectId, pane: PaneId },
+    Resume { project: ProjectId, pane: PaneId },
     /// The person asks a stopped pane back by name — a single one, or each
     /// of a team's: a suspended one is resumed, one parked or waiting is
     /// marked asked for, and either is owed a start.
-    Wake { workspace: WorkspaceId, pane: PaneId },
+    Wake { project: ProjectId, pane: PaneId },
     /// Begin a new conversation on the same team from a missing-folder card.
-    StartFresh { workspace: WorkspaceId, pane: PaneId, run: Option<RunId> },
+    StartFresh { project: ProjectId, pane: PaneId, run: Option<RunId> },
     /// A single decision for the members the caller saw, never later arrivals.
-    ControlTeam { workspace: WorkspaceId, instance: String, team: TeamId, action: TeamAction, named: Vec<PaneId> },
+    ControlTeam { project: ProjectId, instance: String, team: TeamId, action: TeamAction, named: Vec<PaneId> },
     /// The person asks again for the plan of the pane's attempt `run` whose
     /// build `failed_build` failed — the one its card showed. None from a
     /// page that named no build.
     RetryPlan {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         run: RunId,
         #[serde(default)]
@@ -365,13 +365,13 @@ pub enum Intent {
     /// The person closes the offer the pane's attempt `run` shows for a
     /// conversation that may be in use elsewhere: the pane stays down, and
     /// nothing starts it but a new choice of theirs.
-    DismissOccupied { workspace: WorkspaceId, pane: PaneId, run: RunId },
+    DismissOccupied { project: ProjectId, pane: PaneId, run: RunId },
 }
 
 /// How an operation meets another over the same objects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
-    /// One at a time over a workspace, team, pane or folder; the next gets
+    /// One at a time over a project, team, pane or folder; the next gets
     /// `Busy`. Close may take over a creation and an archive.
     Exclusive,
     /// Seat, continue, relocate: one after another through the queue, never
@@ -411,36 +411,36 @@ impl Intent {
         }
     }
 
-    pub fn workspace(&self) -> &WorkspaceId {
+    pub fn project(&self) -> &ProjectId {
         match self {
-            Intent::ChangeFolder { plan } => &plan.workspace,
-            Intent::CreateWorkspace { workspace, .. }
-            | Intent::AddFolder { workspace, .. }
-            | Intent::DetachFolder { workspace, .. }
-            | Intent::EditWorkspace { workspace, .. }
-            | Intent::ChangeTeamTarget { workspace, .. }
-            | Intent::CreateTeam { workspace, .. }
-            | Intent::Retry { workspace, .. }
-            | Intent::Seat { workspace, .. }
-            | Intent::Continue { workspace, .. }
-            | Intent::Relocate { workspace, .. }
-            | Intent::CloseAgent { workspace, .. }
-            | Intent::Disband { workspace, .. }
-            | Intent::CloseWorkspace { workspace, .. }
-            | Intent::ResolveClose { workspace, .. }
-            | Intent::Archive { workspace }
-            | Intent::Restore { workspace }
-            | Intent::Reassign { workspace, .. }
-            | Intent::Restart { workspace, .. }
-            | Intent::RemoveUnheld { workspace, .. }
-            | Intent::Stop { workspace, .. }
-            | Intent::Suspend { workspace, .. }
-            | Intent::Resume { workspace, .. }
-            | Intent::StartFresh { workspace, .. }
-            | Intent::Wake { workspace, .. }
-            | Intent::ControlTeam { workspace, .. }
-            | Intent::RetryPlan { workspace, .. }
-            | Intent::DismissOccupied { workspace, .. } => workspace,
+            Intent::ChangeFolder { plan } => &plan.project,
+            Intent::CreateProject { project, .. }
+            | Intent::AddFolder { project, .. }
+            | Intent::DetachFolder { project, .. }
+            | Intent::EditProject { project, .. }
+            | Intent::ChangeTeamTarget { project, .. }
+            | Intent::CreateTeam { project, .. }
+            | Intent::Retry { project, .. }
+            | Intent::Seat { project, .. }
+            | Intent::Continue { project, .. }
+            | Intent::Relocate { project, .. }
+            | Intent::CloseAgent { project, .. }
+            | Intent::Disband { project, .. }
+            | Intent::CloseProject { project, .. }
+            | Intent::ResolveClose { project, .. }
+            | Intent::Archive { project }
+            | Intent::Restore { project }
+            | Intent::Reassign { project, .. }
+            | Intent::Restart { project, .. }
+            | Intent::RemoveUnheld { project, .. }
+            | Intent::Stop { project, .. }
+            | Intent::Suspend { project, .. }
+            | Intent::Resume { project, .. }
+            | Intent::StartFresh { project, .. }
+            | Intent::Wake { project, .. }
+            | Intent::ControlTeam { project, .. }
+            | Intent::RetryPlan { project, .. }
+            | Intent::DismissOccupied { project, .. } => project,
         }
     }
 
@@ -457,15 +457,15 @@ impl Intent {
             Intent::AddFolder { .. }
             | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
-            | Intent::EditWorkspace { .. }
+            | Intent::EditProject { .. }
             | Intent::ChangeTeamTarget { .. }
             | Intent::StartFresh { .. }
-            | Intent::CreateWorkspace { .. }
+            | Intent::CreateProject { .. }
             | Intent::CreateTeam { .. }
             | Intent::Retry { .. }
             | Intent::CloseAgent { .. }
             | Intent::Disband { .. }
-            | Intent::CloseWorkspace { .. }
+            | Intent::CloseProject { .. }
             | Intent::ResolveClose { .. }
             | Intent::Archive { .. }
             | Intent::Restore { .. }
@@ -485,15 +485,15 @@ impl Intent {
             Intent::Retry { .. }
             | Intent::CloseAgent { .. }
             | Intent::Disband { .. }
-            | Intent::CloseWorkspace { .. }
+            | Intent::CloseProject { .. }
             | Intent::ResolveClose { .. }
             | Intent::Archive { .. }
             | Intent::RemoveUnheld { .. } => true,
-            Intent::CreateWorkspace { .. }
+            Intent::CreateProject { .. }
             | Intent::AddFolder { .. }
             | Intent::ChangeFolder { .. }
             | Intent::DetachFolder { .. }
-            | Intent::EditWorkspace { .. }
+            | Intent::EditProject { .. }
             | Intent::StartFresh { .. }
             | Intent::Seat { .. }
             | Intent::Relocate { .. }
@@ -536,13 +536,13 @@ pub enum Refusal {
     LocationHeld,
     /// Its target is leaving.
     TargetLeaving,
-    /// Its workspace is archived, or being archived.
+    /// Its project is archived, or being archived.
     Archived,
     ProjectNameRequired,
     FolderUnavailable { path: String },
     DuplicateFolder { path: String },
     LinkedFolder { path: String },
-    WorkspaceChanged,
+    ProjectChanged,
     BlankCwd,
     RelativeCwd,
     DirectoryRequired,
@@ -584,7 +584,7 @@ pub enum Refusal {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct Minted {
-    pub workspace: Option<WorkspaceId>,
+    pub project: Option<ProjectId>,
     pub team: Option<TeamId>,
     pub panes: Vec<PaneId>,
 }
@@ -657,7 +657,7 @@ pub enum Reply {
 pub enum Rows {
     RemovePane,
     RemoveTeam,
-    RemoveWorkspace,
+    RemoveProject,
     MarkArchived,
     MarkStopped,
     MarkSuspended,
@@ -674,10 +674,10 @@ pub enum Forget {
     PaneMail,
     /// The team's tasks and its members' mail.
     Team,
-    /// Everything kept for the workspace — boards, artifacts, its MCP
+    /// Everything kept for the project — boards, artifacts, its MCP
     /// records, plugin folders, its own authored skills and their staging,
     /// planting records and mail.
-    Workspace,
+    Project,
 }
 
 /// What one teardown does — chosen by the operation itself, never passed in.
@@ -698,7 +698,7 @@ pub struct Strategy {
 pub enum Teardown {
     CloseAgent,
     Disband,
-    CloseWorkspace,
+    CloseProject,
     Archive,
     Restart,
     Stop,
@@ -711,7 +711,7 @@ impl Teardown {
         match self {
             Teardown::CloseAgent => strategy(Rows::RemovePane, false, Forget::PaneMail, true),
             Teardown::Disband => strategy(Rows::RemoveTeam, true, Forget::Team, true),
-            Teardown::CloseWorkspace => strategy(Rows::RemoveWorkspace, true, Forget::Workspace, true),
+            Teardown::CloseProject => strategy(Rows::RemoveProject, true, Forget::Project, true),
             Teardown::Archive => strategy(Rows::MarkArchived, false, Forget::Nothing, true),
             Teardown::Restart => strategy(Rows::Keep, false, Forget::Nothing, false),
             Teardown::Stop => strategy(Rows::MarkStopped, false, Forget::Nothing, false),
@@ -725,12 +725,12 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn ws() -> WorkspaceId {
-        WorkspaceId("ws-a1".into())
+    fn test_project_id() -> ProjectId {
+        ProjectId("ws-a1".into())
     }
 
     fn picked() -> TreeSource {
-        TreeSource { instance: "ws#1".into(), folder_id: "root".into(), checkout: "shown".into() }
+        TreeSource { instance: "project#1".into(), folder_id: "root".into(), checkout: "shown".into() }
     }
 
     fn team() -> TeamId {
@@ -744,10 +744,10 @@ mod tests {
     #[test]
     fn only_seat_continue_and_relocate_are_additive_and_only_suspend_and_resume_are_gated() {
         let additive = [
-            Intent::Seat { workspace: ws(), team: team(), member: draft() },
-            Intent::Relocate { workspace: ws(), pane: PaneId(1), to: team(), role: None },
+            Intent::Seat { project: test_project_id(), team: team(), member: draft() },
+            Intent::Relocate { project: test_project_id(), pane: PaneId(1), to: team(), role: None },
             Intent::Continue {
-                workspace: ws(),
+                project: test_project_id(),
                 landing: Landing::Team { team: team() },
                 source: SessionKey { agent: "claude".into(), session: "s".into() },
                 how: Continuation::Resume,
@@ -755,23 +755,23 @@ mod tests {
             },
         ];
         assert!(additive.iter().all(|intent| intent.class() == Class::Additive));
-        assert_eq!(Intent::Suspend { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
-        assert_eq!(Intent::Resume { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
-        assert_eq!(Intent::Wake { workspace: ws(), pane: PaneId(1) }.class(), Class::Gated);
-        assert_eq!(Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.class(), Class::Gated);
-        assert_eq!(Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
-        assert_eq!(Intent::Archive { workspace: ws() }.class(), Class::Exclusive);
-        assert_eq!(Intent::Disband { workspace: ws(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
+        assert_eq!(Intent::Suspend { project: test_project_id(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::Resume { project: test_project_id(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::Wake { project: test_project_id(), pane: PaneId(1) }.class(), Class::Gated);
+        assert_eq!(Intent::RetryPlan { project: test_project_id(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.class(), Class::Gated);
+        assert_eq!(Intent::DismissOccupied { project: test_project_id(), pane: PaneId(1), run: RunId(OpId(2)) }.class(), Class::Gated);
+        assert_eq!(Intent::Archive { project: test_project_id() }.class(), Class::Exclusive);
+        assert_eq!(Intent::Disband { project: test_project_id(), team: team(), consent: Consent::default() }.class(), Class::Exclusive);
     }
 
     #[test]
     fn a_journal_entry_is_kept_only_by_operations_with_a_step_that_cannot_be_taken_back() {
-        let team_at = |site| Intent::CreateTeam { workspace: ws(), team: team(), site, draft: draft(), members: vec![] };
+        let team_at = |site| Intent::CreateTeam { project: test_project_id(), team: team(), site, draft: draft(), members: vec![] };
         assert!(team_at(Site::New { place: None, base: None, source: picked() }).journaled(), "git worktree add");
         assert!(!team_at(Site::Existing { cwd: Dir::new("/repo/wt") }).journaled(), "no folder is made");
 
         let continued = |how, landing| Intent::Continue {
-            workspace: ws(),
+            project: test_project_id(),
             landing,
             source: SessionKey { agent: "claude".into(), session: "s".into() },
             how,
@@ -782,13 +782,13 @@ mod tests {
         let new_worktree = Landing::NewTeam { team: team(), site: Site::New { place: None, base: None, source: picked() }, draft: draft() };
         assert!(!continued(Continuation::Resume, new_worktree).journaled(), "a resume cannot make a team");
 
-        assert!(Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Consent::default() }.journaled());
-        assert!(Intent::RemoveUnheld { folder_id: "f-1".into(), selection: None, workspace: ws(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
-        assert!(!Intent::Restart { workspace: ws(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
-        assert!(!Intent::Seat { workspace: ws(), team: team(), member: draft() }.journaled());
-        assert!(!Intent::Wake { workspace: ws(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
-        assert!(!Intent::RetryPlan { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.journaled(), "nor a plan asked again");
-        assert!(!Intent::DismissOccupied { workspace: ws(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
+        assert!(Intent::CloseAgent { project: test_project_id(), pane: PaneId(1), consent: Consent::default() }.journaled());
+        assert!(Intent::RemoveUnheld { folder_id: "f-1".into(), selection: None, project: test_project_id(), path: Dir::new("/repo/wt"), tag: None, discard: false }.journaled());
+        assert!(!Intent::Restart { project: test_project_id(), pane: PaneId(1), target: restart_target(), mode: RestartMode::Fresh }.journaled(), "a restart keeps no entry");
+        assert!(!Intent::Seat { project: test_project_id(), team: team(), member: draft() }.journaled());
+        assert!(!Intent::Wake { project: test_project_id(), pane: PaneId(1) }.journaled(), "a wake keeps no entry");
+        assert!(!Intent::RetryPlan { project: test_project_id(), pane: PaneId(1), run: RunId(OpId(2)), failed_build: None }.journaled(), "nor a plan asked again");
+        assert!(!Intent::DismissOccupied { project: test_project_id(), pane: PaneId(1), run: RunId(OpId(2)) }.journaled(), "nor an offer closed");
     }
 
     fn restart_target() -> RestartTarget {
@@ -798,7 +798,7 @@ mod tests {
     #[test]
     fn a_restart_requires_both_the_observed_target_and_an_explicit_mode() {
         let target = restart_target();
-        let fresh = Intent::Restart { workspace: ws(), pane: PaneId(1), target, mode: RestartMode::Fresh };
+        let fresh = Intent::Restart { project: test_project_id(), pane: PaneId(1), target, mode: RestartMode::Fresh };
         let wire = serde_json::to_value(&fresh).unwrap();
         assert_eq!(serde_json::from_value::<Intent>(wire.clone()).unwrap(), fresh);
         for field in ["mode", "target"] {
@@ -827,9 +827,9 @@ mod tests {
         assert_eq!((disband.rows, disband.forget), (Rows::RemoveTeam, Forget::Team));
         assert!(disband.delete_by_consent);
 
-        let workspace = Teardown::CloseWorkspace.strategy();
-        assert_eq!((workspace.rows, workspace.forget), (Rows::RemoveWorkspace, Forget::Workspace));
-        assert!(workspace.delete_by_consent && workspace.take_plantings);
+        let project = Teardown::CloseProject.strategy();
+        assert_eq!((project.rows, project.forget), (Rows::RemoveProject, Forget::Project));
+        assert!(project.delete_by_consent && project.take_plantings);
 
         let archive = Teardown::Archive.strategy();
         assert_eq!((archive.rows, archive.forget), (Rows::MarkArchived, Forget::Nothing));
@@ -844,9 +844,9 @@ mod tests {
 
     #[test]
     fn an_intent_crosses_the_wire_as_a_tagged_object_with_the_decks_own_ids() {
-        let intent = Intent::CloseAgent { workspace: ws(), pane: PaneId(7), consent: Consent::default() };
+        let intent = Intent::CloseAgent { project: test_project_id(), pane: PaneId(7), consent: Consent::default() };
         let wire = serde_json::to_value(&intent).unwrap();
-        assert_eq!(wire, json!({ "kind": "closeAgent", "workspace": "ws-a1", "pane": "pane-7", "consent": { "stops": [], "folders": [], "tickets": [] } }));
+        assert_eq!(wire, json!({ "kind": "closeAgent", "project": "ws-a1", "pane": "pane-7", "consent": { "stops": [], "folders": [], "tickets": [] } }));
         assert_eq!(serde_json::from_value::<Intent>(wire).unwrap(), intent);
     }
 

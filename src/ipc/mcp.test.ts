@@ -31,11 +31,11 @@ describe("mcp ipc", () => {
     expect(invoke).toHaveBeenCalledWith("mcp_connection_command");
   });
 
-  it("mcpRestart names the server and the workspace whose own it is", async () => {
+  it("mcpRestart names the server and the project whose own it is", async () => {
     invoke.mockResolvedValue(1);
     await expect(mcpRestart({ kind: "global" }, "memory")).resolves.toBe(1);
-    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: null, name: "memory" });
-    await mcpRestart({ kind: "workspace", wsId: "ws-2" }, "memory");
-    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { wsId: "ws-2", name: "memory" });
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { projectId: null, name: "memory" });
+    await mcpRestart({ kind: "project", projectId: "ws-2" }, "memory");
+    expect(invoke).toHaveBeenLastCalledWith("mcp_restart", { projectId: "ws-2", name: "memory" });
   });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SessionBound } from "../ipc/sessions";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 import { createPaneAttribution } from "./paneAttribution";
@@ -19,10 +19,10 @@ vi.mock("../ipc/sessions", () => ({
 describe("createSessionBinding", () => {
   it("reports accepted identities and resets only a replaced conversation", () => {
     const store = createDeckStore();
-    createDeckActions(store).createWorkspace(
+    createDeckActions(store).createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
         folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
@@ -30,7 +30,7 @@ describe("createSessionBinding", () => {
       }),
     );
     const attribution = createPaneAttribution({
-      workspaces: () => store.getSnapshot().workspaces,
+      projects: () => store.getSnapshot().projects,
       reports: () => true,
       swapSources: () => ["resume", "clear", "compact"],
     });

@@ -13,7 +13,7 @@ import { createEndReader } from "../src/app/usageEnd";
 import { usageLedger } from "../src/app/usageFeed";
 import { createUsageReadings } from "../src/app/usageReadings";
 import { seatOnRoot } from "../src/domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import { createProjectInstance } from "../src/domain/projectInstance";
 import { usageEndAnswered } from "../src/ipc/usageBooking";
 import { usageFilesRead, usagePageReads } from "../src/ipc/usageRepair";
 import usageEnd from "./usageEnd.json";
@@ -82,11 +82,11 @@ function followedPane() {
   const store = createDeckStore();
   const deck = createDeckActions(store);
   const pane = { id: "pane-1", agentType: "claude" };
-  deck.createWorkspace(seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [pane] }));
+  deck.createProject(seatOnRoot({ id: "ws-1", instance: createProjectInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [pane] }));
   const heard = new Set<(bound: AcceptedBinding) => void>();
   const lane = createUsageTailsLane({
     deck: store,
-    attribution: createPaneAttribution({ workspaces: () => store.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
+    attribution: createPaneAttribution({ projects: () => store.getSnapshot().projects, reports: () => true, swapSources: () => [] }),
     bindings: {
       subscribe(listener) {
         heard.add(listener);
@@ -109,9 +109,9 @@ function followedPane() {
     async goes() {
       app.plans.token = null;
       for (const listener of app.plans.listeners) listener();
-      store.dispatch({ type: "closeAgent", wsId: "ws-1", paneId: "pane-1", at: "2026-03-04T10:00:20.000Z" });
+      store.dispatch({ type: "closeAgent", projectId: "ws-1", paneId: "pane-1", at: "2026-03-04T10:00:20.000Z" });
       await settle();
-      expect(store.getSnapshot().workspaces[0]?.panes).toEqual([]);
+      expect(store.getSnapshot().projects[0]?.panes).toEqual([]);
     },
     dispose: () => lane.dispose(),
   };

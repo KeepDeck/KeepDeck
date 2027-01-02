@@ -7,7 +7,7 @@ import {
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
 import { sameFact, teamSourceOf } from "./lifecycle/startFacts";
-import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
+import type { StartProject } from "../ipc/generated/lifecycle/StartProject";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
@@ -16,9 +16,9 @@ export interface DeckStore {
    * wrote — the lifecycle holds a change durable once a save reaches it. */
   revision(): number;
   /** One identity per live root, independent of how often facts are sent. */
-  workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
+  projectRoots(): ReadonlyMap<string, StartProject>;
   /** Lifecycle also checks the folders of archived projects. */
-  lifecycleRoots(): ReadonlyMap<string, StartWorkspace>;
+  lifecycleRoots(): ReadonlyMap<string, StartProject>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
@@ -58,35 +58,35 @@ export function createDeckStore(
 ): DeckStore {
   let state = initialState;
   let revision = initialRevision;
-  let roots = new Map<string, StartWorkspace>();
-  let allRoots = new Map<string, StartWorkspace>();
+  let roots = new Map<string, StartProject>();
+  let allRoots = new Map<string, StartProject>();
   function trackRoots(deck: DeckState): void {
-    const next = new Map<string, StartWorkspace>();
-    const archived = new Map<string, StartWorkspace>();
-    for (const [index, ws] of deck.workspaces.entries()) {
-      const old = allRoots.get(ws.id);
-      const known = old?.instance === ws.instance ? old : undefined;
-      const same = known !== undefined && Boolean(known.archived) === Boolean(ws.archived);
+    const next = new Map<string, StartProject>();
+    const archived = new Map<string, StartProject>();
+    for (const [index, project] of deck.projects.entries()) {
+      const old = allRoots.get(project.id);
+      const known = old?.instance === project.instance ? old : undefined;
+      const same = known !== undefined && Boolean(known.archived) === Boolean(project.archived);
       const assignedAt = same ? known.assignedAt : revision;
-      const previous = state.workspaces[index];
-      const unmoved = previous?.id === ws.id && previous.folders === ws.folders;
+      const previous = state.projects[index];
+      const unmoved = previous?.id === project.id && previous.folders === project.folders;
       // A folder keeps its own stamp while the project is put away and back.
-      const folders = known && unmoved ? known.folders : Object.fromEntries(ws.folders.map(({ id, path }) => {
+      const folders = known && unmoved ? known.folders : Object.fromEntries(project.folders.map(({ id, path }) => {
         const prior = known?.folders[id];
         return [id, prior?.cwd === path ? prior : { cwd: path, assignedAt: revision }];
       }));
-      if (ws.archived) {
-        archived.set(ws.id, same && unmoved ? known : {
-          instance: ws.instance, archived: true, assignedAt, folders, teams: {},
+      if (project.archived) {
+        archived.set(project.id, same && unmoved ? known : {
+          instance: project.instance, archived: true, assignedAt, folders, teams: {},
         });
         continue;
       }
-      if (same && unmoved && previous.teams === ws.teams) {
-        next.set(ws.id, known);
+      if (same && unmoved && previous.teams === project.teams) {
+        next.set(project.id, known);
         continue;
       }
-      const attached = new Map<string, StartWorkspace["teams"][string]>();
-      for (const team of teamsOf(ws)) {
+      const attached = new Map<string, StartProject["teams"][string]>();
+      for (const team of teamsOf(project)) {
         const { id, location } = team;
         if (location.kind !== "attached") continue;
         const prior = same ? known.teams[id] : undefined;
@@ -95,7 +95,7 @@ export function createDeckStore(
           cwd: location.cwd, assignedAt: revision, source,
         });
       }
-      next.set(ws.id, { instance: ws.instance, assignedAt, folders, teams: Object.fromEntries(attached) });
+      next.set(project.id, { instance: project.instance, assignedAt, folders, teams: Object.fromEntries(attached) });
     }
     roots = next;
     allRoots = archived.size ? new Map([...next, ...archived]) : next;
@@ -109,7 +109,7 @@ export function createDeckStore(
     const landed = ++revision;
     // A listener can dispatch again before other subscribers run. Record
     // every root change here, before either listeners or batched senders.
-    if (next.workspaces !== state.workspaces) trackRoots(next);
+    if (next.projects !== state.projects) trackRoots(next);
     state = next;
     for (const listener of [...listeners]) listener();
     return landed;
@@ -118,7 +118,7 @@ export function createDeckStore(
   return {
     getSnapshot: () => state,
     revision: () => revision,
-    workspaceRoots: () => roots,
+    projectRoots: () => roots,
     lifecycleRoots: () => allRoots,
     titleAgents,
     subscribe(listener) {

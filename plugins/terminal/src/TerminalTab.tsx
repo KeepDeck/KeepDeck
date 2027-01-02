@@ -16,7 +16,7 @@ interface Panel {
   target: string | undefined;
 }
 
-/** Keep folder and layout choices with the workspace. A new visit gets
+/** Keep folder and layout choices with the project. A new visit gets
  * fresh focus and confirmation state, even for a batched hide and show. */
 export function createTerminalView(
   initial: VisibleView,
@@ -96,8 +96,8 @@ function outcome({ status }: Shell) {
 }
 
 function TerminalTab({ manager, facts, interaction, TerminalView, targets, target, setTarget, expanded, setExpanded }: Props) {
-  const { workspace, interactive } = facts;
-  const { shells, selected } = useSyncExternalStore(manager.subscribe, () => manager.read(workspace));
+  const { project, interactive } = facts;
+  const { shells, selected } = useSyncExternalStore(manager.subscribe, () => manager.read(project));
   const shown = shells.find((shell) => shell.id === selected);
   const [confirm, setConfirm] = useState(false);
   const [focus, setFocus] = useState<number>();
@@ -127,7 +127,7 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
   function pick(id: number) {
     setConfirm(false);
     setFocus(id);
-    manager.select(workspace, id);
+    manager.select(project, id);
   }
 
   function start() {
@@ -137,15 +137,15 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
     // so leaving the dock can cancel it before a slow shell opens.
     create.current?.focus({ preventScroll: true });
     setConfirm(false);
-    setFocus(manager.open(workspace, { cwd: place.cwd, place: place.value }, place.label));
+    setFocus(manager.open(project, { cwd: place.cwd, place: place.value }, place.label));
   }
 
   function close() {
     if (!shown) return;
     setConfirm(false);
     setExpanded(false);
-    manager.close(workspace, shown.id);
-    const next = manager.read(workspace).selected;
+    manager.close(project, shown.id);
+    const next = manager.read(project).selected;
     const running = shells.find((shell) => shell.id === next)?.status.kind === "running";
     setFocus(running ? next : undefined);
     restoreFocus.current = !running;

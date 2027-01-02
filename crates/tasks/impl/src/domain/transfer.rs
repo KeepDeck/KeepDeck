@@ -18,7 +18,7 @@ pub struct TeamName {
 }
 
 /// The teams a transfer is between. The target is a live team of the
-/// workspace: the deck's to know, not the board's.
+/// project: the deck's to know, not the board's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "tasks/")]
 pub struct TransferTeams {

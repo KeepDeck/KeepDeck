@@ -31,7 +31,7 @@ import { mcpConnectionCommand, type McpConnection } from "../../ipc/mcp";
 export interface McpContributionTarget {
   agentType: string;
   cwd: string;
-  workspaceId: string;
+  projectId: string;
   client: string | null;
 }
 

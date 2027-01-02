@@ -4,8 +4,8 @@ import {
   PERSON,
   resetCoreCommandTestState,
   setup,
-  twoWorkspaces,
-  workspace,
+  twoProjects,
+  project,
 } from "./testSupport";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandRegistry, CommandSource } from "../../domain/commands";
@@ -17,11 +17,11 @@ beforeEach(() => {
   resetCoreCommandTestState();
 });
 
-/** An agent calling from its own pane, in `wsId`. */
-const paneIn = (wsId: string): CommandSource => ({
+/** An agent calling from its own pane, in `projectId`. */
+const paneIn = (projectId: string): CommandSource => ({
   kind: "external",
   client: "claude",
-  pane: { id: "p1", workspaceId: wsId, label: "Claude 1" },
+  pane: { id: "p1", projectId, label: "Claude 1" },
 });
 
 const github: McpServerBody = {
@@ -60,7 +60,7 @@ async function projectMcpTools(registry: CommandRegistry): Promise<Map<string, u
 
 describe("the MCP-library set as MCP tools", () => {
   it("projects every command, with the args an agent has to send", async () => {
-    const { registry } = setup([workspace({})]);
+    const { registry } = setup([project({})]);
     const tools = await projectMcpTools(registry);
 
     expect([...tools.keys()].sort()).toEqual([
@@ -94,7 +94,7 @@ describe("the MCP-library set as MCP tools", () => {
 
 describe("mcp.list and mcp.read", () => {
   it("keeps all connection material private in both commands and MCP replies", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     const servers: { name: string; body: McpServerBody }[] = [
       { name: "local", body: { transport: "stdio", command: "secret-command",
         args: ["secret-arg"], env: { "secret-key": "secret-value" } } },
@@ -133,21 +133,21 @@ describe("mcp.list and mcp.read", () => {
   });
 
   it("reports the login state without exposing its reference or custom headers", async () => {
-    const { registry, mcpLibrary } = setup(twoWorkspaces());
+    const { registry, mcpLibrary } = setup(twoProjects());
     const body = { transport: "http" as const, url: "https://example.test", headers: { Key: "secret" }, oauth: "private-id" };
     vi.mocked(mcpLibrary.list).mockResolvedValue([row({ name: "remote", login: "expired", verdict: { kind: "ok", body } })]);
     vi.mocked(mcpLibrary.read).mockResolvedValue({ name: "remote", body, login: "expired" });
     const summary = { name: "remote", transport: "http", login: "expired",
       shareConnection: false, bearerToken: false, browserSignIn: true };
-    const list = await registry.execute("mcp.list", { scope: "workspace" }, paneIn("ws-2"));
-    const read = await registry.execute("mcp.read", { scope: "workspace", name: "remote" }, paneIn("ws-2"));
+    const list = await registry.execute("mcp.list", { scope: "project" }, paneIn("ws-2"));
+    const read = await registry.execute("mcp.read", { scope: "project", name: "remote" }, paneIn("ws-2"));
     expect(list).toMatchObject({ ok: true, value: [summary] });
     expect(read).toMatchObject({ ok: true, value: summary });
     expect(JSON.stringify([list, read])).not.toMatch(/secret|private-id/);
   });
 
   it("reads one server the same way, in the scope asked", async () => {
-    const { registry, mcpLibrary } = setup(twoWorkspaces());
+    const { registry, mcpLibrary } = setup(twoProjects());
     vi.mocked(mcpLibrary.read).mockResolvedValue({
       name: "remote",
       body: { transport: "http", url: "https://mcp.example/", headers: {}, bearerToken: "t" },
@@ -155,7 +155,7 @@ describe("mcp.list and mcp.read", () => {
 
     const result = await registry.execute(
       "mcp.read",
-      { scope: "workspace", name: "remote" },
+      { scope: "project", name: "remote" },
       paneIn("ws-2"),
     );
 
@@ -168,14 +168,14 @@ describe("mcp.list and mcp.read", () => {
         shareConnection: false,
       });
     }
-    // The caller's OWN workspace, not the one on screen (ws-1 is active).
-    expect(mcpLibrary.read).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-2" }, "remote");
+    // The caller's OWN project, not the one on screen (ws-1 is active).
+    expect(mcpLibrary.read).toHaveBeenCalledWith({ kind: "project", projectId: "ws-2" }, "remote");
   });
 });
 
 describe("mcp.create and mcp.update", () => {
   it("reads the spec with the file's own codec and hands the library a draft", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
 
     const result = await registry.execute(
       "mcp.create",
@@ -193,7 +193,7 @@ describe("mcp.create and mcp.update", () => {
   });
 
   it("creates a server shared unless the spec says otherwise", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     const spec = JSON.stringify({ ...github, shareConnection: false });
 
     await registry.execute("mcp.create", { scope: "global", name: "github", spec }, PERSON);
@@ -202,7 +202,7 @@ describe("mcp.create and mcp.update", () => {
   });
 
   it.each([true, false])("changes only connection sharing to %s without needing the launch spec", async shareConnection => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     const args = { scope: "global", name: "github", spec: JSON.stringify({ shareConnection }) };
     expect(await registry.execute("mcp.update", args, PERSON)).toEqual({ ok: true, value: { name: "github" } });
     expect(mcpLibrary.update).toHaveBeenCalledWith({ kind: "global" }, { name: "github", shareConnection }, null);
@@ -219,7 +219,7 @@ describe("mcp.create and mcp.update", () => {
     ["a shared server", { ...github, shareConnection: true }, undefined, { ...github, shareConnection: true }],
     ["a server the spec turns off", { ...github, shareConnection: true }, false, github],
   ])("keeps the sharing of %s on update unless the spec states it", async (_, stored, stated, written) => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     vi.mocked(mcpLibrary.read).mockResolvedValue({ name: "github", body: stored });
     const spec = JSON.stringify({ ...github, ...(stated === undefined ? {} : { shareConnection: stated }) });
 
@@ -230,7 +230,7 @@ describe("mcp.create and mcp.update", () => {
   });
 
   it("refuses a spec the codec cannot carry, in the codec's words, before any call", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
 
     const result = await registry.execute(
       "mcp.create",
@@ -248,7 +248,7 @@ describe("mcp.create and mcp.update", () => {
   });
 
   it("keeps private configuration out of rejected calls and audit events", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     const marker = "private-configuration-41f";
     const draft = { name: "example", scope: "global", spec: JSON.stringify(github) };
     vi.mocked(mcpLibrary.create).mockRejectedValueOnce(new Error(marker));
@@ -267,7 +267,7 @@ describe("mcp.create and mcp.update", () => {
   });
 
   it("updates through the library, which refuses what is not there", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
     vi.mocked(mcpLibrary.read).mockRejectedValue(new CommandRefusal('No server "github" in the global library'));
     vi.mocked(mcpLibrary.update).mockRejectedValue(new CommandRefusal('No server "github" in the global library'));
 
@@ -293,13 +293,13 @@ describe("mcp.create and mcp.update", () => {
  */
 describe("an agent's MCP library write names its writer", () => {
   it("create and delete from a pane carry that pane; the host's carry no writer", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
 
     await registry.execute("mcp.create", { scope: "global", name: "github", spec: JSON.stringify(github) }, paneIn("ws-1"));
     await registry.execute("mcp.delete", { scope: "global", name: "github" }, paneIn("ws-1"));
     await registry.execute("mcp.delete", { scope: "global", name: "github" }, PERSON);
 
-    const writer = expect.objectContaining({ workspace: "ws-1", pane: "p1" });
+    const writer = expect.objectContaining({ project: "ws-1", pane: "p1" });
     expect(mcpLibrary.create).toHaveBeenCalledWith(
       { kind: "global" }, { name: "github", body: { ...github, shareConnection: true } }, writer,
     );
@@ -310,7 +310,7 @@ describe("an agent's MCP library write names its writer", () => {
 
 describe("mcp.rename and mcp.delete", () => {
   it("rename moves within the scope and answers the new name", async () => {
-    const { registry, mcpLibrary } = setup([workspace({})]);
+    const { registry, mcpLibrary } = setup([project({})]);
 
     const result = await registry.execute(
       "mcp.rename",
@@ -324,17 +324,17 @@ describe("mcp.rename and mcp.delete", () => {
   });
 
   it("delete removes within the scope and echoes the name", async () => {
-    const { registry, mcpLibrary } = setup(twoWorkspaces());
+    const { registry, mcpLibrary } = setup(twoProjects());
 
     const result = await registry.execute(
       "mcp.delete",
-      { scope: "workspace", name: "github" },
+      { scope: "project", name: "github" },
       PERSON,
     );
 
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.value).toEqual({ name: "github" });
-    // A host caller's "this workspace" is the one on screen.
-    expect(mcpLibrary.remove).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-1" }, "github", null);
+    // A host caller's "this project" is the one on screen.
+    expect(mcpLibrary.remove).toHaveBeenCalledWith({ kind: "project", projectId: "ws-1" }, "github", null);
   });
 });

@@ -57,7 +57,7 @@ describe("the MCP feature behind one door", () => {
     const access = await mcp.service.access({
       agentType: "claude",
       cwd: "/repo",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       client: "s",
     });
     expect(access.entries.map(({ spec }) => spec.name)).toEqual(["keepdeck", "fs"]);

@@ -9,13 +9,13 @@ import type {
   PluginSessionEvent,
   SpeechLevel,
   SpeechStartOptions,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { speechErrorKind } from "@keepdeck/plugin-api";
 import { present, speechCapture } from "@keepdeck/plugin-api/testing";
 // The host bridge lives in the app (`src/`), the guest in this package; a
 // round-trip test is the one place both ends meet, so it reaches across the
-// boundary by relative path rather than adding a workspace dependency edge.
+// boundary by relative path rather than adding a project dependency edge.
 import {
   createHostBridge,
   type HostBridge,
@@ -39,8 +39,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
 const isString = (value: unknown): value is string => typeof value === "string";
 const isBoolean = (value: unknown): value is boolean => typeof value === "boolean";
-const W1: WorkspaceRef = { id: "w1", instance: "instance-1" };
-const W2: WorkspaceRef = { id: "w2", instance: "instance-2" };
+const W1: ProjectRef = { id: "w1", instance: "instance-1" };
+const W2: ProjectRef = { id: "w2", instance: "instance-2" };
 async function flush(times = 4): Promise<void> {
   for (let i = 0; i < times; i++) await tick();
 }
@@ -130,26 +130,26 @@ describe("external plugin bridge", () => {
     expect(await ctx.storage.global.get("k", isObject)).toEqual(nested);
     expect(host.globalStore.get("k")).toEqual(nested);
 
-    const wsValue = { list: [3, 4] };
-    await ctx.storage.workspace(W1).set("x", wsValue);
-    expect(await ctx.storage.workspace(W1).get("x", isObject)).toEqual(wsValue);
-    // Namespaced by workspace: a different workspace does not see it.
-    expect(await ctx.storage.workspace(W2).get("x", isObject)).toBeUndefined();
+    const projectValue = { list: [3, 4] };
+    await ctx.storage.project(W1).set("x", projectValue);
+    expect(await ctx.storage.project(W1).get("x", isObject)).toEqual(projectValue);
+    // Namespaced by project: a different project does not see it.
+    expect(await ctx.storage.project(W2).get("x", isObject)).toBeUndefined();
 
     // A stored value the caller's guard refuses reads as a missing one.
     await ctx.storage.global.set("bad", 42);
     expect(await ctx.storage.global.get("bad", isString)).toBeUndefined();
   });
 
-  it("keeps a captured workspace handle bound to its exact lifetime", async () => {
+  it("keeps a captured project handle bound to its exact lifetime", async () => {
     const { ctxReady } = wireCapturingCtx();
     const ctx = await ctxReady;
     const callerOwned = { ...W1 };
-    const stale = ctx.storage.workspace(callerOwned);
+    const stale = ctx.storage.project(callerOwned);
     const replacement = { ...W1, instance: "replacement-instance" };
 
     await stale.set("value", "old lifetime");
-    await ctx.storage.workspace(replacement).set("value", "replacement");
+    await ctx.storage.project(replacement).set("value", "replacement");
     // Runtime JavaScript can still mutate an object whose TypeScript surface
     // is readonly. The handle must retain the value captured at construction.
     callerOwned.instance = replacement.instance;
@@ -157,36 +157,36 @@ describe("external plugin bridge", () => {
 
     expect(await stale.get("value", isString)).toBe("old lifetime");
     expect(await stale.get("late", isBoolean)).toBe(true);
-    expect(await ctx.storage.workspace(replacement).get("value", isString)).toBe(
+    expect(await ctx.storage.project(replacement).get("value", isString)).toBe(
       "replacement",
     );
-    expect(await ctx.storage.workspace(replacement).get("late", isBoolean)).toBeUndefined();
+    expect(await ctx.storage.project(replacement).get("late", isBoolean)).toBeUndefined();
   });
 
   it("delivers a subscribed deck event and unsubscribes on the host when disposed", async () => {
     const host = createFakeHost();
-    const received: { workspace: WorkspaceRef }[] = [];
+    const received: { project: ProjectRef }[] = [];
     let disposable: Disposable | undefined;
     const plugin: KeepDeckPlugin = {
       activate(ctx) {
-        disposable = ctx.events.onWorkspaceClosed((e) => received.push(e));
+        disposable = ctx.events.onProjectClosed((e) => received.push(e));
       },
     };
     const { bridge } = wire(plugin, host);
     await bridge.activated;
     await flush();
 
-    host.fire.workspaceClosed({ workspace: W1 });
+    host.fire.projectClosed({ project: W1 });
     await flush();
-    expect(received).toEqual([{ workspace: W1 }]);
+    expect(received).toEqual([{ project: W1 }]);
 
     disposable?.dispose();
     await flush();
-    expect(host.unsubscribes.workspaceClosed).toBe(1);
+    expect(host.unsubscribes.projectClosed).toBe(1);
 
-    host.fire.workspaceClosed({ workspace: W2 });
+    host.fire.projectClosed({ project: W2 });
     await flush();
-    expect(received).toEqual([{ workspace: W1 }]);
+    expect(received).toEqual([{ project: W1 }]);
   });
 
   it("delivers settings changes and unsubscribes on dispose", async () => {
@@ -452,10 +452,10 @@ describe("external plugin bridge", () => {
     expect(runs).toBe(1);
   });
 
-  it("carries an exact workspace lifetime into an external pane action", async () => {
+  it("carries an exact project lifetime into an external pane action", async () => {
     const host = createFakeHost();
     let received:
-      | { workspace: WorkspaceRef; paneId: string }
+      | { project: ProjectRef; paneId: string }
       | undefined;
     const plugin: KeepDeckPlugin = {
       activate(ctx) {
@@ -471,10 +471,10 @@ describe("external plugin bridge", () => {
     const { bridge } = wire(plugin, host);
     await bridge.activated;
 
-    host.paneActions[0].run({ workspace: W1, paneId: "pane-1" });
+    host.paneActions[0].run({ project: W1, paneId: "pane-1" });
     await flush();
 
-    expect(received).toEqual({ workspace: W1, paneId: "pane-1" });
+    expect(received).toEqual({ project: W1, paneId: "pane-1" });
   });
 
   it("a realm plugin's capture gets the device choice, the meter reading and the error kind, as an in-process one does", async () => {
@@ -619,7 +619,7 @@ describe("external plugin bridge", () => {
     });
     await bridge.activated;
     const list = present(host.agents[0].hooks["models.list"], "the models.list hook");
-    const input = { workspace: W1, cwd: "/repo", cliVersion: "1.2.3" };
+    const input = { project: W1, cwd: "/repo", cliVersion: "1.2.3" };
     const alpha = { id: "alpha", label: "Alpha", version: "2", efforts: [{ id: "high", label: "High" }], defaultEffort: "high" };
 
     const kept = { ...alpha, apiKey: "secret" };

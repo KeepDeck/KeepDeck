@@ -18,9 +18,9 @@ pub(super) fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
 
 // This fixed-size key only narrows the index scan. Verify the persisted
 // target as well as the grant on every page, even on a key collision.
-pub(super) fn draft_scope(workspace: &str, source: &str, presentation: &str) -> [u8; 32] {
+pub(super) fn draft_scope(project: &str, source: &str, presentation: &str) -> [u8; 32] {
     digest(&[
-        workspace.as_bytes(),
+        project.as_bytes(),
         source.as_bytes(),
         presentation.as_bytes(),
     ])
@@ -74,7 +74,7 @@ pub(in crate::infrastructure) fn index_drafts(tx: &Transaction<'_>) -> Result<()
 
 pub(super) fn drafts(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     presentation: &str,
     author: &str,
@@ -94,20 +94,20 @@ pub(super) fn drafts(
     )?;
     let ceiling = before.map_or(i64::MAX, i64::from);
     let rows = keys.query(params![
-        workspace,
+        project,
         source,
         presentation,
         author,
         ceiling,
         PAGE + 1,
-        draft_scope(workspace, source, presentation)
+        draft_scope(project, source, presentation)
     ])?;
-    read_drafts(tx, workspace, source, Some(presentation), author, rows)
+    read_drafts(tx, project, source, Some(presentation), author, rows)
 }
 
 pub(super) fn past_drafts(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     author: &str,
     review: &str,
@@ -125,19 +125,19 @@ pub(super) fn past_drafts(
           ORDER BY m.draft_position DESC LIMIT ?6",
     )?;
     let rows = keys.query(params![
-        workspace,
+        project,
         source,
         author,
         review,
         before.map_or(i64::MAX, i64::from),
         PAGE + 1
     ])?;
-    read_drafts(tx, workspace, source, None, author, rows)
+    read_drafts(tx, project, source, None, author, rows)
 }
 
 fn read_drafts(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     presentation: Option<&str>,
     author: &str,
@@ -168,7 +168,7 @@ fn read_drafts(
         super::LATEST
     ))?;
     let asked = serde_json::to_string(&ids).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let mut rows = read.query(params![workspace, source, presentation, author, asked])?;
+    let mut rows = read.query(params![project, source, presentation, author, asked])?;
     let mut items = vec![None; ids.len()];
     while let Some(row) = rows.next()? {
         items[row.get::<_, u32>("place")? as usize] = Some(super::draft(row)?);
@@ -183,7 +183,7 @@ fn read_drafts(
 
 pub(super) fn catalog(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     before: Option<u32>,
 ) -> Result<Facts> {
@@ -196,7 +196,7 @@ pub(super) fn catalog(
           ORDER BY n.number DESC LIMIT ?4"
     )?;
     let ceiling = before.map_or(i64::MAX, i64::from);
-    let mut rows = query.query(params![workspace, source, ceiling, PAGE + 1])?;
+    let mut rows = query.query(params![project, source, ceiling, PAGE + 1])?;
     let mut items: Vec<ReviewSummary> = Vec::new();
     let mut next = None;
     while let Some(row) = rows.next()? {
@@ -232,7 +232,7 @@ pub(super) fn read(
           ORDER BY p.number DESC LIMIT 1",
         )?
         .query_row(
-            params![scope.target.resource.workspace, scope.source, uid],
+            params![scope.target.resource.project, scope.source, uid],
             |row| {
                 let assignment_uuid = row.get(3)?;
                 let assignment = row.get::<_, Option<String>>(4)?.map(|epoch| {
@@ -424,7 +424,7 @@ pub(super) fn notice_root(
                 JOIN messages hit ON hit.id=b.message
                 WHERE n.recipient=?5 AND n.publication=?6 AND hit.review=m.review AND hit.thread=m.thread
             )",
-        params![scope.target.resource.workspace, scope.source, uid, thread_id, scope.author, link.publication_id],
+        params![scope.target.resource.project, scope.source, uid, thread_id, scope.author, link.publication_id],
         published,
     ).optional()
 }

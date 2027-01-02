@@ -13,7 +13,7 @@ import { TreeView } from "./TreeView";
 
 export function createFilesView(initial: VisibleView, ctx: FilesPorts, onOpenPreview?: () => void): ViewInstance {
   const tree = createFileTree(initial, ctx);
-  const { id, instance } = initial.workspace;
+  const { id, instance } = initial.project;
   const open = (path: string, root: string, onClose: () => void) => {
     const scope = ctx.services.fs.previewScope?.(path, { id, instance });
     if (scope === null || (scope && !scope.current())) return;

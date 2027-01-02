@@ -7,12 +7,12 @@ export type PaneActivitySource = Pick<AgentStatusTracker, "subscribe" | "activit
 /**
  * Every pane's live activity, as ONE subscription for whatever surface asks
  * — the strip takes it for its whole column rather than a subscriber per row,
- * which is the shape a list of workspaces holding lists of teams would
+ * which is the shape a list of projects holding lists of teams would
  * otherwise grow into.
  *
  * The snapshot is keyed by pane and stable between edges, so a caller's memo
  * recomputes only when an edge actually lands. What the panes MEAN for a
- * workspace's row is decided in `presentation/stripView`: this hook carries
+ * project's row is decided in `presentation/stripView`: this hook carries
  * the facts and ranks nothing.
  */
 export function usePaneActivities(

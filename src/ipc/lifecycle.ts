@@ -41,7 +41,7 @@ import type { StartFacts } from "./generated/lifecycle/StartFacts";
 import type { TeamId } from "./generated/lifecycle/TeamId";
 import type { TeamTargetPreview } from "./generated/lifecycle/TeamTargetPreview";
 import type { Revision } from "./generated/lifecycle/Revision";
-import type { WorkspaceId } from "./generated/lifecycle/WorkspaceId";
+import type { ProjectId } from "./generated/lifecycle/ProjectId";
 
 /** The snapshot now, then each change — and that the machine stopped, if it
  * does. */
@@ -100,8 +100,8 @@ export function previewIntent(intent: Intent): Promise<Preview> {
   return invoke<Preview>("lifecycle_preview", { intent });
 }
 
-export function resumeOffers(workspace: WorkspaceId, team: TeamId, rows: ResumeCandidate[]): Promise<(ResumeIssue | null)[]> {
-  return invoke("lifecycle_resume_offers", { workspace, team, rows });
+export function resumeOffers(project: ProjectId, team: TeamId, rows: ResumeCandidate[]): Promise<(ResumeIssue | null)[]> {
+  return invoke("lifecycle_resume_offers", { project, team, rows });
 }
 
 export function beginDetach(id: CommandId, read: FolderUsageRead): Promise<Reply> {
@@ -140,8 +140,8 @@ export function checkTeamShare(site: Site, shared: boolean, confirmation: string
 /** The place hint for a new worktree of a project folder, or the verdict on
  * one typed by hand. Without `folderId` there is no repository to offer a
  * place in. With `team`, the answer also names the place it would leave. */
-export function locationFor(workspace: WorkspaceId, candidate: Place | null, folderId?: string, team?: TeamId): Promise<Location> {
+export function locationFor(project: ProjectId, candidate: Place | null, folderId?: string, team?: TeamId): Promise<Location> {
   return invoke<Location>("lifecycle_location", {
-    workspace, candidate, ...(folderId !== undefined && { folderId }), ...(team !== undefined && { team }),
+    project, candidate, ...(folderId !== undefined && { folderId }), ...(team !== undefined && { team }),
   });
 }

@@ -27,7 +27,7 @@ import { CommandRefusal } from "../../presentation/commandFailure";
  * board delivers nothing to anyone.
  */
 import type { CommandArgs, CommandRegistry, CommandSource, CommandSpec } from "../../domain/commands";
-import { type Team, type Workspace } from "../../domain/deck";
+import { type Team, type Project } from "../../domain/deck";
 import type { WriteSource } from "../../domain/lifecycle";
 import { holdersOf, seatsOnTeam, senderOf } from "../../domain/mail";
 import { isNotRead } from "../../ipc/tasks";
@@ -72,13 +72,13 @@ export interface AgentDoors {
   read(source: WriteSource, asker: Asker, roster: string[], read: AgentRead): Promise<Answered<AgentAnswer>>;
   /** A search of the project's tasks; refused with a `NotRead`. */
   find(source: WriteSource, asker: Asker, roster: string[], search: TaskSearch): Promise<Answered<Hit[]>>;
-  /** An intent, decided by the board of `source`'s workspace. */
+  /** An intent, decided by the board of `source`'s project. */
   intent(source: WriteSource, asker: Asker, roster: string[], op: Op): Promise<Asked>;
 }
 
 export interface TaskCommandDeps {
-  /** The deck as it stands, as workspaces and nothing else. */
-  workspaces(): readonly Workspace[];
+  /** The deck as it stands, as projects and nothing else. */
+  projects(): readonly Project[];
   doors: AgentDoors;
 }
 
@@ -92,10 +92,10 @@ const WORDS = toolWords(RULES, SEARCH_LIMIT);
 const SCOPE_ARG = { name: "scope", type: "string", description: WORDS.scope } as const;
 const SCOPES = ["team", "project"] as const;
 
-/** Who is calling, placed on the deck: its workspace, its team, and how it
+/** Who is calling, placed on the deck: its project, its team, and how it
  * asks its board. */
 interface Caller {
-  workspace: Workspace;
+  project: Project;
   team: Team;
   source: WriteSource;
   asker: Asker;
@@ -107,14 +107,14 @@ interface Caller {
 function caller(source: CommandSource, deps: TaskCommandDeps): Caller {
   const sender = senderOf(source);
   if (!sender) throw new CommandRefusal(BAD_ARGUMENT.notAnAgent);
-  const placed = agentCaller(deps.workspaces(), sender.paneId);
+  const placed = agentCaller(deps.projects(), sender.paneId);
   if (!placed) throw new CommandRefusal(BAD_ARGUMENT.notAnAgent);
-  return { workspace: placed.workspace, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster, address: placed.pane.team.role };
+  return { project: placed.project, team: placed.team, source: placed.source, asker: placed.asker, roster: placed.roster, address: placed.pane.team.role };
 }
 
 /** The caller as the one a refusal is worded for. */
 function readerOf(who: Caller, creating = false): AgentReader {
-  return { kind: "agent", address: who.address, runners: holdersOf(seatsOnTeam(who.workspace, who.team.id), "manageBoard"), open: OPEN_STATUSES, creating };
+  return { kind: "agent", address: who.address, runners: holdersOf(seatsOnTeam(who.project, who.team.id), "manageBoard"), open: OPEN_STATUSES, creating };
 }
 
 function str(args: CommandArgs, name: string): string | undefined {

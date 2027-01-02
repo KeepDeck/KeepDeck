@@ -1,12 +1,12 @@
 /**
  * The welcome screen opens a blank draft for a new project or a draft seeded
- * by a recent folder. Cancel and Back return to the same recent-project list.
+ * by a recent folder. Cancel and Back return to the same recent-folder list.
  * Pure — the hook beside the screen holds one state and applies these.
  */
 
 export interface WelcomeState {
   step: { kind: "choose" } | { kind: "confirm"; dir: string | null };
-  /** Every recent project shown, not only the first few. */
+  /** Every recent folder shown, not only the first few. */
   showAll: boolean;
 }
 
@@ -14,17 +14,17 @@ export const WELCOME_AT_START: WelcomeState = { step: { kind: "choose" }, showAl
 
 export type WelcomeAction =
   | { type: "newProject" }
-  | { type: "recentProject"; dir: string }
+  | { type: "recentFolder"; dir: string }
   | { type: "back" }
   | { type: "showAll" }
-  /** A workspace was made from it: the next welcome starts over. */
+  /** A project was made from it: the next welcome starts over. */
   | { type: "reset" };
 
 export function welcomeStep(state: WelcomeState, action: WelcomeAction): WelcomeState {
   switch (action.type) {
     case "newProject":
       return state.step.kind === "choose" ? { ...state, step: { kind: "confirm", dir: null } } : state;
-    case "recentProject":
+    case "recentFolder":
       return { ...state, step: { kind: "confirm", dir: action.dir } };
     case "back":
       return state.step.kind === "choose" ? state : { ...state, step: { kind: "choose" } };

@@ -1,5 +1,5 @@
 //! The one core of every teardown — close an agent, disband a team, close a
-//! workspace, archive, restart, suspend. What differs is the operation's own
+//! project, archive, restart, suspend. What differs is the operation's own
 //! strategy; the steps are the same:
 //!
 //! queued behind the additive operations begun before it → its entry on disk
@@ -18,10 +18,10 @@ use super::{LEASE_WAIT, RETIRE_WAIT};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{CleanError, Protection};
-use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, OpId, PaneId, TeamId, ProjectId};
 use crate::domain::journal::{CloseGitFailure, CloseGitReason, CloseProgress, Removal, Step, Target, Work};
 use crate::domain::model::{self, Answer, CloseAction, Consent, Forget, Minted, RestartMode, Rows};
-use crate::domain::world::{ProjectFolder, Workspace, World};
+use crate::domain::world::{ProjectFolder, Project, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -95,8 +95,8 @@ pub struct Teardown {
     pub done: Vec<Step>,
     /// Project Git failures live in progress so they survive a relaunch.
     pub failed: Vec<Step>,
-    /// What the branch names it holds are unique within: its workspace's
-    /// repository, taken while the workspace's row stands and journaled with
+    /// What the branch names it holds are unique within: its project's
+    /// repository, taken while the project's row stands and journaled with
     /// them — its reservations outlive that row.
     pub space: Option<Dir>,
     /// Admitted launches it took over to the start boundary.
@@ -163,12 +163,12 @@ impl Teardown {
             && self.failed.iter().all(|step| matches!(step, Step::Checkout { .. } | Step::Branch { .. }))
     }
 
-    pub fn whole_workspace(&self) -> bool {
-        matches!(self.kind, model::Teardown::CloseWorkspace | model::Teardown::Archive)
+    pub fn whole_project(&self) -> bool {
+        matches!(self.kind, model::Teardown::CloseProject | model::Teardown::Archive)
     }
 
     pub fn is_close(&self) -> bool {
-        matches!(self.kind, model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseWorkspace)
+        matches!(self.kind, model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseProject)
     }
 
     /// Whether it ends a fork waiting to be bound on one of its panes: a
@@ -183,11 +183,11 @@ impl Teardown {
     }
 
     /// Who it ends, as the world says now. A team's members and a
-    /// workspace's everything are read again when the queue lets it go, so
+    /// project's everything are read again when the queue lets it go, so
     /// the membership is the one the additive operations before it left.
-    pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
-        if let Some(row) = world.workspaces.get(workspace) {
-            if self.kind == model::Teardown::CloseWorkspace {
+    pub fn capture(&mut self, world: &World, project: &ProjectId) {
+        if let Some(row) = world.projects.get(project) {
+            if self.kind == model::Teardown::CloseProject {
                 self.progress.name = Some(row.name.clone());
             }
             // Only when it is the same for every folder: a checkout can
@@ -196,9 +196,9 @@ impl Teardown {
             self.space = spaces.next().filter(|first| spaces.all(|other| other == *first)).cloned().flatten();
         }
         match self.kind {
-            model::Teardown::CloseWorkspace | model::Teardown::Archive => {
-                self.teams = world.teams_of(workspace);
-                self.panes = world.panes_of(workspace);
+            model::Teardown::CloseProject | model::Teardown::Archive => {
+                self.teams = world.teams_of(project);
+                self.panes = world.panes_of(project);
             }
             model::Teardown::Disband => {
                 self.panes = self.teams.iter().flat_map(|team| world.members(team)).collect();
@@ -239,8 +239,8 @@ impl Teardown {
             return false;
         }
         let pane = session.owner.pane().is_some_and(|pane| self.panes.contains(&pane));
-        let workspace = self.whole_workspace() && session.workspace.as_ref() == Some(&op.workspace);
-        pane || workspace || self.takes(session.owner.pane(), session.dir.as_ref())
+        let project = self.whole_project() && session.project.as_ref() == Some(&op.project);
+        pane || project || self.takes(session.owner.pane(), session.dir.as_ref())
     }
 
     /// A named restart can stop only the session observed by its caller.
@@ -255,11 +255,11 @@ impl Teardown {
     }
 
     /// A pane-only stop cannot reach a plugin or another pane. Broader
-    /// teardowns also cover workspace and folder owners. In either case
+    /// teardowns also cover project and folder owners. In either case
     /// preserve session order and check the exact named target.
     fn stopping<'a>(&'a self, state: &'a State, op: &'a Op) -> impl Iterator<Item = super::SessionId> + 'a {
         let single = match self.panes.as_slice() {
-            [pane] if !self.whole_workspace() && self.consent.folders.is_empty() => Some(*pane),
+            [pane] if !self.whole_project() && self.consent.folders.is_empty() => Some(*pane),
             _ => None,
         };
         let pane = single.and_then(|id| state.sessions.on(id)).into_iter().flatten();
@@ -288,7 +288,7 @@ impl Teardown {
         match self.kind {
             model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => None,
             model::Teardown::Archive => Some(Work::Archive { panes: self.panes.clone() }),
-            model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseWorkspace => Some(Work::Close {
+            model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseProject => Some(Work::Close {
                 progress: self.progress_to_write(),
                 target: self.target.clone(),
                 teams: self.teams.clone(),
@@ -305,11 +305,11 @@ impl Teardown {
     }
 }
 
-/// The workspace row is already gone. Only offer a choice once all other
+/// The project row is already gone. Only offer a choice once all other
 /// cleanup and owner commands have settled and the failure itself is durable.
 pub(super) fn close_failure(state: &State, id: OpId, op: &Op) -> Option<CloseFailure> {
     let t = op.teardown()?;
-    if (!op.owed && t.resolving.is_none()) || t.kind != model::Teardown::CloseWorkspace || t.progress.failures.is_empty() {
+    if (!op.owed && t.resolving.is_none()) || t.kind != model::Teardown::CloseProject || t.progress.failures.is_empty() {
         return None;
     }
     let can_resolve = t.resolving.is_none() && t.phase == TearPhase::Cleaning && !t.progress.keep && t.progress.attempt < u32::MAX
@@ -318,14 +318,14 @@ pub(super) fn close_failure(state: &State, id: OpId, op: &Op) -> Option<CloseFai
         && runnable(t).next().is_none() && op.all_settled(state.saved)
         && super::rows::saved(op, state.saved) && durable(id, op, state.saved);
     Some(CloseFailure {
-        workspace: op.workspace.clone(), name: t.progress.name.clone(), op: id, attempt: t.progress.attempt,
+        project: op.project.clone(), name: t.progress.name.clone(), op: id, attempt: t.progress.attempt,
         can_resolve, failures: t.progress.failures.clone(),
     })
 }
 
-pub(super) fn resolve_close(state: &mut State, ask: AskId, workspace: WorkspaceId, id: OpId, attempt: u32, action: CloseAction) -> bool {
+pub(super) fn resolve_close(state: &mut State, ask: AskId, project: ProjectId, id: OpId, attempt: u32, action: CloseAction) -> bool {
     let Some(failure) = state.ops.get(&id).and_then(|op| close_failure(state, id, op)) else { return false };
-    if !failure.can_resolve || workspace != failure.workspace || attempt != failure.attempt {
+    if !failure.can_resolve || project != failure.project || attempt != failure.attempt {
         return false;
     }
     let op = state.ops.get_mut(&id).expect("close");
@@ -395,15 +395,15 @@ pub fn checkout_held(state: &State, dir: &Dir, except: Option<OpId>) -> bool {
 }
 
 /// The folders the session history holds against a removal by `op`. A
-/// workspace's close deletes that workspace's history with it, so once the
-/// deck is saved without the workspace its own records hold nothing.
+/// project's close deletes that project's history with it, so once the
+/// deck is saved without the project its own records hold nothing.
 pub(super) fn recorded_starts(state: &State, op: Option<OpId>) -> impl Iterator<Item = &Dir> {
     let ended = op.and_then(|id| state.ops.get(&id)).filter(|op| {
-        op.teardown().is_some_and(|t| t.kind == model::Teardown::CloseWorkspace && t.phase == TearPhase::Cleaning)
-            && op.sent.iter().any(|sent| matches!(&sent.cmd, Cmd::RemoveWorkspace { workspace } if workspace == &op.workspace))
+        op.teardown().is_some_and(|t| t.kind == model::Teardown::CloseProject && t.phase == TearPhase::Cleaning)
+            && op.sent.iter().any(|sent| matches!(&sent.cmd, Cmd::RemoveProject { project } if project == &op.project))
             && super::rows::saved(op, state.saved)
     });
-    state.usage.starts(ended.map(|op| &op.workspace))
+    state.usage.starts(ended.map(|op| &op.project))
 }
 
 fn held(state: &State, except: Option<OpId>, meets: impl Fn(&Dir) -> bool) -> bool {
@@ -533,7 +533,7 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
             touched.insert(team);
         }
     }
-    match capture::membership(state, id, &op.workspace, &touched, teardown.whole_workspace()) {
+    match capture::membership(state, id, &op.project, &touched, teardown.whole_project()) {
         capture::Membership::Blocked => {
             super::create::release_creations(state, id, fx);
             return refuse_busy(state, id, fx);
@@ -572,9 +572,9 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
         }
     }
     let world = state.world.clone();
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(teardown) = teardown_mut(state, id) else { return };
-    teardown.capture(&world, &workspace);
+    teardown.capture(&world, &project);
     if teardown.journals() {
         teardown.phase = TearPhase::Journaling;
     } else {
@@ -605,12 +605,12 @@ fn leave_queue(state: &mut State, id: OpId, fx: &mut Fx) {
 fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
     answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(teardown) = op.teardown() else { return };
     let (teams, panes, kind) = (teardown.teams.clone(), teardown.panes.clone(), teardown.kind);
     match kind {
-        model::Teardown::CloseWorkspace => {
-            state.forgotten.workspaces.insert(workspace);
+        model::Teardown::CloseProject => {
+            state.forgotten.projects.insert(project);
             state.forgotten.teams.extend(teams);
             state.forgotten.panes.extend(panes.iter().copied());
         }
@@ -627,7 +627,7 @@ fn accepted(state: &mut State, id: OpId, fx: &mut Fx) {
 
 fn begin_retiring(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(teardown) = op.teardown_mut() else { return };
     teardown.phase = TearPhase::Retiring;
     if teardown.restored {
@@ -637,7 +637,7 @@ fn begin_retiring(state: &mut State, id: OpId) {
     }
     let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open());
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Retire { workspace: workspace.clone(), pane, expected_open });
+        op.send(Cmd::Retire { project: project.clone(), pane, expected_open });
     }
 }
 
@@ -650,10 +650,10 @@ pub(super) struct ArchiveMarks {
     park: Vec<PaneId>,
 }
 
-pub(super) fn archive_marks(world: &World, workspace: &WorkspaceId) -> ArchiveMarks {
+pub(super) fn archive_marks(world: &World, project: &ProjectId) -> ArchiveMarks {
     let mut marks = ArchiveMarks::default();
     for (&pane, row) in &world.panes {
-        if &row.workspace != workspace || row.suspended {
+        if &row.project != project || row.suspended {
             continue;
         }
         if row.remote {
@@ -669,7 +669,7 @@ pub(super) fn archive_marks(world: &World, workspace: &WorkspaceId) -> ArchiveMa
 /// launches are taken over for the start boundary.
 fn begin_stopping(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     // Marked once: a list named again later would name none of the panes
     // the first one already marked.
     let marked = op.sent.iter().any(|sent| matches!(sent.cmd, Cmd::MarkArchived { .. }));
@@ -678,19 +678,19 @@ fn begin_stopping(state: &mut State, id: OpId) {
     let rows = teardown.strategy().rows;
     let (teams, panes) = (teardown.teams.clone(), teardown.panes.clone());
     let deck: Vec<Cmd> = match rows {
-        Rows::RemovePane => panes.iter().map(|&pane| Cmd::RemovePane { workspace: workspace.clone(), pane }).collect(),
-        Rows::RemoveTeam => teams.iter().map(|team| Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() }).collect(),
-        Rows::RemoveWorkspace => vec![Cmd::RemoveWorkspace { workspace: workspace.clone() }],
+        Rows::RemovePane => panes.iter().map(|&pane| Cmd::RemovePane { project: project.clone(), pane }).collect(),
+        Rows::RemoveTeam => teams.iter().map(|team| Cmd::RemoveTeam { project: project.clone(), team: team.clone() }).collect(),
+        Rows::RemoveProject => vec![Cmd::RemoveProject { project: project.clone() }],
         Rows::MarkArchived if marked => Vec::new(),
         Rows::MarkArchived => {
-            let marks = if teardown.restored { ArchiveMarks::default() } else { archive_marks(&state.world, &workspace) };
-            vec![Cmd::MarkArchived { workspace: workspace.clone(), panes: marks.suspend, park: marks.park }]
+            let marks = if teardown.restored { ArchiveMarks::default() } else { archive_marks(&state.world, &project) };
+            vec![Cmd::MarkArchived { project: project.clone(), panes: marks.suspend, park: marks.park }]
         }
         Rows::MarkStopped => {
-            let instance = teardown.stop_instance.as_ref().expect("Stop has a workspace instance");
-            panes.iter().map(|&pane| Cmd::MarkStopped { workspace: workspace.clone(), instance: instance.clone(), pane }).collect()
+            let instance = teardown.stop_instance.as_ref().expect("Stop has a project instance");
+            panes.iter().map(|&pane| Cmd::MarkStopped { project: project.clone(), instance: instance.clone(), pane }).collect()
         }
-        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { workspace: workspace.clone(), pane, put_back: teardown.put_back }).collect(),
+        Rows::MarkSuspended => panes.iter().map(|&pane| Cmd::MarkSuspended { project: project.clone(), pane, put_back: teardown.put_back }).collect(),
         Rows::Keep => Vec::new(),
     };
     for cmd in deck {
@@ -698,20 +698,20 @@ fn begin_stopping(state: &mut State, id: OpId) {
     }
     let snapshot = state.ops[&id].clone();
     let Kind::Teardown(teardown) = &snapshot.kind else { return };
-    let in_scope = |owner: &LaunchOwner, ws: &WorkspaceId, dir: Option<&Dir>| {
+    let in_scope = |owner: &LaunchOwner, project_record: &ProjectId, dir: Option<&Dir>| {
         owner.pane().is_some_and(|pane| teardown.panes.contains(&pane))
-            || (teardown.whole_workspace() && ws == &snapshot.workspace)
+            || (teardown.whole_project() && project_record == &snapshot.project)
             || teardown.takes(owner.pane(), dir)
     };
     state.permits.retain(|_, permit| match &permit.owner {
-        Some(owner) => !in_scope(owner, &permit.workspace, permit.dir.as_ref()),
+        Some(owner) => !in_scope(owner, &permit.project, permit.dir.as_ref()),
         None => true,
     });
     // Added to what it already waits for: the launches an operation it took
     // over had taken to the boundary are its own since.
     let State { ops, attempts, .. } = state;
     if let Some(teardown) = ops.get_mut(&id).and_then(Op::teardown_mut) {
-        teardown.boundary.take(attempts, id, |row| in_scope(&row.owner, &row.workspace, row.dir.as_ref()));
+        teardown.boundary.take(attempts, id, |row| in_scope(&row.owner, &row.project, row.dir.as_ref()));
     }
 }
 
@@ -731,11 +731,11 @@ fn stopped(state: &State, id: OpId) -> bool {
     // A receipt may outrun the page facts. A Ready pane with an empty
     // slot would otherwise start itself again when the capture is released.
     let parked = teardown.kind != model::Teardown::Stop || op.sent.iter().rev().find_map(|sent| {
-        let Cmd::MarkStopped { workspace, instance, pane } = &sent.cmd else { return None };
+        let Cmd::MarkStopped { project, instance, pane } = &sent.cmd else { return None };
         let written = sent.outcome.as_ref().and_then(|outcome| outcome.revision());
         Some(state.starts.facts.as_ref().is_some_and(|facts| {
             written.is_some_and(|revision| facts.deck_rev >= revision) && facts.panes.get(pane).is_some_and(|fact| {
-                &fact.workspace == workspace && &fact.instance == instance && fact.idle == model::StartIdle::Parked
+                &fact.project == project && &fact.instance == instance && fact.idle == model::StartIdle::Parked
             })
         }))
     }).unwrap_or(false);
@@ -767,7 +767,7 @@ fn writes_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl
                 super::create::spaces_overlap(permit.space.as_ref(), teardown.repository(state, folder))
             });
         permit.owner.is_none()
-            && (changing_names || permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_workspace() && permit.workspace == op.workspace))
+            && (changing_names || permit.dir.as_ref().is_some_and(|dir| folders.contains(dir)) || (teardown.whole_project() && permit.project == op.project))
     })
 }
 
@@ -775,9 +775,9 @@ fn writes_out<'a>(state: &State, op: &Op, teardown: &Teardown, mut permits: impl
 fn folders_of(state: &State, op: &Op, teardown: &Teardown) -> BTreeSet<Dir> {
     let mut folders: BTreeSet<Dir> = teardown.teams.iter().filter_map(|team| state.world.team_cwd(team)).collect();
     folders.extend(teardown.panes.iter().filter_map(|pane| state.world.pane_cwd(pane)));
-    if teardown.whole_workspace() {
-        if let Some(ws) = state.world.workspaces.get(&op.workspace) {
-            folders.extend(ws.folders.iter().map(|folder| folder.path.clone()));
+    if teardown.whole_project() {
+        if let Some(project_record) = state.world.projects.get(&op.project) {
+            folders.extend(project_record.folders.iter().map(|folder| folder.path.clone()));
         }
     }
     folders.extend(teardown.progress.disarm.iter().cloned());
@@ -805,7 +805,7 @@ fn after_stop(state: &mut State, id: OpId) {
     let op = state.ops.get_mut(&id).expect("the op");
     if let Some(teardown) = op.teardown() {
         if let Some(assignment) = &teardown.assignment {
-            op.send_once(Cmd::AssignSeat { workspace: op.workspace.clone(), pane: teardown.panes[0], assignment: assignment.clone(), assignment_uuid: teardown.assignment_uuid.clone() });
+            op.send_once(Cmd::AssignSeat { project: op.project.clone(), pane: teardown.panes[0], assignment: assignment.clone(), assignment_uuid: teardown.assignment_uuid.clone() });
         }
     }
 }
@@ -814,21 +814,21 @@ fn after_stop(state: &mut State, id: OpId) {
 /// process — the slot a next launch of the pane would find taken, whatever
 /// state the process left it in. Keyed by the pane: a slot can hold no
 /// session (a launch cancelled at the start boundary), and none of its panes
-/// gets a new one while this lives. A workspace it forgets lets go of the
+/// gets a new one while this lives. A project it forgets lets go of the
 /// terminals its plugins kept too, their sessions over with the rest. A pane
 /// or a plugin of a past launch has nothing held in this one.
 fn release(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(teardown) = op.teardown() else { return };
     // Clearing an exited or failed slot would look like a new pane and
-    // cause an automatic launch when its workspace is on screen.
+    // cause an automatic launch when its project is on screen.
     if teardown.restored || teardown.assignment.as_ref().is_some_and(|change| change.terminal.is_none()) {
         return;
     }
     // A teardown that keeps its rows replaces its pane's process in place.
     let in_place = teardown.strategy().rows == Rows::Keep;
-    let plugins = teardown.strategy().forget == Forget::Workspace;
+    let plugins = teardown.strategy().forget == Forget::Project;
     let expected_open = teardown.restart_target.as_ref().and_then(|target| target.slot.open()).or_else(|| {
         op.sent.iter().find_map(|sent| match sent.cmd {
             Cmd::RetireSeat { expected_open, .. } => Some(expected_open),
@@ -836,10 +836,10 @@ fn release(state: &mut State, id: OpId) {
         })
     });
     for pane in teardown.panes.clone() {
-        op.send(Cmd::Release { workspace: workspace.clone(), pane, in_place, expected_open });
+        op.send(Cmd::Release { project: project.clone(), pane, in_place, expected_open });
     }
     if plugins {
-        op.send(Cmd::ReleasePlugins { workspace });
+        op.send(Cmd::ReleasePlugins { project });
     }
 }
 
@@ -848,7 +848,7 @@ pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<
     let Some(teardown) = op.teardown() else { return };
     let Some(folder) = teardown.consent.folders.iter().find(|f| f.path == path).cloned() else { return };
     let owner = super::queries::owner(state, &teardown.teams, &path, folder.branch.as_deref()).filter(|r| {
-        r.workspace == op.workspace && r.ticket.repo == folder.repo
+        r.project == op.project && r.ticket.repo == folder.repo
     }).cloned().map(Box::new);
     let Some(teardown) = teardown_mut(state, id) else { return };
     if teardown.phase != TearPhase::Reading || !teardown.reading.remove(&path) {
@@ -870,8 +870,8 @@ pub fn branches_read(state: &mut State, id: OpId, path: Dir, result: Result<Vec<
 }
 
 /// The steps of the cleanup, in their order: plantings out, checkouts, then
-/// branches; the workspace's stores; the owners' forgetting. Plantings go
-/// only from a folder nobody else is in, the workspace's own included: a
+/// branches; the project's stores; the owners' forgetting. Plantings go
+/// only from a folder nobody else is in, the project's own included: a
 /// step takes all of a folder's, and whoever stays there reads them.
 fn plan_steps(state: &mut State, id: OpId) {
     let op = state.ops[&id].clone();
@@ -898,22 +898,22 @@ fn plan_steps(state: &mut State, id: OpId) {
             }
         }
     }
-    if strategy.forget == Forget::Workspace && state.boot.cleans() {
+    if strategy.forget == Forget::Project && state.boot.cleans() {
         add(Step::Stores, None, StepStatus::Due);
     }
     if teardown.restored {
         plan::restore(&mut plan, &teardown.done, &teardown.progress.failures);
     }
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let mut forget = Vec::new();
     match strategy.forget {
         Forget::Nothing => {}
         Forget::PaneMail | Forget::Team => {
-            forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { workspace: workspace.clone(), pane }));
+            forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { project: project.clone(), pane }));
         }
-        Forget::Workspace => {
-            forget.push(Cmd::ForgetBoards { workspace: workspace.clone() });
-            forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { workspace: workspace.clone(), pane }));
+        Forget::Project => {
+            forget.push(Cmd::ForgetBoards { project: project.clone() });
+            forget.extend(teardown.panes.iter().map(|&pane| Cmd::ForgetPaneMail { project: project.clone(), pane }));
         }
     }
     let Some(op) = state.ops.get_mut(&id) else { return };
@@ -1016,8 +1016,8 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
         });
         if said != Some(disarm_owed) {
             let op = state.ops.get_mut(&id).expect("the op");
-            let workspace = op.workspace.clone();
-            op.send(Cmd::SettleArchive { workspace, disarm_owed });
+            let project = op.project.clone();
+            op.send(Cmd::SettleArchive { project, disarm_owed });
             return;
         }
     }
@@ -1053,9 +1053,9 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
 }
 
 /// An archive over but for what it owes the next launch. It holds its
-/// workspace from nothing but a Restore, which takes it over: what it owed
+/// project from nothing but a Restore, which takes it over: what it owed
 /// was taking KeepDeck's files out of folders back in use once restored —
-/// and one that keeps failing must not keep the workspace away for good.
+/// and one that keeps failing must not keep the project away for good.
 pub fn owed_archive(op: &Op) -> bool {
     // If removing the abandoned archive's entry failed, a fresh Restore
     // can try that removal again without repeating any cleanup.
@@ -1068,7 +1068,7 @@ pub fn owed_archive(op: &Op) -> bool {
 fn apply_world(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get(&id) else { return };
     let Kind::Teardown(teardown) = &op.kind else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     match teardown.strategy().rows {
         Rows::RemovePane => {
             for pane in &teardown.panes {
@@ -1085,11 +1085,11 @@ fn apply_world(state: &mut State, id: OpId) {
                 state.assignments.remove(pane);
             }
         }
-        Rows::RemoveWorkspace => {
-            state.world.workspaces.remove(&workspace);
-            state.world.teams.retain(|_, team| team.workspace != workspace);
+        Rows::RemoveProject => {
+            state.world.projects.remove(&project);
+            state.world.teams.retain(|_, team| team.project != project);
             state.world.panes.retain(|id, pane| {
-                if pane.workspace != workspace {
+                if pane.project != project {
                     return true;
                 }
                 state.assignments.remove(id);
@@ -1097,8 +1097,8 @@ fn apply_world(state: &mut State, id: OpId) {
             });
         }
         Rows::MarkArchived => {
-            if let Some(ws) = state.world.workspaces.get_mut(&workspace) {
-                ws.archived = true;
+            if let Some(project_record) = state.world.projects.get_mut(&project) {
+                project_record.archived = true;
             }
             // The panes the deck marked: the list the command named.
             let marked = op.sent.iter().filter_map(|sent| match &sent.cmd {
@@ -1138,7 +1138,7 @@ fn record_step(op: &mut Op, id: OpId, index: usize, result: Result<(), CleanErro
     let Kind::Teardown(teardown) = &mut op.kind else { return };
     let slot = &mut teardown.plan[index];
     let item = slot.as_mut().expect("active step");
-    let step = if result.is_err() && item.removal.is_some() && teardown.kind == model::Teardown::CloseWorkspace {
+    let step = if result.is_err() && item.removal.is_some() && teardown.kind == model::Teardown::CloseProject {
         item.status = StepStatus::Refused;
         item.step.clone()
     } else {
@@ -1160,19 +1160,19 @@ fn record_step(op: &mut Op, id: OpId, index: usize, result: Result<(), CleanErro
         Err(CleanError { reason, detail }) => {
             fx.warn(Warning::StepFailed { op: id, step: step.clone(), reason: detail.clone() });
             match (teardown.kind, step) {
-                (model::Teardown::CloseWorkspace, Step::Checkout { path }) => {
+                (model::Teardown::CloseProject, Step::Checkout { path }) => {
                     teardown.progress.failures.push(CloseGitFailure::Checkout { path, reason });
                 }
-                (model::Teardown::CloseWorkspace, Step::Branch { repo, name }) => {
+                (model::Teardown::CloseProject, Step::Branch { repo, name }) => {
                     teardown.progress.failures.push(CloseGitFailure::Branch { repo, name, reason });
                 }
-                (model::Teardown::CloseWorkspace, Step::Disarm { dir }) => {
+                (model::Teardown::CloseProject, Step::Disarm { dir }) => {
                     teardown.progress.disarm.insert(dir.clone());
                     teardown.failed.push(Step::Disarm { dir });
                 }
                 (_, step) => {
                     if let Step::Checkout { path } = &step {
-                        op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { workspace: op.workspace.clone(), path: path.clone(), reason: detail }));
+                        op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { project: op.project.clone(), path: path.clone(), reason: detail }));
                     }
                     teardown.failed.push(step);
                 }
@@ -1195,7 +1195,7 @@ pub fn step_done(state: &mut State, id: OpId, attempt: u32, slot: Option<usize>,
         }
     }
     if slot.is_some() || attempt != 0 { return }
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     match &mut op.kind {
         Kind::RemoveUnheld(unheld) => {
             if !unheld.running.as_ref().is_some_and(|(active, _)| active == &step) {
@@ -1211,7 +1211,7 @@ pub fn step_done(state: &mut State, id: OpId, attempt: u32, slot: Option<usize>,
                     // person asked for it to go and it stands — a tag refused
                     // keeps it too, since its commit would not be kept.
                     let path = unheld.path.clone();
-                    op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { workspace, path, reason }));
+                    op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { project, path, reason }));
                 }
             }
         }
@@ -1271,7 +1271,7 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
                         }
                     }
                     Step::Disarm { dir } => Clean::Disarm { dir: dir.clone() },
-                    Step::Stores => Clean::Stores { workspace: op.workspace.clone() },
+                    Step::Stores => Clean::Stores { project: op.project.clone() },
                     Step::Discard | Step::Tag { .. } => continue,
                 };
                 owed = owed.run(Effect::Clean { op: id, attempt: teardown.progress.attempt, slot: Some(slot), step: item.step.clone(), how });
@@ -1294,7 +1294,7 @@ pub struct Unheld {
     pub(super) running: Option<(Step, Box<crate::domain::doors::UnheldTarget>)>,
     pub path: Dir,
     pub tag: Option<String>,
-    /// The repository it removes from, taken while its workspace stood. None
+    /// The repository it removes from, taken while its project stood. None
     /// only when restored from an old entry without it.
     pub repo: Option<Dir>,
     /// The person agreed to lose its uncommitted work.
@@ -1321,11 +1321,11 @@ impl Unheld {
 
     /// Older entries name the repository by its path alone.
     /// The native worker must also verify the exact listing observation.
-    pub(super) fn source<'a>(&self, workspace: &'a Workspace) -> Option<&'a ProjectFolder> {
+    pub(super) fn source<'a>(&self, project: &'a Project) -> Option<&'a ProjectFolder> {
         let repo = self.repo.as_ref()?;
         match &self.folder_id {
-            Some(id) => workspace.folder(id).filter(|folder| &folder.path == repo),
-            None => workspace.folder_at(repo),
+            Some(id) => project.folder(id).filter(|folder| &folder.path == repo),
+            None => project.folder_at(repo),
         }
     }
 
@@ -1375,7 +1375,7 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     let Some(step) = unheld.steps().get(unheld.done.len()).cloned() else { return };
     let (Some(repo), Some(selection)) = (&unheld.repo, &unheld.selection) else { return };
-    let source = state.world.workspaces.get(&op.workspace).and_then(|ws| unheld.source(ws));
+    let source = state.world.projects.get(&op.project).and_then(|project_record| unheld.source(project_record));
     let stale = !state.boot.cleans() || state.sessions_down || source.is_none()
         || checkout_held(state, &unheld.path, Some(id));
     let target = crate::domain::doors::UnheldTarget {

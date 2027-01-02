@@ -44,34 +44,34 @@ describe("skill names", () => {
 });
 
 describe("skill scopes", () => {
-  it("tells the global library from a workspace's", () => {
+  it("tells the global library from a project's", () => {
     expect(sameSkillScope({ kind: "global" }, { kind: "global" })).toBe(true);
-    expect(sameSkillScope({ kind: "global" }, { kind: "workspace", wsId: "ws-1" })).toBe(
+    expect(sameSkillScope({ kind: "global" }, { kind: "project", projectId: "ws-1" })).toBe(
       false,
     );
   });
 
-  it("separates two workspaces", () => {
-    const first = { kind: "workspace", wsId: "ws-1" } as const;
-    expect(sameSkillScope(first, { kind: "workspace", wsId: "ws-1" })).toBe(true);
-    expect(sameSkillScope(first, { kind: "workspace", wsId: "ws-2" })).toBe(false);
+  it("separates two projects", () => {
+    const first = { kind: "project", projectId: "ws-1" } as const;
+    expect(sameSkillScope(first, { kind: "project", projectId: "ws-1" })).toBe(true);
+    expect(sameSkillScope(first, { kind: "project", projectId: "ws-2" })).toBe(false);
   });
 
   it("reads a stored row's scope", () => {
-    expect(skillScopeOf({ scope: "global", wsId: null })).toEqual({ kind: "global" });
-    expect(skillScopeOf({ scope: "workspace", wsId: "ws-3" })).toEqual({
-      kind: "workspace",
-      wsId: "ws-3",
+    expect(skillScopeOf({ scope: "global", projectId: null })).toEqual({ kind: "global" });
+    expect(skillScopeOf({ scope: "project", projectId: "ws-3" })).toEqual({
+      kind: "project",
+      projectId: "ws-3",
     });
   });
 
-  it("keeps a malformed workspace row out of every real workspace", () => {
-    // A row that claims a workspace but names none is broken, not global:
+  it("keeps a malformed project row out of every real project", () => {
+    // A row that claims a project but names none is broken, not global:
     // reading it as global would show it in the global library, and the empty
-    // id matches no live workspace, which is where it belongs until fixed.
-    const orphan = skillScopeOf({ scope: "workspace", wsId: null });
-    expect(orphan).toEqual({ kind: "workspace", wsId: "" });
+    // id matches no live project, which is where it belongs until fixed.
+    const orphan = skillScopeOf({ scope: "project", projectId: null });
+    expect(orphan).toEqual({ kind: "project", projectId: "" });
     expect(sameSkillScope(orphan, { kind: "global" })).toBe(false);
-    expect(sameSkillScope(orphan, { kind: "workspace", wsId: "ws-1" })).toBe(false);
+    expect(sameSkillScope(orphan, { kind: "project", projectId: "ws-1" })).toBe(false);
   });
 });

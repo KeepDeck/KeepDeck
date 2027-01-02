@@ -150,7 +150,7 @@ fn queue_status(presence: Presence) -> (&'static str, DeliveryStatus) {
 
 pub(super) fn notify_request(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     sender: &str,
     current: &ReviewRound,
@@ -168,7 +168,7 @@ pub(super) fn notify_request(
                 key,
                 current.review_uid,
                 current.number,
-                workspace,
+                project,
                 source,
                 thread
             ],
@@ -196,7 +196,7 @@ pub(super) fn notify_request(
                   WHERE m.review=r.uid AND m.thread=?5 AND m.is_reply=0
                     AND m.visible_at IS NOT NULL AND m.round<=s.number)))",
         params![
-            workspace,
+            project,
             source,
             current.review_uid,
             current.number,
@@ -268,7 +268,7 @@ pub(super) fn inspect(
     caller: &str,
     request: &Request,
 ) -> Result<Facts> {
-    let workspace = &target.resource.workspace;
+    let project = &target.resource.project;
     if matches!(request, Request::DeliveredNoticeIds) {
         let mut query = tx.prepare(
             "SELECT n.id FROM notices n INDEXED BY notices_by_recipient
@@ -277,7 +277,7 @@ pub(super) fn inspect(
               WHERE n.recipient=?3 AND n.status='delivered' AND r.workspace=?1 AND r.source=?2",
         )?;
         let ids = query
-            .query_map(params![workspace, source, caller], |row| row.get(0))?
+            .query_map(params![project, source, caller], |row| row.get(0))?
             .collect::<Result<_>>()?;
         return Ok(Facts::DeliveredNoticeIds(ids));
     }
@@ -295,7 +295,7 @@ pub(super) fn inspect(
                     caller,
                     link.publication_id,
                     link.review_uid,
-                    workspace,
+                    project,
                     source
                 ],
                 |row| row.get(0),
@@ -330,7 +330,7 @@ pub(super) fn inspect(
     }
     // Separate the recipient scan from both publication lookups. A single
     // OR across caller, author and publication lets SQLite start at every
-    // review in the workspace, even for an empty inbox.
+    // review in the project, even for an empty inbox.
     let (from, filter, batch) = match request {
         Request::Inbox => (
             "notices n INDEXED BY notices_by_recipient CROSS JOIN notice_batches b",
@@ -408,13 +408,13 @@ pub(super) fn inspect(
     ))?;
     let mut rows = match (batch, retrying.as_deref()) {
         (Some(id), Some(recipient)) => {
-            query.query(params![workspace, source, caller, id, recipient])?
+            query.query(params![project, source, caller, id, recipient])?
         }
-        (Some(id), None) => query.query(params![workspace, source, caller, id])?,
+        (Some(id), None) => query.query(params![project, source, caller, id])?,
         (None, _) if matches!(request, Request::MailInbox) => {
-            query.query(params![workspace, source, caller, RECENT_LINK_LIMIT])?
+            query.query(params![project, source, caller, RECENT_LINK_LIMIT])?
         }
-        (None, _) => query.query(params![workspace, source, caller])?,
+        (None, _) => query.query(params![project, source, caller])?,
     };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
@@ -428,7 +428,7 @@ pub(super) fn inspect(
                 message: row.get(9)?,
                 thread_id: row.get(10)?,
                 link: ReviewLink {
-                    workspace: workspace.clone(),
+                    project: project.clone(),
                     review_uid: row.get(1)?,
                     publication_id: row.get(2)?,
                 },
@@ -449,7 +449,7 @@ pub(super) fn inspect(
             && !tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM publications p JOIN reviews r ON r.uid=p.review
                 WHERE p.id=?1 AND p.author=?2 AND r.workspace=?3 AND r.source=?4)",
-                params![publication_id, caller, workspace, source],
+                params![publication_id, caller, project, source],
                 |row| row.get::<_, bool>(0),
             )?
         {

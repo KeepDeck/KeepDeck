@@ -70,7 +70,7 @@ export const SENDABLE_KINDS: readonly MailKind[] = ["task", "question", "answer"
  */
 export interface MailCaller {
   paneId: string;
-  workspaceId: string;
+  projectId: string;
   label: string;
 }
 
@@ -138,8 +138,8 @@ export interface Mail {
  */
 export function senderOf(source: CommandSource): MailCaller | null {
   if (source.kind !== "external") return null;
-  const { id, workspaceId, label } = source.pane;
-  return { paneId: id, workspaceId, label };
+  const { id, projectId, label } = source.pane;
+  return { paneId: id, projectId, label };
 }
 
 /**

@@ -1,0 +1,15 @@
+.project-form {
+  box-sizing: border-box;
+  max-height: 100%;
+  overflow: auto;
+}
+
+.project-form__fields {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-inline-size: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}

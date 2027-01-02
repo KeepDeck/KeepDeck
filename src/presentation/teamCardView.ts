@@ -35,7 +35,7 @@ import {
   type GitPosition,
   type Team,
   type TeamActs,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
 import { foldMarks, type AgentMark, type MarkOf } from "./agentMark";
@@ -112,7 +112,7 @@ export function teamBranchOf(team: Team, head?: GitPosition): string | null {
 /**
  * A team's dot — the ladder at the top of this file, and the one place it
  * is decided. The card draws it big beside a pending rim; the strip folds
- * the teams into its workspace mark; neither may rank these states its own way.
+ * the teams into its project mark; neither may rank these states its own way.
  */
 export function teamDot(
   team: Pick<Team, "location">,
@@ -138,13 +138,13 @@ export function teamHead(team: Team, heads: ReadonlyMap<string, GitPosition>): G
   return heads.get(teamHeldPath(team));
 }
 
-/** Every card of a workspace, in deck order, over the board as its machine
+/** Every card of a project, in deck order, over the board as its machine
  * publishes it. */
 export function teamCardsViewOn(
-  ws: Workspace,
+  project: Project,
   markOf: MarkOf,
   heads: ReadonlyMap<string, GitPosition>,
-  /** The workspace's board as the page holds it, or null while it holds
+  /** The project's board as the page holds it, or null while it holds
    * none. */
   board: HeldBoard | null,
   /** Whom each team's Suspend and Resume would take — the orchestrator's
@@ -154,11 +154,11 @@ export function teamCardsViewOn(
    * shape's lines by — or null while it is not heard. */
   shapeOf: (teamId: string) => TeamShape | null,
 ): TeamCardView[] {
-  return teamsOf(ws).map((team) =>
+  return teamsOf(project).map((team) =>
     teamCardView(
-      ws,
+      project,
       team,
-      membersOf(ws, team.id).map((pane) => markOf(pane.id)),
+      membersOf(project, team.id).map((pane) => markOf(pane.id)),
       actsOf(team.id),
       teamHead(team, heads),
       board ? countsLine(board.teams[team.id]?.counts) : null,
@@ -168,7 +168,7 @@ export function teamCardsViewOn(
 }
 
 function teamCardView(
-  ws: Workspace,
+  project: Project,
   team: Team,
   /** The members' marks, in any order. */
   marks: readonly AgentMark[],
@@ -184,13 +184,13 @@ function teamCardView(
   const creating = team.location.kind === "provisioning";
   const dot = teamDot(team, marks);
   const cwd = teamHeldPath(team);
-  const menu = teamMenuView(ws, team, acts, "card", shape);
+  const menu = teamMenuView(project, team, acts, "card", shape);
   return {
     id: team.id,
     name: team.name,
     branch: teamBranchOf(team, head),
     cwd,
-    size: membersOf(ws, team.id).length,
+    size: membersOf(project, team.id).length,
     dot,
     dir: baseName(cwd),
     dirOpens: menu.some((item) => item.action === "change-directory" && item.refusal === null),

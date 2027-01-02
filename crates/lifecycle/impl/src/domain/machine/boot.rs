@@ -38,12 +38,12 @@ impl Boot {
     }
 }
 
-/// Boot's reconciliation: the stores' data of workspaces that are neither on
+/// Boot's reconciliation: the stores' data of projects that are neither on
 /// the deck nor in the journal, the tasks of absent teams, the mail of absent
 /// panes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Reconcile {
-    pub workspaces: Vec<crate::domain::ids::WorkspaceId>,
+    pub projects: Vec<crate::domain::ids::ProjectId>,
     pub done: bool,
 }
 
@@ -76,34 +76,34 @@ pub fn handshake(state: &mut State, ask: AskId, deck: DeckFacts, load: Load, sta
             finishing.push(entry.op);
         }
     }
-    for ws in &deck.workspaces {
+    for project_record in &deck.projects {
         // An archive the deck says was under way, with no entry: finished.
-        if ws.archiving && !journal.iter().any(|entry| entry.workspace == ws.id && matches!(entry.work, Work::Archive { .. })) {
+        if project_record.archiving && !journal.iter().any(|entry| entry.project == project_record.id && matches!(entry.work, Work::Archive { .. })) {
             let id = state.mint_op();
-            let mut teardown = Teardown::new(model::Teardown::Archive, Target::Workspace, Vec::new(), Vec::new(), model::Consent::default());
-            teardown.capture(&state.world, &ws.id);
+            let mut teardown = Teardown::new(model::Teardown::Archive, Target::Project, Vec::new(), Vec::new(), model::Consent::default());
+            teardown.capture(&state.world, &project_record.id);
             teardown.restored = true;
             teardown.phase = TearPhase::Journaling;
-            let op = Op { workspace: ws.id.clone(), ask: None, book: Some(Book::default()), sent: Vec::new(), kind: Kind::Teardown(Box::new(teardown)), owed: false };
+            let op = Op { project: project_record.id.clone(), ask: None, book: Some(Book::default()), sent: Vec::new(), kind: Kind::Teardown(Box::new(teardown)), owed: false };
             state.ops.insert(id, op);
             finishing.push(id);
         }
     }
     if load == Load::Loaded {
-        let mut live: Vec<_> = state.world.workspaces.keys().cloned().collect();
-        live.extend(journal.iter().map(|entry| entry.workspace.clone()));
+        let mut live: Vec<_> = state.world.projects.keys().cloned().collect();
+        live.extend(journal.iter().map(|entry| entry.project.clone()));
         live.sort();
         live.dedup();
         let id = state.mint_op();
-        // The one operation of no workspace: it keeps the stores to every
+        // The one operation of no project: it keeps the stores to every
         // live one. It runs on the operations' own machinery — commands,
-        // a step, its end — and no workspace's lookup ever matches it.
+        // a step, its end — and no project's lookup ever matches it.
         let mut op = Op {
-            workspace: crate::domain::ids::WorkspaceId(String::new()),
+            project: crate::domain::ids::ProjectId(String::new()),
             ask: None,
             book: None,
             sent: Vec::new(),
-            kind: Kind::Reconcile(Reconcile { workspaces: live, done: state.usage.unknown() }),
+            kind: Kind::Reconcile(Reconcile { projects: live, done: state.usage.unknown() }),
             owed: false,
         };
         if let Some(facts) = &state.starts.facts {
@@ -144,8 +144,8 @@ fn entry_panes(entry: &Entry) -> Vec<PaneId> {
 pub(super) fn forget_closed(forgotten: &mut Forgotten, entry: &Entry) {
     let Work::Close { target, teams, panes, .. } = &entry.work else { return };
     match target {
-        Target::Workspace => {
-            forgotten.workspaces.insert(entry.workspace.clone());
+        Target::Project => {
+            forgotten.projects.insert(entry.project.clone());
             forgotten.teams.extend(teams.iter().cloned());
         }
         Target::Team { .. } => forgotten.teams.extend(teams.iter().cloned()),
@@ -158,20 +158,20 @@ pub(super) fn forget_closed(forgotten: &mut Forgotten, entry: &Entry) {
 /// that the checkout there now was made by this operation. A saved result
 /// needs no further Git work, even if its receipt was lost.
 fn creation_saved(state: &mut State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> bool {
-    let Some(row) = state.world.teams.get_mut(team).filter(|row| row.workspace == entry.workspace) else { return false };
+    let Some(row) = state.world.teams.get_mut(team).filter(|row| row.project == entry.project) else { return false };
     let Some((index, sent)) = entry.commands.iter().enumerate().next_back() else { return false };
     if sent.command.id.op != entry.op || sent.command.id.index as usize != index || sent.rejected.is_some() {
         return false;
     }
     match (&sent.command.cmd, &mut row.at) {
-        (Cmd::SettleTeam { workspace, team: target, cwd, branch, .. }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
-            workspace == &entry.workspace && target == team && cwd == saved && cwd == &ticket.path
+        (Cmd::SettleTeam { project, team: target, cwd, branch, .. }, TeamAt::Attached { cwd: saved, branch: saved_branch }) => {
+            project == &entry.project && target == team && cwd == saved && cwd == &ticket.path
                 && branch == saved_branch && branch.as_ref() == Some(&ticket.branch)
         }
-        (Cmd::FailTeam { workspace, team: target, .. }, TeamAt::Failed { ticket: saved }) => {
+        (Cmd::FailTeam { project, team: target, .. }, TeamAt::Failed { ticket: saved }) => {
             // Provisioning stores the request only. The last FailTeam in
             // this operation proves refusal before Git, never an Add error.
-            if workspace != &entry.workspace || target != team || ticket.birth.is_some()
+            if project != &entry.project || target != team || ticket.birth.is_some()
                 || !ticket.same_request(saved)
                 || ticket.plan.as_ref().is_some_and(|plan| plan.attempt.is_empty() || state.receipts.iter().any(|r| {
                     r.ticket.plan.as_ref().is_some_and(|p| p.attempt == plan.attempt)
@@ -195,7 +195,7 @@ pub(super) fn receipt_of(state: &State, entry: &Entry, team: &TeamId, ticket: &T
     }
     let mut matches = state.receipts.iter().filter(|r| r.ticket.plan.as_ref().is_some_and(|p| p.attempt == plan.attempt));
     let receipt = matches.next()?;
-    if matches.next().is_some() || receipt.op != entry.op || receipt.workspace != entry.workspace || &receipt.team != team
+    if matches.next().is_some() || receipt.op != entry.op || receipt.project != entry.project || &receipt.team != team
         || receipt.ticket.birth.is_none() || receipt.ticket.issue.is_some() || receipt.ticket.plan != ticket.plan
         || !receipt.ticket.same_request(ticket) || (ticket.birth.is_some() && ticket.birth != receipt.ticket.birth)
     {
@@ -207,7 +207,7 @@ pub(super) fn receipt_of(state: &State, entry: &Entry, team: &TeamId, ticket: &T
 fn recovered(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket) -> Option<Ticket> {
     let receipt = receipt_of(state, entry, team, ticket)?;
     if let Some(row) = state.world.teams.get(team) {
-        if row.workspace != entry.workspace || !match &row.at {
+        if row.project != entry.project || !match &row.at {
             TeamAt::Failed { ticket: saved } => saved.same_request(ticket),
             TeamAt::Attached { cwd, branch } => cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch),
             _ => false,
@@ -228,12 +228,12 @@ fn pending_creation(state: &State, entry: &Entry, team: &TeamId, ticket: &Ticket
             return None;
         }
         match &sent.command.cmd {
-            Cmd::AddTeam { workspace, team: target, place: TeamPlace::Provisioning { op, repo, path, branch, base }, .. }
-                if workspace == &entry.workspace && target == team && *op == entry.op && repo.as_ref().is_none_or(|repo| repo == &ticket.repo)
+            Cmd::AddTeam { project, team: target, place: TeamPlace::Provisioning { op, repo, path, branch, base }, .. }
+                if project == &entry.project && target == team && *op == entry.op && repo.as_ref().is_none_or(|repo| repo == &ticket.repo)
                     && path == &ticket.path && branch == &ticket.branch && base == &ticket.base => requested = true,
-            Cmd::RetryTeam { workspace, team: target } if workspace == &entry.workspace && target == team => requested = true,
-            Cmd::SettleTeam { workspace, team: target, cwd, branch, .. } if !sent.settled && index + 1 == entry.commands.len()
-                && workspace == &entry.workspace && target == team && cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch) => {}
+            Cmd::RetryTeam { project, team: target } if project == &entry.project && target == team => requested = true,
+            Cmd::SettleTeam { project, team: target, cwd, branch, .. } if !sent.settled && index + 1 == entry.commands.len()
+                && project == &entry.project && target == team && cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch) => {}
             Cmd::FailTeam { .. } | Cmd::SettleTeam { .. } | Cmd::RetryTeam { .. } | Cmd::AddTeam { .. } => return None,
             _ => {}
         }
@@ -251,11 +251,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
     // loaded rows disagree, require the idempotent change again before
     // releasing owners or cleaning up. Keep all original command indices.
     let still_needed = |cmd: &Cmd| match cmd {
-        Cmd::RemovePane { pane, workspace } => state.world.panes.get(pane).is_some_and(|p| &p.workspace == workspace),
-        Cmd::RemoveTeam { team, workspace } => state.world.teams.get(team).is_some_and(|t| &t.workspace == workspace),
-        Cmd::RemoveWorkspace { workspace } => state.world.workspaces.contains_key(workspace),
-        Cmd::MarkArchived { workspace, .. } => state.world.workspaces.get(workspace).is_some_and(|ws| !ws.archived),
-        Cmd::SettleArchive { workspace, .. } => deck.workspaces.iter().any(|ws| &ws.id == workspace && (!ws.archived || ws.archiving)),
+        Cmd::RemovePane { pane, project } => state.world.panes.get(pane).is_some_and(|p| &p.project == project),
+        Cmd::RemoveTeam { team, project } => state.world.teams.get(team).is_some_and(|t| &t.project == project),
+        Cmd::RemoveProject { project } => state.world.projects.contains_key(project),
+        Cmd::MarkArchived { project, .. } => state.world.projects.get(project).is_some_and(|project_record| !project_record.archived),
+        Cmd::SettleArchive { project, .. } => deck.projects.iter().any(|project_record| &project_record.id == project && (!project_record.archived || project_record.archiving)),
         _ => false,
     };
     let mut sent: Vec<Sent> = entry
@@ -271,9 +271,9 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             // receipt for its own idempotent board and mail cleanup. Ask
             // the new launch's owners again under the original ids.
             let retry_cleanup = matches!(&entry.work,
-                Work::Close { target: Target::Workspace, progress, .. } if !progress.failures.is_empty()
+                Work::Close { target: Target::Project, progress, .. } if !progress.failures.is_empty()
             ) && matches!(&sent.command.cmd,
-                Cmd::ForgetBoards { workspace } | Cmd::ForgetPaneMail { workspace, .. } if workspace == &entry.workspace
+                Cmd::ForgetBoards { project } | Cmd::ForgetPaneMail { project, .. } if project == &entry.project
             );
             let outcome = match (&sent.rejected, sent.settled && !repeat) {
                 (Some(_), _) if retry_cleanup => None,
@@ -304,10 +304,10 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             let kind = match target {
                 Target::Agent { .. } => model::Teardown::CloseAgent,
                 Target::Team { .. } => model::Teardown::Disband,
-                Target::Workspace => model::Teardown::CloseWorkspace,
+                Target::Project => model::Teardown::CloseProject,
             };
             let mut teardown = Teardown::new(kind, target.clone(), teams.clone(), panes.clone(), consent.clone());
-            if kind == model::Teardown::CloseWorkspace {
+            if kind == model::Teardown::CloseProject {
                 teardown.progress = progress.clone();
             }
             // A missing receipt cannot authorize deletion. For a project
@@ -326,16 +326,16 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 }
                 let verified = r.owner.as_ref().is_some_and(|receipt| {
                     let ticket = &receipt.ticket;
-                    teams.contains(&receipt.team) && receipt.workspace == entry.workspace && ticket.repo == r.repo && ticket.path == r.path
+                    teams.contains(&receipt.team) && receipt.project == entry.project && ticket.repo == r.repo && ticket.path == r.path
                         && r.branches.as_slice() == std::slice::from_ref(&ticket.branch)
                         && consent.folders.iter().any(|f| !f.stays && f.repo == ticket.repo && f.path == ticket.path && f.branch.as_ref() == Some(&ticket.branch))
                         && super::queries::owner(state, teams, &ticket.path, Some(&ticket.branch)) == Some(receipt.as_ref())
-                        && state.world.teams.get(&receipt.team).is_none_or(|row| row.workspace == entry.workspace
+                        && state.world.teams.get(&receipt.team).is_none_or(|row| row.project == entry.project
                             && matches!(&row.at, TeamAt::Attached { cwd, branch } if cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch)))
                         && (checkout || !branches)
                 });
                 if !verified {
-                    if kind == model::Teardown::CloseWorkspace {
+                    if kind == model::Teardown::CloseProject {
                         teardown.unverified[index] = true;
                     } else {
                         owed = true;
@@ -357,7 +357,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             Kind::Teardown(Box::new(teardown))
         }
         Work::Archive { panes } => {
-            let mut teardown = Teardown::new(model::Teardown::Archive, Target::Workspace, state.world.teams_of(&entry.workspace), panes.clone(), model::Consent::default());
+            let mut teardown = Teardown::new(model::Teardown::Archive, Target::Project, state.world.teams_of(&entry.project), panes.clone(), model::Consent::default());
             teardown.done = entry.done.clone();
             teardown.restored = true;
             teardown.phase = TearPhase::Retiring;
@@ -417,7 +417,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 create.stage = CreateStage::Creating;
                 if create.uncertain() {
                     owed = true;
-                } else if journal.iter().any(|e| e.workspace == entry.workspace && matches!(&e.work,
+                } else if journal.iter().any(|e| e.project == entry.project && matches!(&e.work,
                         Work::Close { teams, panes, .. } if teams.contains(team) || panes.contains(pane)))
                 {
                     // A Close already took this fork. Its saved consent
@@ -459,7 +459,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             unheld.failed = !entry.commands.is_empty();
             owed = !unheld.complete() && !unheld.failed && (!state.boot.cleans()
                 || !unheld.can_resume()
-                || state.world.workspaces.get(&entry.workspace).and_then(|ws| unheld.source(ws)).is_none());
+                || state.world.projects.get(&entry.project).and_then(|project_record| unheld.source(project_record)).is_none());
             unheld.answered = true;
             Kind::RemoveUnheld(unheld)
         }
@@ -470,7 +470,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
         // keeps its original commands in the book only.
         sent.clear();
     }
-    Some(Op { workspace: entry.workspace.clone(), ask: None, book, sent, kind, owed })
+    Some(Op { project: entry.project.clone(), ask: None, book, sent, kind, owed })
 }
 
 /// A fork's command that asks something of a team as a whole, or of a pane
@@ -499,5 +499,5 @@ pub fn work(id: OpId, reconcile: &Reconcile, owed: Owed<Effect, Event>) -> Owed<
     if reconcile.done {
         return owed;
     }
-    owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step: Step::Stores, how: Clean::Retain { workspaces: reconcile.workspaces.clone() } })
+    owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step: Step::Stores, how: Clean::Retain { projects: reconcile.projects.clone() } })
 }

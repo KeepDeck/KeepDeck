@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "../../domain/deck";
-import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import type { Project } from "../../domain/deck";
+import { team, teamedProject } from "../../domain/deck/reducer.testSupport";
 import type { AgentMark } from "../agentMark";
 import { goToView, type GoToFacts } from "./goToView";
 
-const ws = (id: string, teamId: string, panes: string[]): Workspace => ({ ...teamedWorkspace(id, panes, teamId), name: `${id} work` });
+const project = (id: string, teamId: string, panes: string[]): Project => ({ ...teamedProject(id, panes, teamId), name: `${id} work` });
 const MARKS: Record<string, AgentMark> = { lead: "working", "lead-2": "waiting", "impl-2": "working" };
 
-/** Three workspaces on the strip, the first on screen with `api` open and an
+/** Three projects on the strip, the first on screen with `api` open and an
  * empty team beside it, and one put away. */
 const FACTS: GoToFacts = {
-  workspaces: [
-    { ...ws("one", "api", ["lead", "impl"]), teams: [team("api"), team("bare")] },
-    ws("two", "docs", ["lead-2", "impl-2"]),
-    ws("three", "analytics", ["lead-3"]),
-    { ...ws("away", "old", ["lead-4"]), archived: { phase: "archived", at: "2026-12-23T00:00:00Z" } },
+  projects: [
+    { ...project("one", "api", ["lead", "impl"]), teams: [team("api"), team("bare")] },
+    project("two", "docs", ["lead-2", "impl-2"]),
+    project("three", "analytics", ["lead-3"]),
+    { ...project("away", "old", ["lead-4"]), archived: { phase: "archived", at: "2026-12-23T00:00:00Z" } },
   ],
   teamFilter: null,
   activeId: "one",

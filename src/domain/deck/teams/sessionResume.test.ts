@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { teamJournalLanes } from "./sessionResume";
 
-describe("teamJournalLanes — the workspace's recorded sessions, split by where they ran", () => {
+describe("teamJournalLanes — the project's recorded sessions, split by where they ran", () => {
   it("puts the team directory's first, newest first, and keeps every other one for the other lane", () => {
     const record = (sessionId: string, cwd: string, boundAt: string) =>
       ({ agent: "claude", sessionId, cwd, boundAt, state: "closed", endedAt: boundAt }) as const;

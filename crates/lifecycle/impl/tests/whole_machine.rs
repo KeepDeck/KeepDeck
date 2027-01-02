@@ -10,19 +10,19 @@
 //!   left that neither runs nor ends.
 //!
 //! And the two runs that broke it at 8dadfee7, as scenarios: an operation must
-//! not outlive its workspace.
+//! not outlive its project.
 
 use keepdeck_fsm::Work as Owe;
 use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Revision, Why};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::CreateError;
-use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::journal::{checkout_key, Discard, Step};
-use keepdeck_lifecycle::domain::machine::queries::close_workspace_offer;
+use keepdeck_lifecycle::domain::machine::queries::close_project_offer;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
 use keepdeck_lifecycle::domain::machine::{update, work, Effect, Event, Kind, LaunchOwner, LeaseAsk, Load, State, TearPhase, Timer, Warning};
 use keepdeck_lifecycle::domain::model::{Answer, Consent, Continuation, Draft, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site, TreeSource};
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, ProjectFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
@@ -76,8 +76,8 @@ impl Rng {
     }
 }
 
-fn ws(n: u64) -> WorkspaceId {
-    WorkspaceId(format!("ws-{n}"))
+fn test_project_id(n: u64) -> ProjectId {
+    ProjectId(format!("ws-{n}"))
 }
 
 fn team(n: u64) -> TeamId {
@@ -185,7 +185,7 @@ impl World {
             self.effect(effect);
         }
         let is = &self.state.forgotten;
-        assert!(was.workspaces.is_subset(&is.workspaces) && was.teams.is_subset(&is.teams) && was.panes.is_subset(&is.panes), "«forgotten» shrank");
+        assert!(was.projects.is_subset(&is.projects) && was.teams.is_subset(&is.teams) && was.panes.is_subset(&is.panes), "«forgotten» shrank");
         let owed: Vec<Owe<Effect, Event>> = work(&self.state).into_iter().collect();
         self.running.retain(|running| owed.contains(running));
         for piece in owed {
@@ -338,7 +338,7 @@ impl World {
     }
 
     fn intent(&mut self) -> Intent {
-        let workspace = self.rng.pick(&[ws(1), ws(2)]);
+        let project = self.rng.pick(&[test_project_id(1), test_project_id(2)]);
         let t = self.rng.pick(&self.teams.clone());
         let site = match self.rng.below(4) {
             0 => Site::Existing { cwd: dir("/repo") },
@@ -348,31 +348,31 @@ impl World {
         };
         let source = SessionKey { agent: "claude".into(), session: format!("s{}", self.rng.below(3)) };
         match self.rng.below(16) {
-            0 => Intent::CreateWorkspace { workspace, name: "w".into(), worktree_base: Some(dir("/repo/wt")), folders: vec!["/repo".into()] },
-            1 | 2 => Intent::CreateTeam { workspace, team: self.fresh_team(), site, draft: draft(), members: vec![draft(); self.rng.below(3) as usize] },
-            3 => Intent::Retry { workspace, team: t },
-            4 | 5 => Intent::Seat { workspace, team: t, member: draft() },
+            0 => Intent::CreateProject { project, name: "w".into(), worktree_base: Some(dir("/repo/wt")), folders: vec!["/repo".into()] },
+            1 | 2 => Intent::CreateTeam { project, team: self.fresh_team(), site, draft: draft(), members: vec![draft(); self.rng.below(3) as usize] },
+            3 => Intent::Retry { project, team: t },
+            4 | 5 => Intent::Seat { project, team: t, member: draft() },
             6 => {
                 let how = if self.rng.chance(50) { Continuation::Fork } else { Continuation::Resume };
                 let landing = if self.rng.chance(50) { Landing::Team { team: t } } else { Landing::NewTeam { team: self.fresh_team(), site, draft: draft() } };
-                Intent::Continue { workspace, landing, source, how, member: draft() }
+                Intent::Continue { project, landing, source, how, member: draft() }
             }
-            7 => Intent::Relocate { workspace, pane: self.any_pane(), to: t, role: None },
-            8 => Intent::CloseAgent { workspace, pane: self.any_pane(), consent: self.consent() },
-            9 => Intent::Disband { workspace, team: t, consent: self.consent() },
-            10 => Intent::CloseWorkspace { workspace, consent: self.consent() },
-            11 => Intent::Archive { workspace },
-            12 => Intent::Restore { workspace },
+            7 => Intent::Relocate { project, pane: self.any_pane(), to: t, role: None },
+            8 => Intent::CloseAgent { project, pane: self.any_pane(), consent: self.consent() },
+            9 => Intent::Disband { project, team: t, consent: self.consent() },
+            10 => Intent::CloseProject { project, consent: self.consent() },
+            11 => Intent::Archive { project },
+            12 => Intent::Restore { project },
             13 => Intent::Restart {
-                workspace, pane: self.any_pane(), mode: RestartMode::Resume,
+                project, pane: self.any_pane(), mode: RestartMode::Resume,
                 target: keepdeck_lifecycle::domain::machine::start::RestartTarget {
                     instance: "stale".into(), run: keepdeck_lifecycle::domain::model::RunId(OpId(0)), input: 0,
                     slot: keepdeck_lifecycle::domain::machine::start::Slot::Empty, conversation: None, can_resume: false,
                 },
             },
-            14 => Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace, path: dir("/repo/wt/orphan"), tag: None, discard: false },
-            _ if self.rng.chance(50) => Intent::Suspend { workspace, pane: self.any_pane() },
-            _ => Intent::Resume { workspace, pane: self.any_pane() },
+            14 => Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), project, path: dir("/repo/wt/orphan"), tag: None, discard: false },
+            _ if self.rng.chance(50) => Intent::Suspend { project, pane: self.any_pane() },
+            _ => Intent::Resume { project, pane: self.any_pane() },
         }
     }
 
@@ -407,10 +407,10 @@ impl World {
     /// The spawn door and the sessions machine: leases, admissions, launches
     /// that start or do not, sessions that end.
     fn launch(&mut self) {
-        let workspace = self.rng.pick(&[ws(1), ws(2)]);
+        let project = self.rng.pick(&[test_project_id(1), test_project_id(2)]);
         let pane = self.any_pane();
         let owner = match self.rng.below(3) {
-            0 => LaunchOwner::Plugin { plugin: "run".into(), workspace: workspace.clone() },
+            0 => LaunchOwner::Plugin { plugin: "run".into(), project: project.clone() },
             1 => LaunchOwner::Remote { pane },
             _ => LaunchOwner::Pane { pane },
         };
@@ -420,7 +420,7 @@ impl World {
         };
         if self.rng.chance(30) {
             let ask = self.ask();
-            let lease = if self.rng.chance(20) { LeaseAsk::Arm { workspace, dir: dir("/repo/wt/w-1") } } else { LeaseAsk::Launch { workspace, owner: owner.clone(), dir: at.clone() } };
+            let lease = if self.rng.chance(20) { LeaseAsk::Arm { project, dir: dir("/repo/wt/w-1") } } else { LeaseAsk::Launch { project, owner: owner.clone(), dir: at.clone() } };
             self.send(Event::Lease { ask, lease });
         }
         if let Some(permit) = self.permits.pop() {
@@ -546,7 +546,7 @@ fn facts(rng: &mut Rng) -> DeckFacts {
     let panes = (1..=4u64)
         .map(|n| PaneFacts { start: None, id: PaneId(n), team: team(1 + n % 2), remote: n == 3, suspended: rng.chance(20) })
         .collect();
-    // The workspace's root team, or — saved as being made — one boot
+    // The project's root team, or — saved as being made — one boot
     // settles with the journal.
     let second = if rng.chance(30) {
         TeamAtFacts::Provisioning { repo: Some(Dir::new("/repo")), base: None, path: dir("/repo/wt/w-2"), branch: None }
@@ -554,10 +554,10 @@ fn facts(rng: &mut Rng) -> DeckFacts {
         TeamAtFacts::Attached { cwd: dir("/repo"), branch: None }
     };
     DeckFacts {
-        workspaces: vec![WorkspaceFacts {
+        projects: vec![ProjectFacts {
             folders: vec![root_folder()],
             mark: None,
-            id: ws(1),
+            id: test_project_id(1),
             name: "w".into(),
             worktree_base: Some(dir("/repo/wt")),
             archived: false,
@@ -658,14 +658,14 @@ fn with_every_door_answering_every_operation_ends_or_is_owed() {
     assert!(stuck.is_empty(), "{} of {SEEDS} runs left an operation that neither ended nor is owed; first: {:?}", stuck.len(), stuck.first());
 }
 
-/// One workspace, one team on its own worktree, one pane in it.
+/// One project, one team on its own worktree, one pane in it.
 fn booted() -> World {
     let mut world = World::new(7, QUIET);
     let deck = DeckFacts {
-        workspaces: vec![WorkspaceFacts {
+        projects: vec![ProjectFacts {
             folders: vec![root_folder()],
             mark: None,
-            id: ws(1),
+            id: test_project_id(1),
             name: "w".into(),
             worktree_base: Some(dir("/repo/wt")),
             archived: false,
@@ -687,53 +687,53 @@ fn close_phase(world: &World) -> Option<TearPhase> {
     })
 }
 
-/// A fork into a new team at the workspace's root, its team published to
-/// the deck and the page's answer one round trip away, when the workspace's
+/// A fork into a new team at the project's root, its team published to
+/// the deck and the page's answer one round trip away, when the project's
 /// close arrives. The close waits for the fork — it is bringing a pane in —
-/// and takes it; the hook's late answer finds the workspace and lands.
+/// and takes it; the hook's late answer finds the project and lands.
 #[test]
 fn a_close_that_arrives_while_a_fork_is_making_its_team_waits_for_the_fork() {
     let mut world = booted();
     world.slow_hook = true;
     let source = SessionKey { agent: "claude".into(), session: "s1".into() };
     let landing = Landing::NewTeam { team: team(7), site: Site::Existing { cwd: dir("/repo") }, draft: draft() };
-    world.intent_now(Intent::Continue { workspace: ws(1), landing, source, how: Continuation::Fork, member: draft() });
+    world.intent_now(Intent::Continue { project: test_project_id(1), landing, source, how: Continuation::Fork, member: draft() });
     // Only the journal's write comes back: the fork's team is published.
     while let Some(event) = world.mail.pop_front() {
         world.send(event);
     }
     // The close offers the fork's pane too: it is landing.
-    let offer = close_workspace_offer(&world.state, &ws(1));
+    let offer = close_project_offer(&world.state, &test_project_id(1));
     let fork_pane = world.state.ops.values().find_map(|op| if let Kind::Fork(fork) = &op.kind { Some(fork.pane) } else { None }).expect("the fork");
     assert!(offer.stops.contains(&fork_pane), "{:?}", offer.stops);
-    let close = world.intent_now(Intent::CloseWorkspace { workspace: ws(1), consent: Consent { stops: offer.stops, folders: offer.folders, tickets: offer.creations } });
+    let close = world.intent_now(Intent::CloseProject { project: test_project_id(1), consent: Consent { stops: offer.stops, folders: offer.folders, tickets: offer.creations } });
     assert_eq!(world.refusal(close), None);
     assert_eq!(close_phase(&world), Some(TearPhase::Queued), "the close waits behind the fork");
     world.quiesce();
     world.wait_out();
-    assert!(world.state.world.workspaces.contains_key(&ws(1)), "not gone while the fork is still bringing its pane in");
+    assert!(world.state.world.projects.contains_key(&test_project_id(1)), "not gone while the fork is still bringing its pane in");
     // The plugin's hook answers: the conversation was carried. Then the close goes on.
     world.slow_hook = false;
     world.quiesce();
     world.wait_out();
-    assert!(!world.state.world.workspaces.contains_key(&ws(1)), "the close went through");
+    assert!(!world.state.world.projects.contains_key(&test_project_id(1)), "the close went through");
     let left: Vec<String> = world.state.ops.iter().filter(|(_, op)| !op.owed).map(|(id, op)| format!("{id} {:?}", op.kind)).collect();
     assert!(left.is_empty(), "nothing is left running: {left:?}");
 }
 
-/// The person confirms closing a workspace and, in the close's tail — its
+/// The person confirms closing a project and, in the close's tail — its
 /// rows applied by the deck, the deck's save on its way — asks to remove an
 /// orphan worktree of it. The removal is refused: it would outlive the
-/// workspace.
+/// project.
 #[test]
-fn an_orphan_removal_asked_while_its_workspace_is_being_closed_is_refused() {
+fn an_orphan_removal_asked_while_its_project_is_being_closed_is_refused() {
     let mut world = booted();
     world.save_in_flight = true;
     let consent = Consent { stops: world.state.world.panes.keys().copied().collect(), ..Consent::default() };
-    world.intent_now(Intent::CloseWorkspace { workspace: ws(1), consent });
+    world.intent_now(Intent::CloseProject { project: test_project_id(1), consent });
     world.quiesce();
     world.wait_out();
-    let asked = world.intent_now(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace: ws(1), path: dir("/repo/wt/orphan"), tag: None, discard: false });
+    let asked = world.intent_now(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), project: test_project_id(1), path: dir("/repo/wt/orphan"), tag: None, discard: false });
     assert_eq!(world.refusal(asked), Some(Refusal::TargetLeaving));
     world.save_in_flight = false;
     world.send(Event::DeckSaved { revision: Revision(world.revision) });

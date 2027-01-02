@@ -1,4 +1,4 @@
-import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, ProjectPlace, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, ProjectPlace, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import type { CommitTip } from "./commitTips";
 
@@ -136,7 +136,7 @@ function treeBranch(tree: Pick<GitWorktree, "branch" | "head">) {
   return tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
 }
 
-export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: WorkspaceSnapshot, filter: string,
+export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: ProjectSnapshot, filter: string,
   folders: readonly ProjectPlace[] = []) {
   const query = filter.trim().toLowerCase();
   const visibleTeams = new Set(workspace.teams.filter(team => team.cwd).map(team => team.id));
@@ -147,10 +147,10 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
     const name = source.slice(source.lastIndexOf("/") + 1) || source;
     const worktrees = repository.worktrees.flatMap((tree: GitProjectWorktree) => {
       const state = !tree.available ? "Unavailable" : tree.locked ? "Locked" : tree.main ? "Main" : "Linked";
-      const inUse = tree.workspace || tree.teams.length > 0;
+      const inUse = tree.projectFolder || tree.teams.length > 0;
       const detail = [inUse ? "In use" : "", state, treeBranch(tree)].filter(Boolean).join(" · ");
       const path = gitName(tree.path);
-      const primary = tree.workspace && !!workspace.cwd;
+      const primary = tree.projectFolder && !!workspace.cwd;
       const teams = tree.teams.filter(team => visibleTeams.has(team));
       const folder = folders.some(({ cwd }) => cwd === tree.path);
       if (primary || folder || teams.length) {
@@ -168,7 +168,7 @@ export function projectDirectories(project: GitProjectWorktrees | undefined, wor
   return { attached, repositories, unavailable: project?.unavailable.map(gitName) ?? [] };
 }
 
-export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = [],
+export function directories(workspace: ProjectSnapshot, teamId?: string, trees: GitWorktree[] = [],
   project?: ReturnType<typeof projectDirectories>["attached"], selectedPath?: string, folders: readonly ProjectPlace[] = []) {
   const entries: Entry[] = [];
   const byPath = new Map(trees.map(tree => [tree.path, tree]));
@@ -229,7 +229,7 @@ export function occupiedTree(trees: GitWorktree[], owner: string, cwd: string | 
   return tree;
 }
 
-export function branchOwner(workspace: WorkspaceSnapshot, teamId: string | undefined, tree: GitWorktree, selectedPath?: string) {
+export function branchOwner(workspace: ProjectSnapshot, teamId: string | undefined, tree: GitWorktree, selectedPath?: string) {
   const matches = directories(workspace, teamId, [tree], undefined, selectedPath).filter(row =>
     "worktree" in row.item && row.item.worktree === tree);
   if (matches.length !== 1 || matches[0].current) return;

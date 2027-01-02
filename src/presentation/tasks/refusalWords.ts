@@ -77,7 +77,7 @@ export function refusalWords(refusal: Refusal, reader: Reader): string {
 function eitherWords(refusal: Refusal, reader: Reader): string {
   if (reader.kind === "agent" && refusal.kind === "unreadable") return "The task board could not be read.";
   if (refusal.kind === "unknown-team" && reader.kind === "agent") {
-    return `${boardRefusalWords(refusal)}. Use the exact team ID from workspace.list in this project`;
+    return `${boardRefusalWords(refusal)}. Use the exact team ID from project.list in this project`;
   }
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader);
 }

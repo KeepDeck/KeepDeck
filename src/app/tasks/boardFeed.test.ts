@@ -7,12 +7,12 @@ import { createBoardFeed } from "./boardFeed";
 // The page's feed, tested on what the boards really publish: the lives the
 // tasks crate writes beside the wire types (`feedExamples.ts`).
 
-const WS = "ws-1";
+const PROJECT = "ws-1";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A feed subscribed, with the channel its one subscription made. */
-function subscribed(open: (ws: string) => Promise<number> = () => Promise.resolve(1)) {
+function subscribed(open: (project: string) => Promise<number> = () => Promise.resolve(1)) {
   const channel: { send: ((message: Published) => void) | null } = { send: null };
   const subscribe = vi.fn((onPublished: (message: Published) => void) => {
     channel.send = onPublished;
@@ -34,7 +34,7 @@ function subscribed(open: (ws: string) => Promise<number> = () => Promise.resolv
 function folded(messages: Published[]): BoardView | null {
   const { feed, send } = subscribed();
   send(...messages);
-  return feed.view(WS);
+  return feed.view(PROJECT);
 }
 
 /** The state a message carries the view to; none for one that carries no
@@ -98,7 +98,7 @@ describe("a Delta (a)", () => {
       send(...heard.slice(0, at + 1), delta, ...heard.slice(at + 1, end));
       const reached = heard.slice(0, end).flatMap((message) => reaches(message) ?? []);
       const last = reached[reached.length - 1];
-      expect(feed.view(WS), `${delta.from}-${delta.to} twice`).toEqual(shownAt(last.life, last.version));
+      expect(feed.view(PROJECT), `${delta.from}-${delta.to} twice`).toEqual(shownAt(last.life, last.version));
       expect(landed.filter((one) => one.kind === "delta" && one.delta === delta)).toHaveLength(1);
     }
   });
@@ -144,7 +144,7 @@ describe("changes withdrawn", () => {
   it("are told once, and change no view", () => {
     const { send, landed } = subscribed();
     send(...heard);
-    expect(landed.filter((one) => one.kind === "withdrawn")).toEqual([{ kind: "withdrawn", ws: WS, life: 2, notices: withdrawn.notices }]);
+    expect(landed.filter((one) => one.kind === "withdrawn")).toEqual([{ kind: "withdrawn", project: PROJECT, life: 2, notices: withdrawn.notices }]);
     const before = heard.indexOf(withdrawn);
     expect(folded(heard.slice(0, before + 1))).toEqual(folded(heard.slice(0, before)));
   });
@@ -152,7 +152,7 @@ describe("changes withdrawn", () => {
   it("are told of a life the page holds no view of", () => {
     const { send, landed } = subscribed();
     send(withdrawn);
-    expect(landed).toEqual([{ kind: "withdrawn", ws: WS, life: 2, notices: withdrawn.notices }]);
+    expect(landed).toEqual([{ kind: "withdrawn", project: PROJECT, life: 2, notices: withdrawn.notices }]);
   });
 });
 
@@ -194,7 +194,7 @@ describe("the boards open", () => {
 });
 
 describe("opening the boards shown", () => {
-  it("opens each workspace shown once, as the boards open and while they are, and again when it is shown again", () => {
+  it("opens each project shown once, as the boards open and while they are, and again when it is shown again", () => {
     const { feed, opened } = subscribed();
     const release = feed.watch("ws-1");
     const second = feed.watch("ws-1");
@@ -213,7 +213,7 @@ describe("opening the boards shown", () => {
     expect(opened.mock.calls.slice(2)).toEqual([["ws-1"]]);
   });
 
-  it("lets a workspace no surface shows go unopened", () => {
+  it("lets a project no surface shows go unopened", () => {
     const { feed, opened } = subscribed();
     feed.watch("ws-1")();
     feed.opened();
@@ -222,51 +222,51 @@ describe("opening the boards shown", () => {
 
   it("says why a board did not open, until a Board of it comes", async () => {
     const { feed, send } = subscribed(() => Promise.reject({ kind: "off" }));
-    feed.watch(WS);
+    feed.watch(PROJECT);
     feed.opened();
     await settle();
-    expect(feed.refused(WS)).toEqual({ kind: "off" });
+    expect(feed.refused(PROJECT)).toEqual({ kind: "off" });
     send(heard[0]);
-    expect(feed.refused(WS)).toBeNull();
+    expect(feed.refused(PROJECT)).toBeNull();
   });
 
   it("logs a throw that is no code, and holds no refusal for it", async () => {
     const { feed, warn } = subscribed(() => Promise.reject(new Error("the bridge is down")));
-    feed.watch(WS);
+    feed.watch(PROJECT);
     feed.opened();
     await settle();
-    expect(feed.refused(WS)).toBeNull();
+    expect(feed.refused(PROJECT)).toBeNull();
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is down"));
   });
 
-  it("heeds only the last open made for a workspace", async () => {
+  it("heeds only the last open made for a project", async () => {
     const answers: { resolve: (life: number) => void; reject: (error: unknown) => void }[] = [];
     const { feed } = subscribed(() => new Promise<number>((resolve, reject) => answers.push({ resolve, reject })));
-    const again = () => feed.watch(WS)();
+    const again = () => feed.watch(PROJECT)();
     feed.opened();
     again();
     again();
     answers[1].resolve(2);
     answers[0].reject({ kind: "off" });
     await settle();
-    expect(feed.refused(WS)).toBeNull();
+    expect(feed.refused(PROJECT)).toBeNull();
     // And the other way round: the last refused, an earlier one opened.
     again();
     again();
     answers[3].reject({ kind: "unpublished" });
     answers[2].resolve(3);
     await settle();
-    expect(feed.refused(WS)).toEqual({ kind: "unpublished" });
+    expect(feed.refused(PROJECT)).toEqual({ kind: "unpublished" });
   });
 
   it("makes no view of an open's answer (g)", async () => {
     let answer: (life: number) => void = () => {};
     const { feed, send } = subscribed(() => new Promise<number>((resolve) => (answer = resolve)));
-    feed.watch(WS);
+    feed.watch(PROJECT);
     feed.opened();
     send(...heard.slice(0, goneAt(1) + 1));
     answer(1);
     await settle();
-    expect(feed.view(WS)).toBeNull();
+    expect(feed.view(PROJECT)).toBeNull();
   });
 });

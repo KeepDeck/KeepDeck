@@ -23,7 +23,7 @@ impl Scope<'_> {
         key: &str,
         bounded: bool,
     ) -> Result<Facts> {
-        let workspace = &self.target.resource.workspace;
+        let project = &self.target.resource.project;
         // A key is per publisher. Never return the receipt or selection
         // from another target, even to the same author.
         let prior = tx
@@ -40,7 +40,7 @@ impl Scope<'_> {
                     key,
                     review,
                     round,
-                    workspace,
+                    project,
                     self.source,
                     self.presentation
                 ],
@@ -97,7 +97,7 @@ impl Scope<'_> {
         );
         let mut query = tx.prepare(&sql)?;
         let mut rows = query.query(params![
-            workspace,
+            project,
             self.source,
             self.presentation,
             self.author,
@@ -125,7 +125,7 @@ impl Scope<'_> {
         let current = tx.query_row(
             "SELECT max(p.number) FROM rounds p JOIN reviews r ON r.uid=p.review
              WHERE p.review=?1 AND r.workspace=?2 AND r.source=?3",
-            params![review, workspace, self.source],
+            params![review, project, self.source],
             |row| row.get(0),
         )?;
         Ok(Facts::Selection {
@@ -138,7 +138,7 @@ impl Scope<'_> {
 
 pub(super) fn receipt(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     author: &str,
     review: &str,
@@ -157,7 +157,7 @@ pub(super) fn receipt(
              WHERE p.author=?1 AND p.{column}=?2 AND p.review=?3
                AND r.workspace=?4 AND r.source=?5"
         ),
-        params![author, value, review, workspace, source],
+        params![author, value, review, project, source],
         |row| {
             Ok(Facts::PublicationReceipt(Publication {
                 id: row.get(0)?,
@@ -173,7 +173,7 @@ pub(super) fn receipt(
 
 pub(super) fn publish(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     author: &str,
     review: &str,
     round: u32,
@@ -183,7 +183,7 @@ pub(super) fn publish(
     let existing = tx
         .query_row(
             "SELECT number FROM public_reviews WHERE review=?1 AND workspace=?2",
-            params![review, workspace],
+            params![review, project],
             |row| row.get(0),
         )
         .optional()?;
@@ -193,12 +193,12 @@ pub(super) fn publish(
             let next: u32 = tx.query_row(
                 "INSERT INTO review_counters(workspace,last) VALUES(?1,1)
                  ON CONFLICT(workspace) DO UPDATE SET last=last+1 RETURNING last",
-                [workspace],
+                [project],
                 |row| row.get(0),
             )?;
             tx.execute(
                 "INSERT INTO public_reviews(review,workspace,number) VALUES(?1,?2,?3)",
-                params![review, workspace, next],
+                params![review, project, next],
             )?;
             next
         }
@@ -277,7 +277,7 @@ pub(in crate::infrastructure) fn read(
          ORDER BY p.rowid,v.rowid",
     )?;
     let mut rows = query.query(params![
-        target.resource.workspace,
+        target.resource.project,
         source,
         presentation,
         review,

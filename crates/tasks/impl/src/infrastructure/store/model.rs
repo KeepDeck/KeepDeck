@@ -19,10 +19,10 @@ use serde::Serialize;
 /// end is on it, its counter and the number of its latest change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredBoard {
-    /// The board's own id — never a workspace id, which is reused.
+    /// The board's own id — never a project id, which is reused.
     pub board: String,
-    /// The workspace this board belongs to; none for an unattached board.
-    pub workspace: Option<String>,
+    /// The project this board belongs to; none for an unattached board.
+    pub project: Option<String>,
     pub next_id: i64,
     /// The number of the board's latest change; 0 for a board never written.
     pub rev: i64,
@@ -139,8 +139,8 @@ pub struct RelationKey {
 /// none of it does. `request_id` makes it safe to send again — a change
 /// already applied answers so, and is not applied twice.
 ///
-/// The board is one: a board is a workspace's, and nothing moves a task
-/// between workspaces.
+/// The board is one: a board is a project's, and nothing moves a task
+/// between projects.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSet {
@@ -152,9 +152,9 @@ pub struct ChangeSet {
 #[serde(rename_all = "camelCase")]
 pub struct BoardChange {
     pub board: String,
-    /// The workspace the board belongs to: a board being created takes it,
+    /// The project the board belongs to: a board being created takes it,
     /// an existing one must have it.
-    pub workspace: String,
+    pub project: String,
     /// The board's rev the change was computed against; 0 for a new board.
     pub expected_rev: i64,
     /// Never less than the stored counter.

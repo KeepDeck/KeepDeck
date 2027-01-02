@@ -92,20 +92,20 @@ pub(super) fn checked(db: &Connection) -> i64 {
     actual
 }
 
-fn forget(workspace: &str) -> Operation {
-    Operation::ForgetWorkspace {
-        workspace: workspace.into(),
+fn forget(project: &str) -> Operation {
+    Operation::ForgetProject {
+        project: project.into(),
     }
 }
 
 #[test]
-fn old_artifact_history_and_undelivered_links_survive_migration_and_other_workspace_cleanup() {
+fn old_artifact_history_and_undelivered_links_survive_migration_and_other_project_cleanup() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut artifact = target();
-    artifact.resource.workspace = "original".into();
+    artifact.resource.project = "original".into();
     artifact.resource.source = Source::Artifact {
         slug: "plan".into(),
         generation: "g1".into(),
@@ -237,7 +237,7 @@ fn draft_reserve_stops_growth_but_publication_and_receipts_still_fit() {
         Ok(Reply::Draft(first))
     );
     let mut other = target();
-    other.resource.workspace = "other".into();
+    other.resource.project = "other".into();
     draft(run(&other, create(None, "new", &body)));
     draft(run(&other, create(None, "more", &body)));
     let publish = notices::send(&latest, vec![Author::User]);
@@ -380,11 +380,11 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let read_settings = Operation::Storage(StorageRequest::Read);
-    let set = |version, workspace_mib, profile_mib| {
+    let set = |version, project_mib, profile_mib| {
         Operation::Storage(StorageRequest::Set {
             version,
             limits: StorageLimits {
-                workspace_mib,
+                project_mib,
                 profile_mib,
             },
         })
@@ -404,16 +404,16 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
         panic!()
     };
     assert_eq!(initial.version, 1);
-    assert_eq!(initial.limits.workspace_mib, 128);
+    assert_eq!(initial.limits.project_mib, 128);
     assert_eq!(initial.limits.profile_mib, 512);
     assert_eq!(initial.profile.used, 0);
-    assert!(initial.workspaces.is_empty());
+    assert!(initial.projects.is_empty());
     assert_eq!(initial.warning_percent, 80);
     assert_eq!(initial.reserve_percent, 10);
     let mut t = target();
     for i in 0..15 {
         if i >= 13 {
-            t.resource.workspace = "other".into();
+            t.resource.project = "other".into();
         }
         draft(run(
             Subject::User,
@@ -424,8 +424,8 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
         panic!()
     };
     assert_eq!(warn.profile.level, StorageLevel::Reserved);
-    assert_eq!(warn.workspaces[0].budget.level, StorageLevel::Warning);
-    assert_eq!(warn.workspaces[1].budget.level, StorageLevel::Normal);
+    assert_eq!(warn.projects[0].budget.level, StorageLevel::Warning);
+    assert_eq!(warn.projects[1].budget.level, StorageLevel::Normal);
     assert_eq!(run(Subject::User, set(1, 10, 10)), Err(Failure::Conflict));
     assert_eq!(
         run(Subject::User, on(&t, create(None, "next", "body"))),

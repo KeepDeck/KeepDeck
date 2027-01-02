@@ -20,15 +20,15 @@ export interface ArtifactMetaRow extends ArtifactIncarnation {
  * A reference to the row a surface is holding open — a question about it,
  * a history read for it.
  *
- * All three parts are needed and none is spare. The workspace, because
- * `workspace.switch` is an agent command and the one under an open
+ * All three parts are needed and none is spare. The project, because
+ * `project.switch` is an agent command and the one under an open
  * dialog can change without the user. The id, because that is what a
  * surface names. The generation, because an id is not an identity:
  * deleting frees it, and the next publish under it is a different
  * artifact wearing the same name.
  */
 export interface RowRef {
-  workspaceId: string;
+  projectId: string;
   id: string;
   generation: string;
 }
@@ -37,7 +37,7 @@ export interface RowRef {
 export type RowFate =
   /** The row is there, unchanged. */
   | "stands"
-  /** The rows belong to another workspace, or none has landed yet —
+  /** The rows belong to another project, or none has landed yet —
    * nothing is known about this ref either way. */
   | "unknown"
   /** The row it names is not there, or is not the same artifact. */
@@ -55,10 +55,10 @@ export type RowFate =
  */
 export function fateOf(
   ref: RowRef,
-  workspaceId: string | null,
+  projectId: string | null,
   rows: readonly ArtifactIncarnation[] | null,
 ): RowFate {
-  if (ref.workspaceId !== workspaceId) return "gone";
+  if (ref.projectId !== projectId) return "gone";
   if (rows === null) return "unknown";
   const row = rows.find((candidate) => candidate.id === ref.id);
   if (row === undefined || row.generation !== ref.generation) return "gone";
@@ -71,8 +71,8 @@ export function fateOf(
  *
  * The generation, not the id alone: an id is reused by whatever is
  * published under it next, and the effect that drops a stale ref runs
- * after paint. Matching by id there would show one workspace's history
- * under another workspace's artifact of the same name, for the frame
+ * after paint. Matching by id there would show one project's history
+ * under another project's artifact of the same name, for the frame
  * between a list landing and the effect noticing.
  */
 export function isRow(ref: RowRef, row: ArtifactIncarnation): boolean {

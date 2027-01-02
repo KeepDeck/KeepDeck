@@ -30,7 +30,7 @@ describe("ContextMenu", () => {
     const onClose = vi.fn();
     act(() =>
       root.render(
-        createElement(ContextMenu, { at: { x: 40, y: 120 }, actions: ACTIONS, ariaLabel: "Workspace web", onClose, ...props }),
+        createElement(ContextMenu, { at: { x: 40, y: 120 }, actions: ACTIONS, ariaLabel: "Project web", onClose, ...props }),
       ),
     );
     return onClose;
@@ -44,7 +44,7 @@ describe("ContextMenu", () => {
     render();
     const anchor = present(document.querySelector<HTMLElement>(".kd-context-menu__anchor"), "the anchor");
     expect([anchor.style.left, anchor.style.top]).toEqual(["40px", "120px"]);
-    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe("Workspace web");
+    expect(document.querySelector('[role="menu"]')?.getAttribute("aria-label")).toBe("Project web");
     expect(items().map((item) => item.textContent)).toEqual(["Archive…", "Rename", "CloseBusy"]);
     expect(document.activeElement).toBe(items()[0]);
   });

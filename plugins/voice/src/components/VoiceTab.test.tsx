@@ -20,7 +20,7 @@ import { elementOf, elementsOf, present, speechTranscript } from "@keepdeck/plug
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: { id: "ws", instance: "one", cwd: "/repo", name: "app", panes: [], teams: [] },
+  project: { id: "ws", instance: "one", cwd: "/repo", name: "app", panes: [], teams: [] },
 };
 
 const flush = () => new Promise((r) => setTimeout(r, 0));

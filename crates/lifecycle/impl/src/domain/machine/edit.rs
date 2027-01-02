@@ -1,39 +1,39 @@
-//! A workspace edit owns the interval between deciding all fields together
+//! A project edit owns the interval between deciding all fields together
 //! and the deck confirming that exact write on disk.
 use super::{answer_op, create, finish, Fx, Kind, State};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{OpId, WorkspaceId};
-use crate::domain::model::{Answer, Intent, Landing, Minted, Refusal, WorkspacePatch, WorkspaceSettings};
+use crate::domain::ids::{OpId, ProjectId};
+use crate::domain::model::{Answer, Intent, Landing, Minted, Refusal, ProjectPatch, ProjectSettings};
 
-/// Only operations that consume the settings or replace the workspace
-/// have to wait. In particular a Stop needs no workspace settings.
+/// Only operations that consume the settings or replace the project
+/// have to wait. In particular a Stop needs no project settings.
 pub(super) fn blocks(state: &State, intent: &Intent) -> bool {
     let settings = matches!(intent, Intent::AddFolder { .. } | Intent::ChangeFolder { .. } | Intent::DetachFolder { .. }
-        | Intent::EditWorkspace { .. } | Intent::ChangeTeamTarget { .. } | Intent::CreateTeam { .. }
+        | Intent::EditProject { .. } | Intent::ChangeTeamTarget { .. } | Intent::CreateTeam { .. }
         | Intent::Continue { landing: Landing::NewTeam { .. }, .. }
-        | Intent::CloseWorkspace { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. });
+        | Intent::CloseProject { .. } | Intent::Archive { .. } | Intent::RemoveUnheld { .. });
     // Detach also holds the bindings checked against the session index.
     let bindings = matches!(intent, Intent::Continue { .. } | Intent::Retry { .. } | Intent::Seat { .. }
         | Intent::Relocate { .. } | Intent::StartFresh { .. } | Intent::CloseAgent { .. } | Intent::Disband { .. });
-    settings && state.ops.values().any(|op| &op.workspace == intent.workspace()
-        && (matches!(op.kind, Kind::EditWorkspace | Kind::InspectProject(_) | Kind::AddFolder)
+    settings && state.ops.values().any(|op| &op.project == intent.project()
+        && (matches!(op.kind, Kind::EditProject | Kind::InspectProject(_) | Kind::AddFolder)
             || op.kind.target_selection().is_some_and(|(choice, _)| choice.request.attaching())))
-        || (settings || bindings) && super::project::detaching(state, intent.workspace())
+        || (settings || bindings) && super::project::detaching(state, intent.project())
 }
 
 pub(super) fn plan(
-    state: &State, workspace: &WorkspaceId, page: u64, instance: &str,
-    expected: &WorkspaceSettings, patch: WorkspacePatch,
-) -> Result<WorkspaceSettings, Refusal> {
-    let ws = &state.world.workspaces[workspace];
-    let fact = state.starts.facts.as_ref().and_then(|facts| facts.workspaces.get(workspace));
+    state: &State, project: &ProjectId, page: u64, instance: &str,
+    expected: &ProjectSettings, patch: ProjectPatch,
+) -> Result<ProjectSettings, Refusal> {
+    let project_record = &state.world.projects[project];
+    let fact = state.starts.facts.as_ref().and_then(|facts| facts.projects.get(project));
     if page != state.page || page != state.facts_page || instance.is_empty()
         || !fact.is_some_and(|fact| fact.instance == instance)
-        || ws.name != expected.name || ws.mark != expected.mark
-        || ws.base != expected.worktree_base_dir.as_deref().map(Dir::new)
+        || project_record.name != expected.name || project_record.mark != expected.mark
+        || project_record.base != expected.worktree_base_dir.as_deref().map(Dir::new)
     {
-        return Err(Refusal::WorkspaceChanged);
+        return Err(Refusal::ProjectChanged);
     }
     let mut target = expected.clone();
     if let Some(name) = patch.name {
@@ -54,9 +54,9 @@ pub(super) fn plan(
         let base = base.trim();
         target.worktree_base_dir = (!base.is_empty()).then(|| base.to_owned());
     }
-    if state.ops.values().any(|op| &op.workspace == workspace && (
+    if state.ops.values().any(|op| &op.project == project && (
         create::create_of(op).is_some() && !op.left_team() || matches!(op.kind, Kind::ChangeTeamTarget(_) | Kind::RemoveUnheld(_) | Kind::ManageWorktree(_))
-        || (matches!(op.kind, Kind::CreateWorkspace) && op.ask.is_some())
+        || (matches!(op.kind, Kind::CreateProject) && op.ask.is_some())
     )) {
         return Err(Refusal::Busy);
     }
@@ -65,9 +65,9 @@ pub(super) fn plan(
 
 pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = state.ops.get_mut(&id).expect("pending edit");
-    let Kind::EditWorkspace = &op.kind else { return };
+    let Kind::EditProject = &op.kind else { return };
     let sent = &op.sent[0];
-    let Cmd::ApplyWorkspaceEdit { target, .. } = &sent.cmd else { return };
+    let Cmd::ApplyProjectEdit { target, .. } = &sent.cmd else { return };
     let answer = match &sent.outcome {
         None => return,
         Some(Outcome::Rejected { why }) => Answer::refused(Refusal::Rejected { why: why.clone() }),
@@ -75,13 +75,13 @@ pub(super) fn advance(state: &mut State, id: OpId, fx: &mut Fx) {
             if state.saved.is_none_or(|saved| saved < *r) {
                 return;
             }
-            let ws = state.world.workspaces.get_mut(&op.workspace).expect("held workspace");
-            ws.name.clone_from(&target.name);
-            ws.mark.clone_from(&target.mark);
-            ws.base = target.worktree_base_dir.as_deref().map(Dir::new);
+            let project_record = state.world.projects.get_mut(&op.project).expect("held project");
+            project_record.name.clone_from(&target.name);
+            project_record.mark.clone_from(&target.mark);
+            project_record.base = target.worktree_base_dir.as_deref().map(Dir::new);
             Answer::Accepted { op: id, minted: Minted::default() }
         }
-        Some(_) => Answer::refused(Refusal::WorkspaceChanged),
+        Some(_) => Answer::refused(Refusal::ProjectChanged),
     };
     answer_op(op, fx, answer);
     finish(state, id);

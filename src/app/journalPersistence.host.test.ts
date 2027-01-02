@@ -18,8 +18,8 @@ describe("closing a project's session journal", () => {
     const file = join(h.home, "deck.json");
     const text = () => readFileSync(journal, "utf8");
     const at = "2026-07-18T10:00:00.000Z";
-    const record = (wsId: string, sessionId: string) => JSON.stringify({
-      e: "record", v: 1, wsId,
+    const record = (projectId: string, sessionId: string) => JSON.stringify({
+      e: "record", v: 1, wsId: projectId,
       record: { agent: STUB_AGENT, sessionId, state: "closed", cwd: h.work, boundAt: at, endedAt: at },
     }) + "\n";
     const active = record("ws-active", "active-session");
@@ -37,7 +37,7 @@ describe("closing a project's session journal", () => {
     writeFileSync(journal, old + active + archived + closing + deleted + orphan);
     writeFileSync(file, JSON.stringify({
       version: DECK_STATE_VERSION, minVersion: 19, activeId: "ws-active",
-      workspaces: [
+      projects: [
         { id: "ws-active", name: "Active", worktreeBaseDir: null, folders: [{ id: "root", path: h.work }], panes: [] },
         { id: "ws-archived", name: "Archived", worktreeBaseDir: null, folders: [], panes: [], archived: { at, phase: "archived" } },
         { id: "ws-closing", name: "Closing", worktreeBaseDir: null, folders: [], panes: [] },
@@ -46,25 +46,25 @@ describe("closing a project's session journal", () => {
 
     const first = deck = await startDeck(h);
     await h.until("old closed project is removed from the file", () => text() === active + archived + closing + orphan);
-    const workspace = first.runtime.deckStore.getSnapshot().workspaces.find(({ id }) => id === "ws-closing");
-    if (!workspace) throw new Error("Missing project to close");
+    const project = first.runtime.deckStore.getSnapshot().projects.find(({ id }) => id === "ws-closing");
+    if (!project) throw new Error("Missing project to close");
     const consent = await first.consentFor({
-      kind: "closeWorkspace", workspace: workspace.id, consent: { stops: [], folders: [], tickets: [] },
+      kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] },
     });
     const save = h.hold({ request: "deck_state_save" });
     const prune = h.hold({ request: "journal_prune" });
-    expect(await first.runtime.orchestrator.close({ kind: "workspace", workspace, consent })).toMatchObject({ kind: "accepted" });
+    expect(await first.runtime.orchestrator.close({ kind: "project", project, consent })).toMatchObject({ kind: "accepted" });
     await save.caught;
     expect(readFileSync(file, "utf8")).toContain('"id":"ws-closing"');
     expect(text()).toContain(closing + orphan);
-    expect(text()).toContain('"wsClosing"');
+    expect(text()).toContain('"projectClosing"');
     save.release();
     await prune.caught;
-    expect(await first.runtime.folderUsage(first.workspace(), "root")).toMatchObject({ kind: "unknown" });
+    expect(await first.runtime.folderUsage(first.project(), "root")).toMatchObject({ kind: "unknown" });
     prune.release();
     await h.until("only preserved rows remain", () => text() === active + archived + orphan);
     await h.until("folder usage can confirm the surviving journal", async () =>
-      (await first.runtime.folderUsage(first.workspace(), "root")).kind === "inUse");
+      (await first.runtime.folderUsage(first.project(), "root")).kind === "inUse");
     await first.deckSaved();
     first.dispose();
     deck = undefined;

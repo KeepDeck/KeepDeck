@@ -89,11 +89,11 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
         )?;
         tx.execute(
             "INSERT INTO storage_policy VALUES(1,1,?1,?2,0)",
-            params![DEFAULT_LIMITS.workspace_mib, DEFAULT_LIMITS.profile_mib],
+            params![DEFAULT_LIMITS.project_mib, DEFAULT_LIMITS.profile_mib],
         )?;
     }
 
-    // One operation owns exactly one workspace. Connection-local triggers
+    // One operation owns exactly one project. Connection-local triggers
     // accumulate its delta even when cascading deletes already removed the
     // parent rows. The accumulator rolls back with the transaction.
     tx.execute_batch(
@@ -102,7 +102,7 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
     )?;
     for &(table, columns, join) in TABLES {
         if migrate {
-            let workspace = if join.is_empty() {
+            let project = if join.is_empty() {
                 "t.workspace"
             } else {
                 "r.workspace"
@@ -110,7 +110,7 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
             let size = charge(table, columns, "t");
             tx.execute_batch(&format!(
                 "INSERT INTO workspace_usage
-                 SELECT {workspace},sum({size}) FROM {table} t {join} GROUP BY {workspace}
+                 SELECT {project},sum({size}) FROM {table} t {join} GROUP BY {project}
                  ON CONFLICT(workspace) DO UPDATE SET used=used+excluded.used;"
             ))?;
         }
@@ -139,25 +139,25 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
     if delta == 0 {
         return Ok(None);
     }
-    let workspace = match op {
-        Operation::Draft { target, .. } => &target.resource.workspace,
-        Operation::ForgetWorkspace { workspace } => workspace,
+    let project = match op {
+        Operation::Draft { target, .. } => &target.resource.project,
+        Operation::ForgetProject { project } => project,
         Operation::Storage(_) => return Err(rusqlite::Error::InvalidQuery),
     };
     tx.execute("UPDATE byte_delta SET value=0", [])?;
     tx.execute(
         "INSERT OR IGNORE INTO workspace_usage VALUES(?1,0)",
-        [workspace],
+        [project],
     )?;
     let used = tx.query_row(
         "UPDATE workspace_usage SET used=used+?2 WHERE workspace=?1 RETURNING used",
-        params![workspace, delta],
+        params![project, delta],
         |row| count(row, 0),
     )?;
     if used == 0 {
         tx.execute(
             "DELETE FROM workspace_usage WHERE workspace=?1",
-            [workspace],
+            [project],
         )?;
     }
     let growth = tx.query_row(
@@ -166,10 +166,10 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
         [delta],
         |row| {
             Ok(Growth {
-                workspace: used,
+                project: used,
                 profile: count(row, 0)?,
                 limits: StorageLimits {
-                    workspace_mib: row.get(1)?,
+                    project_mib: row.get(1)?,
                     profile_mib: row.get(2)?,
                 },
             })
@@ -186,14 +186,14 @@ pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
             Ok((
                 row.get(0)?,
                 StorageLimits {
-                    workspace_mib: row.get(1)?,
+                    project_mib: row.get(1)?,
                     profile_mib: row.get(2)?,
                 },
                 count(row, 3)?,
             ))
         },
     )?;
-    // A forgotten workspace can leave a number counter in the profile.
+    // A forgotten project can leave a number counter in the profile.
     // Never bring its identity back to the page for a breakdown. Private
     // input takes space before the first draft makes a review.
     let mut statement = tx.prepare(
@@ -202,7 +202,7 @@ pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
             OR EXISTS(SELECT 1 FROM review_inputs i WHERE i.workspace=w.workspace)
          ORDER BY w.used DESC,w.workspace",
     )?;
-    let workspaces = statement
+    let projects = statement
         .query_map([], |row| Ok((row.get(0)?, count(row, 1)?)))?
         .collect::<Result<Vec<_>>>()?;
     let pragma = |name| tx.pragma_query_value(None, name, |row| count(row, 0));
@@ -214,7 +214,7 @@ pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
         version,
         limits,
         profile,
-        workspaces,
+        projects,
         database_bytes,
         free_pages: pragma("freelist_count")?,
         page_bytes,
@@ -232,7 +232,7 @@ pub(super) fn configure(
          WHERE singleton=1 AND version=?4",
             params![
                 report.version,
-                report.limits.workspace_mib,
+                report.limits.project_mib,
                 report.limits.profile_mib,
                 expected
             ],

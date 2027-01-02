@@ -30,7 +30,7 @@ const viewOf = (records: SessionRecord[], mentions: NamedIn[], open = false) => 
 const ids = (count: number) => Array.from({ length: count }, (_, at) => `s${at + 1}`);
 
 describe("the sessions a task is named in", () => {
-  it("are nothing on the card when there are none, nor for one the workspace has no record of", () => {
+  it("are nothing on the card when there are none, nor for one the project has no record of", () => {
     expect(viewOf([record("s1")], [])).toBeNull();
     expect(viewOf([record("s1")], [named("elsewhere"), named("s1", 1, { agent: "codex" })])).toBeNull();
   });

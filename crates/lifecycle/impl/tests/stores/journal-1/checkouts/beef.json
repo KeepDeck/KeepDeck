@@ -1,0 +1,46 @@
+{
+  "op": 6,
+  "team": "team-b2",
+  "ticket": {
+    "base": "main",
+    "birth": {
+      "admin": {
+        "created": [
+          1798000000,
+          999999999
+        ],
+        "device": 16777234,
+        "inode": 4
+      },
+      "branch_observation": "born workspace",
+      "checkout": {
+        "created": [
+          1798000000,
+          999999999
+        ],
+        "device": 16777234,
+        "inode": 18000000000000000003
+      },
+      "made_directory": true
+    },
+    "branch": "kd/workspace/1",
+    "path": "/workspace/wt",
+    "plan": {
+      "attempt": "beef",
+      "base_ref": "refs/heads/main",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "common": "/repo/.git",
+      "common_id": [
+        16777234,
+        18000000000000000001
+      ],
+      "destination": "/workspace/wt",
+      "root_id": [
+        16777234,
+        2
+      ]
+    },
+    "repo": "/repo"
+  },
+  "workspace": "ws-a1b2c3d4"
+}

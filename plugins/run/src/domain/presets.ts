@@ -3,7 +3,7 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
 /**
  * Run presets — launch the app under development.
  *
- * The Run plugin executes a workspace's preset as `$SHELL -c <command>` in a
+ * The Run plugin executes a project's preset as `$SHELL -c <command>` in a
  * chosen worktree — strictly OUTSIDE the agent world (its own session manager,
  * not panes). Everything is stack-agnostic by design: KeepDeck injects a small
  * env contract (worktree, branch, a deterministic port block) and otherwise
@@ -11,15 +11,15 @@ import { isJsonRecord } from "@keepdeck/plugin-api";
  * just commands. Inline env (`FOO=1 cmd`) covers per-preset variables, so the
  * shape stays minimal.
  *
- * The plugin OWNS this preset shape now: it lives in the plugin's per-workspace
+ * The plugin OWNS this preset shape now: it lives in the plugin's per-project
  * storage slot (a plain `RunPreset[]`), not in the host deck document. This
  * module owns what running means — the env contract — and the pure preset-list
  * edits behind the panel's add / edit / delete.
  */
 
-/** One named launch command of a workspace. */
+/** One named launch command of a project. */
 export interface RunPreset {
-  /** Stable id (`run-N` within the workspace). */
+  /** Stable id (`run-N` within the project). */
   id: string;
   name: string;
   /** The shell command line, run via `$SHELL -c` in the chosen worktree. */

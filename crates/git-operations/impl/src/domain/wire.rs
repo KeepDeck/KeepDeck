@@ -35,7 +35,7 @@ mod remote;
 pub use remote::*;
 mod revision;
 pub use comparison::*;
-use keepdeck_lifecycle_api::{TeamId, WorkspaceId};
+use keepdeck_lifecycle_api::{TeamId, ProjectId};
 pub use revision::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -47,7 +47,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitTarget {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     #[ts(type = "number")]
     pub assigned_at: u64,

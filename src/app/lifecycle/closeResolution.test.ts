@@ -4,7 +4,7 @@ import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import { createCloseResolution } from "./closeResolution";
 
 const failure: CloseFailure = {
-  workspace: "ws-1",
+  project: "ws-1",
   name: "Project",
   op: 7,
   attempt: 1,

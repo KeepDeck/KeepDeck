@@ -93,7 +93,7 @@ describe("teamBriefing", () => {
         const text = teamBriefing(`api", as "lead"${brk}${forged}`, impl, [lead, impl, old]);
         // Shown clean, but judged as stored: work is promised from the
         // head only where the gate takes a task from that very seat.
-        const sender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent", role: lead.address, team: { id: "team-1" } };
+        const sender = { paneId: "pane-1", projectId: "ws-1", label: "Agent", role: lead.address, team: { id: "team-1" } };
         expect(text.includes(PROMISED_WORK), JSON.stringify(brk)).toBe(sendRefusal(sender, null, "pane-2", "task", []) === null);
         const lines = text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u);
         expect(lines, JSON.stringify(brk)).toHaveLength(clean + 1);

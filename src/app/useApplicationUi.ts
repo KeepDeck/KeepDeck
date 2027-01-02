@@ -53,9 +53,9 @@ export interface ApplicationUiParts {
   canOpenTasks: boolean;
   openTasks(focus?: TaskFocus | null, arrival?: Arrival): boolean;
   pushAlert(title: string, message: string): void;
-  requestCloseAgent(wsId: string, paneId: string, label: string): void;
-  requestDisbandTeam(wsId: string, teamId: string): void;
-  requestSuspendTeam(wsId: string, teamId: string): boolean;
+  requestCloseAgent(projectId: string, paneId: string, label: string): void;
+  requestDisbandTeam(projectId: string, teamId: string): void;
+  requestSuspendTeam(projectId: string, teamId: string): boolean;
   setCreating(creating: boolean): void;
 }
 
@@ -68,9 +68,9 @@ export function useApplicationUiBinding(application: ApplicationController, part
     const current = () => latest.current;
     return application.bindUi({
       agents: () => current().agents,
-      requestCloseAgent: (wsId, paneId, label) => current().requestCloseAgent(wsId, paneId, label),
-      requestSuspendTeam: (wsId, teamId) => current().requestSuspendTeam(wsId, teamId),
-      requestDisbandTeam: (wsId, teamId) => current().requestDisbandTeam(wsId, teamId),
+      requestCloseAgent: (projectId, paneId, label) => current().requestCloseAgent(projectId, paneId, label),
+      requestSuspendTeam: (projectId, teamId) => current().requestSuspendTeam(projectId, teamId),
+      requestDisbandTeam: (projectId, teamId) => current().requestDisbandTeam(projectId, teamId),
       openSettings: (sectionId) => current().openSettings(sectionId ?? undefined),
       openUsage: (tab, week) => {
         // A digest names the week it reports; Weekly opens on it.

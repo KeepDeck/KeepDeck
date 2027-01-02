@@ -19,7 +19,7 @@
     },
     {
       "kind": "commands",
-      "execute": ["workspace.*", "agent.*", "pane.*", "team.create", "settings.open"]
+      "execute": ["project.*", "agent.*", "pane.*", "team.create", "settings.open"]
     }
   ],
   "contributes": {

@@ -73,12 +73,12 @@ async function mount(panes: PaneSnapshot[] = [], discovery?: Promise<void>) {
   };
   const panel: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes },
+    project: { id: "ws", name: "Workspace", instance: "one", cwd: "/repo", teams: [], panes },
   };
   const writeText = vi.fn().mockResolvedValue(undefined);
   const instance = gitView(git, { writeText }).create(panel);
   const switchWorkspace = () => act(async () => {
-    instance.update({ ...panel, workspace: { ...panel.workspace, instance: "two" } });
+    instance.update({ ...panel, project: { ...panel.project, instance: "two" } });
   });
   const reopen = async () => {
     await act(async () => { instance.update({ place: "hidden" }); });
@@ -113,7 +113,7 @@ async function mount(panes: PaneSnapshot[] = [], discovery?: Promise<void>) {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
   const rename = (next: PaneSnapshot[]) => act(async () => {
-    instance.update({ ...panel, workspace: { ...panel.workspace, panes: next } });
+    instance.update({ ...panel, project: { ...panel.project, panes: next } });
   });
   return { host, instance, panel, button, click, render, reopen, rename, writeText, switchWorkspace, git, conflict, applyConflict, saveResolution, changeIndex, commit, commitRequirements, typeDraft, pairs, update, refresh };
 }
@@ -169,7 +169,7 @@ it("keeps the existing rows inert through discovery and the expanded navigation 
     const teams = [{ id: "team", name: "Team", cwd: "/team" }];
     git.worktrees = async () => ({ ok: true, value: [] });
     git.remotes = async () => ({ ok: true, value: [{ name: "origin", url: null, push: null }] });
-    await act(async () => instance.update({ ...panel, workspace: { ...panel.workspace, teams } }));
+    await act(async () => instance.update({ ...panel, project: { ...panel.project, teams } }));
     await render(1);
     const file = button("Unstaged, Modified, notes");
     const remote = button("origin");

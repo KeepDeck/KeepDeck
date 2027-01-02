@@ -11,7 +11,7 @@ const plugin: KeepDeckPlugin = {
       async prepareLocal(input, output) {
         // Only OPENCODE_* variables reach the TUI JS host. Give it a
         // screen directory. Only a connected PTY also gets a bridge alias.
-        const root = await ctx.workspaces.dir(input.workspace);
+        const root = await ctx.projects.dir(input.project);
         const dir = `${root}/screen-${encodeURIComponent(input.paneId)}`;
         output.env.push(["OPENCODE_KEEPDECK_SCREEN_DIR", dir]);
       },

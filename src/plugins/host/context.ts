@@ -366,10 +366,10 @@ export function buildPluginContext(
       },
     },
     storage: deps.storage(pluginId),
-    workspaces: deps.workspaces(pluginId),
+    projects: deps.projects(pluginId),
     resources: deps.resources(manifest, source),
     events: {
-      onWorkspaceClosed: (cb) => track(deps.events.onWorkspaceClosed(cb)),
+      onProjectClosed: (cb) => track(deps.events.onProjectClosed(cb)),
       onPaneSelected: (cb) => track(deps.events.onPaneSelected(cb)),
       onDeckChanged: (cb) => track(deps.events.onDeckChanged(cb)),
     },

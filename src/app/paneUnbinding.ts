@@ -1,4 +1,4 @@
-import { findWorkspaceOfPane, remoteEndpointOf } from "../domain/deck";
+import { findProjectOfPane, remoteEndpointOf } from "../domain/deck";
 import { onSessionUnbound } from "../ipc/sessions";
 import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
@@ -33,10 +33,10 @@ export function listenPaneUnbinds(
     subscribe: onSessionUnbound,
     processOf,
     apply(paneId) {
-      const ws = findWorkspaceOfPane(deck.getSnapshot().workspaces, paneId);
-      const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-      if (!ws || !pane?.session || remoteEndpointOf(pane) !== null) return;
-      actions.resetPaneSession(ws.id, paneId);
+      const project = findProjectOfPane(deck.getSnapshot().projects, paneId);
+      const pane = project?.panes.find((candidate) => candidate.id === paneId);
+      if (!project || !pane?.session || remoteEndpointOf(pane) !== null) return;
+      actions.resetPaneSession(project.id, paneId);
       lifecycle.endSession(paneId);
     },
   });

@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { createRunModel, type RunModel, type RunSnapshot } from "../runView";
-import { sameWorkspace, type RunSession } from "../domain";
+import { sameProject, type RunSession } from "../domain";
 import { RunRuntimeContext, useRunRuntime, type RunRuntime } from "../runtime";
 import { RunCommands } from "./RunCommands";
 import { RunLog, RunLogHeader } from "./RunLog";
@@ -28,10 +28,10 @@ export function createRunView(initial: VisibleView, runtime: RunRuntime): ViewIn
 }
 
 function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot }) {
-  const { workspace, targets, target, draft, picked, logOpen, interactive } = snapshot;
+  const { project, targets, target, draft, picked, logOpen, interactive } = snapshot;
   const { manager } = useRunRuntime();
-  const [presets, savePresets, ready] = usePresets(workspace);
-  const sessions = useRunSessions().filter((session) => sameWorkspace(session.workspace, workspace));
+  const [presets, savePresets, ready] = usePresets(project);
+  const sessions = useRunSessions().filter((session) => sameProject(session.project, project));
   const shown = !logOpen ? undefined
     : sessions.find((session) => session.id === picked) ?? sessions[sessions.length - 1];
   const attached = (session: RunSession) => targets.some(({ value }) => value === session.place);
@@ -49,9 +49,9 @@ function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot })
           </div>
         ) : (
           <>
-            <RunOpenIn workspace={workspace} target={target.cwd} />
+            <RunOpenIn project={project} target={target.cwd} />
             <RunCommands
-              workspace={workspace}
+              project={project}
               target={target}
               attached={attached}
               presets={presets}

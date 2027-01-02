@@ -1,4 +1,4 @@
-import { DECK_STATE_VERSION, deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Workspace } from "../domain/deck";
+import { DECK_STATE_VERSION, deckImmediateKey, hydrateDeck, serializeDeck, startFromTeam, type DeckNotice, type Project } from "../domain/deck";
 import { emptyJournal, type JournalEvent } from "../domain/journal";
 import type { DeckLoad } from "../domain/lifecycle";
 import type { DeckMigration } from "../ipc/generated/lifecycle/DeckMigration";
@@ -18,26 +18,26 @@ const SAVE_MAX_WAIT_MS = 2_000;
 
 /** A close or a binding no longer represented in the deck has to reach
  * the journal before the previous durable deck can be replaced. */
-function awaitsJournal(workspaces: readonly Workspace[], tail: JournalEvent[]): boolean {
-  if (tail.some((event) => event.e === "wsClosing")) return true;
+function awaitsJournal(projects: readonly Project[], tail: JournalEvent[]): boolean {
+  if (tail.some((event) => event.e === "projectClosing")) return true;
   const bindings = new Map<string, Set<string>>();
   for (const event of tail) {
     if (event.e !== "bound") continue;
     const { paneId, agent, sessionId } = event.record;
     const key = JSON.stringify([paneId, agent, sessionId]);
-    const keys = bindings.get(event.wsId);
+    const keys = bindings.get(event.projectId);
     if (keys) keys.add(key);
-    else bindings.set(event.wsId, new Set([key]));
+    else bindings.set(event.projectId, new Set([key]));
   }
   if (bindings.size === 0) return false;
 
-  for (const ws of workspaces) {
-    const keys = bindings.get(ws.id);
+  for (const project of projects) {
+    const keys = bindings.get(project.id);
     if (!keys) continue;
-    for (const pane of ws.panes) {
+    for (const pane of project.panes) {
       if (pane.session) keys.delete(JSON.stringify([pane.id, pane.agentType, pane.session.id]));
     }
-    if (keys.size === 0) bindings.delete(ws.id);
+    if (keys.size === 0) bindings.delete(project.id);
     if (bindings.size === 0) return false;
   }
   return true;
@@ -52,7 +52,7 @@ export interface DeckPersistenceSnapshot {
    * hydrated, this is the boot snapshot the lifecycle's handshake reads. */
   load: DeckLoad | null;
   /** IDs, including archived projects, in the last confirmed deck file. */
-  savedWorkspaces?: ReadonlySet<string>;
+  savedProjects?: ReadonlySet<string>;
 }
 
 export type DeckPark =
@@ -124,7 +124,7 @@ export function createDeckPersistence(
       next.waitingForHost === snapshot.waitingForHost &&
       next.frozen === snapshot.frozen &&
       next.load === snapshot.load &&
-      next.savedWorkspaces === snapshot.savedWorkspaces &&
+      next.savedProjects === snapshot.savedProjects &&
       next.failedRevision === snapshot.failedRevision
     ) {
       return;
@@ -137,9 +137,9 @@ export function createDeckPersistence(
     const state = deck.getSnapshot();
     const json = serializeDeck(
       {
-        workspaces: state.workspaces,
+        projects: state.projects,
         activeId: state.activeId,
-        viewByWs: state.viewByWs,
+        viewByProject: state.viewByProject,
         recentTeams: state.recentTeams,
         journal: emptyJournal,
       },
@@ -149,8 +149,8 @@ export function createDeckPersistence(
     // A close, unbind or switch can overtake journal_append. The previous
     // snapshot must stand until each binding absent from this one has been
     // synced. Trimming the journal outbox triggers deckChanged again.
-    const awaitingAppend = awaitsJournal(state.workspaces, state.journal.tail);
-    return { json, workspaces: state.workspaces, awaitingAppend };
+    const awaitingAppend = awaitsJournal(state.projects, state.journal.tail);
+    return { json, projects: state.projects, awaitingAppend };
   }
 
   function clearTimer(): void {
@@ -167,20 +167,20 @@ export function createDeckPersistence(
     }, SAVE_DEBOUNCE_MS);
   }
 
-  function savedProjects(workspaces: readonly Workspace[]): ReadonlySet<string> {
-    const previous = snapshot.savedWorkspaces;
-    if (previous?.size === workspaces.length && workspaces.every((ws) => previous.has(ws.id))) return previous;
-    return new Set(workspaces.map((ws) => ws.id));
+  function savedProjectIds(projects: readonly Project[]): ReadonlySet<string> {
+    const previous = snapshot.savedProjects;
+    if (previous?.size === projects.length && projects.every((project) => previous.has(project.id))) return previous;
+    return new Set(projects.map((project) => project.id));
   }
 
-  function confirmSaved(revision: number, savedWorkspaces = snapshot.savedWorkspaces): void {
+  function confirmSaved(revision: number, savedProjects = snapshot.savedProjects): void {
     onSaved(revision);
     let failedRevision = snapshot.failedRevision;
     if (snapshot.failedRevision !== null && snapshot.failedRevision <= revision) {
       if (serialized.json === lastSaved) clearTimer();
       failedRevision = null;
     }
-    emit({ ...snapshot, failedRevision, savedWorkspaces });
+    emit({ ...snapshot, failedRevision, savedProjects });
   }
 
   function flushNow(): void {
@@ -190,12 +190,12 @@ export function createDeckPersistence(
     dirtySince = null;
     const writing = pending?.snapshot ?? serialized;
     if (saving || writing.awaitingAppend) return;
-    const { json: serializedAtStart, workspaces } = writing;
-    const seats = workspaces.flatMap((workspace) =>
-      workspace.panes.map((pane) => ({
+    const { json: serializedAtStart, projects } = writing;
+    const seats = projects.flatMap((project) =>
+      project.panes.map((pane) => ({
         pane: pane.id,
         team: pane.team.teamId,
-        workspace: workspace.id,
+        project: project.id,
         uuid: pane.team.assignmentUuid ?? null,
       })),
     );
@@ -213,7 +213,7 @@ export function createDeckPersistence(
         // A revision that came while it was out, writing nothing past it, is
         // on disk with it — the save that follows a change of its own may
         // never come.
-        confirmSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart, savedProjects(workspaces));
+        confirmSaved(!serialized.awaitingAppend && serialized.json === serializedAtStart ? deck.revision() : revisionAtStart, savedProjectIds(projects));
         if (serialized.json !== serializedAtStart) flushNow();
       },
       (error) => {
@@ -321,11 +321,11 @@ export function createDeckPersistence(
       newer = result.deck.newer;
       legacy = result.deck.version < 19;
       if (result.deck.version < DECK_STATE_VERSION) {
-        unverified = result.deck.state.workspaces.flatMap((ws) =>
-          (ws.teams ?? []).flatMap((team) => team.location.kind === "attached" && !team.source ? [team.id] : []));
+        unverified = result.deck.state.projects.flatMap((project) =>
+          (project.teams ?? []).flatMap((team) => team.location.kind === "attached" && !team.source ? [team.id] : []));
       }
       actions.hydrate(result.deck.state);
-      emit({ ...snapshot, savedWorkspaces: savedProjects(result.deck.state.workspaces) });
+      emit({ ...snapshot, savedProjects: savedProjectIds(result.deck.state.projects) });
       if (!legacy) {
         // Use the canonical form as the baseline. Cold launch drops transient
         // fields and parks panes even if nobody edited the file.
@@ -363,10 +363,10 @@ export function createDeckPersistence(
       if (disposed || frozen || connected || migration || !loaded) return;
       const state = deck.getSnapshot();
       if (deck.revision() + 1 !== plan.revision) return park();
-      const workspaces: Workspace[] = [];
-      for (const ws of state.workspaces) {
-        const panes: Workspace["panes"] = [];
-        for (const pane of ws.panes) {
+      const projects: Project[] = [];
+      for (const project of state.projects) {
+        const panes: Project["panes"] = [];
+        for (const pane of project.panes) {
           const start = plan.starts[pane.id];
           if (!legacy && !start) {
             panes.push(pane);
@@ -374,25 +374,25 @@ export function createDeckPersistence(
           }
           if (!start || (!legacy && (pane.start?.kind !== "unresolved" || start.kind !== "fixed"))) return park();
           if (start.kind === "unresolved") {
-            const at = startFromTeam(ws, pane);
+            const at = startFromTeam(project, pane);
             if (at?.kind !== "fixed" || !pane.session) return park();
             panes.push({ ...pane, start: { kind: "unresolved", original: {
               agent: pane.agentType, sessionId: pane.session.id, cwd: at.cwd, branch: at.branch,
             } } });
           } else {
-            panes.push({ ...pane, start: start.kind === "team" ? startFromTeam(ws, pane) : start });
+            panes.push({ ...pane, start: start.kind === "team" ? startFromTeam(project, pane) : start });
           }
         }
-        workspaces.push({
-          ...ws, panes,
-          ...(ws.teams && { teams: ws.teams.map(team => {
+        projects.push({
+          ...project, panes,
+          ...(project.teams && { teams: project.teams.map(team => {
             const source = plan.sources[team.id];
             if (team.location.kind !== "attached" || (source === undefined && !legacy)) return team;
             return { ...team, source: source ?? null };
           }) }),
         });
       }
-      actions.hydrate({ ...state, workspaces });
+      actions.hydrate({ ...state, projects });
       if (deck.revision() !== plan.revision) return park();
       migration = { revision: plan.revision, snapshot: serialized, key: immediate };
       flushNow();
@@ -408,18 +408,18 @@ export function createDeckPersistence(
     },
     connected() {
       if (connected || disposed) return;
-      let savedWorkspaces = snapshot.savedWorkspaces;
+      let savedProjects = snapshot.savedProjects;
       if (migration) {
         clearTimer();
         lastSaved = migration.snapshot.json;
         lastImmediate = migration.key;
-        savedWorkspaces = savedProjects(migration.snapshot.workspaces);
+        savedProjects = savedProjectIds(migration.snapshot.projects);
         migration = null;
         saving = false;
         legacy = false;
       }
       connected = true;
-      emit({ ...snapshot, waitingForHost: false, savedWorkspaces });
+      emit({ ...snapshot, waitingForHost: false, savedProjects });
       reconcileSave();
     },
     dispose() {

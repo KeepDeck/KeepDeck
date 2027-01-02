@@ -36,9 +36,9 @@ export type ViewStage =
   | { kind: "ready"; board: HeldBoard }
   | { kind: "forgetting" };
 
-/** One workspace's board, as its life was last published. */
+/** One project's board, as its life was last published. */
 export interface BoardView {
-  ws: string;
+  project: string;
   life: number;
   /** The machine's state version the view stands at. */
   version: number;
@@ -49,10 +49,10 @@ export interface BoardView {
  * over, a Delta landed, changes withdrawn, a life gone. The open task and
  * the announcements follow these. */
 export type Landed =
-  | { kind: "board"; ws: string; view: BoardView }
-  | { kind: "delta"; ws: string; delta: Delta }
-  | { kind: "withdrawn"; ws: string; life: number; notices: Notice[] }
-  | { kind: "gone"; ws: string; life: number };
+  | { kind: "board"; project: string; view: BoardView }
+  | { kind: "delta"; project: string; delta: Delta }
+  | { kind: "withdrawn"; project: string; life: number; notices: Notice[] }
+  | { kind: "gone"; project: string; life: number };
 
 /** The board a view holds, in a stage that holds one. */
 export function heldBoard(view: BoardView | null): HeldBoard | null {

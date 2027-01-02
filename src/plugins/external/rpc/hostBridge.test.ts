@@ -58,9 +58,9 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
     },
     agents: { register: () => disposable },
     resources: { path: async () => null },
-    workspaces: { dir: async () => "/plugin-workspaces/p/ws" },
+    projects: { dir: async () => "/plugin-workspaces/p/ws" },
     storage: {
-      workspace: () => ({
+      project: () => ({
         get: async () => undefined,
         set: async () => {},
         delete: async () => {},
@@ -72,7 +72,7 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
       },
     },
     events: {
-      onWorkspaceClosed: () => disposable,
+      onProjectClosed: () => disposable,
       onPaneSelected: () => disposable,
       onDeckChanged: () => disposable,
     },

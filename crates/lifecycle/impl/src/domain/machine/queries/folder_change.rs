@@ -1,7 +1,7 @@
 //! A read-only preview. Even a verified move needs fresh evidence and
 //! consent before it can change a binding.
 use super::{
-    FolderUsage, FolderUsageDisk, FolderUsageRead, FolderUser, Refusal, State, WorkspaceId,
+    FolderUsage, FolderUsageDisk, FolderUsageRead, FolderUser, Refusal, State, ProjectId,
 };
 use crate::domain::dir::Dir;
 use crate::domain::doors::{FolderCheck, Inspection, LinkedKey, Observations};
@@ -48,7 +48,7 @@ pub struct FolderChangePlan {
     #[ts(type = "number")]
     pub page: u64,
     pub seq: u32,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     pub from: ProjectFolder,
     /// Legacy bindings may have neither directory nor repository stamps.
@@ -80,27 +80,27 @@ impl FolderUsageRead {
     ) -> Result<ChangeCheck<'_>, Refusal> {
         from.common = None;
         if !self.current(state) || self.folder_id != from.id {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
         let pending = project::add(
             state,
-            &self.workspace,
+            &self.project,
             self.page,
             self.instance.clone(),
             path,
             None,
         )?;
-        let folder = state.world.workspaces[&self.workspace]
+        let folder = state.world.projects[&self.project]
             .folder(&from.id)
-            .ok_or(Refusal::WorkspaceChanged)?;
+            .ok_or(Refusal::ProjectChanged)?;
         if folder.path != from.path
             || folder.identity != from.identity
             || folder.git_identity != from.git_identity
             || folder.session_origins != from.session_origins
         {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
-        if project::detaching(state, &self.workspace) {
+        if project::detaching(state, &self.project) {
             return Err(Refusal::Busy);
         }
         Ok(ChangeCheck::held(self, from, pending))
@@ -133,19 +133,19 @@ impl<'a> ChangeCheck<'a> {
     ) -> Result<FolderChange, Refusal> {
         let read = self.read;
         if !read.current(state) {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
         let facts = inspection.map_err(project::inspection_refusal)?;
         let mut selection = project::validate(
             state,
-            &read.workspace,
+            &read.project,
             &self.pending,
             &facts,
             Some(&self.from.id),
         )?;
         let mut selected = selection.pop().expect("single selection");
         let row = &facts.selected[0];
-        let folder = state.world.workspaces[&read.workspace]
+        let folder = state.world.projects[&read.project]
             .folder(&self.from.id)
             .expect("checked binding");
         let unavailable = || Refusal::FolderUnavailable {
@@ -177,7 +177,7 @@ impl<'a> ChangeCheck<'a> {
             read.answer(state, disk)
         };
         let (action, users) = match usage {
-            FolderUsage::Missing => return Err(Refusal::WorkspaceChanged),
+            FolderUsage::Missing => return Err(Refusal::ProjectChanged),
             FolderUsage::Unknown { users } => return Ok(FolderChange::UsageUnknown { users }),
             FolderUsage::InUse { users } => (FolderChangeAction::Add, users),
             FolderUsage::Free => (FolderChangeAction::Replace, Vec::new()),
@@ -202,7 +202,7 @@ impl<'a> ChangeCheck<'a> {
             plan: Box::new(FolderChangePlan {
                 page: read.page,
                 seq: read.seq,
-                workspace: read.workspace.clone(),
+                project: read.project.clone(),
                 instance: read.instance.clone(),
                 from: self.from,
                 previous: previous.map(|source| {

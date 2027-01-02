@@ -7,10 +7,10 @@ import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface MenuActions {
   /** File → New Project… (⌘N). */
-  newWorkspace(): void;
+  newProject(): void;
   /** File → New Agent… (⌘T). */
   newAgent(): void;
-  /** File → Close Agent (⌘W); in an empty workspace closes the workspace. */
+  /** File → Close Agent (⌘W); in an empty project closes the project. */
   closeAgent(): void;
   /** File → Suspend Agent (⇧⌘W) — stops it, keeps the pane. */
   suspendAgent(): void;
@@ -33,8 +33,8 @@ export interface MenuActions {
  * the menu tells does not compile here until it is given one. */
 function perform(action: MenuAction, actions: MenuActions): void {
   switch (action) {
-    case "newWorkspace":
-      return actions.newWorkspace();
+    case "newProject":
+      return actions.newProject();
     case "newAgent":
       return actions.newAgent();
     case "closeAgent":

@@ -3,7 +3,7 @@
  * stage C on — the ONE directory every agent on it runs in.
  *
  * A team used to be nothing but a name written on each of its panes: the
- * workspace held panes, and "the team" was whichever panes happened to spell
+ * project held panes, and "the team" was whichever panes happened to spell
  * the same name. That made the name the key to membership, so renaming a
  * team meant rewriting every member, and nothing could own anything on the
  * team's behalf — a directory, a create in flight, a roster with nobody on
@@ -11,8 +11,8 @@
  * name lives here and is an ADDRESS people type, not a join key.
  *
  * Kept beside [`../panes/model`], not inside it, for the same reason the
- * pane model sits apart from its barrel: `Team` is a value the workspace
- * carries, and a workspace importing a barrel that re-exports the workspace
+ * pane model sits apart from its barrel: `Team` is a value the project
+ * carries, and a project importing a barrel that re-exports the project
  * is a cycle waiting for an import order to decide whether the app boots.
  */
 import type { WorktreeIntent } from "../panes/model";

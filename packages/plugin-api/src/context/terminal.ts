@@ -1,6 +1,6 @@
 import { errorMessage } from "./authoring.ts";
 import type { PluginSessions, PluginTerminalHandle } from "./services.ts";
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 
 type Spawn = NonNullable<PluginSessions["spawnTerminal"]>;
 
@@ -9,7 +9,7 @@ type Spawn = NonNullable<PluginSessions["spawnTerminal"]>;
  * to the owner for release if this attempt was retired in the meantime. */
 export async function openPluginTerminal(
   spawn: Spawn,
-  { id, instance }: WorkspaceRef,
+  { id, instance }: ProjectRef,
   /** The place is not optional here: what a tab starts is the project's. */
   options: Parameters<Spawn>[0] & { cwd: string; place: string },
   events: {
@@ -22,7 +22,7 @@ export async function openPluginTerminal(
 ): Promise<void> {
   let handle: PluginTerminalHandle;
   try {
-    handle = await spawn({ ...options, expectedWorkspace: { id, instance } }, (code) => {
+    handle = await spawn({ ...options, expectedProject: { id, instance } }, (code) => {
       if (events.current()) events.exited(code);
     });
   } catch (error) {

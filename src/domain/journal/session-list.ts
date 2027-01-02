@@ -9,7 +9,7 @@ import { rowOfJoined, rowKeyOf, type UnifiedSessionRow } from "./sessionRow";
  * directory, branch, session id. Deliberately the JOURNAL's fields, not
  * the joined title: enrichment paints cells, it never decides
  * composition — a title arriving late must not make a filtered row
- * vanish or appear. (The workspace lane's INDEX half searches by
+ * vanish or appear. (The project lane's INDEX half searches by
  * content with everything else — the union keeps both kinds findable.) */
 export function journalRecordMatches(
   record: SessionRecord,
@@ -45,10 +45,10 @@ export interface ComposedLane {
 
 export interface ComposeSessionListInput {
   storeId?(agent: string): string;
-  /** The workspace's journal records (newest binding first). */
+  /** The project's journal records (newest binding first). */
   records: SessionRecord[];
   /** Journal records that belong in the OTHER lane — recorded here, but
-   * not where this list is scoped (an empty team's list: the workspace's
+   * not where this list is scoped (an empty team's list: the project's
    * sessions from other directories). Drawn, never dropped: a record the
    * index does not know is found nowhere else. */
   otherRecords: SessionRecord[];
@@ -62,30 +62,30 @@ export interface ComposeSessionListInput {
   /** Whether an index answer may still change (scan state OR the
    * enrichment table's own pending). */
   answerMayChange: boolean;
-  /** The workspace lane's loaded index hits (the Only-scope engine's),
+  /** The project lane's loaded index hits (the Only-scope engine's),
    * already mapped to rows. The LOADED count is this array's own length
    * — carried as data, not duplicated as a second number: a caller-fed
    * pair could disagree with the array and break the very invariant
    * the max floor guards. */
-  workspaceHits: UnifiedSessionRow[];
+  projectHits: UnifiedSessionRow[];
   /** The other lane's loaded index hits (the Except-scope engine's),
    * already mapped to rows. */
   otherHits: UnifiedSessionRow[];
-  /** The workspace engine's own total (raw, unadjusted). */
-  workspaceTotal: number;
+  /** The project engine's own total (raw, unadjusted). */
+  projectTotal: number;
   /** The other engine's own total (raw, unadjusted). */
   otherTotal: number;
 }
 
 /**
  * The session list's composition — ONE entry point, not a toolkit. The
- * list draws one queue in a fixed order: the WORKSPACE lane first
- * (the workspace's own sessions — journal records by the recorded fact
+ * list draws one queue in a fixed order: the PROJECT lane first
+ * (the project's own sessions — journal records by the recorded fact
  * of binding, whatever folder they name, united with the
- * workspace-folder index hits, deduped by journal KEY against the
+ * project-folder index hits, deduped by journal KEY against the
  * VISIBLE records, on ONE composite time axis), then the OTHER lane
  * (the exclusion query's hits minus the same twins). Belonging outranks
- * time: an other-lane row never passes above a workspace row, however
+ * time: an other-lane row never passes above a project row, however
  * fresh.
  *
  * The counters leave here too: their truth is the composition rule's
@@ -96,7 +96,7 @@ export interface ComposeSessionListInput {
 export function composeSessionList(
   input: ComposeSessionListInput,
 ): {
-  workspaceLane: ComposedLane;
+  projectLane: ComposedLane;
   otherLane: ComposedLane;
   listCount: { shown: number; total: number };
 } {
@@ -107,13 +107,13 @@ export function composeSessionList(
     entries,
     agentLabel,
     answerMayChange,
-    workspaceHits,
+    projectHits,
     otherHits,
-    workspaceTotal,
+    projectTotal,
     otherTotal,
   } = input;
 
-  // ── The workspace lane's journal half ─────────────────────────────
+  // ── The project lane's journal half ─────────────────────────────
   const joined = (record: SessionRecord) =>
     rowOfJoined(
       joinJournalRow(
@@ -141,17 +141,17 @@ export function composeSessionList(
   const otherJournalPart = otherJournalFiltered.map(joined);
 
   // The VISIBLE journal keys — the dedup base for BOTH index halves: an
-  // index row the journal already shows is the workspace lane's by
+  // index row the journal already shows is the project lane's by
   // binding FACT, wherever its (possibly EMPTY) cwd falls. Visible, not
   // full: a journal row the query hid (its match is content-only) must
   // still be findable through its index hit, not vanish from the list.
 
-  const workspaceKept = workspaceHits.filter(
+  const projectKept = projectHits.filter(
     (hit) => !journalKeys.has(keyOf(hit)),
   );
   const otherKept = otherHits.filter((hit) => !journalKeys.has(keyOf(hit)));
 
-  // ── ONE axis for the workspace lane ───────────────────────────────
+  // ── ONE axis for the project lane ───────────────────────────────
   // The conversation's last move (the row's `when` — index mtime where
   // known, the journal mark otherwise), newest first. Concatenating the
   // two halves instead would leave journal rows standing by BINDING
@@ -163,11 +163,11 @@ export function composeSessionList(
   // SessionsBrowser.join.integration.test.tsx; it is not the price §07
   // described, which was the insertion of ANOTHER row while a row's own
   // key stayed put.
-  const workspaceRows = [...journalPart, ...workspaceKept].sort(
+  const projectRows = [...journalPart, ...projectKept].sort(
     (a, b) => (b.when ?? -Infinity) - (a.when ?? -Infinity),
   );
   // The other lane keeps its hits in the engine's order (a query ranks
-  // them); the workspace's own records from elsewhere lead it — recorded
+  // them); the project's own records from elsewhere lead it — recorded
   // here, and known to the index or not.
   const otherRows = [...otherJournalPart, ...otherKept];
 
@@ -181,20 +181,20 @@ export function composeSessionList(
   // and without the floor the invariant numerator ≤ denominator breaks
   // on that input alone. The loaded count is the array's own length —
   // no second number to disagree with it.
-  const workspaceTwins = workspaceHits.length - workspaceKept.length;
+  const projectTwins = projectHits.length - projectKept.length;
   const otherTwins = otherHits.length - otherKept.length;
-  const workspaceTotalShown =
+  const projectTotalShown =
     journalFiltered.length +
-    Math.max(workspaceTotal, workspaceHits.length) -
-    workspaceTwins;
+    Math.max(projectTotal, projectHits.length) -
+    projectTwins;
   const otherTotalShown =
     otherJournalFiltered.length + Math.max(otherTotal, otherHits.length) - otherTwins;
 
   return {
-    workspaceLane: {
-      rows: workspaceRows,
-      shown: workspaceRows.length,
-      total: workspaceTotalShown,
+    projectLane: {
+      rows: projectRows,
+      shown: projectRows.length,
+      total: projectTotalShown,
     },
     otherLane: {
       rows: otherRows,
@@ -213,8 +213,8 @@ export function composeSessionList(
     // deductions and the max-floor above are already in them; the
     // engines' raw totals never enter this addition.
     listCount: {
-      shown: workspaceRows.length + otherRows.length,
-      total: workspaceTotalShown + otherTotalShown,
+      shown: projectRows.length + otherRows.length,
+      total: projectTotalShown + otherTotalShown,
     },
   };
 }

@@ -24,7 +24,7 @@ interface Snapshot {
 /** The tree of a tab with no root: it has no path, and nothing reads it. */
 const NO_ROOT = "";
 
-/** One registration in one workspace. Navigation outlives the listing, reads
+/** One registration in one project. Navigation outlives the listing, reads
  * and watches. Every result must still own its path at publication time. */
 export function createFileTree(initial: VisibleView, { services: { fs }, log }: FilesPorts) {
   const listeners = new Set<() => void>();

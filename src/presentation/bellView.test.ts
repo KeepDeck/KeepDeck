@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Notification, TaskLine } from "../domain/notifications";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { bellRow, type BellPlaces } from "./bellView";
 
-const here = { id: "ws-1", instance: createWorkspaceInstance(), name: "KeepDeck" };
-const site = { id: "ws-2", instance: createWorkspaceInstance(), name: "Site" };
-const places: BellPlaces = { workspaces: [here, site], onScreen: "ws-1" };
+const here = { id: "ws-1", instance: createProjectInstance(), name: "KeepDeck" };
+const site = { id: "ws-2", instance: createProjectInstance(), name: "Site" };
+const places: BellPlaces = { projects: [here, site], onScreen: "ws-1" };
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
 const LINE: TaskLine = { team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" };
 
 const said = (over: Partial<Notification>): Notification => ({ id: "ntf-1", title: "Title", severity: "info", source: { type: "app" }, at: NOW - 5 * 60_000, ...over });
-const ofTask = (task: Partial<TaskLine> = {}, over: Partial<Notification> = {}, workspace = here) =>
-  said({ severity: "warning", source: { type: "tasks", workspace: { id: workspace.id, instance: workspace.instance }, taskId: "task-12" }, task: { ...LINE, ...task }, ...over });
+const ofTask = (task: Partial<TaskLine> = {}, over: Partial<Notification> = {}, project = here) =>
+  said({ severity: "warning", source: { type: "tasks", project: { id: project.id, instance: project.instance }, taskId: "task-12" }, task: { ...LINE, ...task }, ...over });
 
 describe("a line of the bell", () => {
   it("about a task says its team and who, then what and the title, with the status it came to", () => {
@@ -19,14 +19,14 @@ describe("a line of the bell", () => {
     expect(row.first).toEqual({ text: "web, ", who: "impl-1" });
     expect(row.second).toEqual({ what: "moved task-12 to Blocked", text: " · Draft" });
     expect(row.sign).toMatchObject({ kind: "ring", ring: { barred: true, decorative: true } });
-    // The tip has all of it whole, and the workspace always.
+    // The tip has all of it whole, and the project always.
     expect(row.tip).toEqual(["KeepDeck · web, impl-1", "moved task-12 to Blocked", "Draft", "5m ago"]);
   });
 
-  it("names the workspace only when it is not the one on screen, and not one that is gone", () => {
+  it("names the project only when it is not the one on screen, and not one that is gone", () => {
     expect(bellRow(ofTask({}, {}, site), places, NOW).first).toEqual({ text: "Site · web, ", who: "impl-1" });
     // The same id, another lifetime.
-    const gone = bellRow(ofTask({}, {}, { ...site, instance: createWorkspaceInstance() }), places, NOW);
+    const gone = bellRow(ofTask({}, {}, { ...site, instance: createProjectInstance() }), places, NOW);
     expect(gone.first.text).toBe("web, ");
     expect(gone.tip[0]).toBe("web, impl-1");
   });

@@ -1,8 +1,8 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { paneTerminals, resetCoreCommandTestState, setup, project } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { controlRefusalWords } from "../../presentation/rosterWords";
@@ -12,11 +12,11 @@ beforeEach(() => {
 });
 
 /** A call from the agent in `id`. */
-const from = (id: string): CommandSource => ({ kind: "external", client: "mcp", pane: { id, workspaceId: "ws-1", label: "Claude" } });
+const from = (id: string): CommandSource => ({ kind: "external", client: "mcp", pane: { id, projectId: "ws-1", label: "Claude" } });
 
 /** The caller p1 on team-1, and p2 on team-2, whose worktree create failed. */
 const teamed = () =>
-  workspace({
+  project({
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
       { id: "team-2", name: "docs", location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/docs", branch: "kd/docs", index: 2 }, error: "boom" } },
@@ -72,7 +72,7 @@ describe("who may control an agent", () => {
     expect(doors.judgeControl).not.toHaveBeenCalled();
 
     doors.judgeControl.mockImplementationOnce(async () => {
-      doors.deck.workspaces[0].panes[1].team = { roleId: null, teamId: "team-1", role: "impl-2" };
+      doors.deck.projects[0].panes[1].team = { roleId: null, teamId: "team-1", role: "impl-2" };
       return null;
     });
     const moved = await doors.registry.execute("agent.stop", { agent: "p2" }, from("p1"));
@@ -80,14 +80,14 @@ describe("who may control an agent", () => {
     untouched(doors);
   });
 
-  it.each<[string, (ws: Workspace) => void]>([
-    ["lost its role", (ws) => (ws.panes[0].team = { roleId: null, teamId: "team-1", role: "impl-9" })],
-    ["changed teams", (ws) => (ws.panes[0].team = { roleId: null, teamId: "team-2", role: "impl-1" })],
-    ["left the deck", (ws) => ws.panes.splice(0, 1)],
+  it.each<[string, (project: Project) => void]>([
+    ["lost its role", (project) => (project.panes[0].team = { roleId: null, teamId: "team-1", role: "impl-9" })],
+    ["changed teams", (project) => (project.panes[0].team = { roleId: null, teamId: "team-2", role: "impl-1" })],
+    ["left the deck", (project) => project.panes.splice(0, 1)],
   ])("refuses a caller that %s while it was judged, or while the machine was asked what a disband deletes", async (_, change) => {
     for (const wait of ["judgeControl", "previewClose"] as const) {
       const doors = setup([teamed()]);
-      const meanwhile = () => change(doors.deck.workspaces[0]);
+      const meanwhile = () => change(doors.deck.projects[0]);
       if (wait === "judgeControl") doors.judgeControl.mockImplementationOnce(async () => (meanwhile(), null));
       else doors.previewClose.mockImplementationOnce(async () => (meanwhile(), { refusal: null, stops: [], folders: [], creations: [], lastOf: null }));
       const result = await doors.registry.execute("team.disband", { team: "docs" }, from("p1"));

@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 
 const baseProps = {
-  paneId: "ws:1",
+  paneId: "project:1",
   title: "Claude 1",
   start: paneStartView({}, "/repo"),
   reach: { kind: "running" as const },
@@ -236,7 +236,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -284,7 +284,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -330,7 +330,7 @@ describe("AgentPane — header badges", () => {
         "claude",
         (payload) => usageResult(payload),
       );
-      usage.report("ws:1", {
+      usage.report("project:1", {
         agent: "claude",
         result: {
           account: null,
@@ -349,7 +349,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -367,7 +367,7 @@ describe("AgentPane — header badges", () => {
   it("can receive restored focus without entering the tab order", () => {
     act(() => root.render(createElement(PaneUnderTest,baseProps)));
 
-    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the [data-pane-id='ws:1'] element");
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the [data-pane-id='project:1'] element");
     expect(pane.tabIndex).toBe(-1);
     act(() => pane.focus());
     expect(document.activeElement).toBe(pane);
@@ -397,7 +397,7 @@ describe("AgentPane — activity badge", () => {
   });
 
   const reportEdge = (edge: AgentStatusEvent) =>
-    act(() => statusTracker.report("ws:1", { agent: "claude", edge }));
+    act(() => statusTracker.report("project:1", { agent: "claude", edge }));
 
   it("shows a quiet working dot — no words, no rim; the label rides the tooltip", () => {
     act(() => root.render(createElement(PaneUnderTest, baseProps)));
@@ -565,7 +565,7 @@ describe("AgentPane — activity badge", () => {
     // through the orchestrator's retire, which CLEARS its activity — the
     // view renders whatever is left, deriving no gate of its own.
     reportEdge({ kind: "turn-start", at: 100 });
-    act(() => statusTracker.clear("ws:1"));
+    act(() => statusTracker.clear("project:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
       root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "suspended" } })),
@@ -802,7 +802,7 @@ describe("AgentPane — its place on the grid", () => {
   it("stands its tile where its place says, and takes no box without one", () => {
     const place = { left: "6px", top: "0px", width: "362px", height: "464px" };
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place })));
-    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the pane");
     expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["6px", "0px", "362px", "464px"]);
 
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place: null, hidden: true })));
@@ -839,7 +839,7 @@ describe("AgentPane — where the keys go, said by its title", () => {
         createElement(PaneUnderTest, { ...baseProps, selected: true, alone: false, ...overrides }),
       ),
     );
-  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the pane");
   const input = () => present(document.querySelector<HTMLElement>("[aria-label=\"the hole's input\"]"), "the hole's input");
   const bar = () => present(document.querySelector<HTMLElement>(".pane__bar"), "the bar");
   const mark = () => present(document.querySelector(".pane__title"), "the title").className;
@@ -1090,7 +1090,7 @@ describe("AgentPane — what a press on its header does", () => {
 
 /** The machine took the restart: the card keeps its spinner until the
  * remount. A fake that answers nothing would hand the hook `undefined`. */
-const RESTART_ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
+const RESTART_ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } };
 
 describe("AgentPane — manual restart after exit", () => {
   let host: HTMLElement;

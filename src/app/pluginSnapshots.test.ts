@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { initialDeckState, type Workspace } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { initialDeckState, type Project } from "../domain/deck";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createDeckStore } from "./deckStore";
-import { placeOf, toProjectPlaces, toWorkspaceSnapshot } from "./pluginSnapshots";
+import { placeOf, toProjectPlaces, toProjectSnapshot } from "./pluginSnapshots";
 
-const ws: Workspace = {
+const baseProject: Project = {
   id: "w1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "Deck",
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
@@ -33,11 +33,11 @@ const ws: Workspace = {
   ],
 };
 
-describe("toWorkspaceSnapshot", () => {
+describe("toProjectSnapshot", () => {
   it("projects identity and location, drops runtime-only concerns", () => {
-    expect(toWorkspaceSnapshot(ws)).toEqual({
+    expect(toProjectSnapshot(baseProject)).toEqual({
       id: "w1",
-      instance: ws.instance,
+      instance: baseProject.instance,
       name: "Deck",
       cwd: "/repo",
       panes: [
@@ -56,32 +56,32 @@ describe("toWorkspaceSnapshot", () => {
 
   it("keeps saved pane starts distinct after teams switch targets and an unused folder is removed", () => {
     const firstFolder = { id: "kernel", path: "/repo" };
-    const project: Workspace = {
-      ...ws,
+    const project: Project = {
+      ...baseProject,
       folders: [firstFolder, { id: "other", path: "/other" }],
       teams: [
         { id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/x" } },
         { id: "team-r", name: "deck", location: { kind: "attached", cwd: "/repo" } },
       ],
       panes: [
-        { ...ws.panes[0], start: { kind: "fixed", cwd: "/repo", branch: "main" } },
+        { ...baseProject.panes[0], start: { kind: "fixed", cwd: "/repo", branch: "main" } },
         {
-          ...ws.panes[2], id: "new",
-          team: { ...ws.panes[2].team, teamId: "team-1" },
+          ...baseProject.panes[2], id: "new",
+          team: { ...baseProject.panes[2].team, teamId: "team-1" },
           start: { kind: "fixed", cwd: "/repo/wt", branch: "kd/x" },
         },
         // team-r returned to /repo. Its old lead stayed in its linked worktree.
-        { ...ws.panes[1], start: { kind: "fixed", cwd: "/repo/old", branch: "kd/old" } },
-        { ...ws.panes[0], id: "pending", team: { ...ws.panes[0].team, role: "impl-2" }, start: { kind: "pending" } },
+        { ...baseProject.panes[1], start: { kind: "fixed", cwd: "/repo/old", branch: "kd/old" } },
+        { ...baseProject.panes[0], id: "pending", team: { ...baseProject.panes[0].team, role: "impl-2" }, start: { kind: "pending" } },
         {
-          ...ws.panes[1], id: "unresolved",
-          team: { ...ws.panes[1].team, role: "impl-2" },
+          ...baseProject.panes[1], id: "unresolved",
+          team: { ...baseProject.panes[1].team, role: "impl-2" },
           start: { kind: "unresolved", original: { agent: "codex", sessionId: "old-session", cwd: "/unverified" } },
         },
-        ws.panes[2],
+        baseProject.panes[2],
       ],
     };
-    const snapshot = toWorkspaceSnapshot(project);
+    const snapshot = toProjectSnapshot(project);
 
     // Of several folders none stands for the project.
     expect(snapshot).not.toHaveProperty("cwd");
@@ -97,11 +97,11 @@ describe("toWorkspaceSnapshot", () => {
       { id: "unresolved", team: "team-r" },
       { id: "p3", team: "team-r", cwd: "/repo" },
     ]);
-    expect(toWorkspaceSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual({ ...snapshot, cwd: "/repo" });
+    expect(toProjectSnapshot({ ...project, folders: [firstFolder] })).toStrictEqual({ ...snapshot, cwd: "/repo" });
   });
 
   it("pane name precedence is manual name, then auto title, then id", () => {
-    const [p1, p2, p3] = toWorkspaceSnapshot(ws).panes;
+    const [p1, p2, p3] = toProjectSnapshot(baseProject).panes;
     expect(p1.name).toBe("p1");
     expect(p2.name).toBe("vitest --watch");
     expect(p3.name).toBe("Named");
@@ -109,17 +109,17 @@ describe("toWorkspaceSnapshot", () => {
 });
 
 describe("toProjectPlaces", () => {
-  const project: Workspace = {
-    ...ws,
+  const project: Project = {
+    ...baseProject,
     folders: [{ id: "a", path: "/repo" }, { id: "b", path: "/b" }],
-    teams: ws.teams?.filter(({ id }) => id !== "team-2"),
-    panes: [...ws.panes, { ...ws.panes[1], id: "pane-9", start: { kind: "fixed", cwd: "/old", branch: "kd/old" } }],
+    teams: baseProject.teams?.filter(({ id }) => id !== "team-2"),
+    panes: [...baseProject.panes, { ...baseProject.panes[1], id: "pane-9", start: { kind: "fixed", cwd: "/old", branch: "kd/old" } }],
   };
-  const placesOf = (folders: Workspace["folders"]) => {
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [project] });
+  const placesOf = (folders: Project["folders"]) => {
+    const deck = createDeckStore({ ...initialDeckState, projects: [project] });
     const next = { ...project, folders };
-    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), workspaces: [next] } });
-    return toProjectPlaces(next, deck.workspaceRoots().get(ws.id));
+    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), projects: [next] } });
+    return toProjectPlaces(next, deck.projectRoots().get(baseProject.id));
   };
 
   it("offers each directory once by its own attachment, whatever the order of folders", () => {
@@ -127,7 +127,7 @@ describe("toProjectPlaces", () => {
     expect(places.map(({ cwd, branch }) => [cwd, branch])).toEqual([["/repo/wt", "kd/x"], ["/old", "kd/old"], ["/repo", undefined], ["/b", undefined]]);
     expect(places.map(({ id }) => placeOf(id))).toMatchObject([
       { at: { kind: "team", id: "team-1" } }, { at: { kind: "pane", id: "pane-9" } },
-      { instance: ws.instance, at: { kind: "folder", id: "a" } }, { at: { kind: "folder", id: "b" } },
+      { instance: baseProject.instance, at: { kind: "folder", id: "a" } }, { at: { kind: "folder", id: "b" } },
     ]);
     const ids = (list: typeof places) => new Map(list.map(({ cwd, id }) => [cwd, id]));
     expect(ids(placesOf([...project.folders].reverse()))).toEqual(ids(places));

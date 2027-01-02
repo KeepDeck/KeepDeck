@@ -1,0 +1,29 @@
+{
+  "format": 2,
+  "op": 24,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "moveTeam",
+    "team": "team-b2",
+    "ticket": {
+      "repo": "/repo",
+      "path": "/workspace/wt",
+      "branch": "kd/workspace/1",
+      "base": "main"
+    },
+    "from": {
+      "cwd": "/wt/a",
+      "branch": "kd/a",
+      "source": {
+        "folderId": "f-1",
+        "registration": {
+          "checkout": "16777234:18000000000000000001",
+          "admin": "16777234:7"
+        }
+      }
+    }
+  },
+  "joined": [],
+  "commands": [],
+  "done": []
+}

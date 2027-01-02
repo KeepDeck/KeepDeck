@@ -75,14 +75,14 @@ export function fakePluginContext(fake: PluginContextFake = {}): PluginContext {
       ...fake.commands,
     },
     storage: {
-      workspace: unfaked("storage.workspace"),
+      project: unfaked("storage.project"),
       global: unfakedKv("storage.global"),
       ...fake.storage,
     },
-    workspaces: { dir: unfaked("workspaces.dir"), ...fake.workspaces },
+    projects: { dir: unfaked("projects.dir"), ...fake.projects },
     resources: { path: unfaked("resources.path"), ...fake.resources },
     events: {
-      onWorkspaceClosed: unfaked("events.onWorkspaceClosed"),
+      onProjectClosed: unfaked("events.onProjectClosed"),
       onPaneSelected: unfaked("events.onPaneSelected"),
       onDeckChanged: unfaked("events.onDeckChanged"),
       ...fake.events,

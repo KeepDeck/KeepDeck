@@ -1,12 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { ProjectAccess } from "./generated/filePreview/ProjectAccess";
-import type { ProjectWorkspace } from "./generated/filePreview/ProjectWorkspace";
+import type { ProjectAccessEntry } from "./generated/filePreview/ProjectAccessEntry";
 
 export function projectAccess(
   path: string,
-  workspaces: ProjectWorkspace[],
+  projects: ProjectAccessEntry[],
   document: boolean,
   original?: ProjectAccess,
 ): Promise<ProjectAccess> {
-  return invoke("project_access", { path, workspaces, document, original: original ?? null });
+  return invoke("project_access", { path, projects, document, original: original ?? null });
 }

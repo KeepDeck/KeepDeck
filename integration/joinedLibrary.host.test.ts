@@ -104,13 +104,13 @@ function gated(base: string, gate: string) {
 
 /**
  * A CLI that takes MCP servers only from its own plugins, through what
- * KeepDeck ships into kimi. One folder, two workspaces, the user's own config
- * in it: each pane gets the library of its workspace, joined by the deck.
+ * KeepDeck ships into kimi. One folder, two projects, the user's own config
+ * in it: each pane gets the library of its project, joined by the deck.
  */
 describe("an agent handed its library as one server, on the host", () => {
   const host = useHost();
 
-  it("two workspaces on one folder: each agent gets its own library, beside a config of the user's", async () => {
+  it("two projects on one folder: each agent gets its own library, beside a config of the user's", async () => {
     const h = host();
     const script = join(h.trees, "plugin-fed.cjs");
     writeFileSync(script, AGENT);
@@ -119,19 +119,19 @@ describe("an agent handed its library as one server, on the host", () => {
     writeFileSync(mine, "the user's");
     const d = await startDeck(h, {}, { plugins: [pluginFed(script)] });
     try {
-      const first = await d.workspaceUp();
-      const second = await d.anotherWorkspace("two", h.work);
+      const first = await d.projectUp();
+      const second = await d.anotherProject("two", h.work);
       await h.until("the MCP socket is up", () => d.runtime.mcp.status().socket !== null);
       const gate = join(h.trees, "gate");
       const fixture = memoryFixture(h.trees);
       const broken = { name: "broken", body: { transport: "stdio" as const, command: "/usr/bin/false", args: [], env: {} } };
       await d.runtime.mcpLibrary.create({ kind: "global" }, broken, null);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: first.id }, fixture("one"), null);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: first.id }, gated(h.trees, gate), null);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: second.id }, fixture("two"), null);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: first.id }, fixture("one"), null);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: first.id }, gated(h.trees, gate), null);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: second.id }, fixture("two"), null);
 
-      const said = async (workspace: typeof first) => {
-        const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", workspace, asker: "user" });
+      const said = async (project: typeof first) => {
+        const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", project, asker: "user" });
         return async (count: number) => {
           const file = join(h.work, `answers-${pane}-${count}.json`);
           await h.until(`the agent has ${count} of its answers`, () => existsSync(file), 15_000);
@@ -142,14 +142,14 @@ describe("an agent handed its library as one server, on the host", () => {
       const one = await said(first);
       const two = await said(second);
       expect(await two(1)).toEqual({
-        tools: { keepdeck: expect.arrayContaining(["workspace_list"]), library: ["memory.read"] },
+        tools: { keepdeck: expect.arrayContaining(["project_list"]), library: ["memory.read"] },
         answers: [["memory.read", expect.stringMatching(/^two-/)]],
       });
       // The gated call went first and holds up no other: its gate opens only
       // once the other's answer is in.
       const memory = ["memory.read", expect.stringMatching(/^one-/)];
       expect(await one(1)).toEqual({
-        tools: { keepdeck: expect.arrayContaining(["workspace_list"]), library: ["a-gated.read", "memory.read"] },
+        tools: { keepdeck: expect.arrayContaining(["project_list"]), library: ["a-gated.read", "memory.read"] },
         answers: [memory],
       });
       writeFileSync(gate, "");

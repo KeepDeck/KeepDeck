@@ -38,7 +38,7 @@ export interface InlineRename {
 
 /**
  * One inline-rename behavior for every surface that has one ([F11]): the pane
- * header and the workspaces rail grew separate copies whose empty-input
+ * header and the projects rail grew separate copies whose empty-input
  * semantics drifted apart (reset-to-auto vs silently-keep-old).
  *
  * The contract is committed here once: blur and Enter commit the TRIMMED

@@ -1,6 +1,6 @@
 //! Scope containment for plugin services that touch the user's project tree.
 //!
-//! A capability's scope (`workspace` vs `everywhere`) is resolved by the HOST
+//! A capability's scope (`project` vs `everywhere`) is resolved by the HOST
 //! into a concrete list of allowed roots and passed in with every call; the
 //! command's job is to prove the requested path really sits inside one of them.
 //! [`resolve_within`] is that proof, shared by every project-facing service
@@ -105,7 +105,7 @@ pub(crate) fn document_root(canonical: &Path, roots: &[String]) -> Option<PathBu
 }
 
 /// Retain the original spellings so a canonical match can be tied back
-/// to the exact workspace or pane that authorized the request.
+/// to the exact project or pane that authorized the request.
 pub(crate) fn project_roots(
     path: &str,
     roots: &[String],

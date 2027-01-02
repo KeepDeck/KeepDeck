@@ -28,12 +28,12 @@ fn new() -> TeamDestination {
 /// directory. `reported`: the page names the team at all.
 fn opened(at: &TeamDestination, reported: bool, journal: Vec<Entry>, receipts: Vec<Receipt>) -> Sim {
     let mut deck = project();
-    deck.workspaces[0].teams[0].at = TeamAtFacts::Attached { cwd: at.cwd.clone(), branch: at.branch.clone() };
-    for pane in deck.workspaces[0].panes.iter_mut().filter(|pane| pane.team == team("1")) {
+    deck.projects[0].teams[0].at = TeamAtFacts::Attached { cwd: at.cwd.clone(), branch: at.branch.clone() };
+    for pane in deck.projects[0].panes.iter_mut().filter(|pane| pane.team == team("1")) {
         pane.start = Some(Dir::new(OLD));
     }
     let mut facts = root_facts();
-    let teams = &mut facts.workspaces.get_mut(&ws()).unwrap().teams;
+    let teams = &mut facts.projects.get_mut(&test_project_id()).unwrap().teams;
     let row = teams.get_mut(&team("1")).unwrap();
     row.cwd = at.cwd.as_str().into();
     row.source = at.source.clone();
@@ -49,9 +49,9 @@ fn opened(at: &TeamDestination, reported: bool, journal: Vec<Entry>, receipts: V
 
 fn to(sim: &Sim, place: Place) -> Intent {
     Intent::ChangeTeamTarget {
-        workspace: ws(), team: team("1"),
+        project: test_project_id(), team: team("1"),
         site: Site::New { place: Some(place), base: None, source: shown(sim) },
-        previous: Some(Box::new(queries::previous_target(&sim.state, &ws(), &team("1")).unwrap())),
+        previous: Some(Box::new(queries::previous_target(&sim.state, &test_project_id(), &team("1")).unwrap())),
     }
 }
 
@@ -95,11 +95,11 @@ fn a_team_keeps_its_directory_until_its_new_worktree_is_saved_and_its_panes_keep
     let mut sim = opened(&old(), true, vec![], vec![]);
     sim.drive();
     let stale = Intent::ChangeTeamTarget {
-        workspace: ws(), team: team("1"), previous: None,
+        project: test_project_id(), team: team("1"), previous: None,
         site: Site::New { place: Some(review()), base: None, source: shown(&sim) },
     };
     let ask = sim.intent(stale);
-    assert_eq!(sim.refusal(ask), Some(Refusal::WorkspaceChanged), "the caller saw no present target");
+    assert_eq!(sim.refusal(ask), Some(Refusal::ProjectChanged), "the caller saw no present target");
 
     let (ask, op) = creating(&mut sim, review());
     assert!(!takes_members(&mut sim));
@@ -131,7 +131,7 @@ fn a_team_keeps_its_directory_until_its_new_worktree_is_saved_and_its_panes_keep
 
 #[test]
 fn the_directory_a_team_left_stays_live_until_its_last_pane_goes() {
-    let live = |sim: &Sim| sim.state.live_roots().0[&ws()].clone();
+    let live = |sim: &Sim| sim.state.live_roots().0[&test_project_id()].clone();
     let mut before = opened(&old(), true, vec![], vec![]);
     before.drive();
     assert!(live(&before).starts.is_empty(), "the team's own");
@@ -193,7 +193,7 @@ fn while_git_makes_the_worktree_a_pane_may_stop_or_rise_only_where_it_was() {
         assert_eq!(view(&sim, 2).unwrap().actions.can_wake, rises);
         let ask = sim.intent(wake(2));
         assert_eq!(sim.refusal(ask), (!rises).then_some(Refusal::Busy));
-        let ask = sim.intent(Intent::Stop { workspace: ws(), instance: "ws-a#1".into(), pane: PaneId(1) });
+        let ask = sim.intent(Intent::Stop { project: test_project_id(), instance: "ws-a#1".into(), pane: PaneId(1) });
         sim.accepted_op(ask);
     }
 }
@@ -201,10 +201,10 @@ fn while_git_makes_the_worktree_a_pane_may_stop_or_rise_only_where_it_was() {
 #[test]
 fn a_fresh_restart_taken_before_the_move_begins_in_the_new_worktree_once_it_is_saved() {
     let (mut sim, _, _) = resumed_and_running(WakeOrigin::Manual);
-    sim.state.world.workspaces.get_mut(&ws()).unwrap().folders.push(folder("k0", "/src/k0"));
+    sim.state.world.projects.get_mut(&test_project_id()).unwrap().folders.push(folder("k0", "/src/k0"));
     sim.facts(|facts| {
-        facts.workspaces = root_facts().workspaces;
-        facts.workspaces.get_mut(&ws()).unwrap().teams.get_mut(&team("1")).unwrap().source = old().source;
+        facts.projects = root_facts().projects;
+        facts.projects.get_mut(&test_project_id()).unwrap().teams.get_mut(&team("1")).unwrap().source = old().source;
     });
     let restart = sim.intent(sim.restart_request(PaneId(1), RestartMode::Fresh));
     let (ask, op) = creating(&mut sim, review());
@@ -265,10 +265,10 @@ fn a_move_that_fails_leaves_the_team_at_work_in_its_old_directory() {
         assert_eq!(sim.refusal(ask), Some(expected));
         assert!(moves(&sim).is_empty() && !git_runs(&sim));
         assert_eq!(cwd(&sim), Dir::new(OLD));
-        assert_eq!(queries::check(&sim.state, &ws(), "k0", &review()).is_some(), held);
+        assert_eq!(queries::check(&sim.state, &test_project_id(), "k0", &review()).is_some(), held);
         assert_eq!(!sim.disk.is_empty(), held);
         assert!(takes_members(&mut sim));
-        assert!(capture::close_workspace_blocked(&sim.state, &ws()).is_none());
+        assert!(capture::close_project_blocked(&sim.state, &test_project_id()).is_none());
     }
 }
 

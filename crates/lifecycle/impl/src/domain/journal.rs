@@ -9,7 +9,7 @@
 
 use super::command::{Command, Why};
 use super::dir::Dir;
-use super::ids::{OpId, PaneId, TeamId, WorkspaceId};
+use super::ids::{OpId, PaneId, TeamId, ProjectId};
 use super::model::{Consent, SessionKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -97,7 +97,7 @@ pub fn checkout_key(folder: &Dir, common: &Dir, common_id: (u64, u64), root_id: 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
     pub op: OpId,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: TeamId,
     pub ticket: Ticket,
 }
@@ -116,7 +116,7 @@ impl Receipt {
 pub enum Target {
     Agent { pane: PaneId },
     Team { team: TeamId },
-    Workspace,
+    Project,
 }
 
 /// The plan for removing one worktree, written before its first step.
@@ -144,7 +144,7 @@ pub enum Step {
     Branch { repo: Dir, name: String },
     /// The plantings taken out of a folder.
     Disarm { dir: Dir },
-    /// The workspace's data in the stores of Rust removed.
+    /// The project's data in the stores of Rust removed.
     Stores,
     /// A folder's HEAD kept as the tag `name` before it goes.
     Tag { path: Dir, name: String },
@@ -234,7 +234,7 @@ pub enum Work {
         consent: Consent,
         removals: Vec<Removal>,
         /// The repository its branch names are unique within: what they are
-        /// held against while its cleanup is owed, its workspace gone or not.
+        /// held against while its cleanup is owed, its project gone or not.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<Dir>,
     },
@@ -283,9 +283,9 @@ pub struct Sent {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub op: OpId,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub work: Work,
-    /// Operations this one joined and waits for — a workspace close that
+    /// Operations this one joined and waits for — a project close that
     /// joined a disband already under way names it here before its first
     /// step.
     #[serde(default)]

@@ -94,9 +94,9 @@ describe("OpenCode service", () => {
       };
       const b = await d.addAgent({ role: "impl-1", team: d.pane(baseline.paneId).team.teamId, asker: "user" });
       await h.until("first TUI ready", () => d.output(b).includes("Synthetic"), 35000);
-      const workspace = await d.anotherWorkspace("two", h.otherWork);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: workspace.id }, entry("workspace-alpha"), null);
-      const a = await d.addAgent({ role: "lead", workspace, asker: "user" });
+      const project = await d.anotherProject("two", h.otherWork);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: project.id }, entry("project-alpha"), null);
+      const a = await d.addAgent({ role: "lead", project, asker: "user" });
       await h.until("second TUI ready", () => d.output(a).includes("Synthetic"), 35000);
       const server = readFileSync(starts, "utf8").trim();
       expect(server).toMatch(/^\d+$/);
@@ -113,7 +113,7 @@ describe("OpenCode service", () => {
       await h.until("both location sockets", () => sockets.every((path) =>
         path && statSync(path, { throwIfNoEntry: false })?.isSocket()));
       await Promise.all([d.type(a, "fixture-alpha"), d.type(b, "fixture-bravo")]);
-      const calls = () => d.journal().filter((item) => item.commandId === "workspace.list");
+      const calls = () => d.journal().filter((item) => item.commandId === "project.list");
       await h.until("two independent calls", () => calls().length >= 2, 15000);
       expect(catalogs.get("alpha")).toEqual(offered);
       expect(catalogs.get("bravo")).toEqual(offered);
@@ -130,11 +130,11 @@ describe("OpenCode service", () => {
       expect(firstSkills.get("bravo")).toEqual(["local-bravo-description"]);
       await h.until("both skill bodies", () => loaded.size === 2, 15000);
       await h.until("both library MCP calls", () => toolResults.size === 2, 20000);
-      expect(toolResults.get("alpha")).toContain("workspace-alpha");
+      expect(toolResults.get("alpha")).toContain("project-alpha");
       expect(toolResults.get("bravo")).toContain("global-bravo");
       // Every request, the first included, and never the other project's.
       for (const [key, own, other] of [
-        ["alpha", "workspace-alpha", "global-bravo"], ["bravo", "global-bravo", "workspace-alpha"],
+        ["alpha", "project-alpha", "global-bravo"], ["bravo", "global-bravo", "project-alpha"],
       ]) {
         const turns = requests.filter((raw) => raw.includes("fixture-" + key) && raw.includes("keepdeck_library_call"));
         expect(turns.length).toBeGreaterThan(3);

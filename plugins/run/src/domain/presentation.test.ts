@@ -4,7 +4,7 @@ import type { RunSession } from "./sessions";
 
 const run = (over: Partial<RunSession> = {}): RunSession => ({
   id: "rs-1",
-  workspace: { id: "ws-1", instance: "i-1" },
+  project: { id: "ws-1", instance: "i-1" },
   name: "Dev",
   command: "pnpm dev",
   worktree: "/wt",

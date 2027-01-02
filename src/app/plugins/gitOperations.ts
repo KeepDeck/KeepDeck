@@ -2,7 +2,7 @@ import type {
   GitAccess, GitSyncOptions, GitSyncResult,
   GitBranchSummary, GitLocalView, GitTracePage, GitWorktreePlan, GitContact, GitCommitPlan, GitCommitResult,
   GitIndexAction, GitCommitPage, GitComparison, GitFile, GitGraphPage, GitTreePage, GitNotice, GitOperations, GitSetupAccess, GitResult,
-  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitOpenedWorktree, GitProjectWorktrees, GitScope, GitSnapshot, GitWorktree, WorkspaceRef,
+  GitSubmodulePlan, GitDiscardPlan, GitRecoveryKind, GitResetPlan, GitStashPlan, GitTagPlan, GitRemotePlan, GitBranchPlan, GitIntegrationPlan, GitConflictOutcome, GitConflictAction, GitConflictFile, GitOpenedWorktree, GitProjectWorktrees, GitScope, GitSnapshot, GitWorktree, ProjectRef,
 } from "@keepdeck/plugin-api";
 import type { GitFailure } from "../../ipc/generated/gitOperations/GitFailure";
 import type { GitBranchRefusal } from "../../ipc/generated/gitOperations/GitBranchRefusal";
@@ -15,7 +15,7 @@ import { gitOperations } from "../../ipc/gitOperations";
 import type { DeckStore } from "../deckStore";
 import { placeOf } from "../pluginSnapshots";
 
-type Roots = DeckStore["workspaceRoots"];
+type Roots = DeckStore["projectRoots"];
 export interface GitRootPublication {
   requested(): number;
   taken(): number | null;
@@ -243,15 +243,15 @@ function failure(error: unknown): { ok: false; error: GitFailure } {
 }
 
 /** Copy only the host's assignment stamps. */
-function projectOf(roots: Roots, { id: workspace, instance }: WorkspaceRef): GitTarget | null {
-  const root = roots().get(workspace);
-  return root?.instance === instance ? { workspace, instance, assignedAt: root.assignedAt, team: null } : null;
+function projectOf(roots: Roots, { id: project, instance }: ProjectRef): GitTarget | null {
+  const root = roots().get(project);
+  return root?.instance === instance ? { project, instance, assignedAt: root.assignedAt, team: null } : null;
 }
 
-/** A team must be attached at the time of selection, even if the workspace
+/** A team must be attached at the time of selection, even if the project
  * itself is still open. Without a team the project is asked for, and it has
  * an answer only while it has a single folder. */
-function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget | null {
+function targetOf(roots: Roots, ref: ProjectRef, teamId?: string): GitTarget | null {
   const project = projectOf(roots, ref);
   const root = roots().get(ref.id);
   if (!project || !root) return null;
@@ -267,16 +267,16 @@ function targetOf(roots: Roots, ref: WorkspaceRef, teamId?: string): GitTarget |
  * folder its registration was read from. A main tree has no registration:
  * only the project folder attached at that very path opens it, whichever
  * folder of the same repository the list came through. */
-function treeChoice(roots: Roots, project: GitTarget, sourceId: string, { path, registration }: Pick<GitWorktree, "path" | "registration">): WorktreeChoice | null {
-  if (registration) return { path, target: { ...project, folderId: sourceId, linked: { path, registration } } };
-  const folders = Object.entries(roots().get(project.workspace)?.folders ?? {});
+function treeChoice(roots: Roots, baseTarget: GitTarget, sourceId: string, { path, registration }: Pick<GitWorktree, "path" | "registration">): WorktreeChoice | null {
+  if (registration) return { path, target: { ...baseTarget, folderId: sourceId, linked: { path, registration } } };
+  const folders = Object.entries(roots().get(baseTarget.project)?.folders ?? {});
   const own = folders.find(([, folder]) => folder.cwd === path);
-  return own ? { path, expectedFolderPath: path, target: { ...project, folderId: own[0] } } : null;
+  return own ? { path, expectedFolderPath: path, target: { ...baseTarget, folderId: own[0] } } : null;
 }
 
 /** The stay of the directory the target names: its team's, or the folder's. */
-function directoryOf(roots: Roots, { workspace, instance, team, folderId }: GitTarget) {
-  const root = roots().get(workspace);
+function directoryOf(roots: Roots, { project, instance, team, folderId }: GitTarget) {
+  const root = roots().get(project);
   if (root?.instance !== instance) return undefined;
   return team ? root.teams[team.id] : folderId === undefined ? undefined : root.folders[folderId];
 }
@@ -327,7 +327,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     function current(selection: Selection) {
       if (revoked || !active() || selected !== selection) return false;
       const { target, assignedAt } = selection;
-      return roots().get(target.workspace)?.assignedAt === target.assignedAt
+      return roots().get(target.project)?.assignedAt === target.assignedAt
         && directoryOf(roots, target)?.assignedAt === assignedAt;
     }
 
@@ -801,7 +801,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       if (!result.ok) return result;
       if (!current(selection)) return failure("revoked");
       const rows = new Map<string, WorktreeChoice>();
-      const project = { id: selection.target.workspace, instance: selection.target.instance };
+      const project = { id: selection.target.project, instance: selection.target.instance };
       const base = projectOf(roots, project);
       if (!base) return failure("revoked");
       // A single folder is opened as the project itself, not as a row.
@@ -810,7 +810,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         ...repository,
         worktrees: repository.worktrees.map(tree => {
           const { folderId } = repository;
-          if (folderId === null || !tree.available || (tree.workspace && alone) || tree.teams.length) return tree;
+          if (folderId === null || !tree.available || (tree.projectFolder && alone) || tree.teams.length) return tree;
           const choice = treeChoice(roots, base, folderId, tree);
           if (!choice) return tree;
           const openId = crypto.randomUUID();
@@ -834,11 +834,11 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       }
       const source = selection.projectSource;
       if (!source) return failure("unavailable");
-      const { workspace, instance } = selection.target;
+      const { project: selectedId, instance } = selection.target;
       if (source.folderId === null) return failure("unavailable");
       const currentPath = selection.worktree?.path ?? directoryOf(roots, selection.target)?.cwd;
       if (row.path === currentPath) return failure("stale");
-      const base = projectOf(roots, { id: workspace, instance });
+      const base = projectOf(roots, { id: selectedId, instance });
       if (!base) return failure("revoked");
       const choice = treeChoice(roots, base, source.folderId, row);
       return choice ? { ok: true, value: choice } : failure("stale");
@@ -872,9 +872,9 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     }
 
     /** The folder a place names, while that attachment of it lasts. */
-    function folderChoice(workspace: WorkspaceRef, id: string): WorktreeChoice | null {
+    function folderChoice(projectRef: ProjectRef, id: string): WorktreeChoice | null {
       const place = placeOf(id);
-      const project = projectOf(roots, workspace);
+      const project = projectOf(roots, projectRef);
       if (!project || place?.at.kind !== "folder" || place.instance !== project.instance) return null;
       const target = { ...project, folderId: place.at.id };
       const stay = directoryOf(roots, target);
@@ -883,7 +883,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
 
     let writeAttempt = 0;
     const service: GitOperations = {
-      discover: (workspace, teamId, signal) => openTarget(targetOf(roots, workspace, teamId), signal),
+      discover: (project, teamId, signal) => openTarget(targetOf(roots, project, teamId), signal),
       folder({ id, instance }, place) {
         const picked = revoked || !active() ? null : folderChoice({ id, instance }, place);
         return picked && {

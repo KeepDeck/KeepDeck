@@ -1,8 +1,8 @@
 import type { AgentInfo } from "../../domain/agents";
 import type { CommandRegistry } from "../../domain/commands";
 import type { PaneActivity } from "../../domain/status";
-import type { AgentLifecycle, Workspace } from "../../domain/deck";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { AgentLifecycle, Project } from "../../domain/deck";
+import type { ProjectRef } from "../../domain/projectInstance";
 import type { IntentOutcome, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
@@ -23,14 +23,14 @@ import { registerSkillsCommands } from "./skills";
 import { registerSpawnCommands } from "./spawn";
 import { registerSurfaceCommands } from "./surfaces";
 import { registerTeamLifecycleCommands } from "./teamLifecycle";
-import { registerWorkspaceCommands } from "./workspaces";
+import { registerProjectCommands } from "./projects";
 
 /** The deck as the commands use it: what is open and selected, and the few
  * moves a command makes on it directly — everything that lands or closes an
  * agent goes through its own dep below. */
 export type CommandDeck = Pick<
   Deck,
-  "workspaces" | "activeId" | "viewOf" | "selectWorkspace" | "renameTeam"
+  "projects" | "activeId" | "viewOf" | "selectProject" | "renameTeam"
 >;
 
 /**
@@ -63,15 +63,15 @@ export interface CoreCommandDeps {
   /** Show a pane to the person, select it and hand keyboard input to its
    * live terminal — the person's "show", the one a tray chip makes: for a
    * call the person makes through a plugin (the voice). */
-  showPane(wsId: string, paneId: string): void;
+  showPane(projectId: string, paneId: string): void;
   /** Bring a pane into view for an agent's ask, select it and hand keyboard
    * input to its live terminal — the reveal agent.focus and pane.write
    * have always made, for a call from an agent's pane. */
-  revealPane(wsId: string, paneId: string): void;
+  revealPane(projectId: string, paneId: string): void;
   /** Open the close-confirm flow for a person's call — voice goes through
    * the same dialog as ⌘W, so the destructive step keeps its human
    * confirmation. */
-  requestCloseAgent(wsId: string, paneId: string, label: string): void;
+  requestCloseAgent(projectId: string, paneId: string, label: string): void;
   /** Close at once, with the consent given: an agent's call. */
   close: AgentOrchestrator["close"];
   /** What the machine would end and may delete for a close, or why it would
@@ -79,16 +79,16 @@ export interface CoreCommandDeps {
   previewClose(intent: Intent): Promise<Preview>;
   /** Stop an agent, keeping its pane — the same flow as ⇧⌘W. Resolves to
    * whether it is being suspended, or why not. */
-  stopAgent(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
+  stopAgent(project: ProjectRef, paneId: string): Promise<IntentOutcome>;
   restartAgent: AgentOrchestrator["restart"];
-  suspendAgent(wsId: string, paneId: string): Promise<SuspendResult>;
+  suspendAgent(projectId: string, paneId: string): Promise<SuspendResult>;
   /** Ask for a stopped agent back — the same gesture as its card's Resume,
    * reporting what it did. */
-  resumeAgent(wsId: string, paneId: string): Promise<ResumeOutcome>;
+  resumeAgent(projectId: string, paneId: string): Promise<ResumeOutcome>;
   resumeTeam: AgentOrchestrator["resumeTeam"];
-  /** Edit a workspace — the same door the settings form and the rename
+  /** Edit a project — the same door the settings form and the rename
    * use, so the lifecycle hears every edit. */
-  updateWorkspace: AgentOrchestrator["updateWorkspace"];
+  updateProject: AgentOrchestrator["updateProject"];
   /** Land a new agent pane, worktree create and all — the same entry point
    * the agent dialog uses, so a spawn asked for by voice or MCP goes
    * through the same sequence as one asked for by hand. */
@@ -110,23 +110,23 @@ export interface CoreCommandDeps {
   /** The models each agent offers, for the doors above and `agent.models`. */
   models: ModelsPort;
   /** Existing worktrees selectable by path, or null if the read is no longer valid. */
-  mcpWorktrees(workspace: Workspace): Promise<string[] | null>;
-  /** Resolve the command's directory against its original workspace. */
-  previewMcpTeam(workspace: Workspace, directory: string): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
-  /** Put the person inside a team — its workspace on screen, the team open
+  mcpWorktrees(project: Project): Promise<string[] | null>;
+  /** Resolve the command's directory against its original project. */
+  previewMcpTeam(project: Project, directory: string): Promise<import("../../ipc/generated/lifecycle/McpTeamSite").McpTeamSite>;
+  /** Put the person inside a team — its project on screen, the team open
    * on the stage — the operation a team card performs. */
-  activateTeam(wsId: string, teamId: string): void;
+  activateTeam(projectId: string, teamId: string): void;
   /** Open the disband-confirm flow for a person's call — the dialog the card's Disband opens,
    * worktree offer and all, so the destructive step keeps its human
    * confirmation the way `requestCloseAgent` does. */
-  requestDisbandTeam(wsId: string, teamId: string): void;
-  requestSuspendTeam(wsId: string, teamId: string): boolean;
+  requestDisbandTeam(projectId: string, teamId: string): void;
+  requestSuspendTeam(projectId: string, teamId: string): boolean;
   /** Whom a team's Suspend would take now. */
   teamActs: AgentOrchestrator["teamActs"];
   suspendTeam: AgentOrchestrator["suspendTeam"];
   /** Re-issue a team's failed worktree create — the card's Retry — and
    * hand back what the machine said. */
-  retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
+  retryProvisioning(projectId: string, teamId: string): Promise<IntentOutcome>;
   /** Open the settings dialog; `sectionId` lands it on a specific section
    * (a plugin's `plugin:<id>`), null on the first. Answers whether it opened:
    * a command arrives with no button to have been disabled, so it asks the
@@ -147,7 +147,7 @@ export interface CoreCommandDeps {
 /**
  * Register the core commands; returns the combined unregister.
  *
- * One area per module — workspaces, panes, landing agents and teams, a
+ * One area per module — projects, panes, landing agents and teams, a
  * team's life after that, surfaces, and the two libraries — each taking
  * only the slice of the deps it uses. This file composes them and holds
  * nothing else, so an area can grow without the whole set growing with it.
@@ -157,7 +157,7 @@ export function registerCoreCommands(
   deps: CoreCommandDeps,
 ): () => void {
   const disposers = [
-    ...registerWorkspaceCommands(registry, deps),
+    ...registerProjectCommands(registry, deps),
     ...registerPaneCommands(registry, deps),
     ...registerSpawnCommands(registry, deps),
     ...registerModelCommands(registry, deps),

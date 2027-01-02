@@ -58,12 +58,12 @@ pub(super) fn candidates<'a>(
 fn candidate_generation(scope: &ReviewAccess, state: &State, pane: PaneId) -> Option<u64> {
     let target = scope.target();
     let seat = state.starts.facts.as_ref()?.panes.get(&pane)?;
-    let root = state.live_roots().0.get(&target.workspace)?;
-    if seat.workspace != target.workspace
+    let root = state.live_roots().0.get(&target.project)?;
+    if seat.project != target.project
         || seat.instance != target.instance
         || state
             .forgotten
-            .source(&target.workspace, Some(&seat.team), Some(&pane))
+            .source(&target.project, Some(&seat.team), Some(&pane))
     {
         return None;
     }
@@ -125,7 +125,7 @@ pub(crate) struct Query {
 pub(super) fn stored_target(scope: &ReviewAccess, checkout: &Checkout) -> Result<Target, Failure> {
     Ok(Target {
         resource: Resource {
-            workspace: scope.target().workspace.0.clone(),
+            project: scope.target().project.0.clone(),
             instance: scope.target().instance.clone(),
             source: identify(checkout).map_err(|_| Failure::Unavailable)?,
         },
@@ -169,7 +169,7 @@ pub(super) fn run(
     let file = Rc::new(file);
     let target = Target {
         resource: Resource {
-            workspace: scope.target().workspace.0.clone(),
+            project: scope.target().project.0.clone(),
             instance: scope.target().instance.clone(),
             source: file.source().clone(),
         },

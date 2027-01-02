@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { PaneActivity } from "../status";
 import { blockedAgents } from "./attention";
-import { team, teamedWorkspace, workspace } from "./reducer.testSupport";
-import type { Workspace } from "./workspaces";
+import { team, teamedProject, project } from "./reducer.testSupport";
+import type { Project } from "./projects";
 
 const waiting = (since: number): PaneActivity => ({ state: "waiting", since, reason: "question" });
 const failed = (at: number): PaneActivity => ({ state: "failed", at, error: "x" });
 
-const A = teamedWorkspace("a", ["a1", "a2", "a3"]);
-const B: Workspace = {
-  ...workspace("b", []),
+const A = teamedProject("a", ["a1", "a2", "a3"]);
+const B: Project = {
+  ...project("b", []),
   teams: [team("tb")],
   panes: [
     { id: "b1", agentType: "claude", team: { roleId: null, teamId: "tb", role: "lead" } },

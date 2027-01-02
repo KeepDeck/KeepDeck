@@ -4,7 +4,7 @@ use super::{boot::Boot, create, start::StartFacts, State};
 use crate::domain::command::{Revision, TeamSource};
 use crate::domain::dir::Dir;
 use crate::domain::doors::LinkedKey;
-use crate::domain::ids::{AskId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, PaneId, TeamId, ProjectId};
 use crate::domain::journal::{Entry, Work};
 use crate::domain::model::{Intent, Landing, SessionKey, Site};
 use crate::domain::world::{DeckFacts, TeamAt, TeamAtFacts, World};
@@ -37,7 +37,7 @@ pub struct BindingFacts {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct SessionHistory {
-    pub records: BTreeMap<WorkspaceId, Vec<RecordedStart>>,
+    pub records: BTreeMap<ProjectId, Vec<RecordedStart>>,
     pub garbage: u32,
     pub foreign: u32,
     pub ambiguous: Vec<AmbiguousSession>,
@@ -47,7 +47,7 @@ pub struct SessionHistory {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct AmbiguousSession {
-    pub ws_id: WorkspaceId,
+    pub project_id: ProjectId,
     pub session_id: String,
 }
 
@@ -104,7 +104,7 @@ pub struct DeckMigration {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
 pub struct MissingBinding {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub pane: PaneId,
     pub conversation: SessionKey,
 }
@@ -122,24 +122,24 @@ pub(super) struct Pending {
 #[serde(untagged)]
 enum DisputedBinding {
     WithPane {
-        workspace: WorkspaceId,
+        project: ProjectId,
         source: SessionKey,
         bound_at: Option<String>,
         start: Option<Dir>,
     },
-    Legacy(WorkspaceId, SessionKey, Option<String>),
+    Legacy(ProjectId, SessionKey, Option<String>),
 }
 
 impl DisputedBinding {
-    fn epoch(&self) -> (&WorkspaceId, &SessionKey, Option<&str>) {
+    fn epoch(&self) -> (&ProjectId, &SessionKey, Option<&str>) {
         match self {
             Self::WithPane {
-                workspace,
+                project,
                 source,
                 bound_at,
                 ..
             }
-            | Self::Legacy(workspace, source, bound_at) => (workspace, source, bound_at.as_deref()),
+            | Self::Legacy(project, source, bound_at) => (project, source, bound_at.as_deref()),
         }
     }
 
@@ -156,7 +156,7 @@ impl DisputedBinding {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(untagged)]
 pub(super) enum HistoryStart {
-    Of { workspace: WorkspaceId, cwd: Dir },
+    Of { project: ProjectId, cwd: Dir },
     Unowned(Dir),
 }
 
@@ -184,18 +184,18 @@ pub(super) struct Usage {
 }
 
 impl Usage {
-    pub(super) fn disputed(&self, workspace: &WorkspaceId, source: &SessionKey, row: &RecordedStart) -> bool {
-        self.disputed_starts(workspace, source, row).is_some()
+    pub(super) fn disputed(&self, project: &ProjectId, source: &SessionKey, row: &RecordedStart) -> bool {
+        self.disputed_starts(project, source, row).is_some()
     }
 
     /// A dispute can have no saved start, including when read in its older form.
     pub(super) fn disputed_starts(
         &self,
-        workspace: &WorkspaceId,
+        project: &ProjectId,
         source: &SessionKey,
         row: &RecordedStart,
     ) -> Option<Vec<&Dir>> {
-        let epoch = (workspace, source, row.bound_at.as_deref());
+        let epoch = (project, source, row.bound_at.as_deref());
         let mut matches = self
             .disputed
             .iter()
@@ -207,9 +207,9 @@ impl Usage {
 
     /// The folders recorded sessions started in, without the records of the
     /// project that has `ended`: a folder another project recorded too stays.
-    pub(super) fn starts<'a>(&'a self, ended: Option<&'a WorkspaceId>) -> impl Iterator<Item = &'a Dir> {
+    pub(super) fn starts<'a>(&'a self, ended: Option<&'a ProjectId>) -> impl Iterator<Item = &'a Dir> {
         self.history.iter().filter_map(move |start| match start {
-            HistoryStart::Of { workspace, .. } if Some(workspace) == ended => None,
+            HistoryStart::Of { project, .. } if Some(project) == ended => None,
             HistoryStart::Of { cwd, .. } | HistoryStart::Unowned(cwd) => Some(cwd),
         })
     }
@@ -218,12 +218,12 @@ impl Usage {
         self.incomplete || !self.ambiguous.is_empty()
     }
 
-    pub(super) fn uncertain(&self, workspace: &WorkspaceId, id: &str) -> bool {
-        self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace && key.session_id == id)
+    pub(super) fn uncertain(&self, project: &ProjectId, id: &str) -> bool {
+        self.incomplete || self.ambiguous.iter().any(|key| &key.project_id == project && key.session_id == id)
     }
 
-    pub fn workspace_unknown(&self, workspace: &WorkspaceId) -> bool {
-        self.incomplete || self.ambiguous.iter().any(|key| &key.ws_id == workspace)
+    pub fn project_unknown(&self, project: &ProjectId) -> bool {
+        self.incomplete || self.ambiguous.iter().any(|key| &key.project_id == project)
     }
 
     pub(super) fn holds_pane(&self, pane: &PaneId) -> bool {
@@ -235,11 +235,11 @@ impl Usage {
             return false;
         }
         match intent {
-            Intent::Continue { workspace, source, landing, .. } => self.uncertain(workspace, &source.session)
+            Intent::Continue { project, source, landing, .. } => self.uncertain(project, &source.session)
                 || matches!(landing, Landing::NewTeam { site: Site::New { .. }, .. }),
             Intent::Restart { pane, .. } | Intent::Relocate { pane, .. } | Intent::Reassign { pane, .. }
             | Intent::RetryPlan { pane, .. } | Intent::DismissOccupied { pane, .. } => self.holds_pane(pane),
-            Intent::Disband { consent, .. } | Intent::CloseWorkspace { consent, .. } =>
+            Intent::Disband { consent, .. } | Intent::CloseProject { consent, .. } =>
                 !consent.folders.is_empty() || !consent.tickets.is_empty(),
             Intent::RemoveUnheld { .. } | Intent::CreateTeam { site: Site::New { .. }, .. }
             | Intent::ChangeTeamTarget { site: Site::New { .. }, .. } => true,
@@ -252,7 +252,7 @@ impl Usage {
             Work::Close { consent, removals, panes, .. } => !removals.is_empty()
                 || panes.iter().any(|id| self.holds_pane(id))
                 || !consent.folders.is_empty() || !consent.tickets.is_empty()
-                || self.workspace_unknown(&entry.workspace),
+                || self.project_unknown(&entry.project),
             Work::Fork { .. } | Work::RemoveUnheld { .. } | Work::ManageWorktree { .. } => true,
             // A move decides for itself: a saved one needs no history.
             Work::Create { .. } | Work::MoveTeam { .. } | Work::Archive { .. } => false,
@@ -261,9 +261,9 @@ impl Usage {
 }
 
 impl BindingFacts {
-    fn recorded(&self, workspace: &WorkspaceId, agent: &str, id: &str) -> Result<Option<&RecordedStart>, ()> {
+    fn recorded(&self, project: &ProjectId, agent: &str, id: &str) -> Result<Option<&RecordedStart>, ()> {
         let history = self.history.as_ref().ok_or(())?;
-        let mut matches = history.records.get(workspace).into_iter().flatten()
+        let mut matches = history.records.get(project).into_iter().flatten()
             .filter(|record| record.agent == agent && record.session_id == id);
         let found = matches.next();
         if matches.next().is_some() || found.is_some_and(|record| record.cwd.trim().is_empty()) {
@@ -275,7 +275,7 @@ impl BindingFacts {
     pub(super) fn plan(&self, state: &State, deck: &DeckFacts, starts: &StartFacts) -> Result<(Option<DeckMigration>, Usage), ()> {
         let mut usage = Usage {
             history: self.history.iter().flat_map(|h| &h.records)
-                .flat_map(|(id, rows)| rows.iter().map(move |r| HistoryStart::Of { workspace: id.clone(), cwd: Dir::new(&r.cwd) }))
+                .flat_map(|(id, rows)| rows.iter().map(move |r| HistoryStart::Of { project: id.clone(), cwd: Dir::new(&r.cwd) }))
                 .collect(),
             incomplete: self.history.as_ref().is_none_or(|h| h.garbage != 0 || h.foreign != 0),
             ambiguous: self.history.as_ref().map(|h| h.ambiguous.clone()).unwrap_or_default(),
@@ -290,11 +290,11 @@ impl BindingFacts {
     // can supply the missing record. Two owners of one key prove neither.
     fn check_bindings(&self, deck: &DeckFacts, starts: &StartFacts, plan: Option<&DeckMigration>, usage: &mut Usage) {
         let mut owners = BTreeMap::new();
-        for ws in &deck.workspaces {
-            for pane in &ws.panes {
+        for project_record in &deck.projects {
+            for pane in &project_record.panes {
                 let Some(fact) = starts.panes.get(&pane.id) else { continue };
                 let Some(key) = &fact.conversation else { continue };
-                if pane.remote || fact.remote || fact.workspace != ws.id || !fact.bound
+                if pane.remote || fact.remote || fact.project != project_record.id || !fact.bound
                     || key.agent != fact.agent || key.session.trim().is_empty() || self.sessions.get(&pane.id) != Some(&key.session)
                 {
                     continue;
@@ -304,13 +304,13 @@ impl BindingFacts {
                     Some(PaneStart::Pending | PaneStart::Unresolved) => false,
                     None => pane.start.is_some(),
                 };
-                let record = self.recorded(&ws.id, &key.agent, &key.session);
+                let record = self.recorded(&project_record.id, &key.agent, &key.session);
                 if let Ok(Some(row)) = record {
                     if row.team_id.as_ref().is_some_and(|id| id != &pane.team)
                         || pane.start.as_ref().is_some_and(|cwd| *cwd != Dir::new(&row.cwd))
                     {
                         usage.disputed.insert(DisputedBinding::WithPane {
-                            workspace: ws.id.clone(),
+                            project: project_record.id.clone(),
                             source: key.clone(),
                             bound_at: row.bound_at.clone(),
                             start: pane.start.clone(),
@@ -325,12 +325,12 @@ impl BindingFacts {
                         usage.unrecorded.insert(pane.id);
                     }
                 } else if matches!(record, Ok(None)) {
-                    owners.entry((&ws.id, key)).and_modify(|owner| *owner = None).or_insert(fixed.then_some(pane.id));
+                    owners.entry((&project_record.id, key)).and_modify(|owner| *owner = None).or_insert(fixed.then_some(pane.id));
                 }
             }
         }
-        usage.missing_bindings = owners.into_iter().filter_map(|((workspace, conversation), pane)| {
-            Some(MissingBinding { workspace: workspace.clone(), pane: pane?, conversation: conversation.clone() })
+        usage.missing_bindings = owners.into_iter().filter_map(|((project, conversation), pane)| {
+            Some(MissingBinding { project: project.clone(), pane: pane?, conversation: conversation.clone() })
         }).collect()
     }
 
@@ -347,18 +347,18 @@ impl BindingFacts {
             if journal.iter().any(|entry| matches!(&entry.work, Work::MoveTeam { team, .. } if team == id)) {
                 return None;
             }
-            let ws = world.workspaces.get(&row.workspace)?;
-            if let Some(folder) = ws.folder_at(cwd) {
+            let project_record = world.projects.get(&row.project)?;
+            if let Some(folder) = project_record.folder_at(cwd) {
                 return Some(TeamSource { folder_id: folder.id.clone(), registration: None });
             }
             let found = Some(self.registrations.get(id)?);
             let mut proven = state.receipts.iter()
-                .filter(|receipt| &receipt.team == id && receipt.workspace == row.workspace
+                .filter(|receipt| &receipt.team == id && receipt.project == row.project
                     && &receipt.ticket.path == cwd && receipt.ticket.issue.is_none())
-                .filter_map(|receipt| create::made_source(ws, &receipt.ticket))
+                .filter_map(|receipt| create::made_source(project_record, &receipt.ticket))
                 .filter(|source| source.registration.as_ref() == found);
             let source = proven.next()?;
-            let common = ws.folder(&source.folder_id)?.common.as_ref();
+            let common = project_record.folder(&source.folder_id)?.common.as_ref();
             (common.is_some() && common == row.common.as_ref() && proven.all(|other| other == source)).then_some(source)
         };
         self.unverified.iter().filter_map(|id| Some((id.clone(), source(id)?))).collect()
@@ -379,8 +379,8 @@ impl BindingFacts {
         if started {
             return Ok(Some(plan));
         }
-        for ws in &deck.workspaces {
-            for team in &ws.teams {
+        for project_record in &deck.projects {
+            for team in &project_record.teams {
                 match &team.at {
                     TeamAtFacts::Attached { cwd, .. } if cwd.as_str().is_empty() => return Err(()),
                     TeamAtFacts::Attached { .. } => {}
@@ -395,7 +395,7 @@ impl BindingFacts {
                                 Work::Create { team, ticket } | Work::Fork { team: Some(team), ticket: Some(ticket), .. } => (team, ticket),
                                 _ => continue,
                             };
-                            if owner == &team.id && (entry.workspace != ws.id || repo.is_some_and(|repo| repo != &ticket.repo)
+                            if owner == &team.id && (entry.project != project_record.id || repo.is_some_and(|repo| repo != &ticket.repo)
                                 || path != &ticket.path || branch.as_ref() != Some(&ticket.branch) || base != &ticket.base)
                             {
                                 return Err(());
@@ -404,12 +404,12 @@ impl BindingFacts {
                     }
                 }
             }
-            for pane in &ws.panes {
+            for pane in &project_record.panes {
                 let fact = starts.panes.get(&pane.id).ok_or(())?;
-                if fact.workspace != ws.id || fact.team != pane.team || fact.bound != self.sessions.contains_key(&pane.id) {
+                if fact.project != project_record.id || fact.team != pane.team || fact.bound != self.sessions.contains_key(&pane.id) {
                     return Err(());
                 }
-                let team = ws.teams.iter().find(|team| team.id == pane.team).ok_or(())?;
+                let team = project_record.teams.iter().find(|team| team.id == pane.team).ok_or(())?;
                 let original = self.unresolved.as_ref().and_then(|rows| rows.get(&pane.id));
                 if self.unresolved.is_some() && original.is_none() {
                     continue;
@@ -421,7 +421,7 @@ impl BindingFacts {
                     return Err(());
                 }
                 let start = match session {
-                    Some(id) if usage.uncertain(&ws.id, id) => {
+                    Some(id) if usage.uncertain(&project_record.id, id) => {
                         if !usage.panes.insert(pane.id) {
                             return Err(());
                         }
@@ -433,7 +433,7 @@ impl BindingFacts {
                         }
                         PaneStart::Unresolved
                     }
-                    Some(id) => match self.recorded(&ws.id, &fact.agent, id)?.or(original) {
+                    Some(id) => match self.recorded(&project_record.id, &fact.agent, id)?.or(original) {
                         Some(record) => PaneStart::Fixed { cwd: record.cwd.clone(), branch: record.branch.clone() },
                         None if matches!(team.at, TeamAtFacts::Attached { .. }) => PaneStart::Team,
                         None => return Err(()),
@@ -465,11 +465,11 @@ mod tests {
     #[test]
     fn reads_usage_saved_before_the_pane_start_and_the_project_were_kept() {
         let usage: Usage = serde_json::from_str(
-            r#"{"history":["/old"],"disputed":[["ws",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
+            r#"{"history":["/old"],"disputed":[["project_record",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
         )
         .unwrap();
-        let workspace = WorkspaceId("ws".into());
-        assert!(usage.starts(Some(&workspace)).eq([&Dir::new("/old")]), "no known project, so it holds");
+        let project = ProjectId("ws".into());
+        assert!(usage.starts(Some(&project)).eq([&Dir::new("/old")]), "no known project, so it holds");
         let source = SessionKey {
             agent: "cli".into(),
             session: "lead".into(),
@@ -483,9 +483,9 @@ mod tests {
             bound_at: Some("1".into()),
         };
         assert!(usage
-            .disputed_starts(&workspace, &source, &row)
+            .disputed_starts(&project, &source, &row)
             .is_some_and(|starts| starts.is_empty()));
         row.bound_at = Some("2".into());
-        assert!(!usage.disputed(&workspace, &source, &row));
+        assert!(!usage.disputed(&project, &source, &row));
     }
 }

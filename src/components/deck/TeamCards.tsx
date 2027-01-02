@@ -19,7 +19,7 @@
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
-import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
+import type { GitPosition, TeamActs, Project } from "../../domain/deck";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
 import type { MarkOf } from "../../presentation/agentMark";
 import type { ShapeAsk } from "../../presentation/stage/afterShape";
@@ -34,7 +34,7 @@ import { useSingleClick } from "../../ui/useSingleClick";
 import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
-  workspace: Workspace;
+  project: Project;
   /** What each agent's dot shows, the same the strip reads. */
   markOf: MarkOf;
   /** Live git heads by directory — a card's branch follows the head. */
@@ -45,7 +45,7 @@ export interface TeamCardsProps {
    * offers the shape's lines by — or null before the first. */
   arrangement: Snapshot | null;
   /** Whether this layer may hold the keyboard; a rename in flight is
-   * dropped the moment it may not (a dialog over it, another workspace). */
+   * dropped the moment it may not (a dialog over it, another project). */
   keyboardFocusEnabled: boolean;
   /** Drill into the team. */
   onEnter(teamId: string): void;
@@ -69,7 +69,7 @@ export interface TeamCardsProps {
 }
 
 export function TeamCards({
-  workspace,
+  project,
   markOf,
   gitHeads,
   actsOf,
@@ -88,9 +88,9 @@ export function TeamCards({
   onRenameStart,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
-  const board = useHeldBoard(tasks.feed, workspace.id);
+  const board = useHeldBoard(tasks.feed, project.id);
   const cards = teamCardsViewOn(
-    workspace,
+    project,
     markOf,
     gitHeads,
     board,

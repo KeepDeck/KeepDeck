@@ -4,10 +4,10 @@ import type {
   AgentContribution,
   Disposable,
   SpawnSkillsInput,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT } from "./plans";
-import { createSpawnPluginsFake, ws } from "./planTestSupport";
+import { createSpawnPluginsFake, project as makeProject } from "./planTestSupport";
 import {
   buildForkSpec,
   buildResumeSpec,
@@ -39,7 +39,7 @@ const ctx = {
   bridgeDir: "/bridge/run-1",
   paneBridgeDir: (paneId: string) => Promise.resolve(`/bridge/run-1/${paneId}`),
 };
-const W1: WorkspaceRef = { id: "ws-1", instance: "workspace-instance-1" };
+const W1: ProjectRef = { id: "ws-1", instance: "project-instance-1" };
 
 /** A claude-shaped agent: reporter args on spawn, --resume on resume. */
 const adopting: AgentContribution = {
@@ -82,11 +82,11 @@ describe("subscribeSpawnSpecs — the cache tells its readers", () => {
     registered = [];
   });
 
-  const facts = { paneId: "pane-1", workspace: W1, cwd: "/repo" };
+  const facts = { paneId: "pane-1", project: W1, cwd: "/repo" };
 
   it("announces a plan built for the machine's start", async () => {
-    const [workspace] = ws([{ id: "pane-1", agentType: "claude" }]);
-    await buildStartPlan(plugins, "claude", paneSpawnFacts(workspace, workspace.panes[0], "/repo", { stagedSkills }), ctx, null, null, { op: 1, index: 0 }, () => true);
+    const [project] = makeProject([{ id: "pane-1", agentType: "claude" }]);
+    await buildStartPlan(plugins, "claude", paneSpawnFacts(project, project.panes[0], "/repo", { stagedSkills }), ctx, null, null, { op: 1, index: 0 }, () => true);
     expect(heard).toBeGreaterThan(0);
   });
 

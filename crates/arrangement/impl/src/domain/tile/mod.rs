@@ -21,7 +21,7 @@
 //!   now is counted there. One behind the member shown alone, or hidden, is
 //!   counted in the view without one shown alone where it stands in its own
 //!   place: only it comes back from the hidden, the others stay there.
-//! - EVERY WORKSPACE SHARES THE MEASURED STAGE. A hidden workspace uses
+//! - EVERY PROJECT SHARES THE MEASURED STAGE. A hidden project uses
 //!   the same area as the one on screen.
 //! - A TILE TOO SMALL FOR A CELL STILL STARTS. Its size is the grid the count
 //!   answers for it: one cell on an axis no whole cell fits.

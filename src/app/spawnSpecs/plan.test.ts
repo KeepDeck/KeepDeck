@@ -17,7 +17,7 @@ import {
   ctx,
   W1,
   adopting,
-  ws,
+  project,
   settle,
   planHarness,
 } from "./planTestSupport";
@@ -30,7 +30,7 @@ describe("building one plan through the agent hook", () => {
 
   it("builds through the hook and arms the bridge on top", async () => {
     h.register(adopting);
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     const plan = h.seen["pane-1"];
@@ -67,7 +67,7 @@ describe("building one plan through the agent hook", () => {
     // its panes unarmed. No var at all is what says so: a reporter finds
     // nothing and stays inert.
     h.register(adopting);
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]), {
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]), {
       ...ctx,
       bridgeSocket: "",
     });
@@ -82,7 +82,7 @@ describe("building one plan through the agent hook", () => {
 
   it("says a pane whose own bridge folder could not be made is heard by nobody", async () => {
     h.register(adopting);
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]), {
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]), {
       ...ctx,
       paneBridgeDir: () => Promise.reject(new Error("no space left on device")),
     });
@@ -106,7 +106,7 @@ describe("building one plan through the agent hook", () => {
       },
     });
     await h.mount(
-      ws([
+      project([
         { id: "pane-1", agentType: "claude", yolo: true },
         { id: "pane-2", agentType: "claude" },
       ]),
@@ -115,7 +115,7 @@ describe("building one plan through the agent hook", () => {
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo", yolo: true },
+      { paneId: "pane-9", project: W1, cwd: "/repo", yolo: true },
       ctx,
       "old-id",
       "restore",
@@ -139,7 +139,7 @@ describe("building one plan through the agent hook", () => {
     it("a plan that carries YOLO starts the pane in it — and the log says so", async () => {
       const info = vi.spyOn(log, "info");
       h.register(planning(true));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }, { id: "pane-2", agentType: "claude" }]));
+      await h.mount(project([{ id: "pane-1", agentType: "claude", yolo: true }, { id: "pane-2", agentType: "claude" }]));
       await settle();
       expect(h.seen["pane-1"].yolo).toBe(true);
       expect(h.seen["pane-2"].yolo).toBeUndefined();
@@ -151,7 +151,7 @@ describe("building one plan through the agent hook", () => {
     it("a pane asked for YOLO whose plan does not carry it starts without it — the line a dropped YOLO is traced by", async () => {
       const info = vi.spyOn(log, "info");
       h.register(planning(false));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
+      await h.mount(project([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
       expect(h.seen["pane-1"].yolo).toBeUndefined();
       expect(info).toHaveBeenCalledWith("web:agents", "pane-1: spawn plan for claude — YOLO asked, starts without it");
@@ -173,7 +173,7 @@ describe("building one plan through the agent hook", () => {
 
     it("a bare launch starts in YOLO when its floor says so", async () => {
       h.register(bare(true));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
+      await h.mount(project([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
       expect(h.seen["pane-1"].yolo).toBe(true);
     });
@@ -181,7 +181,7 @@ describe("building one plan through the agent hook", () => {
     it("a bare launch whose floor does not say so starts without YOLO, asked or not — and the log says which", async () => {
       const info = vi.spyOn(log, "info");
       h.register(bare(false));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
+      await h.mount(project([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
       expect(h.seen["pane-1"].yolo).toBeUndefined();
       // The line a dropped YOLO is traced by (task-576).
@@ -192,7 +192,7 @@ describe("building one plan through the agent hook", () => {
     it("an external plugin is read by its word, as a built-in is", async () => {
       hostState.installed = [installedPlugin({ source: "external" })];
       h.register(planning(false));
-      await h.mount(ws([{ id: "pane-1", agentType: "claude", yolo: true }]));
+      await h.mount(project([{ id: "pane-1", agentType: "claude", yolo: true }]));
       await settle();
       expect(h.seen["pane-1"].yolo).toBeUndefined();
     });
@@ -214,12 +214,12 @@ describe("building one plan through the agent hook", () => {
       },
     });
     hostState.versions.set("claude", "2.1.303 (Claude Code)");
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo" },
+      { paneId: "pane-9", project: W1, cwd: "/repo" },
       ctx,
       "old-id",
       "restore",
@@ -230,7 +230,7 @@ describe("building one plan through the agent hook", () => {
   it("leaves the version out when the CLI could not say", async () => {
     let input: object | undefined;
     h.register({ ...adopting, hooks: { "spawn.plan": (given) => void (input = given) } });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(input).not.toHaveProperty("cliVersion");
   });
@@ -246,7 +246,7 @@ describe("building one plan through the agent hook", () => {
       },
     });
     await h.mount(
-      ws([
+      project([
         {
           id: "pane-1",
           agentType: "claude",
@@ -270,7 +270,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(targets).toEqual([undefined]);
   });
@@ -292,12 +292,12 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     await buildResumeSpec(
       plugins,
       "claude",
-      { paneId: "pane-9", workspace: W1, cwd: "/repo", stagedSkills, mcpAccess },
+      { paneId: "pane-9", project: W1, cwd: "/repo", stagedSkills, mcpAccess },
       ctx,
       "old-id",
       "restore",
@@ -315,7 +315,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(sawKey).toEqual([false]);
   });
@@ -329,7 +329,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     // Bare, and not silent: the plan says why the deck cannot hear this
@@ -365,7 +365,7 @@ describe("building one plan through the agent hook", () => {
       },
     });
     hostState.versions.set("claude", "9.9.9");
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     expect(asked).toEqual(["9.9.9"]);
@@ -390,7 +390,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     expect(h.seen["pane-1"]?.args).toEqual([]);
@@ -411,7 +411,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     expect(asked).toBe(0);
@@ -431,7 +431,7 @@ describe("building one plan through the agent hook", () => {
       },
     });
     await h.mount(
-      ws([
+      project([
         {
           id: "pane-1",
           agentType: "claude",
@@ -459,7 +459,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
 
     expect(h.seen["pane-1"].command).toBe("claude"); // detect.bin, declared
@@ -504,13 +504,13 @@ describe("building one plan through the agent hook", () => {
       output.args.push("--floor");
     });
     hostState.versions.set("claude", "9.9.9");
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(h.seen["pane-1"].command).toBe("claude");
     expect(h.seen["pane-1"].args).toEqual(["--floor"]);
 
     await expect(
-      buildResumeSpec(plugins, "claude", { paneId: "pane-9", workspace: W1, cwd: "/repo" }, ctx, "old-id", "restore"),
+      buildResumeSpec(plugins, "claude", { paneId: "pane-9", project: W1, cwd: "/repo" }, ctx, "old-id", "restore"),
     ).rejects.toThrow("resume-command-refused");
     expect(peekPaneSpawnSpec("pane-9")).toBeUndefined();
     expect(asked).toEqual(["9.9.9"]);
@@ -521,7 +521,7 @@ describe("building one plan through the agent hook", () => {
       output.args.push("--half-written");
       throw new Error("floor boom");
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(h.seen["pane-1"].command).toBe("claude");
     expect(h.seen["pane-1"].args).toEqual([]);
@@ -545,7 +545,7 @@ describe("building one plan through the agent hook", () => {
         },
       },
     });
-    await h.mount(ws([{ id: "pane-1", agentType: "claude" }]));
+    await h.mount(project([{ id: "pane-1", agentType: "claude" }]));
     await settle();
     expect(asked).toBe(0);
     expect(h.seen["pane-1"].args).toEqual(["kept"]);
@@ -556,7 +556,7 @@ describe("building one plan through the agent hook", () => {
 
 describe("the model a plan is built for", () => {
   const choice = { id: "m", effort: "high" };
-  const facts = { paneId: "pane-1", workspace: W1, cwd: "/repo" };
+  const facts = { paneId: "pane-1", project: W1, cwd: "/repo" };
   const remote = { ...facts, target: { kind: "nativeServer" as const, endpoint: "ws://host" } };
 
   /** An agent whose every launch hook records its input and does `plan`. */

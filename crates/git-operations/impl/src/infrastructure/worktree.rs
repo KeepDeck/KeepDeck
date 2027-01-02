@@ -7,7 +7,7 @@ use crate::domain::{
 };
 use keepdeck_git::checkout::{open_if_present, Checkout};
 use keepdeck_git::operation::worktree;
-use keepdeck_lifecycle_api::{LiveWorkspace, TeamId};
+use keepdeck_lifecycle_api::{LiveProject, TeamId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -172,7 +172,7 @@ fn physical_directory(path: &Path) -> Result<(u64, u64), GitFailure> {
 
 pub(super) fn project(
     pin: &Pin,
-    project: &LiveWorkspace,
+    project: &LiveProject,
     stamp: fn(&Path) -> Option<String>,
     cancelled: &AtomicBool,
 ) -> Reply {
@@ -232,7 +232,7 @@ pub(super) fn project(
                             registration: if available { row.linked_id(checkout) } else { None },
                             path: path(&row.path)?, head: row.head, branch: row.branch,
                             main: row.main, locked: row.locked, available,
-                            workspace: available && folders.contains(&row.path),
+                            project_folder: available && folders.contains(&row.path),
                             teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
                         });
                     }

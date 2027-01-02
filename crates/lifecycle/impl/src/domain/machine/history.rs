@@ -3,7 +3,7 @@
 //! the key again at the door, then compares it inside the AddPane write.
 use super::{capture, create, migration::RecordedStart, snapshot::Reading, State};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{TeamId, WorkspaceId};
+use crate::domain::ids::{TeamId, ProjectId};
 use crate::domain::model::{Refusal, SessionKey};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -12,7 +12,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct ResumeRead {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     pub cwd: String,
     pub records: Vec<RecordedStart>,
@@ -58,8 +58,8 @@ pub enum ResumeIssue {
 
 impl State {
     /// One snapshot for the whole list. No seat or permit is reserved here.
-    pub fn resume_offers(&self, workspace: &WorkspaceId, team: &TeamId, rows: &[ResumeCandidate]) -> Vec<Option<ResumeIssue>> {
-        let blocked = self.starts.facts.is_none() || capture::landing_blocked(&Reading::live(self), workspace, team).is_some();
+    pub fn resume_offers(&self, project: &ProjectId, team: &TeamId, rows: &[ResumeCandidate]) -> Vec<Option<ResumeIssue>> {
+        let blocked = self.starts.facts.is_none() || capture::landing_blocked(&Reading::live(self), project, team).is_some();
         rows.iter().map(|ResumeCandidate { source, read, claimed }| {
             if read.cwd.is_empty() {
                 return Some(ResumeIssue::NoCwd);
@@ -70,7 +70,7 @@ impl State {
             if blocked {
                 return Some(ResumeIssue::Unavailable);
             }
-            match self.resume_start(workspace, team, source, read) {
+            match self.resume_start(project, team, source, read) {
                 Ok(_) => None,
                 Err(Refusal::Busy) if read.busy_outside => Some(ResumeIssue::BusyOutside),
                 Err(Refusal::Busy) => Some(ResumeIssue::Claimed),
@@ -87,16 +87,16 @@ impl State {
 
     pub(super) fn resume_start(
         &self,
-        workspace: &WorkspaceId,
+        project: &ProjectId,
         team: &TeamId,
         source: &SessionKey,
         read: &ResumeRead,
     ) -> Result<ResumeStart, Refusal> {
         let facts = self.starts.facts.as_ref().ok_or(Refusal::Busy)?;
-        if self.page != self.facts_page || read.workspace != *workspace || read.instance.is_empty()
-            || facts.workspaces.get(workspace).is_none_or(|ws| ws.instance != read.instance)
+        if self.page != self.facts_page || read.project != *project || read.instance.is_empty()
+            || facts.projects.get(project).is_none_or(|project_record| project_record.instance != read.instance)
         {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
         if !read.supports_resume {
             return Err(Refusal::AgentUnavailable);
@@ -119,7 +119,7 @@ impl State {
         };
         if target != requested && (self.usage.unknown() || !binding.is_some_and(|row| {
             row.team_id.as_ref() == Some(team) && row.bound_at.as_ref().is_some_and(|at| !at.is_empty())
-                && !self.usage.disputed(workspace, source, row)
+                && !self.usage.disputed(project, source, row)
         })) {
             return Err(Refusal::Changed);
         }

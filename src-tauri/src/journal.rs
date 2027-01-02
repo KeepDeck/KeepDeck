@@ -1,7 +1,7 @@
-//! Tauri doors for the workspace session journal (`journal.jsonl`).
+//! Tauri doors for the project session journal (`journal.jsonl`).
 
 use keepdeck_lifecycle::{
-    domain::{ids::WorkspaceId, session_history::JournalCleanupLine},
+    domain::{ids::ProjectId, session_history::JournalCleanupLine},
     infrastructure::session_history,
 };
 use std::{collections::HashSet, path::PathBuf};
@@ -25,7 +25,7 @@ pub fn journal_compact(expected: Vec<String>, lines: Vec<String>) -> Result<(), 
 pub fn journal_prune(
     expected: Vec<String>,
     decoded: Vec<JournalCleanupLine>,
-    eligible: HashSet<WorkspaceId>,
+    eligible: HashSet<ProjectId>,
 ) -> Result<usize, String> {
     session_history::prune(&journal_path()?, &expected, &decoded, &eligible)
         .map_err(|error| error.to_string())

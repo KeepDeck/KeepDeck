@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 
 vi.mock("./agent/AgentTerminal", () => ({
   AgentTerminal: vi.fn(() => null),
@@ -21,13 +21,13 @@ import {
   type DeckStageOverrides,
 } from "./DeckStage.testSupport";
 
-// Every pane on the workspace's one team, which the view below keeps open:
+// Every pane on the project's one team, which the view below keeps open:
 // the stage lays out the open team's members and nothing else.
-const workspaces = [
+const projects = [
   {
     id: "ws-1",
-    instance: createWorkspaceInstance(),
-    name: "Workspace",
+    instance: createProjectInstance(),
+    name: "Project",
     folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [{ id: "team-1", name: "team-1", location: { kind: "attached" as const, cwd: "/repo" } }],
@@ -44,34 +44,34 @@ const workspaces = [
 ];
 
 /** A case's view with team-1 open underneath it. */
-const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) => ({
-  "ws-1": { teamOpen: "team-1", ...viewByWs["ws-1"] },
+const openView = (viewByProject: Record<string, Record<string, unknown>> = {}) => ({
+  "ws-1": { teamOpen: "team-1", ...viewByProject["ws-1"] },
 });
 
 const callbacks = deckStageCallbacks();
 
 const props = (overrides: DeckStageOverrides = {}) =>
   deckStageProps(callbacks, {
-    workspaces,
+    projects,
     specByPane: {
       "pane-1": { command: "codex", args: [], env: [] },
       "pane-2": { command: "codex", args: [], env: [] },
     },
     ...overrides,
-    viewByWs: openView(overrides.viewByWs),
+    viewByProject: openView(overrides.viewByProject),
   });
 
 describe("DeckStage — suspended agents", () => {
   let root: Root;
   const suspended = [
     {
-      ...workspaces[0],
+      ...projects[0],
       panes: [
         {
-          ...workspaces[0].panes[0],
+          ...projects[0].panes[0],
           idle: { reason: "suspended" as const, at: "2026-07-25T09:00:00.000Z" },
         },
-        workspaces[0].panes[1],
+        projects[0].panes[1],
       ],
     },
   ];
@@ -102,7 +102,7 @@ describe("DeckStage — suspended agents", () => {
   };
 
   it("keeps the stopped card in place and resumes only from its action", () => {
-    render({ workspaces: suspended });
+    render({ projects: suspended });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).toContain("Suspended");
     expect(vi.mocked(AgentTerminal).mock.calls.map((call) => call[0].paneId)).toEqual([
@@ -113,7 +113,7 @@ describe("DeckStage — suspended agents", () => {
   });
 
   it("offers no Resume on the card of a pane the machine would not wake now", () => {
-    render({ workspaces: suspended, paneActions: { "pane-1": { canWake: false, canStop: false, restart: null, suspendBlock: "busy" } } });
+    render({ projects: suspended, paneActions: { "pane-1": { canWake: false, canStop: false, restart: null, suspendBlock: "busy" } } });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).toContain("Suspended");
     expect(pane.querySelector(".pane__card-action")).toBeNull();
@@ -125,13 +125,13 @@ describe("DeckStage — suspended agents", () => {
   /** pane-1 still marked as rising, from `origin`. */
   const rising = (origin: "manual" | "restore") => [
     {
-      ...workspaces[0],
-      panes: [{ ...workspaces[0].panes[0], idle: { reason: "waking" as const, origin } }, workspaces[0].panes[1]],
+      ...projects[0],
+      panes: [{ ...projects[0].panes[0], idle: { reason: "waking" as const, origin } }, projects[0].panes[1]],
     },
   ];
 
   it("says why on the card of a pane whose wake failed and could not be put back down, dims it, and offers Resume", () => {
-    render({ workspaces: rising("manual"), wakeFailed: { "pane-1": "its folder could not be looked at" } });
+    render({ projects: rising("manual"), wakeFailed: { "pane-1": "its folder could not be looked at" } });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).not.toContain("Starting…");
     expect(pane.textContent).toContain("its folder could not be looked at");
@@ -143,7 +143,7 @@ describe("DeckStage — suspended agents", () => {
   it("offers Try again for a plan the machine holds as failed, over a marker still saying the pane rises and over a plan left from before", () => {
     for (const specByPane of [{ "pane-2": { command: "codex", args: [], env: [] } }, undefined]) {
       callbacks.onRetryPlanBuild.mockClear();
-      render({ workspaces: rising("restore"), failedPanes: { "pane-1": FAILED }, ...(specByPane ? { specByPane } : {}) });
+      render({ projects: rising("restore"), failedPanes: { "pane-1": FAILED }, ...(specByPane ? { specByPane } : {}) });
       const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
       expect(pane.textContent).toContain("Couldn't start this agent");
       act(() => present(pane.querySelector<HTMLButtonElement>(".pane__card-action"), "the .pane__card-action element").click());
@@ -161,8 +161,8 @@ describe("DeckStage — suspended agents", () => {
   });
 
   it("keeps a parked pane's card by its marker, its plan failed or not", () => {
-    const parked = [{ ...workspaces[0], panes: [{ ...workspaces[0].panes[0], idle: { reason: "parked" as const } }, workspaces[0].panes[1]] }];
-    render({ workspaces: parked, failedPanes: { "pane-1": FAILED } });
+    const parked = [{ ...projects[0], panes: [{ ...projects[0].panes[0], idle: { reason: "parked" as const } }, projects[0].panes[1]] }];
+    render({ projects: parked, failedPanes: { "pane-1": FAILED } });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.textContent).toContain("Stopped");
     expect(pane.textContent).not.toContain("Couldn't start this agent");
@@ -170,8 +170,8 @@ describe("DeckStage — suspended agents", () => {
 
   it("restores from the tray without resuming, then resumes from the card", () => {
     render({
-      workspaces: suspended,
-      viewByWs: { "ws-1": { suspendedTray: ["pane-1"] } },
+      projects: suspended,
+      viewByProject: { "ws-1": { suspendedTray: ["pane-1"] } },
     });
     expect(
       present(document
@@ -186,8 +186,8 @@ describe("DeckStage — suspended agents", () => {
     expect(callbacks.onResumeAgent).not.toHaveBeenCalled();
 
     render({
-      workspaces: suspended,
-      viewByWs: { "ws-1": { select: "pane-1" } },
+      projects: suspended,
+      viewByProject: { "ws-1": { select: "pane-1" } },
     });
     const pane = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(pane.classList.contains("pane--hidden")).toBe(false);
@@ -200,19 +200,19 @@ describe("DeckStage — suspended agents", () => {
   it("keeps tray placement addressable while an external resume is waking it", () => {
     const waking = [
       {
-        ...workspaces[0],
+        ...projects[0],
         panes: [
           {
-            ...workspaces[0].panes[0],
+            ...projects[0].panes[0],
             idle: { reason: "waking" as const, origin: "manual" as const },
           },
-          workspaces[0].panes[1],
+          projects[0].panes[1],
         ],
       },
     ];
     render({
-      workspaces: waking,
-      viewByWs: { "ws-1": { suspendedTray: ["pane-1"] } },
+      projects: waking,
+      viewByProject: { "ws-1": { suspendedTray: ["pane-1"] } },
     });
 
     expect(
@@ -228,7 +228,7 @@ describe("DeckStage — suspended agents", () => {
   });
 
   it("does not derive tray placement from the suspended marker alone", () => {
-    render({ workspaces: suspended });
+    render({ projects: suspended });
     expect(
       present(document
         .querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element")
@@ -242,8 +242,8 @@ describe("DeckStage — suspended agents", () => {
     // merely minimized agent is not called stopped, nor a stopped one
     // merely minimized.
     render({
-      workspaces: suspended,
-      viewByWs: {
+      projects: suspended,
+      viewByProject: {
         "ws-1": {
           minimized: ["pane-2"],
           suspendedTray: ["pane-1"],
@@ -264,14 +264,14 @@ describe("DeckStage — suspended agents", () => {
   it("asks the whole team back from the empty grid once every agent is in the tray", () => {
     const allDown = [
       {
-        ...workspaces[0],
-        panes: workspaces[0].panes.map((pane) => ({
+        ...projects[0],
+        panes: projects[0].panes.map((pane) => ({
           ...pane,
           idle: { reason: "suspended" as const, at: "2026-07-25T09:00:00.000Z" },
         })),
       },
     ];
-    render({ workspaces: allDown, viewByWs: { "ws-1": { suspendedTray: ["pane-1", "pane-2"] } } });
+    render({ projects: allDown, viewByProject: { "ws-1": { suspendedTray: ["pane-1", "pane-2"] } } });
     const door = present(
       document.querySelector<HTMLButtonElement>(".deck__grid-empty .deck__grid-empty-act"),
       "the empty grid's Resume",
@@ -283,7 +283,7 @@ describe("DeckStage — suspended agents", () => {
   });
 
   it("offers no Resume over a grid whose agents are only minimized — they are running", () => {
-    render({ viewByWs: { "ws-1": { minimized: ["pane-1", "pane-2"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-1", "pane-2"] } } });
     expect(document.querySelector(".deck__grid-empty-title")?.textContent).toBe(
       "Every agent on this team is minimized",
     );
@@ -292,8 +292,8 @@ describe("DeckStage — suspended agents", () => {
 
   it("asks for a suspended pane's chip shown — one act, as every chip — and nothing else", () => {
     render({
-      workspaces: suspended,
-      viewByWs: { "ws-1": { suspendedTray: ["pane-1"] } },
+      projects: suspended,
+      viewByProject: { "ws-1": { suspendedTray: ["pane-1"] } },
     });
     const trayEntry = openOnlyTrayEntry();
     act(() => trayEntry.click());
@@ -306,33 +306,33 @@ describe("DeckStage — suspended agents", () => {
 
   it("marks a durable stopped stand-in", () => {
     render({
-      workspaces: suspended,
-      viewByWs: { "ws-1": { minimized: ["pane-1"] } },
+      projects: suspended,
+      viewByProject: { "ws-1": { minimized: ["pane-1"] } },
     });
     expect(openOnlyTrayEntry().classList.contains("minimized--frame-stopped")).toBe(true);
   });
 
   it("leaves a running stand-in unmarked", () => {
-    render({ viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-1"] } } });
     expect(openOnlyTrayEntry().classList.contains("minimized--frame-stopped")).toBe(false);
   });
 
   it("does not mark a pane that is still waking", () => {
     const waking = [
       {
-        ...workspaces[0],
+        ...projects[0],
         panes: [
           {
-            ...workspaces[0].panes[0],
+            ...projects[0].panes[0],
             idle: { reason: "waking" as const, origin: "restore" as const },
           },
-          workspaces[0].panes[1],
+          projects[0].panes[1],
         ],
       },
     ];
     render({
-      workspaces: waking,
-      viewByWs: { "ws-1": { minimized: ["pane-1"] } },
+      projects: waking,
+      viewByProject: { "ws-1": { minimized: ["pane-1"] } },
     });
     expect(openOnlyTrayEntry().classList.contains("minimized--frame-stopped")).toBe(false);
   });
@@ -340,33 +340,33 @@ describe("DeckStage — suspended agents", () => {
   it("marks a waking pane that is blocked on a missing folder", () => {
     const waking = [
       {
-        ...workspaces[0],
+        ...projects[0],
         panes: [
           {
-            ...workspaces[0].panes[0],
+            ...projects[0].panes[0],
             idle: { reason: "waking" as const, origin: "restore" as const },
           },
-          workspaces[0].panes[1],
+          projects[0].panes[1],
         ],
       },
     ];
     render({
-      workspaces: waking,
+      projects: waking,
       idleBlocked: { "pane-1": "/gone/worktree" },
-      viewByWs: { "ws-1": { minimized: ["pane-1"] } },
+      viewByProject: { "ws-1": { minimized: ["pane-1"] } },
     });
     expect(openOnlyTrayEntry().classList.contains("minimized--frame-stopped")).toBe(true);
   });
 
   it("shows only a local suspended pane's own session id", () => {
-    render({ workspaces: suspended });
+    render({ projects: suspended });
     expect(
       document.querySelector("[data-pane-id='pane-1'] .pane__idle-session-id")
         ?.textContent,
     ).toBe("session-1");
 
     render({
-      workspaces: [
+      projects: [
         {
           ...suspended[0],
           panes: [

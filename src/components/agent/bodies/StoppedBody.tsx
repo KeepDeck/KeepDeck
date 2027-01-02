@@ -4,7 +4,7 @@
  * Three states in one place because they are the same question — why is
  * nothing running, and what gets it back — answered from what the pane
  * knows. A rising pane is normally transient (the revive sweep wakes
- * active-workspace panes) and persists only when its directory is gone; the
+ * active-project panes) and persists only when its directory is gone; the
  * other reasons wait for the user.
  */
 import type { PaneIdle } from "../../../domain/deck";

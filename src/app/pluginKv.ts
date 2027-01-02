@@ -1,13 +1,13 @@
-import { isJsonRecord, type PluginKV, type WorkspaceRef } from "@keepdeck/plugin-api";
-import type { Workspace } from "../domain/deck";
-import { workspaceInstanceOf, type WorkspaceInstance } from "../domain/workspaceInstance";
+import { isJsonRecord, type PluginKV, type ProjectRef } from "@keepdeck/plugin-api";
+import type { Project } from "../domain/deck";
+import { projectInstanceOf, type ProjectInstance } from "../domain/projectInstance";
 
 /**
- * The deck-backed workspace KV behind `ctx.storage.workspace(workspace)`. A
- * plugin's whole slot (`ws.plugins[pluginId]`) is one flat object; each KV
+ * The deck-backed project KV behind `ctx.storage.project(project)`. A
+ * plugin's whole slot (`project.plugins[pluginId]`) is one flat object; each KV
  * key is a property of it. Writes go through the deck reducer (the
- * `setWorkspacePluginSlot` action), so persistence, save debouncing and
- * workspace deletion all come for free with the deck document.
+ * `setProjectPluginSlot` action), so persistence, save debouncing and
+ * project deletion all come for free with the deck document.
  *
  * Access to the live deck arrives through a late-bound accessor pair rather
  * than a captured state object: the deck lives in React (`useDeck`), and the
@@ -15,34 +15,34 @@ import { workspaceInstanceOf, type WorkspaceInstance } from "../domain/workspace
  * CURRENT render's state.
  */
 export interface DeckAccess {
-  workspaces(): Workspace[];
+  projects(): Project[];
   setPluginSlot(
-    wsId: string,
-    workspaceInstance: WorkspaceInstance,
+    projectId: string,
+    projectInstance: ProjectInstance,
     pluginId: string,
     value: unknown,
   ): void;
 }
 
-export function makeWorkspaceKv(
+export function makeProjectKv(
   access: DeckAccess,
   pluginId: string,
-  ref: WorkspaceRef,
+  ref: ProjectRef,
 ): PluginKV {
   // A handle belongs to the exact lifetime named by the plugin-facing ref. A
   // stale or invented ref stays inert and can never attach itself to a future
-  // workspace that happens to reuse the same public id.
-  const wsId = ref.id;
-  const workspaceInstance = workspaceInstanceOf(ref.instance);
-  const workspace = (): Workspace | undefined =>
+  // project that happens to reuse the same public id.
+  const projectId = ref.id;
+  const projectInstance = projectInstanceOf(ref.instance);
+  const project = (): Project | undefined =>
     access
-      .workspaces()
+      .projects()
       .find(
         (candidate) =>
-          candidate.id === wsId && candidate.instance === workspaceInstance,
+          candidate.id === projectId && candidate.instance === projectInstance,
       );
   const slot = (): Record<string, unknown> => {
-    const value = workspace()?.plugins?.[pluginId];
+    const value = project()?.plugins?.[pluginId];
     return isJsonRecord(value) ? value : {};
   };
   return {
@@ -54,20 +54,20 @@ export function makeWorkspaceKv(
       return accepts(value) ? value : undefined;
     },
     async set(key: string, value: unknown): Promise<void> {
-      if (!workspace()) return;
-      access.setPluginSlot(wsId, workspaceInstance, pluginId, {
+      if (!project()) return;
+      access.setPluginSlot(projectId, projectInstance, pluginId, {
         ...slot(),
         [key]: value,
       });
     },
     async delete(key: string): Promise<void> {
-      if (!workspace()) return;
+      if (!project()) return;
       const { [key]: _gone, ...rest } = slot();
       // An emptied slot is deleted outright (`undefined`), keeping the
       // persisted document sparse — the reducer drops the empty bag.
       access.setPluginSlot(
-        wsId,
-        workspaceInstance,
+        projectId,
+        projectInstance,
         pluginId,
         Object.keys(rest).length > 0 ? rest : undefined,
       );

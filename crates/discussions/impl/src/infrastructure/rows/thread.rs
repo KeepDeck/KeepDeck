@@ -41,13 +41,13 @@ pub(super) fn inspect(
     thread: &str,
     key: &str,
 ) -> Result<Facts> {
-    let workspace = &scope.target.resource.workspace;
+    let project = &scope.target.resource.project;
     if let Some(replay)=tx.query_row(
         "SELECT d.*, r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND r.uid=?4 AS same_target
            FROM decisions d JOIN reviews r ON d.review=r.uid
            JOIN rounds t ON t.review=d.review AND t.number=d.round
           WHERE d.author=?5 AND d.request_key=?6",
-        params![workspace,scope.source,scope.presentation,review,scope.author,key],
+        params![project,scope.source,scope.presentation,review,scope.author,key],
         |row| if row.get("same_target")? { decision(row).map(Some) } else {Ok(None)}
     ).optional()? {
         return Ok(Facts::Recorded(replay));
@@ -61,7 +61,7 @@ pub(super) fn inspect(
            JOIN published_versions v ON v.message=m.id
            JOIN rounds t ON t.review=r.uid AND t.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
           WHERE r.workspace=?1 AND r.source=?2 AND (?6 OR t.presentation=?3) AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
-        params![workspace,scope.source,scope.presentation,review,thread,no_code],
+        params![project,scope.source,scope.presentation,review,thread,no_code],
         |row|Ok((row.get(0)?,row.get::<_, String>(1)?))
     ).optional()?;
     let Some((round, root_key)) = root else {

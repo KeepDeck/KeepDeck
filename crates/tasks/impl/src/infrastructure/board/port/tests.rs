@@ -165,7 +165,7 @@ fn a_board_whose_rows_do_not_hold_together_is_read_as_such() {
     };
     let board = BoardChange {
         board: "b-1".into(),
-        workspace: "ws-1".into(),
+        project: "ws-1".into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],

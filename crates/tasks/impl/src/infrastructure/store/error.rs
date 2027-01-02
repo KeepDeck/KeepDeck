@@ -61,7 +61,7 @@ pub enum StoreError {
     /// the step's own fault, not the disk's — not tried again as it is.
     /// The copy taken before it is beside the database.
     MigrationFailed { migration: String, detail: String },
-    /// The workspace is gone. It takes no more writes.
+    /// The project is gone. It takes no more writes.
     Forgotten,
     /// A team writing or receiving work is gone. The board must check the
     /// pending intents against the current teams before writing again.

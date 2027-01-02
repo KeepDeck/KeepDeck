@@ -1,5 +1,5 @@
 import { paneBlock, type Pane } from "./panes";
-import type { Workspace } from "./workspaces";
+import type { Project } from "./projects";
 
 /**
  * What a pane's BODY shows — one answer to "is this thing running", for every
@@ -47,14 +47,14 @@ export interface PaneBodyEnv {
 }
 
 export function paneBody(
-  ws: Pick<Workspace, "teams">,
+  project: Pick<Project, "teams">,
   pane: Pane,
   env: PaneBodyEnv,
 ): PaneBody {
   // The shared head, asked once rather than restated: provisioning makes
   // everything else moot, an absent agent explains the pane whatever else is
   // true, and a marker means someone put it down.
-  const block = paneBlock(ws, pane, env.agentAvailable);
+  const block = paneBlock(project, pane, env.agentAvailable);
   // A failed plan the machine holds now is the newest answer: over a marker
   // still saying the pane rises — its plan failed before the marker was
   // cleared — and over a plan left from before it was made again. A pane put

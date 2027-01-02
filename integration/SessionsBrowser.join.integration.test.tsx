@@ -396,7 +396,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       "data-indicator": indicator,
       "data-scanning": String(api.scanning),
       "data-first-page-pending": String(api.firstPagePending),
-      "data-workspace-hits": String(api.workspace.hits.length),
+      "data-project-hits": String(api.project.hits.length),
       "data-other-hits": String(api.other.hits.length),
     });
   }
@@ -436,7 +436,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: p.dataset.indicator,
       scanning: p.dataset.scanning,
       firstPagePending: p.dataset.firstPagePending,
-      workspaceHits: p.dataset.workspaceHits,
+      projectHits: p.dataset.projectHits,
       otherHits: p.dataset.otherHits,
     };
   };
@@ -490,7 +490,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: "none",
       scanning: "false",
       firstPagePending: "false",
-      workspaceHits: "0",
+      projectHits: "0",
       otherHits: "0",
     });
 
@@ -509,7 +509,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: "none",
       scanning: "false",
       firstPagePending: "false",
-      workspaceHits: "0",
+      projectHits: "0",
       otherHits: "0",
     });
 
@@ -566,7 +566,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: "none",
       scanning: "false",
       firstPagePending: "false",
-      workspaceHits: "0",
+      projectHits: "0",
       otherHits: "0",
     });
 
@@ -602,7 +602,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: "Searching",
       scanning: "true",
       firstPagePending: "true",
-      workspaceHits: "0",
+      projectHits: "0",
       otherHits: "0",
     });
     // The slot does NOT say Indexing while scanning is true — the
@@ -620,7 +620,7 @@ describe("SessionsBrowser late-landing transition (E7 characterization)", () => 
       indicator: "Searching",
       scanning: "true",
       firstPagePending: "true",
-      workspaceHits: "0",
+      projectHits: "0",
       otherHits: "0",
     });
     expect(document.body.textContent).not.toContain("Indexing…");

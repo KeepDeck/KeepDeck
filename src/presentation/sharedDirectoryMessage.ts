@@ -1,4 +1,4 @@
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import type { CheckedTeamTarget } from "../ipc/generated/lifecycle/CheckedTeamTarget";
 import type { LocationUser } from "../ipc/generated/lifecycle/LocationUser";
 import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
@@ -9,16 +9,16 @@ export function unavailableTarget(result: Exclude<TeamTargetPreview, { kind: "re
   return result.kind === "refused" ? refusalText(result.refusal) : "KeepDeck could not verify who uses this directory. Check the project and try again.";
 }
 
-export function directoryUsers(workspaces: readonly Workspace[], users: readonly LocationUser[]): string[] {
-  return users.map(({ workspace, team, user }) => {
-    const ws = workspaces.find((row) => row.id === workspace);
-    const owner = ws?.teams?.find((row) => row.id === team);
+export function directoryUsers(projects: readonly Project[], users: readonly LocationUser[]): string[] {
+  return users.map(({ project: projectId, team, user }) => {
+    const project = projects.find((row) => row.id === projectId);
+    const owner = project?.teams?.find((row) => row.id === team);
     const label = owner ? `team “${owner.name}” (${owner.id})` : team;
-    const project = ws ? `project “${ws.name}”` : workspace;
+    const projectLabel = project ? `project “${project.name}”` : projectId;
     const conversation = user.kind === "team" ? null : user.conversation;
     const session = conversation ? `${conversation.agent} session ${conversation.session}` : null;
     const pane = user.kind === "pane" ? user.pane : null;
-    return [project, label, pane, session, user.path].filter(Boolean).join(" · ");
+    return [projectLabel, label, pane, session, user.path].filter(Boolean).join(" · ");
   });
 }
 

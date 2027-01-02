@@ -37,7 +37,7 @@ describe("the Run log's terminals, on the host", () => {
 
   async function running() {
     const d = (deck = await startDeck(host()));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const sessions: PluginSessions | null = d.stub.sessions;
     const spawnTerminal = sessions?.spawnTerminal;
     if (!sessions || !spawnTerminal) throw new Error("the stub plugin was handed no terminal door");
@@ -49,15 +49,15 @@ describe("the Run log's terminals, on the host", () => {
     // The ports a run's env names are another door's: a stand-in here.
     const manager: RunManager = createRunManager({ spawnTerminal: spawnTerminal.bind(sessions), ports: { allocate: async () => 17_040 } }, log);
     const opened = () => callsOf(host(), "pty_open").length;
-    const live = present(d.runtime.deckStore.getSnapshot().workspaces.find(({ id }) => id === ws.id), "the workspace");
-    const [folder] = toProjectPlaces(live, d.runtime.deckStore.workspaceRoots().get(ws.id));
+    const live = present(d.runtime.deckStore.getSnapshot().projects.find(({ id }) => id === project.id), "the project");
+    const [folder] = toProjectPlaces(live, d.runtime.deckStore.projectRoots().get(project.id));
     const target = { worktree: folder.cwd, place: folder.id };
-    return { d, target, ws: { id: ws.id, instance: String(ws.instance) }, manager, freed, opened };
+    return { d, target, project: { id: project.id, instance: String(project.instance) }, manager, freed, opened };
   }
 
   it("holds one terminal however often a run is restarted, and none once it is removed", async () => {
     const r = await running();
-    const id = await r.manager.launchRun(r.ws, r.target, { command: "echo ran", name: "Echo" });
+    const id = await r.manager.launchRun(r.project, r.target, { command: "echo ran", name: "Echo" });
     const run = () => r.manager.getSessions().find((session) => session.id === id);
     const ended = () => run()?.status.kind === "exited" && run()?.terminal !== null;
     await host().until("the run ended, its log kept", ended, 15_000);
@@ -83,7 +83,7 @@ describe("the Run log's terminals, on the host", () => {
 
   it("stops a run's program that still runs when the run is removed, then frees its terminal", async () => {
     const r = await running();
-    const id = await r.manager.launchRun(r.ws, r.target, { command: "sleep 30", name: "Wait" });
+    const id = await r.manager.launchRun(r.project, r.target, { command: "sleep 30", name: "Wait" });
     const run = () => r.manager.getSessions().find((session) => session.id === id);
     await host().until("the run's terminal is open", () => (run()?.terminal ?? null) !== null, 15_000);
     expect(run()?.status.kind).toBe("running");

@@ -9,14 +9,14 @@
  * The team itself is the deck's object (`domain/deck/teams`): a pane holds
  * its id, the name lives on the team.
  */
-import { teamOfPane, type Pane, type Workspace } from "../deck";
+import { teamOfPane, type Pane, type Project } from "../deck";
 
 export { teamNameKey } from "../deck";
 
 /** How a pane's team reads in the roster: the team's id and name, and the
  * pane's role. The id is what a caller hands back to `team.add`; the name
  * is what it says out loud. */
-export function teamOf(workspace: Workspace, pane: Pane): { id: string; name: string; role: string } {
-  const team = teamOfPane(workspace, pane);
+export function teamOf(project: Project, pane: Pane): { id: string; name: string; role: string } {
+  const team = teamOfPane(project, pane);
   return { id: team.id, name: team.name, role: pane.team.role };
 }

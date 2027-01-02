@@ -84,7 +84,7 @@ async fn separate_by_default_and_shared_only_for_the_same_entry_and_configuratio
         .attach("e", cwd, vec![entry(true, "two")])
         .unwrap();
     let mut scoped = entry(true, "one");
-    scoped.workspace = Some("private".into());
+    scoped.project = Some("private".into());
     let _f = pool.attach("f", cwd, vec![scoped]).unwrap();
     let _g = pool
         .attach("g", "/", vec![entry(true, "one")])
@@ -512,7 +512,7 @@ async fn a_restart_ends_a_stuck_call_and_gives_every_terminal_one_new_server() {
         def
     };
     let mut elsewhere = entry(true, "one");
-    elsewhere.workspace = Some("private".into());
+    elsewhere.project = Some("private".into());
     let _a = pool.attach("a", cwd, vec![stuck()]).unwrap();
     let _b = pool.attach("b", cwd, vec![stuck()]).unwrap();
     let _c = pool.attach("c", cwd, vec![elsewhere]).unwrap();
@@ -530,7 +530,7 @@ async fn a_restart_ends_a_stuck_call_and_gives_every_terminal_one_new_server() {
     let new = identity(&pool, "a").await;
     assert_ne!(new, format!("one-{old}"));
     assert_eq!(new, identity(&pool, "b").await);
-    assert_eq!(other, identity(&pool, "c").await, "another workspace's is another server");
+    assert_eq!(other, identity(&pool, "c").await, "another project's is another server");
 }
 
 #[tokio::test]

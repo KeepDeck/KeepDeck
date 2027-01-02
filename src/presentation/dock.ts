@@ -9,7 +9,7 @@ export function dockCloseFailure(empty: boolean) {
   };
 }
 
-/** Local to a workspace visit. The deck alone remembers the pin. */
+/** Local to a project visit. The deck alone remembers the pin. */
 export type DockMode = "normal" | "hidden" | "parked" | "manual";
 
 /** A shortcut hides the pin until explicitly restored. After navigation,

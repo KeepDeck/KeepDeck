@@ -14,20 +14,20 @@ const web = { id: "ws-1", instance: "life-1", name: "web" };
 const api = { id: "ws-2", instance: "life-2", name: "api" };
 
 describe("createStagingTrimStore", () => {
-  it("replaces what one workspace's stage said, and keeps the others'", () => {
+  it("replaces what one project's stage said, and keeps the others'", () => {
     const store = createStagingTrimStore();
     store.record(web, [trim("review"), trim("deploy")]);
     store.record(api, [trim("review")]);
     // The user fixed `deploy`; web's next stage says only what is still true.
     store.record(web, [trim("review")]);
-    expect(store.get().map(({ workspaceId, skill }) => [workspaceId, skill])).toEqual([
+    expect(store.get().map(({ projectId, skill }) => [projectId, skill])).toEqual([
       ["ws-2", "review"],
       ["ws-1", "review"],
     ]);
-    expect(store.get()[1]).toMatchObject({ workspaceInstance: "life-1", workspaceName: "web" });
+    expect(store.get()[1]).toMatchObject({ projectInstance: "life-1", projectName: "web" });
   });
 
-  it("lets the stage of a workspace now holding an id replace what a gone one said under it", () => {
+  it("lets the stage of a project now holding an id replace what a gone one said under it", () => {
     const store = createStagingTrimStore();
     store.record(web, [trim("review")]);
     store.record({ id: "ws-1", instance: "life-9", name: "reborn" }, []);
@@ -39,7 +39,7 @@ describe("createStagingTrimStore", () => {
     store.record(web, [trim("review")]);
     store.record(api, [trim("review")]);
     store.keep(["life-2"]);
-    expect(store.get().map((t) => t.workspaceId)).toEqual(["ws-2"]);
+    expect(store.get().map((t) => t.projectId)).toEqual(["ws-2"]);
     // An id held by a new lifetime is not the old one's.
     store.keep(["life-7"]);
     expect(store.get()).toEqual([]);

@@ -8,7 +8,7 @@ import { createSession, targetOf } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: {
+  project: {
     id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [],
     teams: [{ id: "review", name: "Review", cwd: "/review" }],
   },
@@ -218,7 +218,7 @@ it.each(["target", "version", "revoked"] as const)("discards the first page on %
   session.update({ place: "hidden" });
   if (cause === "version") git.snapshot.mockResolvedValueOnce(ok(snapshot("root", "g2")));
   if (cause === "revoked") git.snapshot.mockResolvedValueOnce({ ok: false, error: "revoked" });
-  session.update(cause === "target" ? { ...panel, workspace: { ...panel.workspace, instance: "two" } } : panel);
+  session.update(cause === "target" ? { ...panel, project: { ...panel.project, instance: "two" } } : panel);
   if (cause === "revoked") {
     await until(session, s => s.failure === "revoked");
     expect(loaded(history)).toEqual([]);

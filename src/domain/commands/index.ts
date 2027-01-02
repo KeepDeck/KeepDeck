@@ -9,4 +9,4 @@ export type {
   JournalEntry,
 } from "./registry";
 export type { Resolved } from "./resolve";
-export { resolvePaneRef, resolveTeamRef, resolveWorkspaceRef } from "./resolve";
+export { resolvePaneRef, resolveTeamRef, resolveProjectRef } from "./resolve";

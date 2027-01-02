@@ -92,7 +92,7 @@ export interface DraftBoard {
   onTeam(role: string): boolean;
   /** Whether the new task can still wait on this project task. */
   waitsOn(task: string): boolean;
-  /** Whether the workspace has the artifact; true too while its artifacts
+  /** Whether the project has the artifact; true too while its artifacts
    * are not read. */
   hasArtifact(slug: string): boolean;
 }

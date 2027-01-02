@@ -28,15 +28,15 @@ pub struct BoardWrite {
 }
 
 pub trait BoardStore: Send + Sync + 'static {
-    /// The workspace's board as the store holds it under `generation`, with
+    /// The project's board as the store holds it under `generation`, with
     /// its receipt.
-    fn load(&self, ws: &str, generation: u64) -> Read;
-    /// `write` to the workspace's board. A write whose answer could not be
+    fn load(&self, project: &str, generation: u64) -> Read;
+    /// `write` to the project's board. A write whose answer could not be
     /// had is `Unknown`: it may have landed.
-    fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome;
-    /// Delete the workspace's board under `generation`: through the live
+    fn write(&self, project: &str, write: &BoardWrite) -> WriteOutcome;
+    /// Delete the project's board under `generation`: through the live
     /// store, or with none.
-    fn delete(&self, ws: &str, generation: u64) -> Result<Deleted, DropFault>;
+    fn delete(&self, project: &str, generation: u64) -> Result<Deleted, DropFault>;
     /// The generation of the store's file, read under the lock a
     /// replacement takes: what makes a delete final. It cannot fail: a board
     /// waits on its answer.

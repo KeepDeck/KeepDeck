@@ -20,7 +20,7 @@ const output = (): SpawnPlanOutput => ({
 
 const input = {
   paneId: "pane-2",
-  workspace: { id: "ws-1", instance: "workspace-instance-1" },
+  project: { id: "ws-1", instance: "project-instance-1" },
   cwd: "/repo",
 };
 

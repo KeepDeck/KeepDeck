@@ -104,7 +104,7 @@ const QUEUE_LIMIT = 50;
  */
 const RENUDGE_AFTER_MS = 45_000;
 
-type ReviewAddress = ReviewLink & { workspace: string };
+type ReviewAddress = ReviewLink & { project: string };
 export type InboxMail = Mail & { reviewLink?: ReviewAddress };
 
 interface ReviewCheck {

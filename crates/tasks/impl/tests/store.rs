@@ -37,8 +37,8 @@ fn task(uid: &str, key: &str) -> StoredTask {
     }
 }
 
-fn board(id: &str, ws: Option<&str>, tasks: Vec<StoredTask>) -> StoredBoard {
-    StoredBoard { board: id.into(), workspace: ws.map(Into::into), next_id: tasks.len() as i64 + 1, rev: 0, receipt: None, tasks, relations: vec![] }
+fn board(id: &str, project: Option<&str>, tasks: Vec<StoredTask>) -> StoredBoard {
+    StoredBoard { board: id.into(), project: project.map(Into::into), next_id: tasks.len() as i64 + 1, rev: 0, receipt: None, tasks, relations: vec![] }
 }
 
 fn write_of(t: &StoredTask, pos: i64) -> TaskWrite {
@@ -71,15 +71,15 @@ fn change(id: &str, board: BoardChange) -> ChangeSet {
     ChangeSet { request_id: id.into(), board }
 }
 
-/// The workspace board `bN` is in these tests: `ws-N`.
-fn ws_of(board: &str) -> String {
+/// The project board `bN` is in these tests: `ws-N`.
+fn project_of(board: &str) -> String {
     format!("ws-{}", board.trim_start_matches('b'))
 }
 
-/// Board `bN` read the way every reader reads a board: by its workspace.
+/// Board `bN` read the way every reader reads a board: by its project.
 fn read(store: &mut Store, board: &str) -> Result<Option<StoredBoard>> {
-    let read = store.load_workspace(&ws_of(board))?;
-    assert!(read.as_ref().is_none_or(|b| b.board == board), "{} holds {board}", ws_of(board));
+    let read = store.load_project(&project_of(board))?;
+    assert!(read.as_ref().is_none_or(|b| b.board == board), "{} holds {board}", project_of(board));
     Ok(read)
 }
 
@@ -92,7 +92,7 @@ fn held(store: &mut Store, board: &str) -> StoredBoard {
 fn board_change(board: &str, expected_rev: i64, next_id: i64, tasks: Vec<TaskWrite>) -> BoardChange {
     BoardChange {
         board: board.into(),
-        workspace: ws_of(board),
+        project: project_of(board),
         expected_rev,
         next_id,
         tasks,
@@ -102,7 +102,7 @@ fn board_change(board: &str, expected_rev: i64, next_id: i64, tasks: Vec<TaskWri
     }
 }
 
-/// A store holding one board `b1` of workspace `ws-1` with task-1 and
+/// A store holding one board `b1` of project `ws-1` with task-1 and
 /// task-2, written by the change that made them (request `seed`): the
 /// board stands at rev 1.
 fn active_store(root: &Path) -> Store {
@@ -130,7 +130,7 @@ fn seed(store: &mut Store, boards: &[StoredBoard]) {
             })
             .collect();
         let mut made = board_change(&b.board, 0, b.next_id, tasks);
-        made.workspace = b.workspace.clone().expect("a seeded board is a workspace's");
+        made.project = b.project.clone().expect("a seeded board is a project's");
         made.relations_put = b.relations.clone();
         store.apply(&change(&format!("seed-{n}"), made)).unwrap();
     }
@@ -265,7 +265,7 @@ fn a_move_cut_short_leaves_nothing_of_what_it_staged() {
     at_third_schema(dir.path(), Some("pending"));
     let mut store = Store::open(dir.path()).unwrap();
     assert!(store.search("quartz", &[], 10).unwrap().is_empty());
-    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
+    assert_eq!(store.load_project("ws-1").unwrap(), None);
     drop(store);
     assert_eq!(rows_in_board_tables(dir.path()), vec![0; 12], "every table, the search's own included");
     assert!(!has_the_move_s_table(dir.path()));
@@ -309,7 +309,7 @@ fn a_backup_of_a_move_cut_short_restored_later_leaves_nothing_of_what_it_staged(
     std::fs::copy(staged.path().join("tasks.db"), &backup.path).unwrap();
     store.restore_backup(at, 99).unwrap();
     assert!(store.search("quartz", &[], 10).unwrap().is_empty());
-    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
+    assert_eq!(store.load_project("ws-1").unwrap(), None);
 }
 
 /// The copy taken before the epics step, where the store keeps it.
@@ -480,7 +480,7 @@ fn refuses_a_database_a_newer_build_migrated() {
     drop(conn);
     let mut store = Store::open(dir.path()).unwrap();
     assert!(matches!(store.status().unwrap(), StoreStatus::TooNew { .. }));
-    assert!(matches!(store.load_workspace("ws-1"), Err(StoreError::SchemaTooNew { .. })));
+    assert!(matches!(store.load_project("ws-1"), Err(StoreError::SchemaTooNew { .. })));
     // Not this build's to move forward: nothing is copied for it.
     assert!(backup::list(&dir.path().join(backup::BACKUP_DIR)).unwrap().is_empty());
 }
@@ -494,7 +494,7 @@ fn a_new_database_takes_a_write_at_once() {
     let mut made = board_change("b1", 0, 2, vec![write_of(&task("u1", "task-1"), 0)]);
     made.tasks[0].key = Some("task-1".into());
     store.apply(&change("r1", made)).unwrap();
-    assert_eq!(store.load_workspace("ws-1").unwrap().map(|b| b.rev), Some(1));
+    assert_eq!(store.load_project("ws-1").unwrap().map(|b| b.rev), Some(1));
 }
 
 #[test]
@@ -756,11 +756,11 @@ fn a_change_lands_whole_or_not_at_all() {
 }
 
 #[test]
-fn a_change_is_for_the_workspace_its_board_belongs_to() {
+fn a_change_is_for_the_project_its_board_belongs_to() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
     let mut elsewhere = board_change("b1", 1, 3, vec![]);
-    elsewhere.workspace = "ws-2".into();
+    elsewhere.project = "ws-2".into();
     assert!(matches!(store.apply(&change("r1", elsewhere)), Err(StoreError::Invalid { .. })));
     assert_eq!(rev_of(&mut store, "b1"), 1);
 }
@@ -933,7 +933,7 @@ fn statements_of_a_drop(count: usize) -> Vec<String> {
             running.lock().unwrap().push(query.to_string());
         }
     });
-    assert!(board::drop_workspace(&mut conn, "ws-1").unwrap());
+    assert!(board::drop_project(&mut conn, "ws-1").unwrap());
     let ran = ran.lock().unwrap().clone();
     ran
 }
@@ -950,7 +950,7 @@ fn a_board_of_any_size_is_dropped_whole() {
     let mut store = Store::open(dir.path()).unwrap();
     let tasks: Vec<StoredTask> = (1..=40).map(|i| task(&format!("u{i}"), &format!("task-{i}"))).collect();
     seed(&mut store, &[board("b1", Some("ws-1"), tasks), board("b2", Some("ws-2"), vec![task("v1", "task-1")])]);
-    assert!(store.drop_workspace("ws-1").unwrap());
+    assert!(store.drop_project("ws-1").unwrap());
     assert_eq!(store.search("brief", &[], 10).unwrap().iter().map(|h| h.uid.as_str()).collect::<Vec<_>>(), vec!["v1"]);
     // Nothing of the dropped board is left in the index's own rows.
     use diesel::prelude::*;
@@ -965,12 +965,12 @@ fn a_board_of_any_size_is_dropped_whole() {
 }
 
 #[test]
-fn dropping_a_workspace_takes_its_board() {
+fn dropping_a_project_takes_its_board() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = active_store(dir.path());
-    assert!(store.drop_workspace("ws-1").unwrap());
-    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
-    assert!(!store.drop_workspace("ws-1").unwrap());
+    assert!(store.drop_project("ws-1").unwrap());
+    assert_eq!(store.load_project("ws-1").unwrap(), None);
+    assert!(!store.drop_project("ws-1").unwrap());
 }
 
 #[test]
@@ -1137,7 +1137,7 @@ fn each_file_put_in_place_is_another_generation_and_a_failed_replacement_is_none
     let mut store = Store::open(dir.path()).unwrap();
     store.start_empty(100).unwrap();
     assert_eq!(store.generation(), 2, "as opened, then one start over");
-    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
+    assert_eq!(store.at(1).and_then(|store| store.load_project("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
 }
 
 #[test]
@@ -1152,7 +1152,7 @@ fn a_file_put_in_place_that_does_not_open_is_another_generation_still() {
     assert!(store.restore_backup(at, 99).is_err(), "put in place, not opened");
     assert!(dir.path().join("tasks.db.damaged-99").exists(), "the damaged file went aside");
     assert_eq!(store.generation(), 2);
-    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
+    assert_eq!(store.at(1).and_then(|store| store.load_project("ws-1")).unwrap_err(), StoreError::Stale { generation: 2 });
 }
 
 #[test]
@@ -1163,9 +1163,9 @@ fn a_call_made_for_a_file_since_replaced_is_refused_on_entry_and_nothing_lands()
     let stale = StoreError::Stale { generation: 2 };
     let write = change("r1", board_change("b1", 1, 3, vec![]));
     assert_eq!(store.at(1).and_then(|store| store.apply(&write)).unwrap_err(), stale);
-    assert_eq!(store.at(1).and_then(|store| store.drop_workspace("ws-1")).unwrap_err(), stale);
-    assert_eq!(store.at(1).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale);
-    assert_eq!(store.at(3).and_then(|store| store.load_workspace("ws-1")).unwrap_err(), stale, "nor a file not yet in place");
+    assert_eq!(store.at(1).and_then(|store| store.drop_project("ws-1")).unwrap_err(), stale);
+    assert_eq!(store.at(1).and_then(|store| store.load_project("ws-1")).unwrap_err(), stale);
+    assert_eq!(store.at(3).and_then(|store| store.load_project("ws-1")).unwrap_err(), stale, "nor a file not yet in place");
     let kept = held(&mut store, "b1");
     assert_eq!((kept.rev, kept.tasks.len()), (1, 2), "nothing written, nothing deleted");
     // Under the file in place, the same call goes through.
@@ -1215,7 +1215,7 @@ fn a_missing_database_beside_its_backups_is_never_created_empty_in_silence() {
     let mut store = Store::open(dir.path()).unwrap();
     let StoreStatus::Missing { backups, .. } = store.status().unwrap() else { panic!("not missing") };
     assert_eq!(backups, vec![taken.at]);
-    assert!(matches!(store.load_workspace("ws-1"), Err(StoreError::Missing { .. })));
+    assert!(matches!(store.load_project("ws-1"), Err(StoreError::Missing { .. })));
     assert!(!dir.path().join("tasks.db").exists());
     // The person restores the backup: every board is back.
     store.restore_backup(taken.at, 99).unwrap();
@@ -1234,7 +1234,7 @@ fn a_missing_or_damaged_database_with_no_backup_is_started_empty_by_the_person_o
     store.start_empty(5).unwrap();
     // A new database, the source at once, holding no board yet.
     assert_eq!(store.status().unwrap(), StoreStatus::Ready);
-    assert_eq!(store.load_workspace("ws-1").unwrap(), None);
+    assert_eq!(store.load_project("ws-1").unwrap(), None);
     assert_eq!(std::fs::read(dir.path().join("tasks.db.damaged-5")).unwrap(), garbage);
     drop(store);
     // Gone again: the copy set aside says there was a database here.

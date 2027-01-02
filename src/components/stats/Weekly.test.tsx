@@ -86,7 +86,7 @@ describe("Weekly", () => {
     }
   });
 
-  it("shows a team beside its workspace", async () => {
+  it("shows a team beside its project", async () => {
     await render(weeklyReply({ groups: { team: [teamGroup("Core", sumOf({ input: 1 }))] } }));
     expect(host.querySelector('[aria-label="Teams"] .stats__top-name')?.textContent).toMatch(/^CoreA/);
   });

@@ -6,7 +6,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { Corner } from "../components/deck/Corner";
 import { Divider } from "../components/deck/Divider";
 import { GestureLabels } from "../components/deck/GestureLabels";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import type { AskAnswer, TrackAnswer } from "../ipc/arrangement";
 import type { Corner as CornerAt } from "../ipc/generated/arrangement/Corner";
 import type { CornerAsk } from "../ipc/generated/arrangement/CornerAsk";
@@ -254,9 +254,9 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     drags = createDragManager();
     deck = createDeckStore(
       deckState({
-        workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+        projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"])],
         activeId: "ws-1",
-        viewByWs: { "ws-1": { teamOpen: "team-1" } },
+        viewByProject: { "ws-1": { teamOpen: "team-1" } },
       }),
     );
     // The deck's own watch over the drag, as the app runs it.
@@ -266,8 +266,8 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     measure = createStageMeasure();
     measure.set({ area: AREA, n: 1 });
     gesture = gestureOver({
-      shape: (workspaceId, team, ask): Promise<ShapeResult> => {
-        shapes.push([workspaceId, team, ask]);
+      shape: (projectId, team, ask): Promise<ShapeResult> => {
+        shapes.push([projectId, team, ask]);
         return Promise.resolve({ kind: "unanswered" });
       },
     });
@@ -496,7 +496,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
     release(160);
     await settle();
     expect(intents.map((intent) => intent.kind)).toEqual(["resize", "gestureMinimized", "visibilityWritten"]);
-    expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
+    expect(deck.getSnapshot().viewByProject["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
     key("b");
     expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
   });
@@ -545,9 +545,9 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
   it("is called off when the deck takes a member it stands between off the grid, and not another", async () => {
     await dragged(30);
-    act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" }));
+    act(() => void deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-3" }));
     expect(gesture.held()).toBe(true);
-    act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-1" }));
+    act(() => void deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-1" }));
     expect(gesture.held()).toBe(false);
     expect(gesture.getSnapshot()).toBeNull();
   });
@@ -573,7 +573,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
   it("draws nothing of its own over a move's picture: no labels, the grid's lines its own", async () => {
     const own = line();
-    act(() => gesture.startMove({ workspaceId: "ws-1", team: "team-1", ask: ASK, source: "pane-3" }));
+    act(() => gesture.startMove({ projectId: "ws-1", team: "team-1", ask: ASK, source: "pane-3" }));
     await settle();
     paint();
     expect(gesture.getSnapshot()).toMatchObject({ kind: "move" });
@@ -739,7 +739,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
 
     it("is called off when the deck takes a member of either axis's divider off the grid", async () => {
       await draggedCorner(30, 15);
-      act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" }));
+      act(() => void deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-3" }));
       expect(gesture.held()).toBe(false);
       expect(gesture.getSnapshot()).toBeNull();
     });
@@ -859,7 +859,7 @@ describe("useDividerDrag — a divider or a corner dragged on the stage, through
       release(10, 90);
       await settle();
       expect(intents.map((intent) => intent.kind)).toEqual(["resizeCorner", "gestureMinimized", "visibilityWritten"]);
-      expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-3"]);
+      expect(deck.getSnapshot().viewByProject["ws-1"]?.minimized).toEqual(["pane-3"]);
       key("b");
       expect([document.activeElement, typed]).toEqual([input, ["a", "Escape", "b"]]);
     });

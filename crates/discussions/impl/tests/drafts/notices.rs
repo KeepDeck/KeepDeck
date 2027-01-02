@@ -189,8 +189,8 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
         .run(
             &mut store,
             Subject::Lifecycle,
-            Operation::ForgetWorkspace {
-                workspace: new.resource.workspace,
+            Operation::ForgetProject {
+                project: new.resource.project,
             },
         )
         .unwrap();
@@ -234,7 +234,7 @@ fn only_the_author_can_distinguish_an_empty_recipient_list_from_a_missing_public
         Err(Failure::Missing)
     );
     let mut other = target();
-    other.resource.workspace = "other".into();
+    other.resource.project = "other".into();
     assert_eq!(
         owner.run(&mut store, Subject::User, on(&other, report)),
         Err(Failure::Missing)

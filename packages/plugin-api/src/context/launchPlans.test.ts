@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { launchPlans, yoloFloor, yoloSwitch, type LaunchAdapter } from "./launchPlans";
 import type { ForkPlanInput, ResumePlanInput, SpawnPlanInput, SpawnPlanOutput } from "./agents";
 
-const input: SpawnPlanInput = { paneId: "p", workspace: { id: "w", instance: "i" }, cwd: "/repo" };
+const input: SpawnPlanInput = { paneId: "p", project: { id: "w", instance: "i" }, cwd: "/repo" };
 const resumeInput: ResumePlanInput = { ...input, sessionId: "s1" };
 const forkInput: ForkPlanInput = { ...input, sessionId: "s1", sourceCwd: "/repo" };
 const output = (): SpawnPlanOutput => ({ command: "cli", args: [], env: [] });

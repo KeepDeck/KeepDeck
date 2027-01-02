@@ -32,7 +32,7 @@ describe("the native menu, on the host", () => {
       done.push(name);
     };
     const actions: MenuActions = {
-      newWorkspace: record("newWorkspace"),
+      newProject: record("newProject"),
       newAgent: record("newAgent"),
       closeAgent: record("closeAgent"),
       suspendAgent: record("suspendAgent"),
@@ -53,7 +53,7 @@ describe("the native menu, on the host", () => {
     await host().until("the page listens to the menu", listening);
 
     const items: [string, keyof MenuActions][] = [
-      ["new-workspace", "newWorkspace"],
+      ["new-project", "newProject"],
       ["new-agent", "newAgent"],
       ["close-agent", "closeAgent"],
       ["suspend-agent", "suspendAgent"],

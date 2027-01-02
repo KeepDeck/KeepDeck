@@ -1,5 +1,5 @@
 /**
- * What KeepDeck puts into a pane's directory for a launch: the workspace's
+ * What KeepDeck puts into a pane's directory for a launch: the project's
  * staged skills, and what the agent's plugin declares planted in its cwd.
  *
  * Creating a worktree, removing one and taking back what was planted in it
@@ -15,14 +15,14 @@
  */
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { PermitId } from "../../ipc/generated/lifecycle/PermitId";
-import type { CwdArm, WorkspaceRef } from "@keepdeck/plugin-api";
-import type { Workspace } from "../../domain/deck";
+import type { CwdArm, ProjectRef } from "@keepdeck/plugin-api";
+import type { Project } from "../../domain/deck";
 
 /** The deck as staging reads it: the name a stage's report goes under. */
 export interface WorktreeDeckView {
-  /** The workspace's name as the user sees it now; null once that lifetime
-   * is gone, even while a new workspace holds its id. */
-  nameOf(workspace: WorkspaceRef): string | null;
+  /** The project's name as the user sees it now; null once that lifetime
+   * is gone, even while a new project holds its id. */
+  nameOf(project: ProjectRef): string | null;
 }
 
 /** The staged skills the spawn hook consumes: the bare view and each skill as
@@ -37,7 +37,7 @@ export interface WorktreeSkillViews {
 /** The staged skills a spawn plan asks for. */
 export interface StagedSkills {
   /**
-   * The workspace's staged shared skills, ready for a spawn plan. `null` =
+   * The project's staged shared skills, ready for a spawn plan. `null` =
    * nothing to inject: an empty library, or a staging that failed — the pane
    * then spawns without skills.
    *
@@ -46,7 +46,7 @@ export interface StagedSkills {
    * key is the durable id; the instance only says which lifetime a stage's
    * report belongs to.
    */
-  skillsFor(workspace: WorkspaceRef): Promise<WorktreeSkillViews | null>;
+  skillsFor(project: ProjectRef): Promise<WorktreeSkillViews | null>;
 }
 
 /** What the skills LIBRARY needs from this owner: a way to say the library
@@ -64,7 +64,7 @@ export interface SkillsInvalidation {
  * port's own shape (the arming IPC's DTO stays that feature's). */
 export interface CwdArmRequest {
   pluginId: string;
-  workspaceId: string;
+  projectId: string;
   cwd: string;
   arms: readonly CwdArm[];
   skillsDir: string | null;
@@ -95,13 +95,13 @@ export type WorktreePlantings = StagedSkills & SkillsInvalidation & CwdArming;
  *
  * Here rather than assembled at the composition root: the LIFETIME match is
  * load-bearing (the instance, not the id, names one lifetime, so a reference
- * that outlived its workspace is handed no name) and it was stated only in a
+ * that outlived its project is handed no name) and it was stated only in a
  * closure with no test.
  */
-export function deckViewOf(workspaces: () => Workspace[]): WorktreeDeckView {
+export function deckViewOf(projects: () => Project[]): WorktreeDeckView {
   return {
     nameOf: (ref) =>
-      workspaces().find((candidate) => candidate.id === ref.id && candidate.instance === ref.instance)?.name ??
+      projects().find((candidate) => candidate.id === ref.id && candidate.instance === ref.instance)?.name ??
       null,
   };
 }

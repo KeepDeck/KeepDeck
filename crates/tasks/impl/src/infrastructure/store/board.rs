@@ -19,14 +19,14 @@ use super::search;
 /// How many applied requests are remembered for answering a repeat.
 const REQUESTS_KEPT: i64 = 500;
 
-/// The board of a workspace, or `None` when the workspace has none yet:
+/// The board of a project, or `None` when the project has none yet:
 /// whole — its tasks in board order, each with everything it holds, and its
 /// links — every part read in ONE read transaction (in WAL, one snapshot),
 /// so another opener's write between two of them cannot tear it.
-pub fn load_workspace(conn: &mut SqliteConnection, workspace: &str) -> Result<Option<StoredBoard>> {
+pub fn load_project(conn: &mut SqliteConnection, project: &str) -> Result<Option<StoredBoard>> {
     conn.transaction(|conn| {
         let board: Option<String> =
-            boards::table.filter(boards::workspace.eq(workspace)).select(boards::board).first(conn).optional()?;
+            boards::table.filter(boards::workspace.eq(project)).select(boards::board).first(conn).optional()?;
         match board {
             Some(board) => read_board(conn, &board).map(Some),
             None => Ok(None),
@@ -175,7 +175,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
     }
     Ok(StoredBoard {
         board: stored.board,
-        workspace: stored.workspace,
+        project: stored.workspace,
         next_id: stored.next_id,
         rev: stored.rev,
         receipt: stored.receipt,
@@ -249,7 +249,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             diesel::insert_into(boards::table)
                 .values(&BoardRow {
                     board: change.board.clone(),
-                    workspace: Some(change.workspace.clone()),
+                    workspace: Some(change.project.clone()),
                     next_id: change.next_id,
                     rev: 0,
                     receipt: None,
@@ -261,7 +261,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             if row.rev != change.expected_rev {
                 return Err(StoreError::Conflict { board: change.board.clone(), rev: row.rev });
             }
-            if row.workspace.as_deref() != Some(change.workspace.as_str()) {
+            if row.workspace.as_deref() != Some(change.project.as_str()) {
                 return Err(StoreError::Invalid { detail: format!("board {} belongs to another project", change.board) });
             }
             (row.next_id, row.rev)
@@ -478,13 +478,13 @@ fn append_brief(conn: &mut SqliteConnection, uid: &str, brief: &StoredBrief) -> 
     }
 }
 
-/// Drop a workspace's board and everything on it. Links leaving its tasks
+/// Drop a project's board and everything on it. Links leaving its tasks
 /// go with them; links from elsewhere INTO them stay, their far end gone —
 /// what becomes of those is the domain's rule.
-pub fn drop_workspace(conn: &mut SqliteConnection, workspace: &str) -> Result<bool> {
+pub fn drop_project(conn: &mut SqliteConnection, project: &str) -> Result<bool> {
     conn.immediate_transaction(|conn| {
         let board: Option<String> =
-            boards::table.filter(boards::workspace.eq(workspace)).select(boards::board).first(conn).optional()?;
+            boards::table.filter(boards::workspace.eq(project)).select(boards::board).first(conn).optional()?;
         let Some(board) = board else { return Ok(false) };
         // By subquery, whatever the board's size: a list of its tasks would
         // be one SQL variable each.
@@ -532,7 +532,7 @@ mod tests {
             request_id: "r1".into(),
             board: BoardChange {
                 board: "b1".into(),
-                workspace: "ws-1".into(),
+                project: "ws-1".into(),
                 expected_rev: 0,
                 next_id: 2,
                 tasks: vec![task],
@@ -542,7 +542,7 @@ mod tests {
             },
         };
         let json = concat!(
-            r#"{"requestId":"r1","board":{"board":"b1","workspace":"ws-1","expectedRev":0,"nextId":2,"tasks":[{"#,
+            r#"{"requestId":"r1","board":{"board":"b1","project":"ws-1","expectedRev":0,"nextId":2,"tasks":[{"#,
             r#""uid":"u1","boardPos":0,"teamId":"team-1","title":"T","body":"B","bodyV":1,"kind":"task","status":"todo","#,
             r#""priority":"normal","assignee":null,"author":"lead","created":1,"updated":2,"key":"task-1","labels":["ui"],"#,
             r#""artifacts":["plan"],"comments":[{"n":1,"at":3,"author":"lead","body":"c"}],"#,
@@ -552,6 +552,6 @@ mod tests {
         );
         assert_eq!(serde_json::to_string(&change).unwrap(), json);
         // The SHA-256 of exactly that text, in lowercase hex.
-        assert_eq!(digest_of(&change).unwrap(), "326d7d4cae98eea96229176a1f5d98b7f02894210f8d0b4a7496efb69bd83e65");
+        assert_eq!(digest_of(&change).unwrap(), "6e3f49094e6a6581c6703180ac9e1542c2203c6df49e85ec75b96be10ff14534");
     }
 }

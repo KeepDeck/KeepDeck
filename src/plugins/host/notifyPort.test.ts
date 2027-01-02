@@ -5,7 +5,7 @@ import {
   createPluginNotifyPort,
 } from "./notifyPort";
 
-const workspace = { id: "ws-1", instance: "instance-1" };
+const project = { id: "ws-1", instance: "instance-1" };
 
 function manifest(withCapability = true): PluginManifest {
   return {
@@ -44,7 +44,7 @@ describe("createPluginNotifyPort", () => {
       title: "  merge conflict  ",
       body: "in repo x",
       severity: "warning",
-      workspace,
+      project,
       viewId: "git",
       tag: "conflict",
     });
@@ -53,7 +53,7 @@ describe("createPluginNotifyPort", () => {
       title: "merge conflict",
       body: "in repo x",
       severity: "warning",
-      workspace,
+      project,
       viewId: "git",
       tag: "plugin:keepdeck.git:conflict",
     });
@@ -127,14 +127,14 @@ describe("createPluginNotifyPort", () => {
       title: "t".repeat(500),
       body: 13,
       severity: "loud",
-      workspace: { id: "", instance: 42 },
+      project: { id: "", instance: 42 },
       tag: "g".repeat(200),
     });
     const d = deliver.mock.calls[0][0];
     expect(d.title).toHaveLength(120);
     expect(d.body).toBeUndefined();
     expect(d.severity).toBe("info");
-    expect(d.workspace).toBeUndefined();
+    expect(d.project).toBeUndefined();
     expect(d.tag).toBe(`plugin:keepdeck.git:${"g".repeat(64)}`);
   });
 
@@ -203,7 +203,7 @@ describe("composePluginNotification", () => {
         title: "merge conflict",
         body: "repo x",
         severity: "warning",
-        workspace,
+        project,
         viewId: "git",
         tag: "plugin:keepdeck.git:conflict",
       }),
@@ -214,7 +214,7 @@ describe("composePluginNotification", () => {
       source: {
         type: "plugin",
         pluginId: "keepdeck.git",
-        workspace,
+        project,
         viewId: "git",
       },
       tag: "plugin:keepdeck.git:conflict",
@@ -234,6 +234,6 @@ describe("composePluginNotification", () => {
     });
     expect(composed.body).toBeUndefined();
     expect(composed.tag).toBeUndefined();
-    expect(composed.source.workspace).toBeUndefined();
+    expect(composed.source.project).toBeUndefined();
   });
 });

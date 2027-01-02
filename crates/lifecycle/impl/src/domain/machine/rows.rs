@@ -9,7 +9,7 @@ use keepdeck_fsm::Owed;
 /// Only these commands require an affirmative deck receipt. AssignSeat
 /// and a failed wake's put-back have their own refusal paths.
 pub(super) fn row_write(cmd: &Cmd) -> bool {
-    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveWorkspace { .. }
+    matches!(cmd, Cmd::RemovePane { .. } | Cmd::RemoveTeam { .. } | Cmd::RemoveProject { .. }
         | Cmd::MarkArchived { .. } | Cmd::MarkStopped { .. } | Cmd::MarkSuspended { put_back: false, .. } | Cmd::SettleArchive { .. })
 }
 

@@ -16,7 +16,7 @@ import { savedOf } from "../../presentation/tasks/agentAnswerView";
 import { EPIC_NOTE, BAD_ARGUMENT, copiedNote, placedNote } from "../../presentation/tasks/agentWords";
 import { notAppliedWords, refusalWords, type AgentReader } from "../../presentation/tasks/refusalWords";
 import { registerTaskCommands, type AgentDoors } from "./taskCommands";
-import { NO_PANE, from, teamedWorkspaces } from "./testSupport";
+import { NO_PANE, from, teamedProjects } from "./testSupport";
 import { recordOf } from "../../testing/values.test-support";
 
 // The agents' commands over doubles of the boards' doors: what the page
@@ -79,7 +79,7 @@ interface Calls {
 }
 
 function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<never>; intent?: (op: Op) => Asked } = {}) {
-  const workspaces = teamedWorkspaces();
+  const projects = teamedProjects();
   const calls: Calls = { reads: [], finds: [], intents: [] };
   const doors: AgentDoors = {
     read: async (source, asker, roster, read) => {
@@ -97,7 +97,7 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
     },
   };
   const registry = createCommandRegistry();
-  const dispose = registerTaskCommands(registry, { workspaces: () => workspaces, doors });
+  const dispose = registerTaskCommands(registry, { projects: () => projects, doors });
   const run = async (id: string, args: CommandArgs, source: CommandSource) => {
     const result = await registry.execute(id, args, source);
     if (!result.ok) throw new Error(result.error.message);
@@ -108,7 +108,7 @@ function setup(answers: { read?: (read: AgentRead) => AgentAnswer | Promise<neve
     if (result.ok) throw new Error(`expected a refusal, got ${JSON.stringify(result.value)}`);
     return result.error.message;
   };
-  return { registry, calls, run, refused, dispose, workspaces };
+  return { registry, calls, run, refused, dispose, projects };
 }
 
 /** The lead of team-1, whose board it runs, as its refusals are worded. */
@@ -163,12 +163,12 @@ describe("task commands", () => {
     expect(calls).toEqual({ reads: [], finds: [], intents: [] });
   });
 
-  it("asks as the caller its pane is: its workspace, team and pane, its seat, and its team's roster", async () => {
+  it("asks as the caller its pane is: its project, team and pane, its seat, and its team's roster", async () => {
     const { run, calls } = setup();
     const answer = await run("task.comment", { id: "task-1", body: "hi" }, IMPL1);
     expect(answer).not.toHaveProperty("assignmentV");
     expect(calls.intents[0]).toMatchObject({
-      source: { workspace: "ws-1", team: "team-1", pane: "pane-2" },
+      source: { project: "ws-1", team: "team-1", pane: "pane-2" },
       asker: { kind: "agent", seat: { address: "impl-1", roleId: null }, teamId: "team-1" },
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", id: "task-1", changes: [{ kind: "comment", body: "hi" }] },

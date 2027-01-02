@@ -10,7 +10,7 @@ import { INITIAL_SCREEN, filterOpen, formTeamOf, foundOn, formPickOn, initialScr
 import { NO_QUERY } from "./queryView";
 import type { CardPlace, ReturnPlace } from "./trail";
 
-/** The teams of a workspace that has two. */
+/** The teams of a project that has two. */
 const TWO = ["team-1", "team-2"];
 
 describe("screenState", () => {
@@ -232,11 +232,11 @@ describe("screenState", () => {
   });
 
   it("a task its door asks for expanded is wide before it is taken in and after, and the door's word is dropped then", () => {
-    const asked = { workspaceId: "ws-1", taskId: "task-2", expanded: true } as const;
+    const asked = { projectId: "ws-1", taskId: "task-2", expanded: true } as const;
     expect(wideView(INITIAL_SCREEN, true, asked)).toBe(true);
     // One the board does not have fills nothing.
     expect(wideView(INITIAL_SCREEN, false, asked)).toBe(false);
-    expect(wideView(INITIAL_SCREEN, true, { workspaceId: "ws-1", taskId: "task-2" })).toBe(false);
+    expect(wideView(INITIAL_SCREEN, true, { projectId: "ws-1", taskId: "task-2" })).toBe(false);
     const taken = { focus: "task-2", focusOn: { at: "card", id: "task-2", staysIn: true } };
     expect(screenReducer(INITIAL_SCREEN, { type: "named", id: "task-2", expanded: true }, null)).toEqual({ state: { ...INITIAL_SCREEN, wide: true }, ...taken });
     // The form gives way to it as to any; a window of its own card stays.

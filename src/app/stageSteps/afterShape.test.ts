@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceView } from "../../domain/deck";
+import type { ProjectView } from "../../domain/deck";
 import type { Intent } from "../../ipc/generated/arrangement/Intent";
 import type { Outcome } from "../../ipc/generated/arrangement/Outcome";
 import { deckWith } from "../../presentation/deckSteps.test-support";
@@ -25,7 +25,7 @@ const nobodyBack: [string, Shaped][] = [
 const minimized = (...panes: string[]): Shaped => ({ kind: "visibility", attempt: 1, change: "hide", panes });
 
 /** pane-1 off the grid by each reason alone, and by both at once. */
-const leadHidden: [string, WorkspaceView][] = [
+const leadHidden: [string, ProjectView][] = [
   ["minimized", { minimized: ["pane-1"] }],
   ["suspendedTray", { suspendedTray: ["pane-1"] }],
   ["both reasons", { minimized: ["pane-1"], suspendedTray: ["pane-1"] }],
@@ -43,7 +43,7 @@ describe("afterShapeOn", () => {
 
       // The opening put the highlight on the member then on the grid; the
       // lead came back after, without the keyboard.
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
     },
   );
 
@@ -79,7 +79,7 @@ describe("afterShapeOn", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "card", true));
 
-    const view = deck.getSnapshot().viewByWs["ws-1"];
+    const view = deck.getSnapshot().viewByProject["ws-1"];
     expect(view?.teamOpen).toBeUndefined();
     // The lead the outcome stands around came back all the same.
     expect(view?.minimized ?? []).toEqual([]);
@@ -91,7 +91,7 @@ describe("afterShapeOn", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "card"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
   it("ends the maximize of the plaque's team without opening it", async () => {
@@ -99,7 +99,7 @@ describe("afterShapeOn", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "undone", unhide: [] }, "plaque"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
   });
 
   it.each(leadHidden)(
@@ -109,7 +109,7 @@ describe("afterShapeOn", () => {
 
       await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", leadOthers, "crumb"));
 
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
     },
   );
 
@@ -118,7 +118,7 @@ describe("afterShapeOn", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "visibility", attempt: 1, change: "show", panes: ["pane-2", "pane-3"] }, "crumb"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
   it.each(nobodyBack)("ends the team's maximize after %s, so the shape is seen", async (_, outcome) => {
@@ -126,7 +126,7 @@ describe("afterShapeOn", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
   it.each(nobodyBack)("writes nothing after %s when no maximize is up", async (_, outcome) => {
@@ -145,7 +145,7 @@ describe("afterShapeOn after a divider's release past the minimum", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-1", "pane-2"), "divider"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
   it("leaves the selection where it is when the member minimized was not selected", async () => {
@@ -153,7 +153,7 @@ describe("afterShapeOn after a divider's release past the minimum", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-3"), "divider"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
   it("keeps the last member on its grid by the one rule a minimize goes by — no other check", async () => {
@@ -163,7 +163,7 @@ describe("afterShapeOn after a divider's release past the minimum", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", minimized("pane-1", "pane-2", "pane-3"), "divider"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
   it("reports only members newly minimized by the write", async () => {
@@ -171,7 +171,7 @@ describe("afterShapeOn after a divider's release past the minimum", () => {
     const command = minimized("pane-2", "pane-9", "pane-3", "pane-1");
     const hidden = await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", command, "divider"));
     expect(hidden).toEqual(["pane-3"]);
-    expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
+    expect(deck.getSnapshot().viewByProject["ws-1"]?.minimized).toEqual(["pane-2", "pane-3"]);
   });
 
   it.each(nobodyBack)("minimizes no one after %s", async (_, outcome) => {
@@ -191,7 +191,7 @@ describe("afterShapeOn with a member on loan to the maximize", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step: { kind: "evenGrid" } }, "crumb"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
   it.each<[string, Shaped, Intent | undefined, string]>([
@@ -203,7 +203,7 @@ describe("afterShapeOn with a member on loan to the maximize", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb", false, true, intent));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-2"] });
   });
 });
 
@@ -221,7 +221,7 @@ describe("afterShapeOn beside a member on loan to the maximize, alone on its gri
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", outcome, "crumb"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: [still] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: [still] });
   });
 });
 
@@ -234,7 +234,7 @@ describe("afterShapeOn after a tile moved by its header", () => {
 
     await deck.write((steps) => afterShapeOn(steps, "ws-1", "team-1", { kind: "applied", step }, "divider"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
 
   it.each([

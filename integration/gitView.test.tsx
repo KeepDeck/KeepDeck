@@ -7,16 +7,16 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
 import { createDeckStore } from "../src/app/deckStore";
-import { toProjectPlaces, toWorkspaceSnapshot } from "../src/app/pluginSnapshots";
+import { toProjectPlaces, toProjectSnapshot } from "../src/app/pluginSnapshots";
 import { createPluginViews } from "../src/app/pluginViews";
 import { createGitOperations } from "../src/app/plugins/gitOperations";
-import { initialDeckState, type Workspace } from "../src/domain/deck";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import { initialDeckState, type Project } from "../src/domain/deck";
+import { createProjectInstance } from "../src/domain/projectInstance";
 import { gitOperations } from "../src/ipc/gitOperations";
-import type { StartWorkspace } from "../src/ipc/generated/lifecycle/StartWorkspace";
+import type { StartProject } from "../src/ipc/generated/lifecycle/StartProject";
 import { createContributionRegistry } from "../src/plugins/registries/contributions";
 
-it("keeps the Git draft through a document move but drops it when the workspace is removed", async () => {
+it("keeps the Git draft through a document move but drops it when the project is removed", async () => {
   installResizeObserver();
   const restoreNavigation = pinListViewport("kdg-nav-list", 312, 240, 26);
   const restore = pinListViewport("kdg-working", 300, 360, 28);
@@ -37,7 +37,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     root = createRoot(host);
   };
   const head: GitHead = { kind: "branch", branch: "topic", oid: "a".repeat(40) };
-  const project = (instance: string, assignedAt: number): StartWorkspace =>
+  const project = (instance: string, assignedAt: number): StartProject =>
     ({ instance, assignedAt, folders: { root: { cwd: "/repo", assignedAt } }, teams: {} });
   const roots = new Map([["ws", project("one", 1)]]);
   let number = 0;
@@ -145,11 +145,11 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const registration = present(registry.list()[0], "Git registration");
   const field = () => present(host.querySelector("textarea"), "draft");
   const show = async (place: VisibleView["place"], interactive = true) => {
-    const { instance, folders: { root: { cwd } } } = present(roots.get("ws"), "live workspace");
+    const { instance, folders: { root: { cwd } } } = present(roots.get("ws"), "live project");
     await act(async () => {
       views.present({ registration, facts: {
         place, interactive, selectedPaneId: null,
-        workspace: { id: "ws", name: "Workspace", instance, cwd, teams: [], panes: [] },
+        project: { id: "ws", name: "Project", instance, cwd, teams: [], panes: [] },
       }, onOpenPreview() {} });
       const { content } = present(views.stateFor(registration, instance, []).renderer, "renderer");
       if ("crash" in content) throw new Error(content.crash.detail);
@@ -435,7 +435,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(refName.mock.calls).toEqual([["refs/heads/topic"], ["refs/remotes/origin/topic"], ["refs/heads/topic"]]);
     expect(ipc.wait).toHaveBeenCalledTimes(1);
     // Keep the renderer mounted while hiding the dock. A delayed local
-    // preview belongs to the old scope, even for the same workspace path.
+    // preview belongs to the old scope, even for the same project path.
     ipc.remotes.mockResolvedValue([{ name: "origin", url: "https://example.test/team", push: null }]);
     let finishPlan!: (contact: GitContact) => void;
     ipc.planContact.mockReturnValueOnce(new Promise<GitContact>(done => { finishPlan = done; }));
@@ -625,10 +625,10 @@ it("opens the folder picked in a project of several with no team, and nothing on
   const root = createRoot(host);
   const plain = { id: "a", path: "/plain" };
   const code = { id: "b", path: "/code" };
-  const ws: Workspace = {
-    id: "ws", name: "Project", instance: createWorkspaceInstance(), folders: [plain, code], worktreeBaseDir: null, panes: [],
+  const project: Project = {
+    id: "ws", name: "Project", instance: createProjectInstance(), folders: [plain, code], worktreeBaseDir: null, panes: [],
   };
-  const deck = createDeckStore({ ...initialDeckState, workspaces: [ws] });
+  const deck = createDeckStore({ ...initialDeckState, projects: [project] });
   const ipc = {
     ...gitOperations,
     bind: vi.fn(async () => "owner"), revoke: vi.fn(async () => {}),
@@ -643,19 +643,19 @@ it("opens the folder picked in a project of several with no team, and nothing on
     syncOptions: vi.fn<typeof gitOperations.syncOptions>().mockRejectedValue("unavailable"),
     projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue({ repositories: [], unavailable: [] }),
   };
-  const activation = createGitOperations(() => deck.workspaceRoots(), ipc)(() => true);
+  const activation = createGitOperations(() => deck.projectRoots(), ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
-  const current = () => present(deck.getSnapshot().workspaces[0], "project");
+  const current = () => present(deck.getSnapshot().projects[0], "project");
   const views = createPluginViews(registry, instance => current().instance === instance, vi.fn(),
-    () => toProjectPlaces(current(), deck.workspaceRoots().get("ws")));
+    () => toProjectPlaces(current(), deck.projectRoots().get("ws")));
   const handle = registry.add("keepdeck.git", gitView(activation.service, { writeText: vi.fn(async () => {}) }));
   const registration = present(registry.list()[0], "Git registration");
-  const show = (folders: Workspace["folders"]) => act(async () => {
-    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), workspaces: [{ ...ws, folders }] } });
+  const show = (folders: Project["folders"]) => act(async () => {
+    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), projects: [{ ...project, folders }] } });
     views.present({ registration, facts: {
-      place: "panel", interactive: true, selectedPaneId: null, workspace: toWorkspaceSnapshot(current()),
+      place: "panel", interactive: true, selectedPaneId: null, project: toProjectSnapshot(current()),
     }, onOpenPreview() {} });
-    const { content } = present(views.stateFor(registration, ws.instance, []).renderer, "renderer");
+    const { content } = present(views.stateFor(registration, project.instance, []).renderer, "renderer");
     if ("crash" in content) throw new Error(content.crash.detail);
     root.render(<content.Component />);
   });

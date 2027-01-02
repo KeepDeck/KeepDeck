@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { useModalRouter } from "../useModalRouter";
 import { tasksDoorsOf } from "./tasksDoors";
-import { teamedWorkspaces } from "./testSupport";
+import { teamedProjects } from "./testSupport";
 
 describe("the doors of Tasks", () => {
   let root: Root | null = null;
@@ -17,7 +17,7 @@ describe("the doors of Tasks", () => {
     root = null;
   });
 
-  /** The doors over the app's own router, on a deck whose workspace on
+  /** The doors over the app's own router, on a deck whose project on
    * screen the way back moves. */
   function mount() {
     let transactionOpen = false;
@@ -25,7 +25,7 @@ describe("the doors of Tasks", () => {
     function useDoors() {
       const [activeId, select] = useState<string | null>("ws-1");
       const router = useModalRouter({ transactionOpen });
-      return { activeId, select, router, doors: tasksDoorsOf(router, { workspaces: teamedWorkspaces(), activeId }, { selectWorkspace: select, showPane, typeInto, openTask }) };
+      return { activeId, select, router, doors: tasksDoorsOf(router, { projects: teamedProjects(), activeId }, { selectProject: select, showPane, typeInto, openTask }) };
     }
     function Probe() {
       seen.now = useDoors();
@@ -50,12 +50,12 @@ describe("the doors of Tasks", () => {
       now().router.openTasks(null, { from: "ws-1", to: "ws-2" });
     });
 
-  it("leads back from a notification: Tasks closed, the first workspace on screen, no way back left", () => {
+  it("leads back from a notification: Tasks closed, the first project on screen, no way back left", () => {
     const now = mount();
     expect(now().doors.back).toBeNull();
     notified(now);
     expect(now().doors.back).toBe("keepdeck");
-    // Not from under a confirm: Tasks would stay open over another workspace.
+    // Not from under a confirm: Tasks would stay open over another project.
     now.confirming(true);
     act(() => now().doors.goBack());
     expect([now().router.tasksOpen, now().activeId]).toEqual([true, "ws-2"]);
@@ -88,7 +88,7 @@ describe("the doors of Tasks", () => {
     expect(now().router).toMatchObject({ artifactsOpen: true, tasksOpen: false });
     now.confirming(false);
     toTask();
-    expect(now().router).toMatchObject({ artifactsOpen: false, tasksOpen: true, tasksFocus: { workspaceId: "ws-1", taskId: "task-5" } });
+    expect(now().router).toMatchObject({ artifactsOpen: false, tasksOpen: true, tasksFocus: { projectId: "ws-1", taskId: "task-5" } });
   });
 
   it("goes from a pane's header to its agent's task expanded: that task is wanted, not the list", () => {
@@ -103,6 +103,6 @@ describe("the doors of Tasks", () => {
     expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: null });
     act(() => now().router.closeTasks());
     act(() => now().doors.openTeamBoard("ws-1", "team-2"));
-    expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: { workspaceId: "ws-1", teamId: "team-2" } });
+    expect(now().router).toMatchObject({ tasksOpen: true, tasksTarget: { projectId: "ws-1", teamId: "team-2" } });
   });
 });

@@ -30,7 +30,7 @@ mod paths;
 mod plugin_http;
 mod plugin_permissions;
 mod plantings_migration;
-mod plugin_workspaces;
+mod plugin_projects;
 mod cwd_arm;
 mod plugins_fs;
 mod plugins_fs_write;
@@ -54,7 +54,7 @@ mod unix_door;
 mod voice;
 mod git_operations;
 mod history;
-mod recent_projects;
+mod recent_folders;
 mod journal;
 mod exec_once;
 mod keyed_locks;
@@ -372,7 +372,7 @@ fn compose<R: tauri::Runtime>(
         .manage(rpc_child::RpcChildPool::default())
         .manage(plugins_fs::PluginSources::default())
         .manage(plugin_permissions::PluginGrants::default())
-        .manage(plugin_workspaces::PluginDirsLock::default())
+        .manage(plugin_projects::PluginDirsLock::default())
         .manage(project_fs::ProjectFsWatchers::default())
         .manage(project_git::ProjectGitWatchers::default())
         .manage(downloads::DownloadRegistry::default())
@@ -419,7 +419,7 @@ fn compose<R: tauri::Runtime>(
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
             // The tasks' boards follow the machine's facts of their
-            // workspaces, and write through the same gate.
+            // projects, and write through the same gate.
             let states = lifecycle.requester().machine().state();
             let reviews = app.handle().clone();
             app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state())
@@ -714,7 +714,7 @@ fn compose<R: tauri::Runtime>(
             history::index_search,
             history::index_lookup,
             history::index_mentions,
-            recent_projects::recent_projects,
+            recent_folders::recent_folders,
             plugins_sqlite::plugins_sqlite_query,
             plugins_fs_write::plugins_fs_write_mkdir,
             plugins_fs_write::plugins_fs_write_copy,
@@ -723,7 +723,7 @@ fn compose<R: tauri::Runtime>(
             plugins_fs_write::plugins_fs_write_remove,
             plugins_fs_write::plugins_fs_write_move,
             plugins_fs_write::plugins_fs_write_copy_dir,
-            plugin_workspaces::plugin_workspace_dir,
+            plugin_projects::plugin_project_dir,
             cwd_arm::cwd_arm,
             skills::skills_list,
             skills::skills_save,

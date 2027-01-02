@@ -6,7 +6,7 @@ import type { StartTarget } from "../../ipc/generated/lifecycle/StartTarget";
 import type { AskedPlan } from "../spawnSpecs";
 import { createStartSteps, type StartStepPorts } from "./startSteps";
 
-const TARGET: StartTarget = { workspace: "ws-a", instance: "ws-a#1", pane: "pane-1", run: 4, input: 2 };
+const TARGET: StartTarget = { project: "ws-a", instance: "ws-a#1", pane: "pane-1", run: 4, input: 2 };
 const SOURCE = { agent: "claude", session: "s-1" };
 const PLAN: CommandId = { op: 4, index: 1 };
 const OPEN: CommandId = { op: 4, index: 3 };
@@ -63,7 +63,7 @@ describe("the start steps, as the machine commands them", () => {
     expect(ports.build).not.toHaveBeenCalled();
     expect(ports.measure).not.toHaveBeenCalled();
     expect(ports.registry).not.toHaveBeenCalled();
-    expect(carry({ kind: "retire", workspace: "ws-a", pane: "pane-1" })).toBeNull();
+    expect(carry({ kind: "retire", project: "ws-a", pane: "pane-1" })).toBeNull();
   });
 
   it("checks the target again after each wait: what moved while it waited is answered stale", async () => {
@@ -110,7 +110,7 @@ describe("the start steps, as the machine commands them", () => {
   it("builds a plan fresh or resuming, ready under its own command, and says why none was made", async () => {
     const { ports, carry } = rig();
     expect(await carry(fresh, { op: 9, index: 0 })).toEqual({ kind: "start", result: { kind: "prepared", result: { kind: "ready", plan: { op: 9, index: 0 } } } });
-    expect(ports.build).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", run: 4, cwd: "/wt/kd-app-1", resume: null, choice: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
+    expect(ports.build).toHaveBeenCalledWith({ project: "ws-a", pane: "pane-1", run: 4, cwd: "/wt/kd-app-1", resume: null, choice: null, plan: { op: 9, index: 0 }, stands: expect.any(Function) });
     const resume: Cmd = { ...fresh, mode: { kind: "resume", source: SOURCE, origin: "restore", retry: true } };
     await carry(resume);
     expect(ports.build).toHaveBeenLastCalledWith(expect.objectContaining({ resume: { source: SOURCE, origin: "restore", retry: true } }));
@@ -213,7 +213,7 @@ describe("the start steps, as the machine commands them", () => {
     expect(ports.launch).toHaveBeenCalledWith({
       afterTerminal: 42,
       choice: null,
-      workspace: "ws-a",
+      project: "ws-a",
       pane: "pane-1",
       cwd: "/wt/kd-app-1",
       cols: 120,
@@ -262,7 +262,7 @@ describe("the start steps, as the machine commands them", () => {
     expect(steps.exitReport("pane-1", 0)).toBeNull();
     expect(steps.exitReport("pane-1", 0)).toBeNull();
     await carry(open, OPEN);
-    const report = { workspace: "ws-a", pane: "pane-1", run: 4, open: OPEN, code: null, postbackMark: 2, postbacks: 5 };
+    const report = { project: "ws-a", pane: "pane-1", run: 4, open: OPEN, code: null, postbackMark: 2, postbacks: 5 };
     expect(steps.exitReport("pane-1", null)).toEqual(report);
     // Told again once a word came in and with another code: as it first
     // ended.

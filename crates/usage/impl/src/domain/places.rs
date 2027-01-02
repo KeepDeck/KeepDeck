@@ -1,20 +1,20 @@
-//! Which workspace a row of the ledger belongs to.
+//! Which project a row of the ledger belongs to.
 //!
-//! A workspace's id is `ws-` and a random token, and never used twice. Until
-//! 0.33.0 it was `ws-` and a number, and a closed workspace's number went to
+//! A project's id is `project-` and a random token, and never used twice. Until
+//! 0.33.0 it was `ws-` and a number, and a closed project's number went to
 //! the next new one: what is booked under one such id can be several
-//! workspaces' usage. The folder and the name booked with it tell them apart.
+//! projects' usage. The folder and the name booked with it tell them apart.
 //!
-//! - A TOKEN IS THE WORKSPACE, whatever its name and folder.
+//! - A TOKEN IS THE PROJECT, whatever its name and folder.
 //! - UNDER A NUMBER THE FOLDER ALWAYS COUNTS: usage of one project shown as
-//!   another's is worse than a workspace that moved shown as two.
+//!   another's is worse than a project that moved shown as two.
 //! - THE NAME COUNTS ONLY WHILE NUMBERS WERE USED AGAIN. A row from then is
-//!   the workspace's own if it has the name of the last such row under its
+//!   the project's own if it has the name of the last such row under its
 //!   number and folder; under another name it was an earlier holder's. A row
-//!   from later is the workspace's own: a new name is a rename.
+//!   from later is the project's own: a new name is a rename.
 //!
 //! What no row can tell, and is shown so: a number used again after
-//! [`since`], in the same folder, is one workspace; so are two of one folder
+//! [`since`], in the same folder, is one project; so are two of one folder
 //! and name before it; and one renamed before it is two.
 //!
 //! Nothing that is stored depends on the identity. What is stored of old
@@ -38,22 +38,22 @@ use super::model::Place;
 /// before it made ids that are never used again.
 const TOKENS_CAME: f64 = 1_794_787_200_000.0;
 
-/// What tells one workspace from every other. Its parts stay apart, as a
+/// What tells one project from every other. Its parts stay apart, as a
 /// name may hold whatever would divide them.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
-#[ts(export, export_to = "usage/", rename = "WorkspaceIdentity")]
+#[ts(export, export_to = "usage/", rename = "ProjectIdentity")]
 pub enum Identity {
     Token { id: String },
-    /// The last workspace that had the number, in this folder.
+    /// The last project that had the number, in this folder.
     Number { id: String, folder: String },
     /// One that had the number, in this folder, before it.
     Earlier { id: String, folder: String, name: String },
 }
 
-/// A workspace as its rows show it.
+/// A project as its rows show it.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Workspace {
+pub struct Project {
     /// Name and folder, as the row used last has them.
     pub name: String,
     pub folder: String,
@@ -113,22 +113,22 @@ impl IdentityKey<'_> {
 pub(super) struct Identities<'a>(BTreeMap<IdentityKey<'a>, Arc<Identity>>);
 
 impl<'a> Identities<'a> {
-    pub(super) fn get(&self, workspaces: &Workspaces, place: &'a Place, at: f64) -> Arc<Identity> {
-        self.0[&workspaces.identity_key(place, at)].clone()
+    pub(super) fn get(&self, projects: &Projects, place: &'a Place, at: f64) -> Arc<Identity> {
+        self.0[&projects.identity_key(place, at)].clone()
     }
 }
 
-/// Every workspace the ledger knows, worked out once for all its rows.
+/// Every project the ledger knows, worked out once for all its rows.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Workspaces {
+pub struct Projects {
     since: f64,
     holders: Candidates<Number<'static>, (At, String)>,
     uses: Candidates<Identity, Use>,
-    known: Map<Identity, Workspace>,
+    known: Map<Identity, Project>,
 }
 
-impl Workspaces {
-    pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Workspaces {
+impl Projects {
+    pub fn of<'a, I: Iterator<Item = (&'a Place, f64)>>(rows: impl Fn() -> I, totals_since: f64, now: f64) -> Projects {
         Self::indexed(rows, totals_since, now).0
     }
 
@@ -139,26 +139,26 @@ impl Workspaces {
     ) -> (Self, Identities<'a>) {
         let since = since(totals_since, now);
         let holders = candidates(rows().filter_map(|(place, at)| holder_candidate(place, at, since)));
-        let mut workspaces = Workspaces { since, holders, uses: Map::default(), known: Map::default() };
+        let mut projects = Projects { since, holders, uses: Map::default(), known: Map::default() };
         let mut identities = Identities::default();
         let mut previous = None;
         let uses = rows().map(|(place, at)| {
-            let key = workspaces.identity_key(place, at);
+            let key = projects.identity_key(place, at);
             let value = usage(place, at, previous.as_ref());
             previous = Some(value.1.clone());
             (key, value)
         });
-        workspaces.uses = candidates_by(uses, |key| {
+        projects.uses = candidates_by(uses, |key| {
             let identity = key.owned();
             identities.0.insert(key, Arc::new(identity.clone()));
             identity
         });
-        workspaces.known = workspaces.uses.iter().map(|(key, uses)| (key.clone(), workspace(uses))).collect();
-        (workspaces, identities)
+        projects.known = projects.uses.iter().map(|(key, uses)| (key.clone(), project(uses))).collect();
+        (projects, identities)
     }
 
     /// The newest name before the cutoff owns the number. If it changes,
-    /// even untouched rows can change workspace and need to be read again.
+    /// even untouched rows can change project and need to be read again.
     pub(super) fn updated<'a>(
         &self,
         changes: impl Iterator<Item = (Change, &'a Place, f64)> + Clone,
@@ -197,7 +197,7 @@ impl Workspaces {
         let identity = self.identity(place, at);
         change.apply(&mut self.uses, identity.clone(), usage(place, at, None));
         if let Some(uses) = self.uses.get(&identity) {
-            self.known.insert_mut(identity, workspace(uses));
+            self.known.insert_mut(identity, project(uses));
         } else {
             self.known.remove_mut(&identity);
         }
@@ -209,41 +209,41 @@ impl Workspaces {
     }
 
     fn identity_key<'a>(&self, place: &'a Place, at: f64) -> IdentityKey<'a> {
-        let id = place.workspace_id.as_str();
+        let id = place.project_id.as_str();
         if !is_number(id) {
             return IdentityKey { id, folder: None, earlier_name: None };
         }
-        let folder = place.workspace_cwd.as_str();
+        let folder = place.project_cwd.as_str();
         let number = (Cow::Borrowed(id), Cow::Borrowed(folder));
-        let earlier = at < self.since && self.holder(&number).is_some_and(|name| name != place.workspace_name);
-        IdentityKey { id, folder: Some(folder), earlier_name: earlier.then_some(place.workspace_name.as_str()) }
+        let earlier = at < self.since && self.holder(&number).is_some_and(|name| name != place.project_name);
+        IdentityKey { id, folder: Some(folder), earlier_name: earlier.then_some(place.project_name.as_str()) }
     }
 
-    pub fn known(&self) -> &Map<Identity, Workspace> {
+    pub fn known(&self) -> &Map<Identity, Project> {
         &self.known
     }
 }
 
 fn holder_candidate(place: &Place, at: f64, since: f64) -> Option<(Number<'static>, (At, String))> {
-    (at < since && is_number(&place.workspace_id)).then(|| {
-        let number = (Cow::Owned(place.workspace_id.clone()), Cow::Owned(place.workspace_cwd.clone()));
-        (number, (At(at), place.workspace_name.clone()))
+    (at < since && is_number(&place.project_id)).then(|| {
+        let number = (Cow::Owned(place.project_id.clone()), Cow::Owned(place.project_cwd.clone()));
+        (number, (At(at), place.project_name.clone()))
     })
 }
 
 fn usage(place: &Place, at: f64, previous: Option<&Arc<(String, String)>>) -> Use {
     let details = match previous {
-        Some(held) if held.0 == place.workspace_cwd && held.1 == place.workspace_name => held.clone(),
-        _ => Arc::new((place.workspace_cwd.clone(), place.workspace_name.clone())),
+        Some(held) if held.0 == place.project_cwd && held.1 == place.project_name => held.clone(),
+        _ => Arc::new((place.project_cwd.clone(), place.project_name.clone())),
     };
     (At(at), details)
 }
 
-fn workspace(uses: &Blocks<Use, usize>) -> Workspace {
+fn project(uses: &Blocks<Use, usize>) -> Project {
     let ((first, _), _) = uses.first().expect("non-empty uses");
     let ((last, details), _) = uses.last().expect("non-empty uses");
     let (folder, name) = details.as_ref();
-    Workspace { name: name.clone(), folder: folder.clone(), first_used: first.0, last_used: last.0 }
+    Project { name: name.clone(), folder: folder.clone(), first_used: first.0, last_used: last.0 }
 }
 
 /// From when on a number is no longer used again: the day tokens came, or
@@ -257,7 +257,7 @@ fn since(totals_since: f64, now: f64) -> f64 {
     }
 }
 
-/// `ws-` and digits only. A token can come out so by chance, and is then told
+/// `ws-` and digits only. An old token can match by chance, and is then told
 /// by its folder too.
 fn is_number(id: &str) -> bool {
     id.strip_prefix("ws-").is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()))
@@ -282,9 +282,9 @@ mod tests {
 
     fn place((id, folder, name, _): Used) -> Place {
         Place {
-            workspace_id: id.into(),
-            workspace_name: name.into(),
-            workspace_cwd: folder.into(),
+            project_id: id.into(),
+            project_name: name.into(),
+            project_cwd: folder.into(),
             pane_id: "pane-1".into(),
             pane_name: "claude".into(),
             worktree: None,
@@ -292,9 +292,9 @@ mod tests {
         }
     }
 
-    fn told(rows: &[Used], totals_since: f64) -> Workspaces {
+    fn told(rows: &[Used], totals_since: f64) -> Projects {
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(*row), row.3)).collect();
-        Workspaces::of(|| places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
+        Projects::of(|| places.iter().map(|(place, at)| (place, *at)), totals_since, NOW)
     }
 
     fn count(rows: &[Used]) -> usize {
@@ -309,12 +309,12 @@ mod tests {
         Identity::Earlier { id: id.into(), folder: folder.into(), name: name.into() }
     }
 
-    fn workspace(name: &str, folder: &str, first_used: f64, last_used: f64) -> Workspace {
-        Workspace { name: name.into(), folder: folder.into(), first_used, last_used }
+    fn project(name: &str, folder: &str, first_used: f64, last_used: f64) -> Project {
+        Project { name: name.into(), folder: folder.into(), first_used, last_used }
     }
 
     #[test]
-    fn a_token_is_one_workspace_whatever_its_name_and_folder() {
+    fn a_token_is_one_project_whatever_its_name_and_folder() {
         assert_eq!(count(&[("ws-k3x9", "/a", "A", nov(20)), ("ws-p7q2", "/a", "A", nov(20))]), 2, "two of one name");
         assert_eq!(count(&[("ws-k3x9", "/a", "A", nov(20)), ("ws-p7q2", "/a", "A", nov(25))]), 2, "closed and made again");
         assert_eq!(count(&[("ws-k3x9", "/a", "A", nov(20)), ("ws-k3x9", "/a", "B", nov(21))]), 1, "renamed");
@@ -329,22 +329,22 @@ mod tests {
     }
 
     #[test]
-    fn two_folders_under_one_number_are_two_workspaces() {
+    fn two_folders_under_one_number_are_two_projects() {
         assert_eq!(count(&[("ws-3", "/a", "A", nov(20)), ("ws-3", "/b", "A", nov(21))]), 2);
         assert_eq!(count(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/b", "A", nov(11))]), 2);
     }
 
     #[test]
-    fn a_workspace_not_used_since_and_then_renamed_is_one() {
-        let workspaces = told(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(20))], EARLY);
-        assert_eq!(workspaces.known(), &[(number("ws-3", "/a"), workspace("B", "/a", nov(10), nov(20)))].into_iter().collect::<Map<_, _>>());
+    fn a_project_not_used_since_and_then_renamed_is_one() {
+        let projects = told(&[("ws-3", "/a", "A", nov(10)), ("ws-3", "/a", "B", nov(20))], EARLY);
+        assert_eq!(projects.known(), &[(number("ws-3", "/a"), project("B", "/a", nov(10), nov(20)))].into_iter().collect::<Map<_, _>>());
     }
 
     /// Two of one name are shown as one, and that is known: nothing in the rows
     /// tells them apart.
     #[test]
-    fn each_that_had_the_number_before_is_a_workspace_of_its_own() {
-        let workspaces = told(
+    fn each_that_had_the_number_before_is_a_project_of_its_own() {
+        let projects = told(
             &[
                 ("ws-3", "/a", "A", nov(1)),
                 ("ws-3", "/a", "A", nov(2)),
@@ -355,12 +355,12 @@ mod tests {
             EARLY,
         );
         let known: Map<_, _> = [
-            (earlier("ws-3", "/a", "A"), workspace("A", "/a", nov(1), nov(2))),
-            (earlier("ws-3", "/a", "B"), workspace("B", "/a", nov(3), nov(3))),
-            (number("ws-3", "/a"), workspace("D", "/a", nov(4), nov(20))),
+            (earlier("ws-3", "/a", "A"), project("A", "/a", nov(1), nov(2))),
+            (earlier("ws-3", "/a", "B"), project("B", "/a", nov(3), nov(3))),
+            (number("ws-3", "/a"), project("D", "/a", nov(4), nov(20))),
         ].into_iter().collect();
-        assert_eq!(workspaces.known(), &known);
-        let of = |name, at| workspaces.identity(&place(("ws-3", "/a", name, at)), at);
+        assert_eq!(projects.known(), &known);
+        let of = |name, at| projects.identity(&place(("ws-3", "/a", name, at)), at);
         assert_eq!([of("A", nov(1)), of("C", nov(4)), of("A", nov(20))], [earlier("ws-3", "/a", "A"), number("ws-3", "/a"), number("ws-3", "/a")]);
     }
 
@@ -404,7 +404,7 @@ mod tests {
         let expected = told(&rows, EARLY);
         assert_eq!(expected.identity(&place(rows[2]), nov(9)), number("ws-3", "/a"));
         assert_eq!(expected.identity(&place(rows[1]), nov(9)), earlier("ws-3", "/a", "B"));
-        assert_eq!(expected.known()[&Identity::Token { id: "ws-k3x9".into() }], workspace("W", "/b", nov(20), nov(20)));
+        assert_eq!(expected.known()[&Identity::Token { id: "ws-k3x9".into() }], project("W", "/b", nov(20), nov(20)));
         for _ in 0..rows.len() {
             rows.rotate_left(1);
             assert_eq!(told(&rows, EARLY), expected);

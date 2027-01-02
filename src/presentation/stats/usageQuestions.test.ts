@@ -1,23 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { StatsTab } from "../../domain/usage/statsTabs";
-import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import type { ProjectIdentity } from "../../ipc/generated/usage/ProjectIdentity";
 import type { StatsPeriod } from "./statsPeriods";
 import { localDayNamed } from "./calendar";
 import { groupsOf, shortList, tabQuestions } from "./usageQuestions";
 import { agentGroup, answerOf, groupsFound, pickedOf, replyOf, sumOf } from "./usageReply.testSupport";
 
-const ASKED: WorkspaceIdentity = { kind: "token", id: "ws-a" };
-const asked = (tab: StatsTab, period: StatsPeriod = 7, workspace: WorkspaceIdentity | null = null) => tabQuestions(tab, pickedOf({ period, workspace, measure: "spend" }));
-const groupings = (workspace: WorkspaceIdentity | null) =>
-  asked("overview", 7, workspace).flatMap((question) => (question.kind === "groups" ? [[question.by, question.list]] : []));
+const ASKED: ProjectIdentity = { kind: "token", id: "ws-a" };
+const asked = (tab: StatsTab, period: StatsPeriod = 7, project: ProjectIdentity | null = null) => tabQuestions(tab, pickedOf({ period, project, measure: "spend" }));
+const groupings = (project: ProjectIdentity | null) =>
+  asked("overview", 7, project).flatMap((question) => (question.kind === "groups" ? [[question.by, question.list]] : []));
 
 describe("what a tab asks for", () => {
-  it("names each grouping once, with a workspace picked and without", () => {
-    expect(groupings(null)).toEqual([["workspace", { kind: "top", n: 3 }], ["agent", { kind: "every" }], ["model", { kind: "top", n: 3 }]]);
+  it("names each grouping once, with a project picked and without", () => {
+    expect(groupings(null)).toEqual([["project", { kind: "top", n: 3 }], ["agent", { kind: "every" }], ["model", { kind: "top", n: 3 }]]);
     expect(groupings(ASKED)).toEqual([["agent", { kind: "everyAndTop", n: 3 }], ["model", { kind: "top", n: 3 }]]);
   });
 
-  it("is of the picked period, workspace and measure alike", () => {
+  it("is of the picked period, project and measure alike", () => {
     const questions = asked("overview", 30, ASKED);
     expect(questions.map((question) => question.kind)).toEqual(["totals", "groups", "groups", "timeline", "menu"]);
     for (const question of questions) {
@@ -50,23 +50,23 @@ describe("what a tab asks for", () => {
 describe("what Breakdown asks for", () => {
   const groups = (over: Parameters<typeof pickedOf>[0]) =>
     tabQuestions("breakdown", pickedOf(over)).flatMap((question) => (question.kind === "groups" ? [question] : []));
-  const team = { kind: "team", workspace: ASKED, team: { kind: "none" } } as const;
+  const team = { kind: "team", project: ASKED, team: { kind: "none" } } as const;
 
   it("is every group, compared, with the totals for the notes and the menu", () => {
     expect(tabQuestions("breakdown", pickedOf()).map((question) => question.kind)).toEqual(["totals", "groups", "menu"]);
-    expect(groups({ dimension: "model", period: 30, measure: "spend", workspace: ASKED })).toEqual([
+    expect(groups({ dimension: "model", period: 30, measure: "spend", project: ASKED })).toEqual([
       { kind: "groups", by: "model", within: null, span: { kind: "last", days: 30 }, scope: ASKED, measure: "spend", list: { kind: "every" }, compare: true },
     ]);
   });
 
   it("is also the sessions of the opened group, over the same usage", () => {
-    const [table, opened] = groups({ dimension: "team", opened: team, period: 30, workspace: ASKED });
+    const [table, opened] = groups({ dimension: "team", opened: team, period: 30, project: ASKED });
     expect(opened).toEqual({ ...table, by: "session", within: team, compare: false });
     expect(groups({ dimension: "model", opened: { kind: "unknownModel" } })).toHaveLength(2);
   });
 
   it("leaves a group of another grouping shut, whatever it is called", () => {
-    expect(groups({ dimension: "workspace", opened: { kind: "agent", agent: "claude" } })).toHaveLength(1);
+    expect(groups({ dimension: "project", opened: { kind: "agent", agent: "claude" } })).toHaveLength(1);
     expect(groups({ dimension: "session", opened: team })).toHaveLength(1);
   });
 });
@@ -96,8 +96,8 @@ describe("what Weekly asks for", () => {
     expect([kinds(null).includes("awards"), kinds(MONDAY).includes("awards")]).toEqual([true, false]);
   });
 
-  it("is of every workspace and no period, whatever is picked for the other tabs", () => {
-    expect(weekly({ workspace: ASKED, period: 30 })).toEqual(weekly());
+  it("is of every project and no period, whatever is picked for the other tabs", () => {
+    expect(weekly({ project: ASKED, period: 30 })).toEqual(weekly());
   });
 });
 

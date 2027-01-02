@@ -14,7 +14,7 @@ import type {
   PluginServices,
   PluginSettings,
   PluginStorage,
-  PluginWorkspaces,
+  PluginProjects,
   TerminalViewProps,
 } from "@keepdeck/plugin-api";
 import type { ComponentType } from "react";
@@ -45,10 +45,10 @@ export interface PluginCommandsPort {
  * identity through; the dep decides what that identity is allowed to touch.
  */
 export interface PluginHostDeps {
-  /** This plugin's namespaced persistence (workspace + global KV). */
+  /** This plugin's namespaced persistence (project + global KV). */
   storage(pluginId: string): PluginStorage;
-  /** This plugin's private directory per workspace. */
-  workspaces(pluginId: string): PluginWorkspaces;
+  /** This plugin's private directory per project. */
+  projects(pluginId: string): PluginProjects;
   /**
    * This plugin's settings VALUES only — `registerSection` is the core's job
    * (it lands in the contributions registry), so the dep supplies just the

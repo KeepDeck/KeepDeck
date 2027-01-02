@@ -22,7 +22,7 @@ import type { ArtifactsRegistryReadPort } from "../artifacts/registryRead";
 import { createDragManager, DragManagerProvider } from "../../ui/dragManager";
 import { pointerEvent } from "../../ui/dragManager.test-support";
 import { createBoardFeed } from "./boardFeed";
-import { exampleDetails, teamedWorkspaces } from "./testSupport";
+import { exampleDetails, teamedProjects } from "./testSupport";
 import type { PaneDoors } from "./tasksDoors";
 import { teamRoster } from "./boardCaller";
 import { createBoardMemory } from "./boardMemory";
@@ -36,7 +36,7 @@ vi.mock("../useSettings", async () => (await import("../testing")).settingsHooks
 const openArtifact = vi.hoisted(() => vi.fn(async (): Promise<unknown> => "http://x"));
 vi.mock("../artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => openArtifact }));
 
-const WS = "ws-1";
+const PROJECT = "ws-1";
 const artifactReads: ArtifactsRegistryReadPort = { list: async () => [], versions: async () => [] };
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 0)));
 
@@ -68,8 +68,8 @@ let shown: BoardDialog | null;
 let focus: TaskFocus | null;
 /** What the list is grouped by. */
 let by: TasksBy;
-/** Task `taskId` of the workspace the dialog is shown first. */
-const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
+/** Task `taskId` of the project the dialog is shown first. */
+const on = (taskId: string): TaskFocus => ({ projectId: "ws-1", taskId });
 /** The same, asked for expanded. */
 const expanded = (taskId: string): TaskFocus => ({ ...on(taskId), expanded: true });
 /** Every frame the hook rendered: its open task, that task's brief, and whether it is expanded. */
@@ -101,8 +101,8 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
       channel.send = onPublished;
       return Promise.resolve();
     },
-    open: (ws) => {
-      opens.push(ws);
+    open: (project) => {
+      opens.push(project);
       return Promise.resolve(1);
     },
     warn: vi.fn(),
@@ -120,11 +120,11 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
         intents.push({ source, actor, roster, op });
         return answer(op);
       },
-      task: (ws, id, read) => {
+      task: (project, id, read) => {
         reads.push({ id, read });
         // Answer from the current snapshot. Older answers are retried.
-        if (read.kind === "details") return exampleDetails(feed, ws, id);
-        const view = feed.view(ws);
+        if (read.kind === "details") return exampleDetails(feed, project, id);
+        const view = feed.view(project);
         if (!view || read.kind !== "candidates") return new Promise(() => {});
         return Promise.resolve({ life: view.life, version: view.version, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-2"], refused: [] } } });
       },
@@ -141,7 +141,7 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
     memory: createBoardMemory(feed),
     warn,
   };
-  let workspace = teamedWorkspaces()[0];
+  let project = teamedProjects()[0];
   let door: { target: BoardTarget | null; stageTeam: string | null } = { target, stageTeam: "team-1" };
   const onClose = vi.fn();
   const onGroups = vi.fn();
@@ -149,11 +149,11 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   function Probe() {
     shown = useBoardDialog(
       access,
-      workspace,
+      project,
       door,
       focus,
-      (workspaceId, taskId) => {
-        focus = focusAfter(focus, workspaceId, taskId);
+      (projectId, taskId) => {
+        focus = focusAfter(focus, projectId, taskId);
         render();
       },
       onClose,
@@ -173,9 +173,9 @@ function mounted(answer: (op: Op) => Promise<Asked> = async () => applied(), doo
   const render = () => act(() => root.render(createElement(DragManagerProvider, { manager: drags }, createElement(Probe))));
   const send = (message: Published) => act(() => channel.send?.(message));
   render();
-  /** Team `teamId` left the workspace. */
+  /** Team `teamId` left the project. */
   const disband = (teamId: string) => {
-    workspace = { ...workspace, teams: workspace.teams?.filter((team) => team.id !== teamId) };
+    project = { ...project, teams: project.teams?.filter((team) => team.id !== teamId) };
     render();
   };
   /** Tasks closed, and opened again by a door that names `by`. */
@@ -210,7 +210,7 @@ describe("the board dialog over the feed", () => {
     expect(opens).toEqual([]);
     expect(dialog().ladder).toEqual({ kind: "opening" });
     act(() => feed.opened());
-    expect(opens).toEqual([WS]);
+    expect(opens).toEqual([PROJECT]);
     expect(dialog().ladder).toEqual({ kind: "loading" });
     send(shownAt(1, 9));
     expect(dialog().ladder).toEqual({ kind: "board" });
@@ -298,7 +298,7 @@ describe("the board dialog over the feed", () => {
     });
     expect(taken).toEqual({ ok: false, why: { kind: "refused", refusal } });
     expect(intents[0]).toEqual({
-      source: { workspace: WS },
+      source: { project: PROJECT },
       actor: { kind: "user" },
       roster: ["lead", "impl-1", "impl-2"],
       op: { kind: "change", expectedAssignmentV: taskOneAt9().head.assignmentV, id: "task-1", changes: [{ kind: "title", to: "" }] },
@@ -372,7 +372,7 @@ describe("the board dialog over the feed", () => {
 
   it("keeps a released task open and writable after the last team disbands", async () => {
     focus = on("task-3");
-    const { feed, send, disband, intents, onGroups } = mounted(undefined, {}, { workspaceId: WS, teamId: "team-2" });
+    const { feed, send, disband, intents, onGroups } = mounted(undefined, {}, { projectId: PROJECT, teamId: "team-2" });
     act(() => feed.opened());
     send(shownAt(2, 14));
     expect([dialog().listKey, dialog().openId]).toEqual(["team-2", "task-3"]);
@@ -646,7 +646,7 @@ describe("the board dialog over the feed", () => {
       focus = expanded("task-1");
       render();
       act(() => dialog().toggleWide());
-      // Another workspace came on screen and went: the board mounts again.
+      // Another project came on screen and went: the board mounts again.
       act(() => root.unmount());
       root = createRoot(host);
       render();
@@ -914,11 +914,11 @@ describe("the board dialog over the feed", () => {
     const asked = { kind: "move", to: "done" } as const;
     const refusal = { kind: "unknown-task", id: "task-1" } as const;
     const taken = { id: 1, rev: 2, tasks: ["task-1"], asked, refusal };
-    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "role", address: "impl-1" } }] });
+    send({ kind: "withdrawn", project: PROJECT, life: 1, notices: [{ ...taken, by: { kind: "role", address: "impl-1" } }] });
     expect(dialog().refusal).toBeNull();
-    send({ kind: "withdrawn", ws: "ws-2", life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    send({ kind: "withdrawn", project: "ws-2", life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
     expect(dialog().refusal).toBeNull();
-    send({ kind: "withdrawn", ws: WS, life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
+    send({ kind: "withdrawn", project: PROJECT, life: 1, notices: [{ ...taken, by: { kind: "person" } }] });
     expect(dialog().refusal).toEqual({ act: "task", taskId: "task-1", field: "status", why: { kind: "withdrawn", asked, refusal } });
     // It goes with the place it was read at, as any refusal does.
     act(() => dialog().select("task-2"));
@@ -941,13 +941,13 @@ describe("the board dialog over the feed", () => {
     expect(warn).toHaveBeenCalledWith(expect.stringContaining("the bridge is gone"));
     await tell();
     expect(panes.typeInto).toHaveBeenLastCalledWith("pane-1", "task-1 ");
-    expect(panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-1");
+    expect(panes.goTo).toHaveBeenCalledExactlyOnceWith(PROJECT, "pane-1");
     expect(dialog().refusal).toBeNull();
   });
 
   it("a task made is seen in the list: the label and the text that hide it go", async () => {
     const asked: string[] = [];
-    const search: BoardDoors["search"] = async (_ws, text) => {
+    const search: BoardDoors["search"] = async (_project, text) => {
       asked.push(text);
       return { life: 1, version: 9, rev: null, answer: { hits: [], more: false } };
     };
@@ -975,7 +975,7 @@ describe("the board dialog over the feed", () => {
       act(() => dialog().select("task-1"));
       act(() => dialog().toggleWide());
       act(() => dialog().goToPane("pane-2"));
-      expect(rig.panes.goTo).toHaveBeenCalledExactlyOnceWith(WS, "pane-2");
+      expect(rig.panes.goTo).toHaveBeenCalledExactlyOnceWith(PROJECT, "pane-2");
       return rig;
     }
     const place = () => [dialog().listKey, dialog().openId, dialog().wide, dialog().searchText];
@@ -994,7 +994,7 @@ describe("the board dialog over the feed", () => {
       for (const [door, expected] of [
         [{ focus: on("task-2") }, ["team-1", "task-2", false, ""]],
         [{ focus: expanded("task-2") }, ["team-1", "task-2", true, ""]],
-        [{ target: { workspaceId: WS, teamId: "team-1" } }, CLEAN],
+        [{ target: { projectId: PROJECT, teamId: "team-1" } }, CLEAN],
         [{ stageTeam: "team-2" }, ["team-2", null, false, ""]],
       ] as const) {
         const { reopened } = left();
@@ -1020,7 +1020,7 @@ describe("the board dialog over the feed", () => {
       act(() => dialog().selectTeam("all"));
       return rig;
     }
-    const ws = () => teamedWorkspaces()[0];
+    const project = () => teamedProjects()[0];
     const listed = () => dialog().listItems.flatMap((item) => (item.kind === "row" ? [item.key] : []));
 
     it("lists every team's tasks, and stays there over a task a door leads to", async () => {
@@ -1035,7 +1035,7 @@ describe("the board dialog over the feed", () => {
 
     it("asks every act for the task's own team, with that team's roster", async () => {
       const { intents } = everyTeam();
-      const rosters = [teamRoster(ws(), "team-1"), teamRoster(ws(), "team-2")];
+      const rosters = [teamRoster(project(), "team-1"), teamRoster(project(), "team-2")];
       expect(rosters[0]).not.toEqual(rosters[1]);
       await act(async () => void (await dialog().comment("task-1", "hi")));
       await act(async () => void (await dialog().comment("task-6", "hi")));
@@ -1046,7 +1046,7 @@ describe("the board dialog over the feed", () => {
     it("finds a row's agent on the row's own team", async () => {
       everyTeam();
       for (const team of ["team-1", "team-2"]) {
-        const member = present(ws().panes.find((pane) => pane.team.teamId === team), `a member of ${team}`);
+        const member = present(project().panes.find((pane) => pane.team.teamId === team), `a member of ${team}`);
         expect(dialog().rowAgentAt(member.team.role, team).pane).toEqual({ kind: "pane", paneId: member.id });
       }
       await settle();
@@ -1062,7 +1062,7 @@ describe("the board dialog over the feed", () => {
       act(() => dialog().changeDraft((now) => ({ ...now, title: "Ship it" })));
       act(() => dialog().create());
       await settle();
-      expect(intents[0]).toMatchObject({ roster: teamRoster(ws(), "team-2"), op: { kind: "create", task: { teamId: "team-2" } } });
+      expect(intents[0]).toMatchObject({ roster: teamRoster(project(), "team-2"), op: { kind: "create", task: { teamId: "team-2" } } });
       expect(dialog().listKey).toBe("all");
     });
 

@@ -6,14 +6,14 @@
  *
  * The producers ride the command layer, not the store: they read the
  * publish result's `isNew` (D2's rule — from the IPC result, which
- * carries it) and the delete outcome, and they know the workspace
+ * carries it) and the delete outcome, and they know the project
  * lifetime for the typed source.
  */
 import { notify } from "../notificationCenter";
 import { artifactSource, type ArtifactEvent } from "./entryPoints";
 
 export interface ProducerDeps {
-  workspaces: () =>
+  projects: () =>
     | readonly { id: string; name: string }[]
     | null;
 }
@@ -24,30 +24,30 @@ export function announceArtifact(
   event: ArtifactEvent,
   deps: ProducerDeps,
 ): void {
-  const ws = deps
-    .workspaces()
-    ?.find((w) => w.id === event.workspaceId);
-  const wsName = ws?.name ?? event.workspaceId;
+  const project = deps
+    .projects()
+    ?.find((w) => w.id === event.projectId);
+  const projectName = project?.name ?? event.projectId;
   const source = artifactSource(event);
   if (event.kind === "published") {
     notify({
       title: `${event.paneLabel} published an artifact`,
-      body: `${event.slug} · ${wsName} — click to open it in the browser`,
+      body: `${event.slug} · ${projectName} — click to open it in the browser`,
       source,
       // Same-artifact publishes replace, never stack (a flapping slug
       // holds one slot). Deletes carry their own lane — see below.
-      tag: `artifacts:${event.workspaceId}:${event.slug}`,
+      tag: `artifacts:${event.projectId}:${event.slug}`,
     });
     return;
   }
   notify({
     title: `${event.paneLabel} removed an artifact`,
-    body: `${event.slug} · ${wsName}`,
+    body: `${event.slug} · ${projectName}`,
     source,
     // A DISTINCT tag from the publish announce: the center replaces
     // same-tag entries, and one shared tag would let a delete eat the
     // publish's slot (and a resurrection's republish eat the delete's)
     // — the true story needs both lanes.
-    tag: `artifacts-del:${event.workspaceId}:${event.slug}`,
+    tag: `artifacts-del:${event.projectId}:${event.slug}`,
   });
 }

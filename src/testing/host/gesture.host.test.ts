@@ -6,7 +6,7 @@ import type { CornerGestureAsk, GestureAsk, PinnedCorner, PinnedDivider, PinnedG
 import { gestureSides } from "../../components/deck/GestureLabels.test-support";
 import { startTerminalSurface } from "../../app/terminalSurface";
 import { NO_CALLS } from "../../app/terminalSurface.test-support";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { arrangementFrame } from "../../ipc/arrangement";
 import type { Corner } from "../../ipc/generated/arrangement/Corner";
 import type { Divider } from "../../ipc/generated/arrangement/Divider";
@@ -55,10 +55,10 @@ function dividerOf(shown: StageFrame, before: string, after: string): Divider {
   return divider;
 }
 
-/** `divider` of `team`'s frame `shown` pressed on `ws`'s stage, moving
+/** `divider` of `team`'s frame `shown` pressed on `project`'s stage, moving
  * with the boundaries linked to it. */
-const pressOf = (ws: WorkspaceRef, team: string, shown: StageFrame, divider: Divider): GestureAsk => ({
-  workspaceId: ws.id,
+const pressOf = (project: ProjectRef, team: string, shown: StageFrame, divider: Divider): GestureAsk => ({
+  projectId: project.id,
   team,
   ask: shown.ask,
   between: divider.between,
@@ -72,10 +72,10 @@ function dividerPicture(picture: PinnedGesture): PinnedDivider {
   return picture;
 }
 
-/** `corner` of `team`'s frame `shown` pressed on `ws`'s stage, its
+/** `corner` of `team`'s frame `shown` pressed on `project`'s stage, its
  * boundaries moving with those linked to them. */
-const cornerPressOf = (ws: WorkspaceRef, team: string, shown: StageFrame, corner: Corner): CornerGestureAsk => ({
-  workspaceId: ws.id,
+const cornerPressOf = (project: ProjectRef, team: string, shown: StageFrame, corner: Corner): CornerGestureAsk => ({
+  projectId: project.id,
   team,
   ask: shown.ask,
   corner,
@@ -129,15 +129,15 @@ describe("a divider's release, on the host", () => {
    * order — open on the stage, every member shown, nothing of it owed: no
    * command of it lands on the deck while the scenario reads it. */
   async function threeUp(d: Deck) {
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await d.upAndBound(lead);
     const team = d.pane(lead).team.teamId;
-    expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
+    expect(await d.runtime.stageActions.enterTeam(project.id, team)).toEqual(DONE);
     const first = await d.memberUp(team, "impl-1");
     const second = await d.memberUp(team, "impl-2");
     await host().until("the team is up, nothing of it owed", () => d.settled(), 15_000);
-    return { ws, team, lead, first, second };
+    return { project, team, lead, first, second };
   }
 
   /** Press the divider `ask` names; the press's picture once it is pinned. */
@@ -154,15 +154,15 @@ describe("a divider's release, on the host", () => {
 
   it("minimizes the side a release takes past its least size as Minimize Agent does — the deck written, its journal flushed, the plaque shown — and the plaque's Undo brings it back on the grid", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const gesture = d.runtime.stageGesture;
     // The even grid of three: the lead and the first in a row, the second
     // in a row of its own under them — the boundary over it between them.
-    const shown = shownNow(d, ws);
+    const shown = shownNow(d, project);
     const divider = dividerOf(shown, first, second);
     expect(divider.axis).toBe("down");
 
-    const { track } = await pinned(d, pressOf(ws, team, shown, divider));
+    const { track } = await pinned(d, pressOf(project, team, shown, divider));
     // Going down, the boundary shrinks the last row: its side the second
     // alone, minimized by a release past its least size.
     expect(track.after.side).toEqual([second]);
@@ -173,40 +173,40 @@ describe("a divider's release, on the host", () => {
     // The machine took the step its release asked — the shape as it was —
     // and the stage minimized its side by the same door as Minimize Agent.
     await flushed(host(), d);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual([second]);
-    const left = shownNow(d, ws);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]?.minimized).toEqual([second]);
+    const left = shownNow(d, project);
     expect(left.ask.view.hidden).toEqual([second]);
     expect(left.frame.tiles.map(({ pane }) => pane)).toEqual([lead, first]);
     const plaque = d.runtime.hints.current();
-    expect(plaque).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [second] } });
+    expect(plaque).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "minimized", panes: [second] } });
     if (plaque?.kind !== "shaped") throw new Error("no plaque in the hint channel");
 
     // The plaque's Undo: the second shown again, on the grid where it was.
     expect(await d.runtime.stageActions.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [second] } });
     await flushed(host(), d);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toBeUndefined();
-    expect(shownNow(d, ws).frame).toEqual(shown.frame);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]?.minimized).toBeUndefined();
+    expect(shownNow(d, project).frame).toEqual(shown.frame);
   });
 
   it("takes a release's plaque down once another boundary of the team is resized: the machine's one step of the team is the resize, not the minimize the plaque names", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const gesture = d.runtime.stageGesture;
     // The second minimized by a release past its least size: the plaque up.
-    const shown = shownNow(d, ws);
+    const shown = shownNow(d, project);
     const even = await shapeOf(d, team);
-    const minimized = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, first, second)));
+    const minimized = await pinned(d, pressOf(project, team, shown, dividerOf(shown, first, second)));
     await gesture.release(minimized.track.after.past);
     await flushed(host(), d);
-    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [second] } });
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "minimized", panes: [second] } });
     await shapeMovedFrom(host(), d, team, even);
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [second] });
 
     // The boundary between the lead and the first, dragged while it is up.
-    const left = shownNow(d, ws);
+    const left = shownNow(d, project);
     const mark = host().tape.length;
-    await pinned(d, pressOf(ws, team, left, dividerOf(left, lead, first)));
+    await pinned(d, pressOf(project, team, left, dividerOf(left, lead, first)));
     await gesture.release(FAR);
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
     expect((await shapeMovedFrom(host(), d, team, before))?.undo).toEqual({ kind: "resized" });
@@ -215,11 +215,11 @@ describe("a divider's release, on the host", () => {
 
   it("holds the boundary at the even grid near the press and writes nothing for a release there, and a release further as two shares of the divider's neighbours — the team's own shape, the press's picture kept until the stage holds the frame of the state it made", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const gesture = d.runtime.stageGesture;
     // The even grid of three: the divider between the lead and the first,
     // in their row.
-    const even = shownNow(d, ws);
+    const even = shownNow(d, project);
     const divider = dividerOf(even, lead, first);
     expect(divider.axis).toBe("across");
     const evenShape = await shapeOf(d, team);
@@ -229,7 +229,7 @@ describe("a divider's release, on the host", () => {
     // there: the door says nothing changed, the machine keeps no row of the
     // team, and nothing is shown — the stage's frame as it was.
     let mark = host().tape.length;
-    const near = await pinned(d, pressOf(ws, team, even, divider));
+    const near = await pinned(d, pressOf(project, team, even, divider));
     expect(trackPoint(near.track, NEAR)).toEqual({ by: 0, way: "after", mark: "equal" });
     await gesture.release(NEAR);
     expect(callsOf(host(), "arrangement_ask", mark)).toEqual([
@@ -238,7 +238,7 @@ describe("a divider's release, on the host", () => {
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "unchanged" } }]);
     expect(await shapeOf(d, team)).toEqual(evenShape);
     expect(d.runtime.hints.current()).toBeNull();
-    expect(shownNow(d, ws).frame).toEqual(even.frame);
+    expect(shownNow(d, project).frame).toEqual(even.frame);
 
     // Released further: the press's picture stays until the release's item
     // has ended, its view written once the frame of the state it made is
@@ -247,11 +247,11 @@ describe("a divider's release, on the host", () => {
     let shownAsItWent: StageFrame | null = null;
     const stop = gesture.subscribe(() => {
       if (gesture.getSnapshot() !== null) pictured = true;
-      else if (pictured && shownAsItWent === null) shownAsItWent = shownNow(d, ws);
+      else if (pictured && shownAsItWent === null) shownAsItWent = shownNow(d, project);
     });
     mark = host().tape.length;
     try {
-      const far = await pinned(d, pressOf(ws, team, even, divider));
+      const far = await pinned(d, pressOf(project, team, even, divider));
       expect(trackPoint(far.track, FAR)).toEqual({ by: FAR, way: "after", mark: "free" });
       await gesture.release(FAR);
     } finally {
@@ -277,18 +277,18 @@ describe("a divider's release, on the host", () => {
     expect([box(now, lead).height, box(now, first).height]).toEqual([box(was, lead).height, box(was, first).height]);
     expect(box(now, second)).toEqual(box(was, second));
     // That frame is the stage's still, and the frame door lays the team so.
-    expect(shownNow(d, ws)).toEqual(went);
+    expect(shownNow(d, project)).toEqual(went);
     const answer = await arrangementFrame([even.ask]);
     expect(answer.kind === "framed" ? answer.framed.frames : answer).toEqual([went.frame]);
   });
 
-  /** `source`'s conversation forked onto `team` of `ws`, as an agent asks
+  /** `source`'s conversation forked onto `team` of `project`, as an agent asks
    *  for it: the fork's pane once it is up and bound, nothing of it owed,
    *  and the stage showing it under `source` — halved with it. */
-  async function forkedUnder(d: Deck, ws: WorkspaceRef, team: string, source: string): Promise<string> {
+  async function forkedUnder(d: Deck, project: ProjectRef, team: string, source: string): Promise<string> {
     const sessionId = await d.upAndBound(source);
     const mark = host().tape.length;
-    const asked = await d.runtime.orchestrator.forkSession(ws.id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-4", team, asker: "agent" });
+    const asked = await d.runtime.orchestrator.forkSession(project.id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-4", team, asker: "agent" });
     if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
     const fork = asked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
@@ -296,7 +296,7 @@ describe("a divider's release, on the host", () => {
     await host().until("the fork is over, nothing of it owed", () => d.over(mark), 15_000);
     await host().until(
       "the stage shows the fork under its source",
-      () => shownNow(d, ws).frame.dividers.some(({ between, axis }) => between.before === source && between.after === fork && axis === "down"),
+      () => shownNow(d, project).frame.dividers.some(({ between, axis }) => between.before === source && between.after === fork && axis === "down"),
       15_000,
     );
     return fork;
@@ -304,25 +304,25 @@ describe("a divider's release, on the host", () => {
 
   it("stands each tile of the gesture's picture where the release lays it, a split inside a part that moves going its share of the way — no tile crossed or gone", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: WIDE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const third = await d.memberUp(team, "impl-3");
     await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
     const gesture = d.runtime.stageGesture;
 
     // The even grid of four — the lead and the first over the second and
     // the third — its boundary across, one line for both rows, 100 px right.
-    const even = shownNow(d, ws);
-    const across = await pinned(d, pressOf(ws, team, even, dividerOf(even, lead, first)));
+    const even = shownNow(d, project);
+    const across = await pinned(d, pressOf(project, team, even, dividerOf(even, lead, first)));
     expect(trackPoint(across.track, 100)).toEqual({ by: 100, way: "after", mark: "free" });
     await gesture.release(100);
     // The first forked: the fork under it, the two halves of its place.
-    const fork = await forkedUnder(d, ws, team, first);
+    const fork = await forkedUnder(d, project, team, first);
     expect(third).not.toBe(fork);
 
     // The boundary between the rows pushed 240 px up: it stands at the
     // first's and the fork's least size, 235 px up, each holding 72 × 4.
-    const shown = shownNow(d, ws);
-    const picture = await pinned(d, pressOf(ws, team, shown, dividerOf(shown, fork, second)));
+    const shown = shownNow(d, project);
+    const picture = await pinned(d, pressOf(project, team, shown, dividerOf(shown, fork, second)));
     const point = trackPoint(picture.track, -240);
     expect(point.way).toBe("before");
     expect(point.mark).not.toBe("past");
@@ -340,7 +340,7 @@ describe("a divider's release, on the host", () => {
     // Released there: the frame the stage shows of the state it made.
     await gesture.release(-240);
     expect([gesture.getSnapshot(), gesture.held()]).toEqual([null, false]);
-    const after = shownNow(d, ws);
+    const after = shownNow(d, project);
     const laid = boxesAt(
       after.frame.tiles.map((tile) => [tile.pane, tileStyle(tile)]),
       boundaryStyle(after.frame),
@@ -373,12 +373,12 @@ describe("a divider's release, on the host", () => {
 
   it("asks a corner's release as one item — both its boundaries one step of the team's shape, no plaque — each member it moves hearing one resize, to its tile's grid; Undo from the team's ⋯ takes both back in one step", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const panes = [lead, first, second];
     const gesture = d.runtime.stageGesture;
     // The even grid of three: the boundary between the lead and the first
     // ends on the one over the second — a T.
-    const even = shownNow(d, ws);
+    const even = shownNow(d, project);
     expect(even.frame.corners).toEqual([{ across: [{ before: lead, after: first }], down: [{ before: first, after: second }] }]);
     const [corner] = even.frame.corners;
     const evenShape = await shapeOf(d, team);
@@ -393,7 +393,7 @@ describe("a divider's release, on the host", () => {
     const asked = { frame: even.ask, area: STAGE, across: corner.across[0], down: corner.down[0], alone: false };
     const travel = { x: FAR, y: FAR_DOWN };
     const mark = host().tape.length;
-    const picture = await pinnedCorner(d, cornerPressOf(ws, team, even, corner));
+    const picture = await pinnedCorner(d, cornerPressOf(project, team, even, corner));
     expect(callsOf(host(), "arrangement_track", mark)[0]).toEqual({ ask: { kind: "corner", ...asked } });
     expect(cornerPoint(picture.corner, travel)).toEqual({ across: { by: FAR, way: "after", mark: "free" }, down: { by: FAR_DOWN, way: "after", mark: "free" } });
     await gesture.releaseCorner(travel);
@@ -412,7 +412,7 @@ describe("a divider's release, on the host", () => {
     // boundary across's travel, their row taller by the one down's, the
     // second's row shorter by it — and each program hears one resize, to
     // the grid its tile holds now.
-    const moved = shownNow(d, ws);
+    const moved = shownNow(d, project);
     const grown = grownFrom(even.frame, moved.frame);
     const wanted: [string, Size][] = [
       [lead, { width: FAR, height: FAR_DOWN }],
@@ -429,42 +429,42 @@ describe("a divider's release, on the host", () => {
     // Undo from the team's ⋯: one item asked, both boundaries back in one
     // step — the even grid, each program one resize back to its grid there.
     const undoMark = host().tape.length;
-    expect(await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" })).toEqual({
+    expect(await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "undo" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "undone", unhide: [] },
     });
     expect(callsOf(host(), "arrangement_ask", undoMark)).toEqual([{ team, intent: { kind: "undo" } }]);
     expect(await shapeMovedFrom(host(), d, team, resized)).toEqual(evenShape);
-    expect(shownNow(d, ws).frame).toEqual(even.frame);
+    expect(shownNow(d, project).frame).toEqual(even.frame);
     expect(resizesFrom(released, await saidAt(host(), d, evenGrids), panes)).toEqual([1, 1, 1]);
   });
 
   it("takes a release's plaque down once a corner of the team is resized: the machine's one step of the team is the corner's resize, not the minimize the plaque names", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const third = await d.memberUp(team, "impl-3");
     await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
     const gesture = d.runtime.stageGesture;
     // The even grid of four: the third minimized by a release past its
     // least size of the second row's boundary across, moved alone — the
     // plaque up.
-    const four = shownNow(d, ws);
+    const four = shownNow(d, project);
     const even = await shapeOf(d, team);
-    const minimized = await pinned(d, { ...pressOf(ws, team, four, dividerOf(four, second, third)), alone: true });
+    const minimized = await pinned(d, { ...pressOf(project, team, four, dividerOf(four, second, third)), alone: true });
     expect(minimized.track.after.side).toEqual([third]);
     await gesture.release(minimized.track.after.past);
     await flushed(host(), d);
-    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: [third] } });
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "minimized", panes: [third] } });
     await shapeMovedFrom(host(), d, team, even);
     const before = await shapeOf(d, team);
     expect(before?.undo).toEqual({ kind: "minimized", panes: [third] });
 
     // The corner of the three left — the boundary between the lead and the
     // first ends on the one over the second, a T — dragged while it is up.
-    const left = shownNow(d, ws);
+    const left = shownNow(d, project);
     expect(left.frame.corners).toEqual([{ across: [{ before: lead, after: first }], down: [{ before: first, after: second }] }]);
     const mark = host().tape.length;
-    await pinnedCorner(d, cornerPressOf(ws, team, left, left.frame.corners[0]));
+    await pinnedCorner(d, cornerPressOf(project, team, left, left.frame.corners[0]));
     await gesture.releaseCorner({ x: FAR, y: FAR_DOWN });
     expect(answersTo(host(), "arrangement_ask", mark)).toEqual([{ rev: expect.any(Number), outcome: { kind: "applied", step: { kind: "resized" } } }]);
     expect((await shapeMovedFrom(host(), d, team, before))?.undo).toEqual({ kind: "resized" });
@@ -473,14 +473,14 @@ describe("a divider's release, on the host", () => {
 
   it("minimizes the sides of both ways a corner's release takes past their least sizes in one step, as Minimize Agent does — the deck written, its journal flushed, one plaque shown — and the plaque's Undo brings them all back on the grid", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const { ws, team, lead, first, second } = await threeUp(d);
+    const { project, team, lead, first, second } = await threeUp(d);
     const third = await d.memberUp(team, "impl-3");
     await host().until("the four are up, nothing of them owed", () => d.settled(), 15_000);
     const gesture = d.runtime.stageGesture;
     // The even grid of four — the lead and the first over the second and
     // the third: the boundary between the rows ends on the one across from
     // either side — a cross.
-    const even = shownNow(d, ws);
+    const even = shownNow(d, project);
     expect(even.frame.corners).toEqual([
       {
         across: [
@@ -495,7 +495,7 @@ describe("a divider's release, on the host", () => {
     // Right past the least size of the column after the boundary across,
     // and down past that of the row after the one down: a release there
     // minimizes both sides, in the deck's order, each once — the lead left.
-    const { corner: tracks } = await pinnedCorner(d, cornerPressOf(ws, team, even, corner));
+    const { corner: tracks } = await pinnedCorner(d, cornerPressOf(project, team, even, corner));
     expect([tracks.across.after.side, tracks.down.after.side]).toEqual([
       [first, third],
       [second, third],
@@ -510,17 +510,17 @@ describe("a divider's release, on the host", () => {
     // was — and the stage minimized both sides by the same door as
     // Minimize Agent.
     await flushed(host(), d);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual(sides);
-    expect(shownNow(d, ws).frame.tiles.map(({ pane }) => pane)).toEqual([lead]);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]?.minimized).toEqual(sides);
+    expect(shownNow(d, project).frame.tiles.map(({ pane }) => pane)).toEqual([lead]);
     const plaque = d.runtime.hints.current();
-    expect(plaque).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "minimized", panes: sides } });
+    expect(plaque).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "minimized", panes: sides } });
     if (plaque?.kind !== "shaped") throw new Error("no plaque in the hint channel");
 
     // The plaque's Undo: all three shown again, on the grid where they were.
     expect(await d.runtime.stageActions.undoPlaque(plaque)).toEqual({ kind: "done", outcome: { kind: "undone", unhide: sides } });
     await flushed(host(), d);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toBeUndefined();
-    expect(shownNow(d, ws).frame).toEqual(even.frame);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]?.minimized).toBeUndefined();
+    expect(shownNow(d, project).frame).toEqual(even.frame);
   });
 });
 
@@ -662,7 +662,7 @@ describe("a divider's hold on the terminals, on the host", () => {
   }
 
   /**
-   * `wsId`'s stage as the page draws it, under the app's drag manager: the
+   * `projectId`'s stage as the page draws it, under the app's drag manager: the
    * grid of the frame its stage shows — the press's picture while a
    * gesture is pinned there — its lines as that frame lays them, and the
    * handles of its dividers and of its corners, each pressed into the
@@ -670,7 +670,7 @@ describe("a divider's hold on the terminals, on the host", () => {
    * on the grid. `boxOf` a pane is its tile's box as a browser lays the
    * tile's sides over the grid's lines as they stand.
    */
-  async function stageOn(d: Deck, wsId: string) {
+  async function stageOn(d: Deck, projectId: string) {
     // The deck's own modules: loaded after it started.
     const { useDividerDrag } = await import("../../app/useDividerDrag");
     const { useStageFrame } = await import("../../app/useStageFrame");
@@ -681,9 +681,9 @@ describe("a divider's hold on the terminals, on the host", () => {
     function Stage() {
       const now = useSyncExternalStore(d.runtime.deckStore.subscribe, d.runtime.deckStore.getSnapshot);
       const frames = useStageFrame(true);
-      const ws = now.workspaces.find((one) => one.id === wsId);
-      const shown = ws === undefined ? null : frames.of(ws, now.viewByWs[wsId]);
-      const drag = useDividerDrag(wsId, shown?.ask ?? null, () => null);
+      const project = now.projects.find((one) => one.id === projectId);
+      const shown = project === undefined ? null : frames.of(project, now.viewByProject[projectId]);
+      const drag = useDividerDrag(projectId, shown?.ask ?? null, () => null);
       const onGrid = drag.grid;
       const held = useCallback(
         (element: HTMLDivElement | null) => {
@@ -694,7 +694,7 @@ describe("a divider's hold on the terminals, on the host", () => {
       );
       drawn = shown;
       if (shown === null) return null;
-      const picture = drag.pinnedOn(wsId);
+      const picture = drag.pinnedOn(projectId);
       return createElement(
         "div",
         { className: "deck__grid", ref: held, style: boundaryStyle(shown.frame, picture?.rides) },
@@ -770,15 +770,15 @@ describe("a divider's hold on the terminals, on the host", () => {
    * go. */
   async function holdingOn(roles: readonly string[]) {
     const d = (deck = await startDeck(host(), {}, { measured: false }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     d.runtime.stageMeasure.set({ area: STAGE, n: null });
     const lead = await d.addAgent({ role: "lead" });
     const team = d.pane(lead).team.teamId;
     const members: string[] = [];
     for (const role of roles) members.push(await d.addAgent({ role, team }));
-    expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
-    const shown = shownNow(d, ws);
-    const stage = await stageOn(d, ws.id);
+    expect(await d.runtime.stageActions.enterTeam(project.id, team)).toEqual(DONE);
+    const shown = shownNow(d, project);
+    const stage = await stageOn(d, project.id);
 
     // The page's surface, held by the gesture's owner, as the page starts it.
     const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture: d.runtime.stageGesture }, d.runtime.hints);

@@ -12,7 +12,7 @@ use keepdeck_git::checkout::Checkout;
 use keepdeck_git_operations::infrastructure::review::{identify, ReviewFile, Selection};
 use keepdeck_git_operations::infrastructure::review_access::{Held, ReviewAccess};
 use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState, State};
-use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
+use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, ProjectId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
 use std::cell::OnceCell;
@@ -194,7 +194,7 @@ struct Live<'a> {
 fn live_session(
     state: &State,
     rows: &Sessions<Tag>,
-    workspace: &WorkspaceId,
+    project: &ProjectId,
     pane: PaneId,
 ) -> Option<SessionId> {
     let fact = state.starts.facts.as_ref()?.panes.get(&pane)?;
@@ -204,7 +204,7 @@ fn live_session(
     let session = state.sessions.get(&id)?;
     let owner = LaunchOwner::Pane { pane };
     let tag = rows.live_tag(id.0)?;
-    (session.workspace.as_ref() == Some(workspace)
+    (session.project.as_ref() == Some(project)
         && session.owner == owner
         && session.state == SessionState::Live
         && tag.owner == owner
@@ -226,7 +226,7 @@ impl Access {
     fn live<'a>(&'a self, caller: &'a Caller, target: &Target) -> Option<(Identity, Live<'a>)> {
         self.live_scope(
             caller,
-            &target.resource.workspace,
+            &target.resource.project,
             &target.resource.instance,
         )
     }
@@ -273,7 +273,7 @@ impl Access {
             else {
                 return None;
             };
-            // Even with the workspace root selected, bind the candidate's
+            // Even with the project root selected, bind the candidate's
             // team generation before queuing. A checkout can move away and back.
             if let Some(uuid) = assignment_uuid {
                 let (_, _, generation) =
@@ -302,10 +302,10 @@ impl Access {
     fn live_scope<'a>(
         &'a self,
         caller: &'a Caller,
-        workspace_id: &str,
+        project_id: &str,
         instance: &str,
     ) -> Option<(Identity, Live<'a>)> {
-        let mut source = Source::from(workspace_id);
+        let mut source = Source::from(project_id);
         let mut grant = None;
         let mut pane = None;
         let mut team = None;
@@ -319,7 +319,7 @@ impl Access {
             // and never wait for the store while holding it.
             let held = current.lock().ok()?;
             if held.as_ref()? != original
-                || original.workspace != workspace_id
+                || original.project != project_id
                 || original.instance != instance
                 || original.resource.is_empty()
             {
@@ -340,15 +340,15 @@ impl Access {
         self.gate.admit(&source).ok()?;
         let state = self.lifecycle.borrow();
         self.lifecycle.has_changed().ok()?;
-        let workspace = WorkspaceId(workspace_id.to_owned());
+        let project = ProjectId(project_id.to_owned());
         let machine = &state.value;
         if machine
             .forgotten
-            .source(&workspace, team.as_ref(), pane.as_ref())
+            .source(&project, team.as_ref(), pane.as_ref())
         {
             return None;
         }
-        let root = machine.live_roots().0.get(&workspace)?;
+        let root = machine.live_roots().0.get(&project)?;
         if root.instance != instance {
             return None;
         }
@@ -357,7 +357,7 @@ impl Access {
         let (subject, generation) = match caller {
             Caller::User { page, scope } => {
                 if let Some(scope) = scope {
-                    if scope.target().workspace != workspace || scope.target().instance != instance
+                    if scope.target().project != project || scope.target().instance != instance
                     {
                         return None;
                     }
@@ -388,10 +388,10 @@ impl Access {
                 }
                 let rows = self.sessions.borrow();
                 self.sessions.has_changed().ok()?;
-                if fact.workspace != workspace
+                if fact.project != project
                     || fact.instance != instance
                     || fact.team != team
-                    || live_session(machine, &rows.value, &workspace, pane)?
+                    || live_session(machine, &rows.value, &project, pane)?
                         != SessionId(original.session)
                 {
                     return None;
@@ -458,13 +458,13 @@ impl Authority for Access {
         Some(result)
     }
 
-    fn storage_workspace_visible(&self, guard: &Self::Guard<'_>, workspace: &str) -> bool {
+    fn storage_project_visible(&self, guard: &Self::Guard<'_>, project: &str) -> bool {
         guard.as_ref().is_some_and(|live| {
             !live
                 .state
                 .value
                 .forgotten
-                .source(&WorkspaceId(workspace.to_owned()), None, None)
+                .source(&ProjectId(project.to_owned()), None, None)
         })
     }
 
@@ -481,7 +481,7 @@ impl Authority for Access {
                 .collect();
         };
         let machine = &live.state.value;
-        let workspace = WorkspaceId(target.resource.workspace.clone());
+        let project = ProjectId(target.resource.project.clone());
         let unscoped = live.recipients.is_none().then(|| {
             machine.assignment_panes(recipients.iter().filter_map(review::recipient_uuid))
         });
@@ -494,13 +494,13 @@ impl Authority for Access {
             } else {
                 let pane = unscoped.as_ref()?.get(uuid).copied().flatten()?;
                 let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
-                let root = machine.live_roots().0.get(&workspace)?;
-                if fact.workspace != workspace
+                let root = machine.live_roots().0.get(&project)?;
+                if fact.project != project
                     || fact.instance != root.instance
                     || !root.teams.contains_key(&fact.team)
                     || machine
                         .forgotten
-                        .source(&workspace, Some(&fact.team), Some(&pane))
+                        .source(&project, Some(&fact.team), Some(&pane))
                 {
                     return None;
                 }
@@ -512,7 +512,7 @@ impl Authority for Access {
                 pane
             };
             let rows = &live.sessions.as_ref()?.value;
-            Some(if live_session(machine, rows, &workspace, pane).is_some() {
+            Some(if live_session(machine, rows, &project, pane).is_some() {
                 Presence::Ready
             } else {
                 Presence::Stopped
@@ -552,7 +552,7 @@ impl Authority for Access {
         operation: &Operation,
     ) -> Option<(Subject, Self::Guard<'a>)> {
         match (grant, operation) {
-            (Grant::Cleanup(expected), Operation::ForgetWorkspace { .. })
+            (Grant::Cleanup(expected), Operation::ForgetProject { .. })
                 if expected == operation =>
             {
                 Some((Subject::Lifecycle, None))
@@ -848,9 +848,9 @@ impl Discussions {
         })
     }
 
-    pub(crate) fn forget(&self, workspace: &str) -> Result<(), String> {
-        let grant = Grant::Cleanup(Operation::ForgetWorkspace {
-            workspace: workspace.to_owned(),
+    pub(crate) fn forget(&self, project: &str) -> Result<(), String> {
+        let grant = Grant::Cleanup(Operation::ForgetProject {
+            project: project.to_owned(),
         });
         let mut removed = false;
         let result = self.execute(grant, |answer| removed = answer == Ok(Reply::Forgotten));

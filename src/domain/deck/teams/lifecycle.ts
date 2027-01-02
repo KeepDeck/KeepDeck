@@ -2,7 +2,7 @@
  * A team's life: born with a directory (or a create heading for one),
  * renamed, joined and left, dissolved.
  *
- * Every transform is pure and total — an unknown workspace, team or pane,
+ * Every transform is pure and total — an unknown project, team or pane,
  * and a change the rules refuse, leave the list untouched and return the
  * SAME array. The refusals are also asked as questions ([`teamNameTaken`])
  * so a surface can say WHY before it dispatches; the transform still refuses
@@ -15,32 +15,32 @@
  */
 import { MAX_PANES } from "../layout";
 import type { PaneTeam } from "../panes/model";
-import type { Workspace } from "../workspaces";
+import type { Project } from "../projects";
 import { startAt } from "../roots";
 import { findTeam, findTeamByName, membersOf, teamsOf } from "./collection";
 import { autoTeamName, type Team, type TeamLocation, type TeamSource } from "./model";
-import { mapWorkspaceTeams, setMembership } from "./transforms";
+import { mapProjectTeams, setMembership } from "./transforms";
 
 /**
- * The auto name for a team in `ws`: "Team N" for the first N, counting on
- * from how many teams the workspace has, that no other team there holds.
+ * The auto name for a team in `project`: "Team N" for the first N, counting on
+ * from how many teams the project has, that no other team there holds.
  * Read from the names, never from ids: an id is a random token and says
  * nothing about how many teams came before. `except` is a team being
  * renamed, whose own name does not count against it.
  */
-export function nextAutoTeamName(ws: Workspace, except?: string): string {
-  let n = teamsOf(ws).filter((team) => team.id !== except).length + 1;
-  while (teamNameTaken(ws, autoTeamName(n), except)) n += 1;
+export function nextAutoTeamName(project: Project, except?: string): string {
+  let n = teamsOf(project).filter((team) => team.id !== except).length + 1;
+  while (teamNameTaken(project, autoTeamName(n), except)) n += 1;
   return autoTeamName(n);
 }
 
-/** Whether `name` is held by a team in the workspace other than `except`. */
+/** Whether `name` is held by a team in the project other than `except`. */
 export function teamNameTaken(
-  ws: Workspace,
+  project: Project,
   name: string,
   except?: string,
 ): boolean {
-  const holder = findTeamByName(ws, name);
+  const holder = findTeamByName(project, name);
   return holder !== undefined && holder.id !== except;
 }
 
@@ -52,15 +52,15 @@ export function teamNameTaken(
  * [`teamNameTaken`] before ever reaching this.
  */
 export function createTeam(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   team: Team & { location: TeamLocation },
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  if (!ws) return workspaces;
-  if (!team.name.trim()) return workspaces;
-  if (findTeam(ws, team.id) || teamNameTaken(ws, team.name)) return workspaces;
-  return mapWorkspaceTeams(workspaces, workspaceId, (teams) => [...teams, team]);
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  if (!project) return projects;
+  if (!team.name.trim()) return projects;
+  if (findTeam(project, team.id) || teamNameTaken(project, team.name)) return projects;
+  return mapProjectTeams(projects, projectId, (teams) => [...teams, team]);
 }
 
 /** The team's background worktree create landed: pin it to the created
@@ -68,16 +68,16 @@ export function createTeam(
  * proven, and drop the card. SAME array for a gone team or one that was not
  * provisioning. */
 export function resolveTeamProvisioning(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   teamId: string,
   { source, ...worktree }: { cwd: string; branch: string; source?: TeamSource | null },
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const team = ws ? findTeam(ws, teamId) : undefined;
-  if (!team || team.location.kind !== "provisioning") return workspaces;
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const team = project ? findTeam(project, teamId) : undefined;
+  if (!team || team.location.kind !== "provisioning") return projects;
   const location: TeamLocation = { kind: "attached", ...worktree };
-  return workspaces.map((row) => row.id !== workspaceId ? row : {
+  return projects.map((row) => row.id !== projectId ? row : {
     ...row,
     teams: row.teams?.map((candidate) => candidate.id === teamId ? { ...candidate, location, source: source ?? null } : candidate),
     panes: row.panes.map((pane) => pane.team.teamId === teamId && pane.start?.kind === "pending"
@@ -90,17 +90,17 @@ export function resolveTeamProvisioning(
  * or clear it (`null`) when a Retry starts. SAME array for a gone or
  * non-provisioning team and when the error already equals the target. */
 export function setTeamProvisioningError(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   teamId: string,
   error: string | null,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const team = ws ? findTeam(ws, teamId) : undefined;
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const team = project ? findTeam(project, teamId) : undefined;
   const card = team?.location.kind === "provisioning" ? team.location : null;
-  if (!card || (card.error ?? null) === error) return workspaces;
+  if (!card || (card.error ?? null) === error) return projects;
   const { error: _old, ...rest } = card;
-  return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
+  return mapProjectTeams(projects, projectId, (teams) =>
     teams.map((candidate) =>
       candidate.id === teamId
         ? { ...candidate, location: error === null ? rest : { ...rest, error } }
@@ -110,21 +110,21 @@ export function setTeamProvisioningError(
 }
 
 /** Rename a team. Panes are not touched — they hold the id. An empty name
- * reverts to [`autoTeamName`], the reset-on-empty contract `workspaceName`
+ * reverts to [`autoTeamName`], the reset-on-empty contract `projectName`
  * has; a name another team holds is refused with the SAME array. */
 export function renameTeam(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   teamId: string,
   name: string,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const team = ws ? findTeam(ws, teamId) : undefined;
-  if (!ws || !team) return workspaces;
-  const next = name.trim() || nextAutoTeamName(ws, teamId);
-  if (next === team.name) return workspaces;
-  if (teamNameTaken(ws, next, teamId)) return workspaces;
-  return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const team = project ? findTeam(project, teamId) : undefined;
+  if (!project || !team) return projects;
+  const next = name.trim() || nextAutoTeamName(project, teamId);
+  if (next === team.name) return projects;
+  if (teamNameTaken(project, next, teamId)) return projects;
+  return mapProjectTeams(projects, projectId, (teams) =>
     teams.map((candidate) =>
       candidate.id === teamId ? { ...candidate, name: next } : candidate,
     ),
@@ -150,25 +150,25 @@ export function renameTeam(
  * array too.
  */
 export function settleRoster(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   teamId: string,
   name: string,
   members: readonly { paneId: string; role: string; roleId: string | null }[],
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const team = ws ? findTeam(ws, teamId) : undefined;
-  if (!ws || !team) return workspaces;
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const team = project ? findTeam(project, teamId) : undefined;
+  if (!project || !team) return projects;
   const next = name.trim();
-  if (!next || teamNameTaken(ws, next, teamId)) return workspaces;
-  const roster = membersOf(ws, teamId);
-  if (roster.length !== members.length) return workspaces;
+  if (!next || teamNameTaken(project, next, teamId)) return projects;
+  const roster = membersOf(project, teamId);
+  if (roster.length !== members.length) return projects;
   const seatOf = new Map<string, PaneTeam>();
   for (const member of members) {
     const address = member.role.trim();
-    if (!address) return workspaces;
-    if (seatOf.has(member.paneId)) return workspaces;
-    if (!roster.some((pane) => pane.id === member.paneId)) return workspaces;
+    if (!address) return projects;
+    if (seatOf.has(member.paneId)) return projects;
+    if (!roster.some((pane) => pane.id === member.paneId)) return projects;
     seatOf.set(member.paneId, { teamId, role: address, roleId: member.roleId });
   }
   const moves = (pane: { id: string; team: PaneTeam }) => {
@@ -176,18 +176,18 @@ export function settleRoster(
     return seat !== undefined && (pane.team.role !== seat.role || pane.team.roleId !== seat.roleId);
   };
   const rolesChange = roster.some(moves);
-  if (next === team.name && !rolesChange) return workspaces;
+  if (next === team.name && !rolesChange) return projects;
   const renamed =
     next === team.name
-      ? workspaces
-      : mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
+      ? projects
+      : mapProjectTeams(projects, projectId, (teams) =>
           teams.map((candidate) =>
             candidate.id === teamId ? { ...candidate, name: next } : candidate,
           ),
         );
   if (!rolesChange) return renamed;
   return renamed.map((candidate) =>
-    candidate.id !== workspaceId
+    candidate.id !== projectId
       ? candidate
       : {
           ...candidate,
@@ -211,22 +211,22 @@ export function settleRoster(
  * off a team only by closing.
  */
 export function joinTeam(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   teamId: string,
   role: string,
   roleId: string | null,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const team = ws ? findTeam(ws, teamId) : undefined;
-  const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-  if (!ws || !team || !pane) return workspaces;
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const team = project ? findTeam(project, teamId) : undefined;
+  const pane = project?.panes.find((candidate) => candidate.id === paneId);
+  if (!project || !team || !pane) return projects;
   const address = role.trim();
-  if (!address) return workspaces;
+  if (!address) return projects;
   const alreadyOn = pane.team.teamId === teamId;
-  if (!alreadyOn && membersOf(ws, teamId).length >= MAX_PANES) return workspaces;
-  return setMembership(workspaces, workspaceId, paneId, { teamId, role: address, roleId }, alreadyOn ? pane.start : startAt(team.location));
+  if (!alreadyOn && membersOf(project, teamId).length >= MAX_PANES) return projects;
+  return setMembership(projects, projectId, paneId, { teamId, role: address, roleId }, alreadyOn ? pane.start : startAt(team.location));
 }
 
 /**
@@ -236,15 +236,15 @@ export function joinTeam(
  * decisions this transform must never make on its own.
  */
 export function dissolveTeam(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   teamId: string,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  if (!ws || !findTeam(ws, teamId) || membersOf(ws, teamId).length > 0) {
-    return workspaces;
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  if (!project || !findTeam(project, teamId) || membersOf(project, teamId).length > 0) {
+    return projects;
   }
-  return mapWorkspaceTeams(workspaces, workspaceId, (teams) =>
+  return mapProjectTeams(projects, projectId, (teams) =>
     teams.filter((candidate) => candidate.id !== teamId),
   );
 }

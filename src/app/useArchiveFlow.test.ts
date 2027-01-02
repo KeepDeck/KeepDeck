@@ -2,19 +2,19 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
-import { createWorkspaceInstance, type WorkspaceRef } from "../domain/workspaceInstance";
+import { createProjectInstance, type ProjectRef } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import { useArchiveFlow, type ArchiveFlow } from "./useArchiveFlow";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const ws = (id: string, over: Partial<Workspace> = {}): Workspace =>
+const project = (id: string, over: Partial<Project> = {}): Project =>
   seatOnRoot({
     id,
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name: id === "ws-1" ? "Web" : "Site",
     folders: [{ id: "root", path: `/${id}` }],
     worktreeBaseDir: null,
@@ -26,30 +26,30 @@ const offer = (stops: string[]): Preview => ({ refusal: null, stops, folders: []
 describe("useArchiveFlow", () => {
   let root: Root;
   let flow: ArchiveFlow;
-  let deck: Workspace[];
+  let deck: Project[];
   const preview = vi.fn<(intent: Intent) => Promise<Preview>>();
-  const archive = vi.fn<(ref: WorkspaceRef) => Promise<IntentOutcome>>();
+  const archive = vi.fn<(ref: ProjectRef) => Promise<IntentOutcome>>();
   const onRefused = vi.fn();
 
-  function Probe({ workspaces }: { workspaces: Workspace[] }) {
-    flow = useArchiveFlow({ workspaces, preview, archive, onRefused });
+  function Probe({ projects }: { projects: Project[] }) {
+    flow = useArchiveFlow({ projects, preview, archive, onRefused });
     return null;
   }
-  const render = () => act(() => root.render(createElement(Probe, { workspaces: deck })));
-  /** Ask about `wsId`, and let the machine's preview come back. */
-  const request = (wsId: string) => act(async () => flow.request(wsId));
+  const render = () => act(() => root.render(createElement(Probe, { projects: deck })));
+  /** Ask about `projectId`, and let the machine's preview come back. */
+  const request = (projectId: string) => act(async () => flow.request(projectId));
 
   beforeEach(() => {
-    preview.mockReset().mockImplementation((intent) => Promise.resolve(offer(intent.kind === "archive" ? [`${intent.workspace}-p`] : [])));
-    archive.mockReset().mockResolvedValue({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } });
+    preview.mockReset().mockImplementation((intent) => Promise.resolve(offer(intent.kind === "archive" ? [`${intent.project}-p`] : [])));
+    archive.mockReset().mockResolvedValue({ kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } });
     onRefused.mockReset();
-    deck = [ws("ws-1"), ws("ws-2")];
+    deck = [project("ws-1"), project("ws-2")];
     root = createRoot(document.body.appendChild(document.createElement("div")));
     render();
   });
   afterEach(() => act(() => root.unmount()));
 
-  it("asks first, and archives the exact workspace it asked about only on confirm", async () => {
+  it("asks first, and archives the exact project it asked about only on confirm", async () => {
     await request("ws-1");
     expect(flow.confirming?.title).toBe("Archive project “Web”?");
     expect(archive).not.toHaveBeenCalled();
@@ -62,7 +62,7 @@ describe("useArchiveFlow", () => {
   it("opens the confirm on the machine's word: the agents its preview says the archive stops", async () => {
     preview.mockResolvedValue(offer(["a", "b", "c"]));
     await request("ws-1");
-    expect(preview).toHaveBeenCalledWith({ kind: "archive", workspace: "ws-1" });
+    expect(preview).toHaveBeenCalledWith({ kind: "archive", project: "ws-1" });
     expect(flow.confirming?.message).toMatch(/^3 agents stop\./);
   });
 
@@ -95,7 +95,7 @@ describe("useArchiveFlow", () => {
     expect(archive).not.toHaveBeenCalled();
   });
 
-  it("takes its confirm down when the workspace is archived or closed elsewhere meanwhile", async () => {
+  it("takes its confirm down when the project is archived or closed elsewhere meanwhile", async () => {
     await request("ws-1");
     deck = [{ ...deck[0], archived: { at: "2026-11-16T00:00:00.000Z", phase: "archiving" } }, deck[1]];
     render();
@@ -109,8 +109,8 @@ describe("useArchiveFlow", () => {
     expect(archive).not.toHaveBeenCalled();
   });
 
-  it("never asks about a workspace already archived", async () => {
-    deck = [ws("ws-1", { archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } })];
+  it("never asks about a project already archived", async () => {
+    deck = [project("ws-1", { archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } })];
     render();
     await request("ws-1");
     expect(flow.confirming).toBeNull();

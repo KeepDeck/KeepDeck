@@ -1,5 +1,5 @@
-/** The tasks a person opened last in a workspace, by uid, the latest first:
- * kept in the workspace's view, offered by the spotlight. */
+/** The tasks a person opened last in a project, by uid, the latest first:
+ * kept in the project's view, offered by the spotlight. */
 import { toFront } from "../../domain/idList";
 import { AROUND_ROWS } from "./aroundView";
 import type { HeldBoard } from "./boardView";

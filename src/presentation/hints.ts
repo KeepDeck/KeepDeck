@@ -22,7 +22,7 @@ import { standsOnGrid } from "./stage/onStage";
  * why. */
 export type Hint =
   | { kind: "stageFailed"; fault: FrameFaultCode }
-  | { kind: "shaped"; workspaceId: string; team: string; step: UndoKind }
+  | { kind: "shaped"; projectId: string; team: string; step: UndoKind }
   | { kind: "shapeRefused"; refusal: Refusal }
   | { kind: "shapeUnanswered" }
   | { kind: "shapeUnshown" }
@@ -77,10 +77,10 @@ export function hintView(hint: Hint): HintView {
  * longer names what its Undo takes back. */
 export type ShapeHint = { kind: "show"; hint: Hint } | PlaqueDown;
 
-/** The plaque of `workspaceId`'s `team` taken down (`ShapeHint`). */
-export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string };
+/** The plaque of `projectId`'s `team` taken down (`ShapeHint`). */
+export type PlaqueDown = { kind: "plaqueDown"; projectId: string; team: string };
 
-/** What the end of an item of `workspaceId`'s `team`'s shape does to the
+/** What the end of an item of `projectId`'s `team`'s shape does to the
  * hint over the deck, or nothing: the plaque shown for a shape applied —
  * but a divider's resize and a tile moved by its header, whose change
  * stands under the hand that made it, its Undo in the team's ⋯: each shows
@@ -94,25 +94,25 @@ export type PlaqueDown = { kind: "plaqueDown"; workspaceId: string; team: string
  * stage's. A shape undone — from the team's ⋯ as from the
  * plaque — takes the team's plaque down: its Undo is spent. The shape
  * unchanged, and the runtime gone, do nothing. */
-export function hintOfShape(workspaceId: string, team: string, answer: ShapeResult, view?: PaneVisibilityView): ShapeHint | null {
+export function hintOfShape(projectId: string, team: string, answer: ShapeResult, view?: PaneVisibilityView): ShapeHint | null {
   switch (answer.kind) {
     case "done": {
-      if (answer.outcome.kind === "undone") return { kind: "plaqueDown", workspaceId, team };
+      if (answer.outcome.kind === "undone") return { kind: "plaqueDown", projectId, team };
       if (answer.outcome.kind !== "applied") return null;
       const step = answer.outcome.step;
       // The person may have shown minimized panes from the tray before acknowledgement.
       if (step.kind === "minimized" && !step.panes.some((pane) => listsPane(view?.minimized, pane) && !standsOnGrid(view, pane))) {
-        return { kind: "plaqueDown", workspaceId, team };
+        return { kind: "plaqueDown", projectId, team };
       }
       switch (step.kind) {
         case "resized":
         case "moved":
         case "swapped":
-          return { kind: "plaqueDown", workspaceId, team };
+          return { kind: "plaqueDown", projectId, team };
         case "evenGrid":
         case "leadOthers":
         case "minimized":
-          return { kind: "show", hint: { kind: "shaped", workspaceId, team, step } };
+          return { kind: "show", hint: { kind: "shaped", projectId, team, step } };
       }
     }
     case "refused":
@@ -135,7 +135,7 @@ export function hintOfShape(workspaceId: string, team: string, answer: ShapeResu
  * whose plaque it takes down goes; another team's, and any other hint,
  * stay. */
 export function takenDownByShape(hint: Hint, end: PlaqueDown): boolean {
-  return hint.kind === "shaped" && hint.workspaceId === end.workspaceId && hint.team === end.team;
+  return hint.kind === "shaped" && hint.projectId === end.projectId && hint.team === end.team;
 }
 
 /** The person's input a hole hands its agent: a key, Cmd held or not, or

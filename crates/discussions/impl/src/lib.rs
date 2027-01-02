@@ -1,5 +1,5 @@
 //! Run one Store on the host's serialized database worker. Access to the
-//! workspace and source stays with the host's authority.
+//! project and source stays with the host's authority.
 mod domain;
 mod infrastructure;
 

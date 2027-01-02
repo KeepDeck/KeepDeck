@@ -45,9 +45,9 @@ export interface Host {
   home: string;
   /** The process id of the app's current launch. */
   pid(): number;
-  /** A folder for the test's workspaces and repositories. */
+  /** A folder for the test's projects and repositories. */
   work: string;
-  /** An independent folder for a second workspace. */
+  /** An independent folder for a second project. */
   otherWork: string;
   /** A folder for the worktrees the test's teams are given. */
   trees: string;

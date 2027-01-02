@@ -309,12 +309,12 @@ export { declaredKeys, mergeSectionValues } from "./settings.ts";
 export type {
   PaneSnapshot,
   TeamSnapshot,
-  WorkspaceRef,
-  WorkspaceSnapshot,
+  ProjectRef,
+  ProjectSnapshot,
 } from "./snapshots.ts";
 export { openPluginTerminal } from "./terminal.ts";
 export type { PluginResources } from "./resources.ts";
-export type { PluginKV, PluginStorage, PluginWorkspaces } from "./storage.ts";
+export type { PluginKV, PluginStorage, PluginProjects } from "./storage.ts";
 export {
   oneAtATime,
   publishCopy,

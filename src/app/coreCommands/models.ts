@@ -12,7 +12,7 @@ import { MODEL_COMMAND_WORDS as words, modelRefusalWords, modelsListed, type Mod
 import type { ModelCatalogs } from "../modelCatalogs";
 import { requiredStr, str } from "./args";
 import type { CoreCommandDeps } from ".";
-import { targetAgentType, targetTeam, targetWorkspace } from "./targets";
+import { targetAgentType, targetTeam, targetProject } from "./targets";
 
 /**
  * The model an agent is started on, as the commands take it, and the list an
@@ -88,16 +88,16 @@ export function registerModelCommands(
       title: words.list,
       args: [
         { name: "agentType", type: "string", required: true, description: words.agentType },
-        { name: "workspace", type: "string", required: true, description: "Project name or id" },
+        { name: "project", type: "string", required: true, description: "Project name or id" },
         { name: "team", type: "string", description: words.team },
       ],
       run: async (args) => {
-        const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
+        const project = targetProject(deps.deck(), requiredStr(args, "project"));
         const team = str(args, "team");
         const agent = targetAgentType(deps.agents(), requiredStr(args, "agentType"));
-        const cwd = team !== undefined ? teamFolder(targetTeam(ws, team)) : ws.folders.length === 1 ? ws.folders[0].path : null;
+        const cwd = team !== undefined ? teamFolder(targetTeam(project, team)) : project.folders.length === 1 ? project.folders[0].path : null;
         if (cwd === null) throw refused({ kind: "teamRequired" });
-        const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd };
+        const place = { agent, project: { id: project.id, instance: project.instance }, cwd };
         return modelsListed(agent, await askInTime(deps.models, place, "held"));
       },
     }),

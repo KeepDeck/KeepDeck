@@ -20,9 +20,9 @@ const answer = (p: McpCommandPort, line: string) => handleMcpLine(p, IDENTITY, l
 
 const SPAWN: CommandInfo = {
   id: "agent.spawn",
-  title: "Spawn an agent in a workspace",
+  title: "Spawn an agent in a project",
   args: [
-    { name: "workspace", type: "string", required: true, description: "Target" },
+    { name: "project", type: "string", required: true, description: "Target" },
     { name: "task", type: "string", description: "Initial prompt" },
   ],
 };
@@ -120,10 +120,10 @@ describe("handleMcpLine — tools", () => {
       type: "object",
       additionalProperties: false,
       properties: {
-        workspace: { type: "string", description: "Target" },
+        project: { type: "string", description: "Target" },
         task: { type: "string", description: "Initial prompt" },
       },
-      required: ["workspace"],
+      required: ["project"],
     });
     // No required args → no required key at all (an empty array is noise).
     expect(close.inputSchema).toEqual({ type: "object", properties: {}, additionalProperties: false });
@@ -134,11 +134,11 @@ describe("handleMcpLine — tools", () => {
     const reply = await parse(
       answer(p, request(5, "tools/call", {
         name: "agent_spawn",
-        arguments: { workspace: "api" },
+        arguments: { project: "api" },
       })),
     );
     expect(p.bind).toHaveBeenCalledWith(CALLER);
-    expect(p.execute).toHaveBeenCalledWith("agent.spawn", { workspace: "api" });
+    expect(p.execute).toHaveBeenCalledWith("agent.spawn", { project: "api" });
     expect(reply.result.isError).toBe(false);
     expect(JSON.parse(reply.result.content[0].text)).toEqual({ paneId: "p1" });
   });
@@ -147,27 +147,27 @@ describe("handleMcpLine — tools", () => {
     const p = port();
     p.execute.mockResolvedValueOnce({
       ok: false,
-      error: { code: "failed", message: "no active workspace" },
+      error: { code: "failed", message: "no active project" },
     });
     const reply = await parse(
       answer(p, request(6, "tools/call", { name: "agent_spawn" })),
     );
     expect(reply.error).toBeUndefined();
     expect(reply.result.isError).toBe(true);
-    expect(reply.result.content[0].text).toBe("no active workspace");
+    expect(reply.result.content[0].text).toBe("no active project");
   });
 
   it("argument problems surface as invalid-params protocol errors", async () => {
     const p = port();
     p.execute.mockResolvedValueOnce({
       ok: false,
-      error: { code: "invalid-args", message: 'missing required argument "workspace"' },
+      error: { code: "invalid-args", message: 'missing required argument "project"' },
     });
     const reply = await parse(
       answer(p, request(7, "tools/call", { name: "agent_spawn" })),
     );
     expect(reply.error.code).toBe(-32602);
-    expect(reply.error.message).toContain("workspace");
+    expect(reply.error.message).toContain("project");
   });
 
   it("an unknown tool is refused without touching the registry", async () => {

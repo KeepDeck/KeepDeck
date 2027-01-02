@@ -1,6 +1,6 @@
 //! The app-wide log sink.
 //!
-//! Every `log::*!` call in the workspace — library crates included — lands
+//! Every `log::*!` call in the project — library crates included — lands
 //! here via `tauri-plugin-log`. One file per run (`keepdeck-<pid>.log` under
 //! `<keepdeck_home>/logs`), so concurrent instances (dev build + bundled app,
 //! several windows) never race each other's rotation: a file has exactly one

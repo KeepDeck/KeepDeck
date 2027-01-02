@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRuntimeProvider } from "../../app/runtimeContext";
-import { SEARCH_DELAY_MS, appliedAs, boardNavigation, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedWorkspaces } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardNavigation, boardRig, createAgentStatusTracker, exampleDetails, tasksEnableStatus, teamedProjects } from "../../app/testing";
 import { details, heard } from "../../ipc/generated/tasks/feedExamples";
 import type { SessionMention } from "../../ipc/history";
 import type { Answered } from "../../ipc/generated/tasks/Answered";
@@ -24,7 +24,7 @@ import { addLabel, removeBlocker, removeLabel } from "../../presentation/tasks/c
 import { NO_QUERY } from "../../presentation/tasks/queryView";
 import { PERSON, notAppliedWords, refusalWords } from "../../presentation/tasks/refusalWords";
 import { DIALOG_WORDS, FIELD_WORDS, LADDER_WORDS, NEW_TASK_LABEL, POOL_LABEL, focusAfter, type BoardTarget, type TaskFocus } from "../../presentation/tasks";
-import type { TasksBy, Workspace } from "../../domain/deck";
+import type { TasksBy, Project } from "../../domain/deck";
 import type { SessionRecord } from "../../domain/journal";
 import { DEFAULT_SETTINGS, type Settings } from "../../domain/settings";
 import type { ArtifactsRegistryReadPort } from "../../app/artifacts/registryRead";
@@ -40,7 +40,7 @@ import { pointerEvent } from "../../ui/dragManager.test-support";
 
 // The registry's reads are a port the dialog is handed; the open-by-identity
 // ladder is doubled at its IPC edge so a click on an attachment is observed.
-const openArtifact = vi.hoisted(() => vi.fn(async (_workspaceId: string, _ref: string | null) => "http://x"));
+const openArtifact = vi.hoisted(() => vi.fn(async (_projectId: string, _ref: string | null) => "http://x"));
 vi.mock("../../app/artifacts/useArtifactOpener", () => ({ useArtifactOpener: () => openArtifact }));
 import { present } from "@keepdeck/plugin-api/testing";
 
@@ -54,7 +54,7 @@ vi.mock("../../app/useAgentLifecycle", () => ({
   useAgentLifecycle: (pane: string | null) => (pane === null ? null : pane === machine.down ? { kind: "exited" } : { kind: "running" }),
 }));
 
-/** What the workspace published, or a store that refuses or never answers. */
+/** What the project published, or a store that refuses or never answers. */
 const registry: { rows: { id: string; title: string }[] | "refuses" | "silent" } = { rows: [] };
 const artifactReads: ArtifactsRegistryReadPort = {
   list: async () => {
@@ -72,7 +72,7 @@ const onOpenUrl = vi.fn();
 const settingsStore = vi.hoisted(() => ({ current: null as Settings | null }));
 vi.mock("../../app/useSettings", async () => (await import("../../app/testing")).settingsHooksOver(settingsStore));
 
-/** What is folded as the deck keeps it — the workspace's view's — here
+/** What is folded as the deck keeps it — the project's view's — here
  * plain values the dialog's writes replace. */
 const deckView = { tasksBy: "status" as TasksBy, foldedEpics: [] as readonly string[], foldedGroups: {} as Readonly<Record<string, readonly string[]>>, recentTasks: [] as readonly string[] };
 const recentTasks = (rerender: () => void) => ({
@@ -105,17 +105,17 @@ const flush = () => act(async () => {});
 let host: HTMLDivElement;
 let root: Root;
 let focus: TaskFocus | null;
-/** Task `taskId` of the workspace the dialog is shown first. */
-const on = (taskId: string): TaskFocus => ({ workspaceId: "ws-1", taskId });
+/** Task `taskId` of the project the dialog is shown first. */
+const on = (taskId: string): TaskFocus => ({ projectId: "ws-1", taskId });
 /** The team the stage has open, as App hands it to the dialog. */
 let stageTeam: string | null;
 /** The team whose board a card's line opened. */
 let target: BoardTarget | null = null;
-/** The workspace a notification took the person from, as App names it. */
+/** The project a notification took the person from, as App names it. */
 let backTo: string | null = null;
 const onBack = vi.fn();
 const panes = { goTo: vi.fn(), typeInto: vi.fn(async () => "taken" as const) };
-/** The workspace's recorded sessions, and what a transcript reads. */
+/** The project's recorded sessions, and what a transcript reads. */
 let records: SessionRecord[] = [];
 const transcript = vi.fn(async () => ({ entries: [{ role: "user" as const, text: "Take task-2" }] }));
 const sessionIndex = { revision: 1, ensureFresh: () => {}, transcript };
@@ -201,9 +201,9 @@ const freshRows = () => [...document.querySelectorAll(".tasks__link-row--fresh .
  * rest is answered from the examples, or by `doors`. */
 function offeringRig(offered: Partial<Record<PickerAsk["kind"], string[]>>, doors: Parameters<typeof boardRig>[0] = {}) {
   const rig: ReturnType<typeof boardRig> = boardRig({
-    task: (ws, id, read) => {
-      if (read.kind !== "candidates") return exampleDetails(rig.feed, ws, id);
-      const { life, version } = present(rig.feed.view(ws), "the board shown");
+    task: (project, id, read) => {
+      if (read.kind !== "candidates") return exampleDetails(rig.feed, project, id);
+      const { life, version } = present(rig.feed.view(project), "the board shown");
       return Promise.resolve({ life, version, rev: null, answer: { kind: "candidates", candidates: { offered: offered[read.pick.kind] ?? [], refused: [] } } });
     },
     ...doors,
@@ -256,26 +256,26 @@ function heardDelta(life: number, from: number): Published {
   return present(heard.find((message) => message.kind === "delta" && message.life === life && message.from === from), `a Delta of ${life} from ${from}`);
 }
 
-/** The dialog over `rig`'s boards, shown `workspace`; returns its render,
- * which takes the next workspace. The boards are on. */
-function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = teamedWorkspaces()[0], strict = false, onClose = vi.fn()) {
-  let workspace = initial;
+/** The dialog over `rig`'s boards, shown `project`; returns its render,
+ * which takes the next project. The boards are on. */
+function mount(rig: ReturnType<typeof boardRig>, initial: Project | null = teamedProjects()[0], strict = false, onClose = vi.fn()) {
+  let project = initial;
   // The page's one drag manager, as the app's root hands it.
   const drags = createDragManager();
-  const render = (next?: Workspace) => {
-    if (next) workspace = next;
+  const render = (next?: Project) => {
+    if (next) project = next;
     const dialog = createElement(TasksDialog, {
-      navigation: boardNavigation(workspace),
+      navigation: boardNavigation(project),
       tasks: rig.access,
       artifactReads,
       onOpenUrl,
-      workspace,
+      project,
       stageTeam,
       target,
       focus,
       // As the modal router keeps it.
-      onFocus: (workspaceId: string, taskId: string | null) => {
-        focus = focusAfter(focus, workspaceId, taskId);
+      onFocus: (projectId: string, taskId: string | null) => {
+        focus = focusAfter(focus, projectId, taskId);
         render();
       },
       onClose,
@@ -295,8 +295,8 @@ function mount(rig: ReturnType<typeof boardRig>, initial: Workspace | null = tea
 }
 
 /** A rig shown `message` with the dialog mounted over it. */
-async function shown(message: Published, rig = boardRig(), workspace: Workspace | null = teamedWorkspaces()[0], strict = false, onClose = vi.fn()) {
-  const render = mount(rig, workspace, strict, onClose);
+async function shown(message: Published, rig = boardRig(), project: Project | null = teamedProjects()[0], strict = false, onClose = vi.fn()) {
+  const render = mount(rig, project, strict, onClose);
   render();
   act(() => rig.feed.opened());
   act(() => rig.publish(message));
@@ -787,7 +787,7 @@ describe("TasksDialog", () => {
       ran(1);
       focus = on("task-2");
       const onClose = vi.fn();
-      await shown(board(), boardRig(), teamedWorkspaces()[0], false, onClose);
+      await shown(board(), boardRig(), teamedProjects()[0], false, onClose);
       await act(async () => present(lines()[0], "the session").click());
       const viewer = () => document.querySelector(".tasks__transcript .browser__viewer");
       expect(viewer()?.textContent).toContain("Take task-2");
@@ -942,7 +942,7 @@ describe("TasksDialog", () => {
     expect(buttons().map((one) => one.textContent)).toEqual(expect.arrayContaining(["+ filter", "label: docs ✕"]));
   });
 
-  it("keeps the list's folds across closing and opening the dialog — the team's, in the workspace's view", async () => {
+  it("keeps the list's folds across closing and opening the dialog — the team's, in the project's view", async () => {
     const rig = boardRig();
     await shown(shownAt(1, 9), rig);
     const heading = (label: string) => groupHeading(label);
@@ -1237,8 +1237,8 @@ describe("TasksDialog", () => {
 
   it("creates project work before the first team exists, with no role or team to pick", async () => {
     stageTeam = null;
-    const [workspace] = teamedWorkspaces();
-    const { rig } = await shown(shownAt(1, 1), boardRig(), { ...workspace, teams: [], panes: [] });
+    const [project] = teamedProjects();
+    const { rig } = await shown(shownAt(1, 1), boardRig(), { ...project, teams: [], panes: [] });
     expect(teamPicked()).toBe("All teams");
     await press("+ Task");
     expect(pickerNamed(FIELD_WORDS.assignee)).toBeNull();
@@ -1660,7 +1660,7 @@ describe("TasksDialog", () => {
       await shown(
         shownAt(3, 5),
         finding([{ id: "task-1", title: [{ text: "Write", hit: true }, { text: " the whole brief", hit: false }] }, { id: "task-4", snippet: { from: { kind: "brief" }, pieces: [{ text: "…to ", hit: false }, { text: "write", hit: true }] } }]),
-        teamedWorkspaces()[0],
+        teamedProjects()[0],
         false,
         onClose,
       );
@@ -1684,7 +1684,7 @@ describe("TasksDialog", () => {
     it("lets Escape take the card first, then the text, and a letter typed walks no row", async () => {
       const onClose = vi.fn();
       focus = on("task-1");
-      await shown(shownAt(3, 5), finding([{ id: "task-1" }]), teamedWorkspaces()[0], false, onClose);
+      await shown(shownAt(3, 5), finding([{ id: "task-1" }]), teamedProjects()[0], false, onClose);
       await search("write");
       act(() => void field().dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", bubbles: true, cancelable: true })));
       expect(card()).toBe("Task task-1");
@@ -1980,7 +1980,7 @@ describe("TasksDialog", () => {
       const secondPage = async (text: string) => {
         focus = on("task-2");
         const rig = boardRig({
-          paletteSearch: async (_ws, _text, _teams, range) => {
+          paletteSearch: async (_project, _text, _teams, range) => {
             const head = viewAt(4, 27, range?.start ? "task-6" : "task-9").head;
             return { life: 4, version: 28, rev: 1, answer: {
               hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
@@ -2002,7 +2002,7 @@ describe("TasksDialog", () => {
       it("does not retarget Enter to a priority change when a board update invalidates a later page", async () => {
         const { rig, publish, first } = await secondPage("high");
         expect(first).toBe("Priority: High");
-        publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: heldAt(4, 27).snapshot } });
+        publish({ kind: "board", project: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: heldAt(4, 27).snapshot } });
         await enter();
         await waitSearch();
         expect(names()).toContain("Priority: High");
@@ -2092,12 +2092,12 @@ describe("TasksDialog", () => {
       it("links it with the open one", async () => {
         focus = on("task-2");
         const rig = boardRig({
-          task: (ws, id, read) =>
+          task: (project, id, read) =>
             read.kind === "links"
               ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
               : read.kind === "candidates"
                 ? Promise.resolve({ life: 4, version: 27, rev: null, answer: { kind: "candidates", candidates: { offered: id === "task-9" ? ["task-2"] : [], refused: [] } } })
-                : exampleDetails(rig.feed, ws, id),
+                : exampleDetails(rig.feed, project, id),
         });
         await shown(shownAt(4, 27), rig);
         await find("9");
@@ -2202,11 +2202,11 @@ describe("TasksDialog", () => {
       expect(typed()).toEqual(WRITTEN);
     });
 
-    it("is its workspace's: another shows none, and it is there on the way back", async () => {
+    it("is its project's: another shows none, and it is there on the way back", async () => {
       const { render } = await shown(shownAt(1, 9));
       await press("+ Task");
       await write();
-      const [first] = teamedWorkspaces();
+      const [first] = teamedProjects();
       render({ ...first, id: "ws-3" });
       await flush();
       expect(typed()).toBeNull();
@@ -2371,7 +2371,7 @@ describe("TasksDialog", () => {
 
   it("the form can be put away three ways — Discard, + Task again, Escape — and Escape does not take the dialog with it", async () => {
     const onClose = vi.fn();
-    await shown(shownAt(1, 5), boardRig(), teamedWorkspaces()[0], false, onClose);
+    await shown(shownAt(1, 5), boardRig(), teamedProjects()[0], false, onClose);
     const formOpen = () => document.querySelector('aside[aria-label="New task"]') !== null;
     act(() => button("+ Task").click());
     await flush();
@@ -2394,7 +2394,7 @@ describe("TasksDialog", () => {
 
   it("an open task is put away by Close, by pressing its card again, or by Escape — which does not take the dialog", async () => {
     const onClose = vi.fn();
-    await shown(shownAt(1, 5), boardRig(), teamedWorkspaces()[0], false, onClose);
+    await shown(shownAt(1, 5), boardRig(), teamedProjects()[0], false, onClose);
     const panel = () => document.querySelector('aside[aria-label="Task task-1"]');
     act(() => rowOpens()[0].click());
     await flush();
@@ -2447,8 +2447,8 @@ describe("TasksDialog", () => {
     const restoreShort = pinListViewport("tasks__detail-body", 400, 440, 40);
     onTestFinished(restoreShort);
     const rig = boardRig({
-      task: async (ws, id, read) => {
-        const answered = await exampleDetails(rig.feed, ws, id);
+      task: async (project, id, read) => {
+        const answered = await exampleDetails(rig.feed, project, id);
         if (read.kind !== "details" || answered.answer.kind !== "details") return answered;
         const comments = Array.from({ length: 300 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
         return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
@@ -2470,8 +2470,8 @@ describe("TasksDialog", () => {
   /** The card over a task whose brief and one comment say `body` and `said`. */
   async function shownSaying(body: string, said: string, log?: () => LogChange[]) {
     const rig = boardRig({
-      task: async (ws, id, read) => {
-        const answered = await exampleDetails(rig.feed, ws, id);
+      task: async (project, id, read) => {
+        const answered = await exampleDetails(rig.feed, project, id);
         if (read.kind !== "details" || answered.answer.kind !== "details") return answered;
         const comments = [{ n: 1, at: 1_000, from: "lead", body: said }];
         const { task } = answered.answer;
@@ -2688,10 +2688,10 @@ describe("TasksDialog", () => {
       const thread: { said: number; last: string; handIn: HandIn | null } = { said: 60, last: "lead", handIn: null };
       let waiting: (() => void)[] = [];
       const rig = boardRig({
-        task: async (ws, id, read) => {
+        task: async (project, id, read) => {
           if (read.kind !== "details") return new Promise(() => {});
           await new Promise<void>((resolve) => waiting.push(resolve));
-          const answered = await exampleDetails(rig.feed, ws, id);
+          const answered = await exampleDetails(rig.feed, project, id);
           if (answered.answer.kind !== "details") return answered;
           const comments = Array.from({ length: thread.said }, (_, i) => ({
             n: i + 1, at: 1_000 + i, from: i + 1 === thread.said ? thread.last : "lead",
@@ -2911,10 +2911,10 @@ describe("TasksDialog", () => {
     expect(team().closest("[inert]")).not.toBeNull();
   });
 
-  it("names the workspace whole in its tip, and leads back to the one a notification took the person from", async () => {
+  it("names the project whole in its tip, and leads back to the one a notification took the person from", async () => {
     backTo = "Site";
     await shown(shownAt(1, 5));
-    expect(document.querySelector(".tasks__place")?.getAttribute("title")).toBe(teamedWorkspaces()[0]?.name);
+    expect(document.querySelector(".tasks__place")?.getAttribute("title")).toBe(teamedProjects()[0]?.name);
     act(() => present(document.querySelector<HTMLButtonElement>(".tasks__back"), "Back").click());
     expect(onBack).toHaveBeenCalledTimes(1);
   });
@@ -3006,7 +3006,7 @@ describe("TasksDialog", () => {
       deckView.tasksBy = "parent";
     });
 
-    it("is chosen by the switch, in the workspace's view, and has the team's folds and filter by status as they were", async () => {
+    it("is chosen by the switch, in the project's view, and has the team's folds and filter by status as they were", async () => {
       deckView.tasksBy = "status";
       await shown(deep);
       await click(groupHeading("To do"));
@@ -3185,7 +3185,7 @@ describe("TasksDialog", () => {
 
   it("a press not yet a drag leaves Escape to the dialog: it peels the dialog's layer, and nothing flies", async () => {
     const onClose = vi.fn();
-    await shown(shownAt(1, 9), boardRig(), teamedWorkspaces()[0], false, onClose);
+    await shown(shownAt(1, 9), boardRig(), teamedProjects()[0], false, onClose);
     act(() => void pointerAt("pointerdown", rowOpen("Review the brief"), 10, 10));
     await flush();
     escapeOn();
@@ -3197,7 +3197,7 @@ describe("TasksDialog", () => {
   it("Escape puts a drag back — nothing moves, nothing closes, and the release's click opens nothing", async () => {
     const rig = boardRig();
     const onClose = vi.fn();
-    await shown(shownAt(1, 9), rig, teamedWorkspaces()[0], false, onClose);
+    await shown(shownAt(1, 9), rig, teamedProjects()[0], false, onClose);
     act(() => void pointerAt("pointerdown", rowOpens()[0], 10, 10));
     await flush();
     act(() => void pointerAt("pointermove", window, 40, 40));
@@ -3218,7 +3218,7 @@ describe("TasksDialog", () => {
 
   it("under StrictMode one release is one move: the drop's IO runs outside any React updater", async () => {
     const rig = boardRig();
-    await shown(shownAt(1, 9), rig, teamedWorkspaces()[0], true);
+    await shown(shownAt(1, 9), rig, teamedProjects()[0], true);
     act(() => {
       pointerAt("pointerdown", rowOpen("Write the whole brief"), 10, 10);
     });
@@ -3352,12 +3352,12 @@ describe("TasksDialog", () => {
     const restorePalette = pinListViewport("palette__list", 400, 640, 34);
     onTestFinished(restorePalette);
     const rig = boardRig({
-      task: (ws, id, read) =>
+      task: (project, id, read) =>
         read.kind === "links"
           ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
-            : exampleDetails(rig.feed, ws, id),
+            : exampleDetails(rig.feed, project, id),
     });
     focus = on("task-5");
     const { publish } = await shown(shownAt(3, 3), rig);
@@ -3453,8 +3453,8 @@ describe("TasksDialog", () => {
 
   it("a card just opened by a sign stands at its top, its links in view there under its fields", async () => {
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: async (ws, id, asked) => {
-        const answered = await exampleDetails(rig.feed, ws, id);
+      task: async (project, id, asked) => {
+        const answered = await exampleDetails(rig.feed, project, id);
         if (asked.kind !== "details" || answered.answer.kind !== "details") return answered;
         const comments = Array.from({ length: 40 }, (_, at) => ({ n: at + 1, at: 1_000 + at, from: "lead", body: `Word ${at + 1}` }));
         return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
@@ -3474,10 +3474,10 @@ describe("TasksDialog", () => {
     focus = on("task-2");
     const read: string[] = [];
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: async (ws, id, asked) => {
+      task: async (project, id, asked) => {
         if (asked.kind !== "details") return new Promise(() => {});
         read.push(id);
-        const answered = await exampleDetails(rig.feed, ws, id);
+        const answered = await exampleDetails(rig.feed, project, id);
         if (answered.answer.kind !== "details") return answered;
         return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, body: "It leans on task-2.", comments: [{ n: 1, at: 1_000, from: "lead", body: "The last word." }] } } };
       },
@@ -3507,10 +3507,10 @@ describe("TasksDialog", () => {
   it("shows a work's parent at a glance where the pointer rests on its heading, with no card open — read once, no other tip there — and a press opens it", async () => {
     const read: string[] = [];
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: async (ws, id, asked) => {
+      task: async (project, id, asked) => {
         if (asked.kind !== "details") return new Promise(() => {});
         read.push(id);
-        return exampleDetails(rig.feed, ws, id);
+        return exampleDetails(rig.feed, project, id);
       },
     });
     await shown(shownAt(3, 5), rig);
@@ -3538,8 +3538,8 @@ describe("TasksDialog", () => {
     focus = on("task-2");
     const comments = Array.from({ length: 60 }, (_, i) => ({ n: i + 1, at: 1_000 + i, from: "lead", body: `note ${i + 1}` }));
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: async (ws, id, read) => {
-        const answered = await exampleDetails(rig.feed, ws, id);
+      task: async (project, id, read) => {
+        const answered = await exampleDetails(rig.feed, project, id);
         if (read.kind !== "details" || answered.answer.kind !== "details") return new Promise(() => {});
         return { ...answered, answer: { kind: "details", task: { ...answered.answer.task, comments } } };
       },
@@ -3591,12 +3591,12 @@ describe("TasksDialog", () => {
   it("takes a task that waits on it off again by a press on its chosen row", async () => {
     onTestFinished(pinListViewport("palette__list", 400, 640, 34));
     const rig = boardRig({
-      task: (ws, id, read) =>
+      task: (project, id, read) =>
         read.kind === "links"
           ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
             ? Promise.resolve({ life: 1, version: 9, rev: null, answer: { kind: "candidates", candidates: { offered: [], refused: [] } } })
-            : exampleDetails(rig.feed, ws, id),
+            : exampleDetails(rig.feed, project, id),
     });
     focus = on("task-1");
     await shown(shownAt(1, 9), rig);
@@ -3616,12 +3616,12 @@ describe("TasksDialog", () => {
     const restorePalette = pinListViewport("palette__list", 400, 640, 34);
     onTestFinished(restorePalette);
     const rig = boardRig({
-      task: (ws, id, read) =>
+      task: (project, id, read) =>
         read.kind === "links"
           ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "links", links: { canAddDependant: true, chainStarts: [] } } })
           : read.kind === "candidates"
             ? Promise.resolve({ life: 3, version: 3, rev: null, answer: { kind: "candidates", candidates: { offered: ["task-4"], refused: [] } } })
-            : exampleDetails(rig.feed, ws, id),
+            : exampleDetails(rig.feed, project, id),
     });
     focus = on("task-5");
     await shown(shownAt(3, 3), rig);
@@ -3674,20 +3674,20 @@ describe("TasksDialog", () => {
     expect(rowTitles()).toEqual(["Ship the site"]);
   });
 
-  it("another workspace under the open dialog opens its board from ITS stage, not the old choice", async () => {
+  it("another project under the open dialog opens its board from ITS stage, not the old choice", async () => {
     const rig = boardRig();
-    const [ws] = teamedWorkspaces();
+    const [project] = teamedProjects();
     // The same teams under another id: without the remount the old choice
     // (web) would still name a team there and keep the board on it.
-    const twin = { ...ws, id: "ws-3" };
+    const twin = { ...project, id: "ws-3" };
     stageTeam = "team-2";
-    const { render, publish } = await shown(shownAt(1, 1), rig, ws);
+    const { render, publish } = await shown(shownAt(1, 1), rig, project);
     expect(teamPicked()).toBe("web");
-    // A board new to its workspace holds nothing of it — no task, no team's
+    // A board new to its project holds nothing of it — no task, no team's
     // facts — so the machine publishes ws-3's as it published ws-1's.
     const empty = shownAt(1, 1);
     if (empty.kind !== "board") throw new Error("a Board at 1@1");
-    publish({ ...empty, ws: twin.id });
+    publish({ ...empty, project: twin.id });
     stageTeam = "team-1";
     render(twin);
     await flush();
@@ -3763,53 +3763,53 @@ describe("TasksDialog", () => {
     expect(await reopened("team-1")).toBe("api");
   });
 
-  it("a board opened by a team's line starts on that team, and another workspace under it on ITS stage's", async () => {
+  it("a board opened by a team's line starts on that team, and another project under it on ITS stage's", async () => {
     const rig = boardRig();
-    const [ws] = teamedWorkspaces();
-    // The same teams under another id: a target without its workspace
+    const [project] = teamedProjects();
+    // The same teams under another id: a target without its project
     // would keep the new board on web.
-    const twin = { ...ws, id: "ws-3" };
+    const twin = { ...project, id: "ws-3" };
     stageTeam = "team-1";
-    target = { workspaceId: "ws-1", teamId: "team-2" };
-    const { render, publish } = await shown(shownAt(1, 1), rig, ws);
+    target = { projectId: "ws-1", teamId: "team-2" };
+    const { render, publish } = await shown(shownAt(1, 1), rig, project);
     expect(teamPicked()).toBe("web");
     const empty = shownAt(1, 1);
     if (empty.kind !== "board") throw new Error("a Board at 1@1");
-    publish({ ...empty, ws: twin.id });
+    publish({ ...empty, project: twin.id });
     render(twin);
     await flush();
     expect(teamPicked()).toBe("api");
   });
 
-  describe("a workspace switched under an open card", () => {
-    /** The first workspace's board shown as at 2@`version`, and a second
-     * workspace whose board holds tasks of its own under the same ids. */
+  describe("a project switched under an open card", () => {
+    /** The first project's board shown as at 2@`version`, and a second
+     * project whose board holds tasks of its own under the same ids. */
     async function twoBoards(rig = boardRig(), version = 15) {
-      const [ws] = teamedWorkspaces();
-      const other = { ...ws, id: "ws-3" };
-      const { render, publish } = await shown(shownAt(2, version), rig, ws);
+      const [project] = teamedProjects();
+      const other = { ...project, id: "ws-3" };
+      const { render, publish } = await shown(shownAt(2, version), rig, project);
       const theirs = shownWith(2, version, (tasks) =>
         tasks.map((task) => ({ ...task, head: { ...task.head, uid: `other-${task.head.uid}`, title: `Other: ${task.head.title}` } })),
       );
       if (theirs.kind !== "board") throw new Error(`a Board at 2@${version}`);
-      publish({ ...theirs, ws: other.id });
-      const show = async (next: Workspace) => {
+      publish({ ...theirs, project: other.id });
+      const show = async (next: Project) => {
         render(next);
         await flush();
       };
-      return { ws, other, show };
+      return { project, other, show };
     }
     const card = () => document.querySelector("aside.tasks__detail");
     const cardTitle = () => card()?.querySelector(".tasks__detail-title")?.textContent;
 
     it("closes the card instead of opening the other project's task of the same number, and opens it again on the way back", async () => {
       focus = on("task-1");
-      const { ws, other, show } = await twoBoards();
+      const { project, other, show } = await twoBoards();
       expect(cardTitle()).toBe("Write the whole brief");
       await show(other);
       expect(rowTitles()).toContain("Other: Write the whole brief");
       expect(card()).toBeNull();
-      await show(ws);
+      await show(project);
       expect(cardTitle()).toBe("Write the whole brief");
     });
 
@@ -3823,13 +3823,13 @@ describe("TasksDialog", () => {
       expect(teamPicked()).toBe("api");
     });
 
-    it("a click on the task of the same number there opens it, for that workspace", async () => {
+    it("a click on the task of the same number there opens it, for that project", async () => {
       focus = on("task-1");
       const { other, show } = await twoBoards();
       await show(other);
       act(() => rowOpen("Other: Write the whole brief").click());
       await flush();
-      expect(focus).toEqual({ workspaceId: "ws-3", taskId: "task-1" });
+      expect(focus).toEqual({ projectId: "ws-3", taskId: "task-1" });
       expect(cardTitle()).toBe("Other: Write the whole brief");
     });
 
@@ -3969,8 +3969,8 @@ describe("TasksDialog", () => {
     const gate = new Promise<void>((resolve) => (release = resolve));
     let asked = 0;
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: async (ws, id, read) => {
-        const answered = await exampleDetails(rig.feed, ws, id);
+      task: async (project, id, read) => {
+        const answered = await exampleDetails(rig.feed, project, id);
         if (read.kind === "mentions") {
           // The first two times: as the card opens, and as the list does.
           if (id !== "task-1" || ++asked > 2) return new Promise(() => {});
@@ -4017,8 +4017,8 @@ describe("TasksDialog", () => {
   it("says why the mentions were not read in their list, and asks again as it is opened", async () => {
     const answers: (() => Promise<Answered<PageAnswer>>)[] = [];
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: (ws, id, read) => {
-        if (read.kind !== "mentions") return exampleDetails(rig.feed, ws, id);
+      task: (project, id, read) => {
+        if (read.kind !== "mentions") return exampleDetails(rig.feed, project, id);
         return answers.shift()?.() ?? new Promise(() => {});
       },
     });
@@ -4039,7 +4039,7 @@ describe("TasksDialog", () => {
   it("starts a card opened again with no mentions when they were not read before, not with that failure", async () => {
     let fails = true;
     const rig: ReturnType<typeof boardRig> = boardRig({
-      task: (ws, id, read) => (read.kind !== "mentions" ? exampleDetails(rig.feed, ws, id) : fails ? Promise.reject(new Error("the bridge is down")) : new Promise(() => {})),
+      task: (project, id, read) => (read.kind !== "mentions" ? exampleDetails(rig.feed, project, id) : fails ? Promise.reject(new Error("the bridge is down")) : new Promise(() => {})),
     });
     focus = on("task-1");
     await shown(shownAt(1, 9), rig);
@@ -4369,8 +4369,8 @@ describe("TasksDialog", () => {
   });
 
   it("offers the team filter with a single team", async () => {
-    const [ws] = teamedWorkspaces();
-    await shown(shownAt(1, 5), boardRig(), { ...ws, teams: [present(ws.teams, "the workspace's teams")[0]] });
+    const [project] = teamedProjects();
+    await shown(shownAt(1, 5), boardRig(), { ...project, teams: [present(project.teams, "the project's teams")[0]] });
     expect(teamPicked()).toBe("api");
   });
 
@@ -4394,9 +4394,9 @@ describe("TasksDialog", () => {
   });
 
   it("tells in plain words of a holder with no pane to go to", async () => {
-    const [ws] = teamedWorkspaces();
+    const [project] = teamedProjects();
     focus = on("task-4");
-    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), boardRig(), { ...ws, panes: ws.panes.filter((pane) => pane.id !== "pane-2") });
+    await shown(shownAt(LAST_LIFE.life, LAST_LIFE.version), boardRig(), { ...project, panes: project.panes.filter((pane) => pane.id !== "pane-2") });
     const state = present(document.querySelector<HTMLElement>(".tasks__holding .tasks__holder-state"), "how its holder stands");
     expect([state.textContent?.trim(), state.title, state.closest("button")]).toEqual(["not on the team", "No impl-1 on the team", null]);
     expect(document.querySelectorAll(".tasks__holding button")).toHaveLength(1);
@@ -4429,7 +4429,7 @@ describe("TasksDialog", () => {
     expect(document.activeElement?.className).toBe("tasks__detail-body");
   });
 
-  it("walks the ladder: no workspace, the boards not open, an empty board", async () => {
+  it("walks the ladder: no project, the boards not open, an empty board", async () => {
     await shown(shownAt(1, 1), boardRig(), null);
     expect(text()).toContain("No project open");
     act(() => root.unmount());

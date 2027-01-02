@@ -22,7 +22,7 @@ describe("Files preview service", () => {
     const install = { source: "files", manifest: parsed.manifest, load: async () => probe };
     const d = await startDeck(h, {}, { plugins: [install] });
     try {
-      await d.workspaceUp();
+      await d.projectUp();
       await d.runtime.plugins.pluginHost.setEnabled(manifest.id, true);
       const open = present(ports[0], "built-in activation");
       const image = join(h.work, "icon.png");

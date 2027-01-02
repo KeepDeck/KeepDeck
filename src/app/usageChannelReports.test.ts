@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asNonEmptyString, isJsonRecord, type AgentModel, type UsageCall } from "@keepdeck/plugin-api";
 import type { BridgeReport } from "../ipc/bridgeReport";
 import { onAgentReport } from "../ipc/agentReport";
-import { deckState, workspace } from "../domain/deck/reducer.testSupport";
+import { deckState, project } from "../domain/deck/reducer.testSupport";
 import { createDeckActions } from "./deckActions";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { createPaneAttribution } from "./paneAttribution";
@@ -43,7 +43,7 @@ beforeEach(() => {
     hear = listener;
     return () => {};
   });
-  deck = createDeckStore(deckState({ workspaces: [workspace("ws-1", ["pane-1"])], activeId: "ws-1" }));
+  deck = createDeckStore(deckState({ projects: [project("ws-1", ["pane-1"])], activeId: "ws-1" }));
   usage = createPaneUsage();
   usage.registerNormalizer("codex", (payload, at) =>
     isJsonRecord(payload) && payload.used === true
@@ -55,7 +55,7 @@ beforeEach(() => {
       : null,
   );
   models = createPaneModels(createDeckActions(deck).conversationRan);
-  const attribution = createPaneAttribution({ workspaces: () => [], reports: () => true, swapSources: () => [] });
+  const attribution = createPaneAttribution({ projects: () => [], reports: () => true, swapSources: () => [] });
   vi.spyOn(attribution, "admitsReport").mockReturnValue(true);
   createAgentReportsLane(
     {

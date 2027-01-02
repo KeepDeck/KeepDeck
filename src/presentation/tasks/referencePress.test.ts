@@ -3,7 +3,7 @@ import type { BoardView, ViewStage } from "./boardView";
 import { heldAt } from "./published.test-support";
 import { referencePress } from "./referencePress";
 
-const at = (stage: ViewStage): BoardView => ({ ws: "ws-1", life: 1, version: 9, stage });
+const at = (stage: ViewStage): BoardView => ({ project: "ws-1", life: 1, version: 9, stage });
 
 describe("a press on a task's number in a terminal", () => {
   const held = at({ kind: "ready", board: heldAt(1, 9).board });

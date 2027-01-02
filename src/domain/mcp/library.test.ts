@@ -27,30 +27,30 @@ const http: McpServerBody = {
 };
 
 describe("scopes", () => {
-  it("compares by kind and workspace", () => {
+  it("compares by kind and project", () => {
     expect(sameMcpScope({ kind: "global" }, { kind: "global" })).toBe(true);
-    expect(sameMcpScope({ kind: "global" }, { kind: "workspace", wsId: "ws-1" })).toBe(false);
+    expect(sameMcpScope({ kind: "global" }, { kind: "project", projectId: "ws-1" })).toBe(false);
     expect(
-      sameMcpScope({ kind: "workspace", wsId: "ws-1" }, { kind: "workspace", wsId: "ws-1" }),
+      sameMcpScope({ kind: "project", projectId: "ws-1" }, { kind: "project", projectId: "ws-1" }),
     ).toBe(true);
     expect(
-      sameMcpScope({ kind: "workspace", wsId: "ws-1" }, { kind: "workspace", wsId: "ws-2" }),
+      sameMcpScope({ kind: "project", projectId: "ws-1" }, { kind: "project", projectId: "ws-2" }),
     ).toBe(false);
   });
 
   it("reads a stored row's two columns as one scope, and keys it", () => {
-    expect(mcpScopeOf({ scope: "global", wsId: null })).toEqual({ kind: "global" });
-    expect(mcpScopeOf({ scope: "workspace", wsId: "ws-3" })).toEqual({
-      kind: "workspace",
-      wsId: "ws-3",
+    expect(mcpScopeOf({ scope: "global", projectId: null })).toEqual({ kind: "global" });
+    expect(mcpScopeOf({ scope: "project", projectId: "ws-3" })).toEqual({
+      kind: "project",
+      projectId: "ws-3",
     });
-    // A workspace row with no id matches no real workspace.
-    expect(mcpScopeOf({ scope: "workspace", wsId: null })).toEqual({
-      kind: "workspace",
-      wsId: "",
+    // A project row with no id matches no real project.
+    expect(mcpScopeOf({ scope: "project", projectId: null })).toEqual({
+      kind: "project",
+      projectId: "",
     });
     expect(mcpScopeKey({ kind: "global" })).toBe("global");
-    expect(mcpScopeKey({ kind: "workspace", wsId: "ws-3" })).toBe("ws:ws-3");
+    expect(mcpScopeKey({ kind: "project", projectId: "ws-3" })).toBe("project:ws-3");
   });
 });
 

@@ -138,7 +138,7 @@ pub(crate) fn opened(path: String, bytes: Vec<u8>, size: u64, version: String) -
 #[ts(export, export_to = "filePreview/")]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewTarget {
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub team: Option<String>,
     #[ts(type = "number")]
@@ -152,7 +152,7 @@ pub struct PreviewTarget {
 
 impl PreviewTarget {
     fn matches(&self, binding: &Binding) -> bool {
-        self.workspace == binding.workspace
+        self.project == binding.project
             && self.instance == binding.instance
             && self.team == binding.team
             && self.assigned_at == binding.directory.assigned_at
@@ -165,7 +165,7 @@ impl PreviewTarget {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub(crate) struct Binding {
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub team: Option<String>,
     pub directory: LiveDirectory,
@@ -176,13 +176,13 @@ pub(crate) struct Binding {
 
 impl Binding {
     fn new(
-        workspace: &keepdeck_lifecycle_api::WorkspaceId,
+        project: &keepdeck_lifecycle_api::ProjectId,
         instance: &str,
         team: Option<String>,
         directory: &LiveDirectory,
     ) -> Self {
         Self {
-            workspace: workspace.0.clone(),
+            project: project.0.clone(),
             instance: instance.to_owned(),
             team,
             directory: directory.clone(),
@@ -215,14 +215,14 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
     let path = path_name(path);
     let mut best = None;
     let mut depth = 0;
-    for (id, ws) in roots.0.iter() {
-        let at_folder = |dir: &LiveDirectory| ws.folders.values().any(|folder| root_name(&folder.cwd) == root_name(&dir.cwd));
-        let teams = ws
+    for (id, project) in roots.0.iter() {
+        let at_folder = |dir: &LiveDirectory| project.folders.values().any(|folder| root_name(&folder.cwd) == root_name(&dir.cwd));
+        let teams = project
             .teams
             .iter()
             .filter(|(_, dir)| !at_folder(dir))
             .map(|(team, dir)| (Some(team.0.clone()), dir));
-        for (team, directory) in ws.folders.values().map(|folder| (None, folder)).chain(teams) {
+        for (team, directory) in project.folders.values().map(|folder| (None, folder)).chain(teams) {
             let root = root_name(&directory.cwd);
             if root.is_empty()
                 || root.len() < depth
@@ -237,14 +237,14 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
                 continue;
             }
             depth = root.len();
-            best = Some(Binding::new(id, &ws.instance, team, directory));
+            best = Some(Binding::new(id, &project.instance, team, directory));
         }
     }
     // A pane's own directory only adds a deeper root. At an equal path the
     // project folder or team found above decides, a conflict there included.
     let mut holder = None;
-    for (id, ws) in roots.0.iter() {
-        for directory in ws.starts.values() {
+    for (id, project) in roots.0.iter() {
+        for directory in project.starts.values() {
             let root = root_name(&directory.cwd);
             if root.len() < depth
                 || (root.len() == depth && holder.is_none())
@@ -265,7 +265,7 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
             holder = Some(id);
             best = Some(Binding {
                 start: true,
-                ..Binding::new(id, &ws.instance, None, directory)
+                ..Binding::new(id, &project.instance, None, directory)
             });
         }
     }

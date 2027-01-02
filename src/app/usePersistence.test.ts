@@ -3,7 +3,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DECK_MIN_READER, DECK_STATE_VERSION } from "../domain/migrations";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
 import { draftActions, type AllDeckActions } from "./deckActions";
@@ -96,8 +96,8 @@ describe("usePersistence", () => {
     await mount();
 
     expect(restoring).toBe(false);
-    expect(deck.workspaces.map((w) => w.id)).toEqual(["ws-1"]);
-    expect(deck.workspaces[0].panes[0].idle).toEqual({ reason: "parked" });
+    expect(deck.projects.map((w) => w.id)).toEqual(["ws-1"]);
+    expect(deck.projects[0].panes[0].idle).toEqual({ reason: "parked" });
 
     // The post-hydrate save is debounced and writes the normalized document.
     await act(async () => vi.runOnlyPendingTimers());
@@ -138,9 +138,9 @@ describe("usePersistence", () => {
     const second = await open(2);
     second.owner.connected();
     await vi.runOnlyPendingTimersAsync();
-    const [ws] = second.store.getSnapshot().workspaces;
-    expect(ws.folders).toEqual([{ id: "root", path: "/repo" }]);
-    expect(ws.panes[0].start).toEqual(start);
+    const [project] = second.store.getSnapshot().projects;
+    expect(project.folders).toEqual([{ id: "root", path: "/repo" }]);
+    expect(project.panes[0].start).toEqual(start);
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(2);
     second.owner.dispose();
 
@@ -163,8 +163,8 @@ describe("usePersistence", () => {
     expect(ipc.saveDeckState).toHaveBeenCalledWith(
       expect.stringContaining(uuid), 1, expect.any(Number),
       [
-        { pane: "pane-1", workspace: "ws-1", team: "team-1", uuid },
-        { pane: "pane-2", workspace: "ws-1", team: "team-1", uuid: null },
+        { pane: "pane-1", project: "ws-1", team: "team-1", uuid },
+        { pane: "pane-2", project: "ws-1", team: "team-1", uuid: null },
       ],
     );
   });
@@ -180,9 +180,9 @@ describe("usePersistence", () => {
 
     // A user-driven change arrives before the load resolves.
     act(() =>
-      deck.createWorkspace({
+      deck.createProject({
         id: "ws-9",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "early",
         folders: [{ id: "root", path: "/x" }],
         worktreeBaseDir: null,
@@ -198,7 +198,7 @@ describe("usePersistence", () => {
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     expect(
-      JSON.parse(ipc.saveDeckState.mock.calls[0][0]).workspaces.map(
+      JSON.parse(ipc.saveDeckState.mock.calls[0][0]).projects.map(
         (w: { id: string }) => w.id,
       ),
     ).toEqual(["ws-9"]);
@@ -216,7 +216,7 @@ describe("usePersistence", () => {
     // No timer advance: the save must not wait for any debounce.
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(ipc.saveDeckState.mock.calls[0][0]);
-    expect(saved.workspaces[0].panes.map((p: { id: string }) => p.id)).toEqual([
+    expect(saved.projects[0].panes.map((p: { id: string }) => p.id)).toEqual([
       "pane-1",
       "pane-9",
     ]);
@@ -234,17 +234,17 @@ describe("usePersistence", () => {
       deck.setPaneAutoTitle("ws-1", "pane-1", "fixing auth");
       deck.suspendPanes("ws-1", ["pane-1"]);
     });
-    expect(deck.workspaces[0].panes[0].idle?.reason).toBe("suspended");
+    expect(deck.projects[0].panes[0].idle?.reason).toBe("suspended");
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
 
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
-    const pane = JSON.parse(ipc.saveDeckState.mock.calls[0][0]).workspaces[0].panes[0];
+    const pane = JSON.parse(ipc.saveDeckState.mock.calls[0][0]).projects[0].panes[0];
     expect(pane.autoTitle).toBe("fixing auth");
     expect(pane.idle).toBeUndefined();
 
     act(() => transitions.requestPanesWake("ws-1", ["pane-1"]));
-    expect(deck.workspaces[0].panes[0].idle).toMatchObject({ reason: "waking", origin: "manual" });
+    expect(deck.projects[0].panes[0].idle).toMatchObject({ reason: "waking", origin: "manual" });
     await act(async () => vi.runOnlyPendingTimers());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
   });
@@ -265,10 +265,10 @@ describe("usePersistence", () => {
     // No timer advance: the save must not wait for any debounce.
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
     const saved = JSON.parse(ipc.saveDeckState.mock.calls[0][0]);
-    expect(saved.workspaces[0].panes[0].session.id).toBe("s-1");
+    expect(saved.projects[0].panes[0].session.id).toBe("s-1");
   });
 
-  it("every archive marker transition saves IMMEDIATELY — a quit must not run an archived workspace", async () => {
+  it("every archive marker transition saves IMMEDIATELY — a quit must not run an archived project", async () => {
     // Put away, settled, brought back: each is a promise about what runs on
     // the next launch, and none of them may wait for the debounce.
     ipc.loadDeckState.mockResolvedValue(STORED);
@@ -278,11 +278,11 @@ describe("usePersistence", () => {
       expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
       const saved = JSON.parse(ipc.saveDeckState.mock.calls[0][0]);
       ipc.saveDeckState.mockClear();
-      return saved.workspaces[0].archived;
+      return saved.projects[0].archived;
     };
     ipc.saveDeckState.mockClear();
 
-    act(() => deck.archiveWorkspace("ws-1", ["pane-1"]));
+    act(() => deck.archiveProject("ws-1", ["pane-1"]));
     await act(async () => {}); // the save in flight settles
     expect(savedNow()).toMatchObject({ phase: "archiving" });
 
@@ -290,7 +290,7 @@ describe("usePersistence", () => {
     await act(async () => {});
     expect(savedNow()).toMatchObject({ phase: "archived", warnings: { reaps: ["pane-1"] } });
 
-    act(() => deck.restoreWorkspace("ws-1"));
+    act(() => deck.restoreProject("ws-1"));
     await act(async () => {});
     expect(savedNow()).toBeUndefined();
   });
@@ -310,7 +310,7 @@ describe("usePersistence", () => {
     expect(ipc.saveDeckState).toHaveBeenCalled();
     const calls = ipc.saveDeckState.mock.calls;
     const saved = JSON.parse(calls[calls.length - 1][0]);
-    expect(saved.workspaces[0].panes[0].autoTitle).toMatch(/✳ thinking/);
+    expect(saved.projects[0].panes[0].autoTitle).toMatch(/✳ thinking/);
   });
 
   it("a FAILED save stays dirty and is retried — never marked saved", async () => {
@@ -332,7 +332,7 @@ describe("usePersistence", () => {
     await act(async () => vi.advanceTimersByTime(500));
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(2); // retried
     const saved = JSON.parse(ipc.saveDeckState.mock.calls[1][0]);
-    expect(saved.workspaces[0].panes.map((p: { id: string }) => p.id)).toEqual([
+    expect(saved.projects[0].panes.map((p: { id: string }) => p.id)).toEqual([
       "pane-1",
       "pane-9",
     ]);
@@ -368,7 +368,7 @@ describe("usePersistence", () => {
     await act(async () => resolveSave());
     expect(ipc.saveDeckState).toHaveBeenCalledTimes(2); // follow-up save
     const saved = JSON.parse(ipc.saveDeckState.mock.calls[1][0]);
-    expect(saved.workspaces[0].panes[1].session.id).toBe("s-9");
+    expect(saved.projects[0].panes[1].session.id).toBe("s-9");
   });
 
   it("quarantines an unusable document and starts empty", async () => {
@@ -377,20 +377,20 @@ describe("usePersistence", () => {
 
     expect(ipc.quarantineDeckState).toHaveBeenCalledTimes(1);
     expect(restoring).toBe(false);
-    expect(deck.workspaces).toEqual([]);
+    expect(deck.projects).toEqual([]);
   });
 
   it("PARKS when the read itself fails — an empty deck must not land on a good file", async () => {
     // A rejecting read is not an unusable document: the file is probably
     // intact and we have no idea what is in it, so there is nothing to
     // condemn and nothing to quarantine. Starting empty is fine; SAVING that
-    // empty deck is how a transient IPC hiccup at boot costs every workspace
+    // empty deck is how a transient IPC hiccup at boot costs every project
     // the user has — the first render would flush right over it.
     ipc.loadDeckState.mockRejectedValue(new Error("backend not ready"));
     await mount();
 
     expect(restoring).toBe(false);
-    expect(deck.workspaces).toEqual([]);
+    expect(deck.projects).toEqual([]);
     expect(ipc.quarantineDeckState).not.toHaveBeenCalled();
     expect(ipc.saveDeckState).not.toHaveBeenCalled();
     // The park has to be VISIBLE, not just a ref inside this hook. `frozen`
@@ -402,9 +402,9 @@ describe("usePersistence", () => {
 
     // And it stays parked: a later change must not reach disk either.
     act(() =>
-      deck.createWorkspace({
+      deck.createProject({
         id: "ws-9",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "unsaved",
         folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
@@ -418,7 +418,7 @@ describe("usePersistence", () => {
 
   it("PARKS on a deck above the compatibility floor: untouched, never saved over", async () => {
     ipc.loadDeckState.mockResolvedValue(
-      JSON.stringify({ version: 99, minVersion: 99, workspaces: [] }),
+      JSON.stringify({ version: 99, minVersion: 99, projects: [] }),
     );
     await mount();
 
@@ -427,13 +427,13 @@ describe("usePersistence", () => {
     expect(frozen).toEqual({ kind: "newer-build", version: 99, minVersion: 99 });
     // Parked ≠ corrupt: the file is NOT quarantined — it must survive us.
     expect(ipc.quarantineDeckState).not.toHaveBeenCalled();
-    expect(deck.workspaces).toEqual([]);
+    expect(deck.projects).toEqual([]);
 
     // Whatever the user does in the parked session, nothing reaches disk.
     act(() =>
-      deck.createWorkspace({
+      deck.createProject({
         id: "ws-9",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "doomed",
         folders: [{ id: "root", path: "/x" }],
         worktreeBaseDir: null,
@@ -453,13 +453,13 @@ describe("usePersistence", () => {
         focusByWs: {},
         selectByWs: {},
         futureTopLevel: { theyKnow: true },
-        workspaces: [
+        projects: [
           {
             id: "ws-1",
             name: "restored",
             worktreeBaseDir: null,
             folders: [{ id: "root", path: "/repo" }],
-            futureWsField: 7,
+            futureProjectField: 7,
             teams: [{ id: "team-1", name: "restored", cwd: "/repo", source: { folderId: "root" } }],
             panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, start: { kind: "fixed", cwd: "/repo" }, futurePaneField: "x" }],
           },
@@ -469,7 +469,7 @@ describe("usePersistence", () => {
     await mount();
 
     expect(frozen).toBeNull();
-    expect(deck.workspaces.map((w) => w.id)).toEqual(["ws-1"]);
+    expect(deck.projects.map((w) => w.id)).toEqual(["ws-1"]);
 
     // The next edit round-trips the future fields verbatim.
     act(() => transitions.addAgentPane("ws-1", NEW_AGENT));
@@ -478,18 +478,19 @@ describe("usePersistence", () => {
       ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0],
     );
     expect(saved.futureTopLevel).toEqual({ theyKnow: true });
-    expect(saved.workspaces[0].futureWsField).toBe(7);
-    expect(saved.workspaces[0].panes[0].futurePaneField).toBe("x");
+    expect(saved.projects[0].futureProjectField).toBe(7);
+    expect(saved.projects[0].panes[0].futurePaneField).toBe("x");
   });
 
   it("keeps the floor a NEWER deck declared across its saves and the next launch, whatever this build would write", async () => {
     // A revision after this one may shut out builds before it for a reason
     // this build cannot see: its file must not open to them by our saves —
     // this launch's, or the next one's, which reads what this one wrote.
-    const future = JSON.parse(STORED);
-    future.workspaces[0].folders = [{ id: "primary", path: "/repo" }];
-    future.workspaces[0].teams[0].source = { folderId: "primary" };
-    future.workspaces[0].panes[0].start = { kind: "fixed", cwd: "/repo" };
+    const { workspaces: projects, ...rest } = JSON.parse(STORED);
+    const future = { ...rest, projects };
+    future.projects[0].folders = [{ id: "primary", path: "/repo" }];
+    future.projects[0].teams[0].source = { folderId: "primary" };
+    future.projects[0].panes[0].start = { kind: "fixed", cwd: "/repo" };
     ipc.loadDeckState.mockResolvedValue(JSON.stringify({ ...future, version: 99, minVersion: 16 }));
     await mount();
     await act(async () => vi.runOnlyPendingTimers());
@@ -512,7 +513,7 @@ describe("usePersistence", () => {
     act(() => transitions.addAgentPane("ws-1", { ...NEW_AGENT, id: "pane-10" }));
     await act(async () => vi.runOnlyPendingTimers());
     const second = JSON.parse(ipc.saveDeckState.mock.calls[ipc.saveDeckState.mock.calls.length - 1][0]);
-    expect(second.workspaces[0].panes).toHaveLength(3);
+    expect(second.projects[0].panes).toHaveLength(3);
     expect(second).toMatchObject(expected);
   });
 
@@ -521,7 +522,7 @@ describe("usePersistence", () => {
     await mount();
 
     expect(restoring).toBe(false);
-    expect(deck.workspaces).toEqual([]);
+    expect(deck.projects).toEqual([]);
     expect(ipc.quarantineDeckState).not.toHaveBeenCalled();
   });
 });

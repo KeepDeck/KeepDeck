@@ -4,15 +4,15 @@ import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import { roleFormsOf } from "../../presentation/roleInstructions";
 import { getRoleCatalog } from "../roleCatalogManager";
 import { paneSpawnFacts } from ".";
-import { ws } from "./planTestSupport";
+import { project as makeProject } from "./planTestSupport";
 
 vi.mock("../roleCatalogManager", () => ({ getRoleCatalog: vi.fn() }));
 
 describe("the role installed for a seated pane", () => {
   it("uses the current charter for each new plan and does not change an earlier plan", () => {
-    const [workspace] = ws([{ id: "p", agentType: "claude" }]);
-    const pane = workspace.panes[0];
-    const facts = (address: string) => paneSpawnFacts(workspace, {
+    const [project] = makeProject([{ id: "p", agentType: "claude" }]);
+    const pane = project.panes[0];
+    const facts = (address: string) => paneSpawnFacts(project, {
       ...pane, team: { ...pane.team, role: address, roleId: null },
     }, "/repo", {});
     vi.mocked(getRoleCatalog).mockReturnValue(shipped);

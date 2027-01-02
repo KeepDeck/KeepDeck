@@ -136,7 +136,7 @@ describe("warmConfigDir", () => {
     await warmConfigDir(ctx, DIR);
 
     expect(runOnce).toHaveBeenCalledWith({
-      // Keyed on the dir: two panes of one workspace must collapse into one
+      // Keyed on the dir: two panes of one project must collapse into one
       // run, and panes are not what they share — the dir is.
       key: DIR,
       command: "opencode",

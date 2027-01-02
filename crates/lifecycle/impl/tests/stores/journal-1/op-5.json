@@ -1,0 +1,104 @@
+{
+  "format": 1,
+  "op": 5,
+  "workspace": "ws-a1b2c3d4",
+  "work": {
+    "kind": "moveTeam",
+    "team": "team-b2",
+    "ticket": {
+      "plan": {
+        "attempt": "ffff",
+        "common": "/repo/.git",
+        "common_id": [
+          16777234,
+          18000000000000000001
+        ],
+        "root_id": [
+          16777234,
+          2
+        ],
+        "destination": "/workspace/wt",
+        "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "base_ref": "refs/heads/main"
+      },
+      "birth": {
+        "checkout": {
+          "device": 16777234,
+          "inode": 18000000000000000003,
+          "created": [
+            1798000000,
+            999999999
+          ]
+        },
+        "admin": {
+          "device": 16777234,
+          "inode": 4,
+          "created": [
+            1798000000,
+            999999999
+          ]
+        },
+        "made_directory": true,
+        "branch_proven": true,
+        "branch_observation": "born workspace"
+      },
+      "repo": "/repo",
+      "path": "/workspace/wt",
+      "branch": "kd/workspace/1",
+      "base": "main",
+      "issue": "verification"
+    },
+    "from": {
+      "cwd": "/repo",
+      "branch": "main",
+      "source": {
+        "folderId": "folder-1",
+        "registration": {
+          "checkout": "16777234:18000000000000000001",
+          "admin": "16777234:7"
+        }
+      }
+    },
+    "stop": "unproven"
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 5,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "moveTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "from": {
+            "cwd": "/repo",
+            "branch": "main",
+            "source": {
+              "folderId": "folder-1",
+              "registration": {
+                "checkout": "16777234:18000000000000000001",
+                "admin": "16777234:7"
+              }
+            }
+          },
+          "to": {
+            "cwd": "/workspace/wt",
+            "branch": "main",
+            "source": {
+              "folderId": "folder-1",
+              "registration": {
+                "checkout": "16777234:18000000000000000001",
+                "admin": "16777234:7"
+              }
+            }
+          }
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

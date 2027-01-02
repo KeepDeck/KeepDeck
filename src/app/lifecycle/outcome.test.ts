@@ -3,7 +3,7 @@ import { intentOutcomeOf } from "./outcome";
 
 describe("intentOutcomeOf", () => {
   it("takes an acceptance with what it made, and a refusal with why", () => {
-    const minted = { workspace: null, team: "team-x", panes: ["pane-4"] };
+    const minted = { project: null, team: "team-x", panes: ["pane-4"] };
     expect(intentOutcomeOf({ kind: "answered", answer: { kind: "accepted", op: 9, minted } })).toEqual({ kind: "accepted", op: 9, minted });
     expect(intentOutcomeOf({ kind: "answered", answer: { kind: "refused", refusal: { kind: "targetLeaving" } } })).toEqual({
       kind: "refused",

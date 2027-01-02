@@ -2,7 +2,7 @@
 //!
 //! An address is a SEAT, and nothing else. A teammate on the sender's own
 //! team is named by the address it holds — `impl-1`; a member of any team,
-//! in any workspace, by that address and its team's id — `impl-1@team-3f9a`.
+//! in any project, by that address and its team's id — `impl-1@team-3f9a`.
 //! The id is the one name unique across the deck and untouched by a rename,
 //! so it is the only team half read: a team's name can be changed, or
 //! chosen to look like another team's id, and a pane's title is set by the
@@ -13,7 +13,7 @@
 //! `[a-z][a-z0-9-]*`), so the split is at the first one.
 //!
 //! The deck reaches here as facts — the seats its panes hold, team by team,
-//! workspace by workspace — and an answer is a code and its data, never a
+//! project by project — and an answer is a code and its data, never a
 //! sentence: the page words it. No catalog is read: an address is compared
 //! as it is held, trimmed and in lowercase.
 
@@ -22,16 +22,16 @@ use ts_rs::TS;
 
 use super::roster::{blank, typed, Seat};
 
-/// The deck as a resolve reads it: each workspace's teams, by id, and the
+/// The deck as a resolve reads it: each project's teams, by id, and the
 /// seats their members hold.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct AddressBook {
-    pub workspaces: Vec<Bench>,
+    pub projects: Vec<Bench>,
 }
 
-/// One workspace's teams and the members who sit on them.
+/// One project's teams and the members who sit on them.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
@@ -51,14 +51,14 @@ pub struct Member {
     pub seat: Seat,
 }
 
-/// Who sends: its pane, its team, and the workspace that team runs in.
+/// Who sends: its pane, its team, and the project that team runs in.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub struct Sender {
     pub pane: String,
     pub team: String,
-    pub workspace: String,
+    pub project: String,
 }
 
 /// How far an address may reach.
@@ -66,10 +66,10 @@ pub struct Sender {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "roles/")]
 pub enum Reach {
-    /// The sender's own workspace: a member a door acts on there, never one
-    /// of another workspace.
-    Workspace,
-    /// The whole deck, across workspaces by a team's id: a letter.
+    /// The sender's own project: a member a door acts on there, never one
+    /// of another project.
+    Project,
+    /// The whole deck, across projects by a team's id: a letter.
     Deck,
 }
 
@@ -145,7 +145,7 @@ pub fn resolve(book: &AddressBook, sender: &Sender, to: &str, reach: Reach) -> R
         return Resolved::NotAnAddress { given: to.to_string() };
     };
     let (address, team, bench) = match address {
-        Address::Mate { address } => match book.workspaces.iter().find(|bench| bench.id == sender.workspace) {
+        Address::Mate { address } => match book.projects.iter().find(|bench| bench.id == sender.project) {
             Some(bench) => (address, sender.team.clone(), bench),
             None => return Resolved::NoRoleHere { address, team: sender.team.clone(), open: Vec::new() },
         },
@@ -176,14 +176,14 @@ pub fn resolve(book: &AddressBook, sender: &Sender, to: &str, reach: Reach) -> R
     }
 }
 
-/// The workspace within `reach` holding the team of id `team` — the
+/// The project within `reach` holding the team of id `team` — the
 /// sender's own looked at first.
 fn within<'a>(book: &'a AddressBook, sender: &Sender, team: &str, reach: Reach) -> Option<&'a Bench> {
     let holds = |bench: &&Bench| bench.teams.iter().any(|id| id == team);
-    let own = book.workspaces.iter().find(|bench| bench.id == sender.workspace).filter(holds);
+    let own = book.projects.iter().find(|bench| bench.id == sender.project).filter(holds);
     match reach {
-        Reach::Workspace => own,
-        Reach::Deck => own.or_else(|| book.workspaces.iter().find(holds)),
+        Reach::Project => own,
+        Reach::Deck => own.or_else(|| book.projects.iter().find(holds)),
     }
 }
 
@@ -204,11 +204,11 @@ mod tests {
         Member { pane: pane.into(), team: team.into(), seat: Seat::at(address) }
     }
 
-    /// Two workspaces: `ws-1` with team-a (a lead, two impls) and team-b (a
+    /// Two projects: `ws-1` with team-a (a lead, two impls) and team-b (a
     /// lead), and an empty team-e; `ws-2` with team-far (a lead).
     fn book() -> AddressBook {
         AddressBook {
-            workspaces: vec![
+            projects: vec![
                 Bench {
                     id: "ws-1".into(),
                     teams: vec!["team-a".into(), "team-b".into(), "team-e".into()],
@@ -220,7 +220,7 @@ mod tests {
     }
 
     fn lead_of_a() -> Sender {
-        Sender { pane: "p1".into(), team: "team-a".into(), workspace: "ws-1".into() }
+        Sender { pane: "p1".into(), team: "team-a".into(), project: "ws-1".into() }
     }
 
     fn found(pane: &str) -> Resolved {
@@ -250,7 +250,7 @@ mod tests {
     #[test]
     fn a_bare_address_names_a_mate_however_it_is_cased_and_never_another_team_s() {
         assert_eq!(resolve(&book(), &lead_of_a(), " IMPL-1 ", Reach::Deck), found("p2"));
-        let b = Sender { pane: "p4".into(), team: "team-b".into(), workspace: "ws-1".into() };
+        let b = Sender { pane: "p4".into(), team: "team-b".into(), project: "ws-1".into() };
         assert_eq!(resolve(&book(), &b, "lead", Reach::Deck), found("p4"), "a team's own lead, never another's");
         assert_eq!(
             resolve(&book(), &b, "impl-1", Reach::Deck),
@@ -276,10 +276,10 @@ mod tests {
     }
 
     #[test]
-    fn a_letter_crosses_workspaces_by_a_team_s_id_and_a_door_on_a_member_never_does() {
+    fn a_letter_crosses_projects_by_a_team_s_id_and_a_door_on_a_member_never_does() {
         assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-far", Reach::Deck), found("p9"));
-        assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-far", Reach::Workspace), Resolved::NoTeam { given: "team-far".into() });
-        assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-b", Reach::Workspace), found("p4"), "within the workspace, any team");
+        assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-far", Reach::Project), Resolved::NoTeam { given: "team-far".into() });
+        assert_eq!(resolve(&book(), &lead_of_a(), "lead@team-b", Reach::Project), found("p4"), "within the project, any team");
         assert_eq!(resolve(&book(), &lead_of_a(), "lead@nowhere", Reach::Deck), Resolved::NoTeam { given: "nowhere".into() });
     }
 
@@ -305,25 +305,25 @@ mod tests {
     #[test]
     fn two_members_on_one_address_are_refused_never_the_first_taken() {
         let mut book = book();
-        book.workspaces[0].members.push(member("p6", "team-a", "Impl-1"));
+        book.projects[0].members.push(member("p6", "team-a", "Impl-1"));
         assert_eq!(resolve(&book, &lead_of_a(), "impl-1", Reach::Deck), Resolved::HeldTwice { address: "impl-1".into(), team: "team-a".into() });
-        book.workspaces[0].members.push(member("p7", "team-b", "lead"));
+        book.projects[0].members.push(member("p7", "team-b", "lead"));
         assert_eq!(resolve(&book, &lead_of_a(), "lead@team-b", Reach::Deck), Resolved::HeldTwice { address: "lead".into(), team: "team-b".into() });
     }
 
     #[test]
     fn a_sender_the_book_does_not_seat_has_no_mate_to_write_to() {
         // The book is the deck the sender was read from, so it holds the
-        // sender's workspace; were it not to, nobody there is reached, and
+        // sender's project; were it not to, nobody there is reached, and
         // no seat is offered.
-        let stray = Sender { pane: "p8".into(), team: "team-z".into(), workspace: "ws-9".into() };
-        for reach in [Reach::Deck, Reach::Workspace] {
+        let stray = Sender { pane: "p8".into(), team: "team-z".into(), project: "ws-9".into() };
+        for reach in [Reach::Deck, Reach::Project] {
             assert_eq!(resolve(&book(), &stray, "lead", reach), Resolved::NoRoleHere { address: "lead".into(), team: "team-z".into(), open: vec![] });
         }
         assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Deck), found("p9"), "a letter by a team's id still crosses");
-        assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Workspace), Resolved::NoTeam { given: "team-far".into() }, "a door's never does");
+        assert_eq!(resolve(&book(), &stray, "lead@team-far", Reach::Project), Resolved::NoTeam { given: "team-far".into() }, "a door's never does");
         // Not even a bench elsewhere that lists the sender's team stands in
-        // for the sender's own workspace.
+        // for the sender's own project.
         let astray = Sender { team: "team-a".into(), ..stray };
         assert_eq!(resolve(&book(), &astray, "impl-1", Reach::Deck), Resolved::NoRoleHere { address: "impl-1".into(), team: "team-a".into(), open: vec![] });
     }

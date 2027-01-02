@@ -1,4 +1,4 @@
-//! Forgetting a workspace's board (§5 Forget, Dropped, Released): the
+//! Forgetting a project's board (§5 Forget, Dropped, Released): the
 //! lifecycle asks, the board lets the write already in the store land,
 //! cancels everything after it, and deletes its rows — through the live
 //! store, made final once the store confirms under its lock that its file
@@ -58,9 +58,9 @@ pub struct Forgetting {
     pub deleted: Option<u64>,
 }
 
-/// The lifecycle forgot the workspace and asks the board gone. From a board
+/// The lifecycle forgot the project and asks the board gone. From a board
 /// held, the write in flight lands and every caller still waiting hears
-/// "not saved: the workspace closed". A forget at the end of a life is
+/// "not saved: the project closed". A forget at the end of a life is
 /// answered by how it ended.
 pub(super) fn forget(state: &State, command: CommandId) -> Next<State, Effect> {
     let mut effects = Vec::new();
@@ -125,7 +125,7 @@ pub(super) fn dropped(state: &State, generation: u64, attempt: u32, result: Resu
         Ok(Deleted::Cold) => gone(state, forgetting.commands),
         Err(DropFault::Stale { .. }) => again(forgetting),
         // The rows could not be deleted: every command hears so, and the life
-        // ends, its workspace still forgotten. Trying again is the
+        // ends, its project still forgotten. Trying again is the
         // lifecycle's: its next forget hears this life closed and goes to a
         // fresh one — so a board that cannot be deleted holds nothing open.
         Err(DropFault::Failed) => {

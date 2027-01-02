@@ -114,7 +114,7 @@ describe("the new-task form over what the board publishes", () => {
     expect(other.read(picked).draft).toEqual({ ...picked, assignee: "" });
   });
 
-  it("leaves the artifacts of a draft alone until the workspace's are read", () => {
+  it("leaves the artifacts of a draft alone until the project's are read", () => {
     const { board } = heldAt(3, 4);
     const kept = { ...EMPTY, artifacts: ["plan"] };
     expect(newTaskFormViewOf(ROSTER, board, { id: "team-1", name: "Docs" }, { kind: "reading" }).read(kept)).toEqual({ draft: kept, leftOut: {} });

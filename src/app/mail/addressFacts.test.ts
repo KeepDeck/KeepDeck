@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Team, Workspace } from "../../domain/deck";
+import type { Team, Project } from "../../domain/deck";
 import { resolveNamedPanes, type NamedPane } from "../../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { present } from "@keepdeck/plugin-api/testing";
 import { addressBook, addressSender } from "./addressFacts";
 
 const pane = (id: string, name: string, role: string): NamedPane => ({ id, agentType: "claude", named: { name, role } });
 
-const workspace = (id: string, panes: NamedPane[], teams?: Team[]): Workspace =>
-  resolveNamedPanes({ id, instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: `/${id}` }], worktreeBaseDir: null, panes, ...(teams && { teams }) });
+const makeProject = (id: string, panes: NamedPane[], teams?: Team[]): Project =>
+  resolveNamedPanes({ id, instance: createProjectInstance(), name: "web", folders: [{ id: "root", path: `/${id}` }], worktreeBaseDir: null, panes, ...(teams && { teams }) });
 
 // Who an address names is Rust's; the page hands it the deck as facts —
 // ids and seats, no name and no title, since none of them names anyone.
 describe("the deck as an address is resolved against", () => {
-  it("is every workspace's teams by id and every pane's seat on its team, and nothing a name or a title says", () => {
-    const here = workspace("ws-1", [pane("pane-1", "api", "lead"), pane("pane-2", "api", "impl-1")]);
+  it("is every project's teams by id and every pane's seat on its team, and nothing a name or a title says", () => {
+    const here = makeProject("ws-1", [pane("pane-1", "api", "lead"), pane("pane-2", "api", "impl-1")]);
     const api = present(here.teams?.[0], "the api team").id;
     // A pane named and titled as addresses: neither is one, so neither is a
     // fact a letter could be matched against.
@@ -25,15 +25,15 @@ describe("the deck as an address is resolved against", () => {
     // A team named as another team's id: the book holds its id alone, so
     // `lead@<that id>` can only ever be the team the id is.
     const far = "team-far";
-    // An archived workspace is on the deck still — its panes come back with
+    // An archived project is on the deck still — its panes come back with
     // a restore — so its seats are facts too; whether a letter is read
     // there is the reach's, not the book's.
     const there = {
-      ...workspace("ws-2", [pane("pane-9", api, "lead")], [{ id: far, name: api, location: { kind: "attached", cwd: "/ws-2" } }]),
+      ...makeProject("ws-2", [pane("pane-9", api, "lead")], [{ id: far, name: api, location: { kind: "attached", cwd: "/ws-2" } }]),
       archived: { at: "2026-11-30T00:00:00Z", phase: "archived" as const },
     };
     expect(addressBook([here, there])).toEqual({
-      workspaces: [
+      projects: [
         {
           id: "ws-1",
           teams: [api],
@@ -47,9 +47,9 @@ describe("the deck as an address is resolved against", () => {
     });
   });
 
-  it("names the sender by its pane, its team and its workspace", () => {
-    const ws = workspace("ws-1", [pane("pane-1", "api", "lead")]);
-    const lead = present(ws.panes[0], "the lead");
-    expect(addressSender(ws, lead)).toEqual({ pane: "pane-1", team: lead.team.teamId, workspace: "ws-1" });
+  it("names the sender by its pane, its team and its project", () => {
+    const project = makeProject("ws-1", [pane("pane-1", "api", "lead")]);
+    const lead = present(project.panes[0], "the lead");
+    expect(addressSender(project, lead)).toEqual({ pane: "pane-1", team: lead.team.teamId, project: "ws-1" });
   });
 });

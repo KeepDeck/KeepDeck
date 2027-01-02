@@ -2,7 +2,7 @@
  * The pane model: what a pane IS, and the id it is minted with.
  *
  * The questions asked ABOUT a pane live next door — [`./lifecycle`] answers
- * what it may do right now, [`./collection`] works on a workspace's list of
+ * what it may do right now, [`./collection`] works on a project's list of
  * them, and [`./factories`] builds them; [`./index`] re-exports all four so
  * consumers keep importing panes as one thing.
  *
@@ -54,13 +54,13 @@ export type PaneStopped =
  * failure, so Retry re-issues exactly this. What a document stores of a
  * provisioning pane, verbatim.
  *
- * The workspace's name used to be stored here and is read live now, so a
+ * The project's name used to be stored here and is read live now, so a
  * document saved mid-create loses its in-flight card to an OLDER build: that
  * reader required the name and drops the intent without it. Accepted rather
  * than versioned — an unfinished create was never that build's to finish,
  * and the pane comes back plain rather than not at all. */
 export interface WorktreeIntent {
-  /** The repository (the workspace cwd) the worktree is created in. */
+  /** The repository (the project cwd) the worktree is created in. */
   repo: string;
   /** Where the worktree goes — resolved before the pane was ever built (the
    * agent dialog's accepted suggestion, or a fork's target) and used
@@ -73,12 +73,12 @@ export interface WorktreeIntent {
    * at create time. Part of the intent so Retry — and an interrupted create
    * restored after a restart — recreates from the same base, not a moved HEAD. */
   base?: string;
-  /** The pane's position among the workspace's agents when the dialog opened
-   * — the number in the auto branch name `kd/<workspace>/<index>`. A recorded
-   * decision, kept so a Retry lands on the same number. The workspace's NAME
+  /** The pane's position among the project's agents when the dialog opened
+   * — the number in the auto branch name `kd/<project>/<index>`. A recorded
+   * decision, kept so a Retry lands on the same number. The project's NAME
    * is the other input and is deliberately not here: it is read live when the
    * create is issued, so a rename between a failure and its Retry names the
-   * branch after what the workspace is called now, not what a card remembered. */
+   * branch after what the project is called now, not what a card remembered. */
   index: number;
 }
 
@@ -99,7 +99,7 @@ export interface Pane {
     | { kind: "pending" }
     | { kind: "unresolved"; original: { agent: string; sessionId: string; cwd: string; branch?: string } };
   id: string;
-  /** The coding agent this pane runs — per pane, NOT tied to the workspace.
+  /** The coding agent this pane runs — per pane, NOT tied to the project.
    * Always there: a pane stored before the field existed is given the agent
    * it ran when the deck file is read (the v14 migration). */
   agentType: AgentType;
@@ -122,7 +122,7 @@ export interface Pane {
   /** The recorded agent session this pane resumes on revive ([F7]/[F8]). */
   session?: PaneSession;
   /** Which team this agent belongs to, and under what role. Every agent is on
-   * a team — the workspace's root team when it runs in the workspace's own
+   * a team — the project's root team when it runs in the project's own
    * folder — so there is no pane without one: a deck that holds one is
    * damaged. Durable: a team describes a piece of work in progress, and a
    * deck restored tomorrow comes back with the same one. */
@@ -135,7 +135,7 @@ export interface Pane {
 /**
  * A pane's place in a team.
  *
- * `teamId` names the team — the workspace's [`Team`] object — so the team's
+ * `teamId` names the team — the project's [`Team`] object — so the team's
  * NAME is not written here: a name is an address people type, and keeping a
  * copy on every member is how renaming a team came to mean rewriting each of
  * them. `role` is an ADDRESS too, not a job title: it is how teammates name

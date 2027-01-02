@@ -15,7 +15,7 @@ import { useRuntimePart } from "../app/runtimeContext";
 
 
 /**
- * The workspace strip and tools share the same hover behaviour: the rules are `stripReveal`'s; this keeps
+ * The project strip and tools share the same hover behaviour: the rules are `stripReveal`'s; this keeps
  * its two timers — one runs exactly while `dwelling` is set, the other
  * while `closing` is — and feeds it the pointer and the drag.
  *

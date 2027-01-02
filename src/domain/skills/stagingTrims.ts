@@ -34,7 +34,7 @@ export type StagingTrimKind = (typeof STAGING_TRIM_KINDS)[number];
 
 /** One skill a stage could not hand out whole. */
 export interface StagingTrim {
-  scope: "global" | "workspace" | "bundled";
+  scope: "global" | "project" | "bundled";
   skill: string;
   kind: StagingTrimKind;
   /** For something left out of the skill: the first such path inside it. */

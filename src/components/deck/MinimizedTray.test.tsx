@@ -305,7 +305,7 @@ describe("MinimizedTray", () => {
     expect(document.querySelector(".minimized-overflow__trigger")).toBeNull();
   });
 
-  it("suppresses its portaled dialog when the source workspace deactivates", () => {
+  it("suppresses its portaled dialog when the source project deactivates", () => {
     act(() =>
       root.render(withRuntime(createElement(MinimizedTray, { entries, active: true }))),
     );

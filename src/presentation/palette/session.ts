@@ -7,7 +7,7 @@ export const modes = ["Go to", "Tasks"] as const;
 export type Mode = (typeof modes)[number];
 
 export interface Scope {
-  wsId: string;
+  projectId: string;
   teamId: string;
   role?: string;
 }
@@ -18,8 +18,8 @@ export type Page =
   | { kind: "members" | "manage" | "rename" | "assign"; scope: Scope }
   | { kind: "create"; scope: Scope; life: number }
   | { kind: "tasks"; scope: Scope }
-  | { kind: "destination"; wsId: string; life: number; title: string }
-  | { kind: "task" | "preview"; wsId?: string; uid: string; life: number; assignmentV: number }
+  | { kind: "destination"; projectId: string; life: number; title: string }
+  | { kind: "task" | "preview"; projectId?: string; uid: string; life: number; assignmentV: number }
   | { kind: "field"; uid: string; life: number; assignmentV: number; field: Field };
 
 export type Choice =
@@ -123,10 +123,10 @@ export function typed(session: Session, text: string): Session {
 }
 
 /** A continuation is valid only for the board and team names that produced it. */
-export function stalePage(frame: Frame, ws: string | undefined, life: number, version: number | undefined, teams: Record<string, string>, readVersion?: number): boolean {
+export function stalePage(frame: Frame, project: string | undefined, life: number, version: number | undefined, teams: Record<string, string>, readVersion?: number): boolean {
   const pages = frame.pages;
   if (!pages) return false;
-  if (pages.ws !== ws || pages.life !== life || pages.version !== version) return true;
+  if (pages.project !== project || pages.life !== life || pages.version !== version) return true;
   // Empty deltas are not published. Compare reads to reads, independently of the visible board.
   if (readVersion !== undefined && pages.readVersion !== readVersion) return true;
   return pages.teams !== teams && (Object.keys(pages.teams).length !== Object.keys(teams).length ||
@@ -141,8 +141,8 @@ export function afterWrite(session: Session, tasks: readonly TouchedTask[]): Ses
   if (made && page.kind === "create" && back) {
     // Once sent, the destination step must not bring the submitted draft back.
     const parent = back.page.kind === "destination" ? back.back : back;
-    const wsId = parent && scopeOf(parent) ? undefined : page.scope.wsId;
-    const target: Page = { kind: "task", wsId, uid: made.uid, life: page.life, assignmentV: made.assignmentV };
+    const projectId = parent && scopeOf(parent) ? undefined : page.scope.projectId;
+    const target: Page = { kind: "task", projectId, uid: made.uid, life: page.life, assignmentV: made.assignmentV };
     return { current: { ...start("Tasks").current, page: target, back: parent }, saved: session.saved };
   }
   const next = page.kind === "field" && page.field !== "label" && back
@@ -155,11 +155,11 @@ export function afterWrite(session: Session, tasks: readonly TouchedTask[]): Ses
   return { ...next, current: { ...next.current, page: { ...target, assignmentV: updated.task.assignmentV } } };
 }
 
-/** A nested task retains the workspace of the team that led to it. */
-export function scopeOf(frame: Frame): { wsId: string; teamId?: string; role?: string } | null {
+/** A nested task retains the project of the team that led to it. */
+export function scopeOf(frame: Frame): { projectId: string; teamId?: string; role?: string } | null {
   for (let cursor: Frame | null = frame; cursor; cursor = cursor.back) {
     if ("scope" in cursor.page) return cursor.page.scope;
-    if ("wsId" in cursor.page && cursor.page.wsId) return { wsId: cursor.page.wsId };
+    if ("projectId" in cursor.page && cursor.page.projectId) return { projectId: cursor.page.projectId };
   }
   return null;
 }

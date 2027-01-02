@@ -336,7 +336,7 @@ export interface Place {
   /** Its tile's hole as a form of the stage's area, as the frame gives it;
    * null when the frame gives it no tile. */
   form: HoleForm | null;
-  /** On screen: it has a tile, on the workspace shown. */
+  /** On screen: it has a tile, on the project shown. */
   visible: boolean;
   /** Mounted but not drawn (display:none): it has no tile — minimized,
    * asleep in the tray, behind a maximized member, or off the open team. */
@@ -350,7 +350,7 @@ export interface Place {
 }
 
 /** The place of a pane the frame gives no tile — and of every pane of a
- * workspace with no frame. */
+ * project with no frame. */
 export const OFF_GRID: Place = {
   style: null,
   form: null,
@@ -362,11 +362,11 @@ export const OFF_GRID: Place = {
 };
 
 /**
- * The place of each member of the team `shown` frames, on a workspace that
+ * The place of each member of the team `shown` frames, on a project that
  * is the one on screen when `active`: a member with a tile stands on it,
  * its terminal counted by the tile's hole's form, and one without is
  * hidden. A pane not in the map — another team's — is OFF_GRID, and so is
- * every pane of a workspace with no frame (`shown` null).
+ * every pane of a project with no frame (`shown` null).
  */
 export function placesOf(shown: StageFrame | null, active: boolean): ReadonlyMap<string, Place> {
   const places = new Map<string, Place>();

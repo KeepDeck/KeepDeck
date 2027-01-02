@@ -6,7 +6,7 @@ use super::Lifecycle;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::LinkedKey;
-use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{CommandId, OpId, PermitId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::machine::history::{ResumeCandidate, ResumeIssue};
 use keepdeck_lifecycle::domain::machine::queries::{self, Claim, FolderUsage, FolderUsageRead, Location, PlaceHeld, Preview};
 use keepdeck_fsm_runtime::At;
@@ -74,11 +74,11 @@ pub async fn lifecycle_boot_handshake(
     // says of a repository is never taken.
     let mut seen = BTreeMap::new();
     let mut repo_at = |dir: &Dir| seen.entry(dir.clone()).or_insert_with(|| repo_of(dir)).clone();
-    for workspace in &mut deck.workspaces {
-        for folder in &mut workspace.folders {
+    for project in &mut deck.projects {
+        for folder in &mut project.folders {
             folder.common = repo_at(&folder.path);
         }
-        for team in &mut workspace.teams {
+        for team in &mut project.teams {
             team.common = match &team.at {
                 TeamAtFacts::Attached { cwd, .. } => repo_at(cwd),
                 TeamAtFacts::Provisioning { .. } => None,
@@ -86,7 +86,7 @@ pub async fn lifecycle_boot_handshake(
         }
     }
     if let Some(bindings) = &mut bindings {
-        bindings.registrations = deck.workspaces.iter().flat_map(|workspace| &workspace.teams)
+        bindings.registrations = deck.projects.iter().flat_map(|project| &project.teams)
             .filter(|team| bindings.unverified.contains(&team.id))
             .filter_map(|team| Some((team.id.clone(), registration_at(team)?)))
             .collect();
@@ -202,9 +202,9 @@ pub fn lifecycle_preview(lifecycle: tauri::State<'_, Lifecycle>, intent: Intent)
 
 #[tauri::command]
 pub fn lifecycle_resume_offers(
-    lifecycle: tauri::State<'_, Lifecycle>, workspace: WorkspaceId, team: TeamId, rows: Vec<ResumeCandidate>,
+    lifecycle: tauri::State<'_, Lifecycle>, project: ProjectId, team: TeamId, rows: Vec<ResumeCandidate>,
 ) -> Vec<Option<ResumeIssue>> {
-    state_now(&lifecycle).resume_offers(&workspace, &team, &rows)
+    state_now(&lifecycle).resume_offers(&project, &team, &rows)
 }
 
 #[tauri::command]
@@ -289,21 +289,21 @@ pub async fn lifecycle_begin_detach(lifecycle: tauri::State<'_, Lifecycle>, id: 
 #[tauri::command(async)]
 pub fn lifecycle_location(
     lifecycle: tauri::State<'_, Lifecycle>,
-    workspace: WorkspaceId,
+    project: ProjectId,
     candidate: Option<Place>,
     folder_id: Option<String>,
     team: Option<TeamId>,
 ) -> Location {
     let state = state_now(&lifecycle);
-    let previous = team.and_then(|team| queries::previous_target(&state, &workspace, &team).ok());
+    let previous = team.and_then(|team| queries::previous_target(&state, &project, &team).ok());
     let doors = lifecycle.doors();
-    let Some(folder) = folder_id.and_then(|id| state.world.workspaces.get(&workspace)?.folder(&id)) else {
+    let Some(folder) = folder_id.and_then(|id| state.world.projects.get(&project)?.folder(&id)) else {
         return Location { place: candidate, held: None, source: None, previous };
     };
     let probe = |place: &Place| doors.probe(&folder.path, &place.path, &place.branch, None)
-        .map(|plan| queries::tree_source(&state, &workspace, folder, &plan));
+        .map(|plan| queries::tree_source(&state, &project, folder, &plan));
     if let Some(place) = candidate {
-        let (held, source) = match queries::check(&state, &workspace, &folder.id, &place) {
+        let (held, source) = match queries::check(&state, &project, &folder.id, &place) {
             Some(held) => (Some(held), None),
             None => probe(&place).map_or((Some(PlaceHeld::Disk), None), |source| (None, source)),
         };
@@ -311,7 +311,7 @@ pub fn lifecycle_location(
     }
     let mut from = 1;
     for _ in 0..SUGGEST_TRIES {
-        let Some((n, place)) = queries::suggest(&state, &workspace, &folder.id, from) else { break };
+        let Some((n, place)) = queries::suggest(&state, &project, &folder.id, from) else { break };
         match probe(&place) {
             Ok(source) => return Location { place: Some(place), held: None, source, previous },
             Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable) => break,

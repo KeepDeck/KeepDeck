@@ -44,9 +44,9 @@ describe("the app launched again on the same home", () => {
   for (const [how, paused] of [["quit", false], ["crash", false], ["crash", true]] as const) {
     it(`after a ${how}${paused ? " during suspension" : ""}, the agent waits for Resume and returns to its own conversation`, async () => {
       const first = await open();
-      const { ws, paneId, session } = await first.agentUp();
+      const { project, paneId, session } = await first.agentUp();
       if (paused) {
-        expect(await first.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+        expect(await first.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
         await host().until("the pause is settled", () =>
           first.phase(paneId) === "suspended" && first.settled() && first.slot(paneId) === "none", 15_000);
         await first.deckSaved();
@@ -72,10 +72,10 @@ describe("the app launched again on the same home", () => {
     const folders = [join(h.work, "notes"), kernel, k0];
     for (const folder of folders) mkdirSync(folder);
     const first = await open();
-    const made = await first.runtime.orchestrator.createWorkspace({ name: "Mi Pad", folders, worktreeBaseDir: null });
+    const made = await first.runtime.orchestrator.createProject({ name: "Mi Pad", folders, worktreeBaseDir: null });
     expect(made.kind).toBe("accepted");
-    await h.until("the folders are published", () => first.decided() && first.runtime.deckStore.getSnapshot().workspaces.length === 1);
-    const ws = first.workspace();
+    await h.until("the folders are published", () => first.decided() && first.runtime.deckStore.getSnapshot().projects.length === 1);
+    const project = first.project();
     const ran = async (d: Deck, pane: string, cwd: string) => {
       const session = await d.upAndBound(pane);
       const reports = () => d.output(pane).split("\n").filter(line => line === `stub: cwd ${cwd}`).length;
@@ -88,24 +88,24 @@ describe("the app launched again on the same home", () => {
     const lead = await first.addAgent({ role: "lead", site: { kind: "existing", cwd: kernel } });
     const original = await ran(first, lead, kernel);
     const team = first.pane(lead).team.teamId;
-    const records = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.records[ws.id];
+    const records = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.records[project.id];
     const history = (d: Deck) => records(d).map(({ sessionId, cwd }) => [sessionId, cwd]).sort();
     const before = structuredClone(records(first));
     expect(before).toMatchObject([{ sessionId: original, cwd: kernel }]);
     await first.deckSaved();
-    const folder = ws.folders.find(row => row.path === k0);
+    const folder = project.folders.find(row => row.path === k0);
     if (!folder) throw new Error("k0 missing");
-    const shown = await first.runtime.previewTeamTarget(first.workspace(), folder.id, { kind: "main" }, team);
+    const shown = await first.runtime.previewTeamTarget(first.project(), folder.id, { kind: "main" }, team);
     if (shown.kind !== "ready") throw new Error(JSON.stringify(shown));
     const saving = h.hold({ request: "deck_state_save" });
-    const moving = first.runtime.orchestrator.changeTeamTarget(ws, team, {
+    const moving = first.runtime.orchestrator.changeTeamTarget(project, team, {
       kind: "checked", checked: shown.checked, users: shown.users, share: false,
     });
     await saving.caught;
     const joining = first.addAgent({ role: "impl", team });
     await roundTrip();
     expect(first.intents().some(intent => intent.kind === "seat")).toBe(false);
-    expect(first.workspace().panes).toHaveLength(1);
+    expect(first.project().panes).toHaveLength(1);
     saving.release();
     expect((await moving).kind).toBe("accepted");
     const member = await ran(first, await joining, k0);
@@ -120,7 +120,7 @@ describe("the app launched again on the same home", () => {
     expect(await ran(d, lead, kernel)).toBe(original);
     expect(history(d)).toEqual(both);
     await d.restartReady(lead);
-    expect((await d.runtime.orchestrator.restart(ws.id, lead, "fresh")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(project.id, lead, "fresh")).kind).toBe("accepted");
     await h.until("the restarted lead gets a new process", () => d.launches(lead).length === 3 && d.slot(lead) === "live");
     const fresh = await ran(d, lead, k0);
     expect([original, member]).not.toContain(fresh);
@@ -131,7 +131,7 @@ describe("the app launched again on the same home", () => {
   it("crashed once a team's worktree was made but before the team landed in it: the next launch lands it there", async () => {
     const first = await open();
     first.gitRepo();
-    await first.workspaceUp();
+    await first.projectUp();
     const settling = host().hold({ heard: '"kind":"settleTeam"' });
     const paneId = await first.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
     await settling.caught;
@@ -147,10 +147,10 @@ describe("the app launched again on the same home", () => {
     expect(worktrees()).toEqual([host().work, made]);
   });
 
-  it("crashed in the middle of a workspace's close: the next launch finishes it, its worktree and branch deleted", async () => {
+  it("crashed in the middle of a project's close: the next launch finishes it, its worktree and branch deleted", async () => {
     const first = await open();
     first.gitRepo();
-    const ws = await first.workspaceUp();
+    const project = await first.projectUp();
     const paneId = await first.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
     await first.upAndBound(paneId);
     const made = worktrees()[1];
@@ -158,17 +158,17 @@ describe("the app launched again on the same home", () => {
     const branch = git(made, "rev-parse", "--abbrev-ref", "HEAD");
 
     // The close is taken and on disk; the page has not yet heard its
-    // workspace go.
-    const removing = host().hold({ heard: '"kind":"removeWorkspace"' });
-    const consent = await first.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } }, true);
+    // project go.
+    const removing = host().hold({ heard: '"kind":"removeProject"' });
+    const consent = await first.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } }, true);
     const mark = host().tape.length;
-    const closed = await first.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent });
+    const closed = await first.runtime.orchestrator.close({ kind: "project", project, consent });
     if (closed.kind !== "accepted") throw new Error(`no close: ${JSON.stringify(closed)}`);
     await removing.caught;
 
     const d = await again("crash");
     await host().until("the next launch took the close up again", () => d.restored()?.includes(closed.op) === true);
-    await host().until("the workspace is gone, and the close is over", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.over(mark), 15_000);
+    await host().until("the project is gone, and the close is over", () => d.runtime.deckStore.getSnapshot().projects.length === 0 && d.over(mark), 15_000);
     expect(existsSync(made)).toBe(false);
     expect(git(host().work, "branch", "--list", branch)).toBe("");
     expect(d.launches(paneId)).toHaveLength(1);

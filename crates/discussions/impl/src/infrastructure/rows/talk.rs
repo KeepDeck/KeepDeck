@@ -85,7 +85,7 @@ pub(super) fn read(
                LEFT JOIN review_assignments a ON a.review=n.review
               WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
             params![
-                scope.target.resource.workspace,
+                scope.target.resource.project,
                 scope.source,
                 uid,
                 ask.until.map(|mark| mark.decision),
@@ -98,7 +98,7 @@ pub(super) fn read(
                 Ok((
                     number,
                     Home {
-                        workspace: scope.target.resource.workspace.clone(),
+                        project: scope.target.resource.project.clone(),
                         pair: row.get(6)?,
                         rank: -i64::from(number),
                     },

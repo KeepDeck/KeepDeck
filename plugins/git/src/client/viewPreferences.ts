@@ -1,4 +1,4 @@
-import { isJsonRecord, type GitName, type PluginStorage, type WorkspaceRef } from "@keepdeck/plugin-api";
+import { isJsonRecord, type GitName, type PluginStorage, type ProjectRef } from "@keepdeck/plugin-api";
 import type { DiffMode } from "@keepdeck/ui-kit/DiffView";
 import { readGraphWidths, type GraphWidths } from "./graphColumns";
 import { readGroupHeights, type GroupHeights } from "./groupHeights";
@@ -77,7 +77,7 @@ export function readPreferences(value: Record<string, unknown> = {}): ViewPrefer
 // only pending IO here, never a session, checkout or cache of preferences.
 const pending = new WeakMap<PluginStorage, Map<string, Promise<void>>>();
 
-export function bindPreferences(storage: PluginStorage | undefined, { id, instance }: WorkspaceRef,
+export function bindPreferences(storage: PluginStorage | undefined, { id, instance }: ProjectRef,
   publish: (patch: Partial<ViewPreferences>) => void) {
   const key = JSON.stringify([id, instance]);
   let local: Partial<ViewPreferences> = {};
@@ -99,7 +99,7 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
   }
 
   enqueue(async store => {
-    const saved = await store.workspace({ id, instance }).get("view", isJsonRecord);
+    const saved = await store.project({ id, instance }).get("view", isJsonRecord);
     const initial = readPreferences(saved);
     let branchBases = initial.branchBases;
     for (const [key, name] of local.branchBases ?? []) branchBases = withBranchBase(branchBases, key, name);
@@ -117,7 +117,7 @@ export function bindPreferences(storage: PluginStorage | undefined, { id, instan
         enqueue(async store => {
           queued = false;
           const { folded, messageHeight, branchBases, syncSettings, ...settings } = { ...readPreferences(), ...local };
-          await store.workspace({ id, instance }).set("view", {
+          await store.project({ id, instance }).set("view", {
             ...settings, folded: [...folded], ...(messageHeight === undefined ? {} : { messageHeight }),
             ...(branchBases.size ? { branchBases: [...branchBases] } : {}),
             ...(syncSettings.size ? { syncSettings: [...syncSettings] } : {}),

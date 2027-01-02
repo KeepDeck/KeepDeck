@@ -30,9 +30,9 @@ function movedBy(outcome: Outcome): string | null {
 
 /** After `outcome`: the tile a move or a swap moved is selected, so the
  * keyboard goes there; any other outcome leaves the keyboard where it is. */
-export function afterMoveOn(steps: MoveSteps, workspaceId: string, outcome: Outcome): void {
+export function afterMoveOn(steps: MoveSteps, projectId: string, outcome: Outcome): void {
   const pane = movedBy(outcome);
-  if (pane !== null) steps.selectPane(workspaceId, pane);
+  if (pane !== null) steps.selectPane(projectId, pane);
 }
 
 /** The tile that asks for the keyboard once a move's release has ended as

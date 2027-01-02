@@ -53,7 +53,7 @@ export interface Settings {
    * itself is not a flag — it simply exists (user decision); `enabled` is
    * each plugin's own on/off switch, `values` is what a plugin's
    * host-rendered settings schema writes — opaque to this layer, like a
-   * workspace's plugin slot ([`Workspace.plugins`]) — only the two bags'
+   * project's plugin slot ([`Project.plugins`]) — only the two bags'
    * SHAPE is ours. */
   plugins: {
     enabled: Record<string, boolean>;
@@ -81,7 +81,7 @@ export interface Settings {
    *  hidden. Default off; opt-in only while the feature is experimental. */
   remoteAgents: boolean;
   /** Fleet artifacts ([F6] → General): agents can publish presentation
-   * pages (HTML/md) to a workspace-scoped store, served on localhost with
+   * pages (HTML/md) to a project-scoped store, served on localhost with
    * live refresh, shared as team review objects. A LIVE switch in both
    * directions: On claims the store root and starts the display server;
    * Off tears the server down (saying bye to open tabs) and releases the
@@ -110,7 +110,7 @@ export interface TasksBoardSettings {
 export interface TasksListSettings {
   /** The folded status groups, by the codes the board names them, each
    * once, as earlier builds kept them for the whole app — absent when none
-   * was folded there. Folds are each team's now, in the workspace's view
+   * was folded there. Folds are each team's now, in the project's view
    * (deck.json, `foldedGroups`): this is only read, for a team with none of
    * its own. Which codes are statuses is the views' to say. */
   folded?: readonly string[];

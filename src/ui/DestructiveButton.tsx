@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 
 /**
- * A button for destructive, irreversible actions — closing an agent/workspace,
+ * A button for destructive, irreversible actions — closing an agent/project,
  * deleting, discarding. Styled red so it never reads as the "safe" or
  * recommended choice (unlike the green primary), and it's deliberately not the
  * default focus in a confirm prompt. Reuse it everywhere a click tears

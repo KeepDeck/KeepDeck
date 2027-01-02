@@ -1,10 +1,10 @@
 //! Native-only requests. The UI never supplies a ticket or owns a reservation.
-use super::{LinkedKey, TeamId, WorkspaceId};
+use super::{LinkedKey, TeamId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Request {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: Option<TeamId>,
     /// The project folder it is made through, for a request of no team. An
     /// entry written before it was named is only observed, never run again.

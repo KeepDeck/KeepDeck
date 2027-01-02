@@ -24,7 +24,7 @@ describe("openAppsFrom", () => {
 describe("resolveOpenApp", () => {
   const apps = ["Visual Studio Code", "IntelliJ IDEA"];
 
-  it("keeps the workspace's pick while the list still has it", () => {
+  it("keeps the project's pick while the list still has it", () => {
     expect(resolveOpenApp("IntelliJ IDEA", apps)).toBe("IntelliJ IDEA");
   });
 

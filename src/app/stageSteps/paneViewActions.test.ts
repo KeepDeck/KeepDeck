@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hiddenBy, stagePanes, type HideReason, type WorkspaceView } from "../../domain/deck";
-import { teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import { hiddenBy, stagePanes, type HideReason, type ProjectView } from "../../domain/deck";
+import { teamedProject } from "../../domain/deck/reducer.testSupport";
 import { deckWith } from "../../presentation/deckSteps.test-support";
 import { inFrontOn, revealOn, showOn } from "../../presentation/paneViewActions";
 import { paneOnScreen } from "../../presentation/stage/onStage";
@@ -16,7 +16,7 @@ const show = (deck: StageDeck, paneId: string) => deck.write((steps) => showOn(s
 // a reason added to the domain without a fixture here fails to compile,
 // and the exhaustive switch a show and a reveal share fails to compile
 // without an action.
-const hiddenViews: Record<HideReason, WorkspaceView> = {
+const hiddenViews: Record<HideReason, ProjectView> = {
   minimized: { select: "pane-1", minimized: ["pane-2"] },
   suspendedTray: { select: "pane-1", suspendedTray: ["pane-2"] },
 };
@@ -24,10 +24,10 @@ const hideReason = (key: string): key is HideReason => key in hiddenViews;
 
 /** pane-2 off the grid by each reason alone, and by every one at once —
  * as a suspend from the grid leaves it. */
-const offTheGrid: [string, WorkspaceView][] = [
+const offTheGrid: [string, ProjectView][] = [
   ...Object.keys(hiddenViews)
     .filter(hideReason)
-    .map((reason): [string, WorkspaceView] => [reason, hiddenViews[reason]]),
+    .map((reason): [string, ProjectView] => [reason, hiddenViews[reason]]),
   ["every reason", { select: "pane-1", minimized: ["pane-2"], suspendedTray: ["pane-2"] }],
 ];
 
@@ -43,8 +43,8 @@ describe("revealOn", () => {
     await reveal(deck, "pane-2");
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
-    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
+    expect(after.viewByProject["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2" });
+    expect(paneOnScreen(stagePanes(after.projects[0], after.viewByProject["ws-1"]), after.viewByProject["ws-1"], "pane-2")).toBe(true);
   });
 
   it("switches maximize spotlight to an addressed hidden pane, the selection with it", async () => {
@@ -52,7 +52,7 @@ describe("revealOn", () => {
 
     await reveal(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-2",
       focus: ["pane-2"],
@@ -64,7 +64,7 @@ describe("revealOn", () => {
 
     await reveal(deck, "pane-1");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
   });
 
   it("a reveal into another team neither takes nor drops the spotlight the open team left", async () => {
@@ -74,7 +74,7 @@ describe("revealOn", () => {
 
     await reveal(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       teamOpen: "team-2",
       select: "pane-2",
       focus: ["pane-1"],
@@ -92,12 +92,12 @@ describe("revealOn", () => {
       // The RAW marker is gone — checked on the list itself, not through the
       // reading, so a reading that stopped seeing this reason cannot pass
       // its own test.
-      expect(after.viewByWs["ws-1"]?.[reason] ?? []).not.toContain("pane-2");
-      expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual([]);
+      expect(after.viewByProject["ws-1"]?.[reason] ?? []).not.toContain("pane-2");
+      expect(hiddenBy(after.viewByProject["ws-1"], "pane-2")).toEqual([]);
       expect(
         paneOnScreen(
-          stagePanes(after.workspaces[0], after.viewByWs["ws-1"]),
-          after.viewByWs["ws-1"],
+          stagePanes(after.projects[0], after.viewByProject["ws-1"]),
+          after.viewByProject["ws-1"],
           "pane-2",
         ),
       ).toBe(true);
@@ -114,7 +114,7 @@ describe("revealOn", () => {
 
     await reveal(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-2",
     });
@@ -129,7 +129,7 @@ describe("revealOn", () => {
 
       await reveal(deck, "pane-2");
 
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
     },
   );
 });
@@ -141,8 +141,8 @@ describe("showOn — the person's show, changing as little as possible", () => {
     await show(deck, "pane-2");
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
-    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
+    expect(after.viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    expect(paneOnScreen(stagePanes(after.projects[0], after.viewByProject["ws-1"]), after.viewByProject["ws-1"], "pane-2")).toBe(true);
   });
 
   it.each(offTheGrid)("brings a pane hidden by %s into the maximize up on its grid, on loan to it: every reason kept", async (_, hidden) => {
@@ -155,20 +155,20 @@ describe("showOn — the person's show, changing as little as possible", () => {
     await show(deck, "pane-2");
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
-    expect(hiddenBy(after.viewByWs["ws-1"], "pane-2")).toEqual(hiddenBy(hidden, "pane-2"));
-    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(true);
+    expect(after.viewByProject["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(hiddenBy(after.viewByProject["ws-1"], "pane-2")).toEqual(hiddenBy(hidden, "pane-2"));
+    expect(paneOnScreen(stagePanes(after.projects[0], after.viewByProject["ws-1"]), after.viewByProject["ws-1"], "pane-2")).toBe(true);
   });
 
   it.each(offTheGrid)("sends a pane hidden by %s, shown into the maximize, back to the shelf when the maximize ends", async (_, hidden) => {
     const deck = stageDeck(deckWith({ ...hidden, focus: ["pane-1"] }));
     await show(deck, "pane-2");
 
-    deck.dispatch({ type: "toggleFocus", wsId: "ws-1", paneId: "pane-2" });
+    deck.dispatch({ type: "toggleFocus", projectId: "ws-1", paneId: "pane-2" });
 
     const after = deck.getSnapshot();
-    expect(after.viewByWs["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1" });
-    expect(paneOnScreen(stagePanes(after.workspaces[0], after.viewByWs["ws-1"]), after.viewByWs["ws-1"], "pane-2")).toBe(false);
+    expect(after.viewByProject["ws-1"]).toEqual({ ...hidden, teamOpen: "team-1" });
+    expect(paneOnScreen(stagePanes(after.projects[0], after.viewByProject["ws-1"]), after.viewByProject["ws-1"], "pane-2")).toBe(false);
   });
 
   it.each(offTheGrid)("leaves a pane hidden by %s on loan to the maximize as it is: no reason off, the maximize kept", async (_, hidden) => {
@@ -189,7 +189,7 @@ describe("showOn — the person's show, changing as little as possible", () => {
 
     await show(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
   });
 
   it("leaves the maximize as it is when the pane shown is the maximize", async () => {
@@ -197,7 +197,7 @@ describe("showOn — the person's show, changing as little as possible", () => {
 
     await show(deck, "pane-1");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", focus: ["pane-1"] });
   });
 
   it("opens the pane's team first, and leaves the maximize of the team it left as it was", async () => {
@@ -207,7 +207,7 @@ describe("showOn — the person's show, changing as little as possible", () => {
 
     await show(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-2", select: "pane-2", focus: ["pane-1"] });
   });
 
   it("reads the maximize as the stage shows it: one left on the grid shows none, so the pane comes back beside it", async () => {
@@ -217,7 +217,7 @@ describe("showOn — the person's show, changing as little as possible", () => {
 
     await show(deck, "pane-2");
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
   });
 
   it("shows nothing of a pane the deck does not hold", async () => {
@@ -240,25 +240,25 @@ describe("a show or a reveal beside a member on loan to the maximize, alone on i
       await deck.write((steps) => inFrontOn(steps, "ws-1", "pane-2", bring));
 
       const after = deck.getSnapshot();
-      const view = after.viewByWs["ws-1"];
+      const view = after.viewByProject["ws-1"];
       expect(view, bring.name).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
-      const panes = stagePanes(after.workspaces[0], view);
+      const panes = stagePanes(after.projects[0], view);
       for (const pane of ["pane-1", "pane-2"]) expect(paneOnScreen(panes, view, pane), `${bring.name} ${pane}`).toBe(true);
     }
   });
 });
 
 describe("inFrontOn — a pane brought in front of the person", () => {
-  it("puts the workspace on screen and selects the pane even where its show selects nothing — a pane on its grid already", async () => {
+  it("puts the project on screen and selects the pane even where its show selects nothing — a pane on its grid already", async () => {
     // ws-2 on screen in front of ws-1, whose pane-3 stands on the open grid
     // unselected: the show takes nothing off it.
     const deck = stageDeck(deckWith({ select: "pane-1" }));
-    deck.dispatch({ type: "createWorkspace", workspace: teamedWorkspace("ws-2", ["pane-9"], "team-9"), at: "2026-01-01T00:00:00.000Z" });
+    deck.dispatch({ type: "createProject", project: teamedProject("ws-2", ["pane-9"], "team-9"), at: "2026-01-01T00:00:00.000Z" });
     expect(deck.getSnapshot().activeId).toBe("ws-2");
 
     await deck.write((steps) => inFrontOn(steps, "ws-1", "pane-3", showOn));
 
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
 });

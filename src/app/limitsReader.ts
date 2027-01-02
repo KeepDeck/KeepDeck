@@ -58,7 +58,7 @@ export function createLimitsReaderLane(
     const now = new Set(
       deck
         .getSnapshot()
-        .workspaces.flatMap((workspace) => workspace.panes.filter((pane) => paneHasProcess(workspace, pane)).map((pane) => pane.agentType)),
+        .projects.flatMap((project) => project.panes.filter((pane) => paneHasProcess(project, pane)).map((pane) => pane.agentType)),
     );
     for (const agent of running) if (!now.has(agent)) tell(`${agent} stopped`, doors.runs(agent, false));
     for (const agent of now) if (!running.has(agent)) tell(`${agent} runs`, doors.runs(agent, true));

@@ -16,7 +16,7 @@ const invocation: McpConnection = {
 const target: McpContributionTarget = {
   agentType: "claude",
   cwd: "/repo",
-  workspaceId: "ws-1",
+  projectId: "ws-1",
   client: "pane-secret",
 };
 

@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 
 pub(super) fn seat(assignment: &str, epoch: &str) -> Seat {
     serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":assignment,
-        "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
+        "project":test_project_id().0,"instance":"ws-a#1","team":"team-r","role":"impl",
         "roleId":null,"shared":true,"epoch":epoch}))
     .unwrap()
 }
@@ -713,7 +713,7 @@ fn the_private_peer_needs_its_own_bound_conversation_and_current_activation() {
     let bind = |name: &str| bind_conversation(&host.lifecycle, name);
     let panel_seat = || {
         serde_json::from_value(json!({"pane":"pane-1","session":7,"assignment":FIRST,
-        "workspace":ws().0,"instance":"ws-a#1","team":"team-r","role":"impl",
+        "project":test_project_id().0,"instance":"ws-a#1","team":"team-r","role":"impl",
         "roleId":null,"shared":true,"epoch":"live","panel":"worker"}))
         .unwrap()
     };

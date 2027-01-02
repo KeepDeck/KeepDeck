@@ -1,5 +1,5 @@
 //! The boards' registry (§7 "Реестр экземпляров"): one instance of a board
-//! per workspace, found or started under one lock, its lives numbered and
+//! per project, found or started under one lock, its lives numbered and
 //! never two at once; the facts each instance follows linked to it; a forget
 //! sent through an instance. It allocates, finds and lets go — every decision
 //! about a board is its machine's.
@@ -23,23 +23,23 @@ use super::{PendingCommands, PendingReplies, Requester};
 use crate::domain::machine::{update, work, Answer, AskId, BoardRefusal, CommandId, Event, Facts, Forgot, Held, Stage, Start, State};
 use crate::infrastructure::base::{lock, now_ms, Base, BaseFacts, Enabling, Fence};
 
-/// What the lifecycle says of a workspace, for its board.
+/// What the lifecycle says of a project, for its board.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct WorkspaceFacts {
+pub struct ProjectFacts {
     /// Its live teams, while the lifecycle allows its boards cleaned; none
-    /// before that, and for a workspace it does not hold.
+    /// before that, and for a project it does not hold.
     pub teams: Option<BTreeSet<String>>,
     /// Fenced by the lifecycle before removal from the team list.
     pub leaving: BTreeSet<String>,
     pub forgotten: bool,
 }
 
-/// The lifecycle's facts of each workspace.
-pub trait Workspaces: Send + Sync {
-    /// The facts of `ws`: the latest, then each change of them — of them
-    /// only, so no board is moved by another workspace's. Asked under the
+/// The lifecycle's facts of each project.
+pub trait Projects: Send + Sync {
+    /// The facts of `project`: the latest, then each change of them — of them
+    /// only, so no board is moved by another project's. Asked under the
     /// registry's lock: it does not wait.
-    fn follow(&self, ws: &str) -> watch::Receiver<WorkspaceFacts>;
+    fn follow(&self, project: &str) -> watch::Receiver<ProjectFacts>;
 }
 
 /// The boards are not open: no board is started for an ask, and none answers it.
@@ -61,7 +61,7 @@ struct Shared {
     run: String,
     fence: Arc<dyn Fence>,
     hub: Arc<Hub>,
-    workspaces: Arc<dyn Workspaces>,
+    projects: Arc<dyn Projects>,
     boards: Mutex<Boards>,
     /// The registry's life, which every fact link follows: never sent on,
     /// it closes when the registry is gone, and the links end with it.
@@ -70,9 +70,9 @@ struct Shared {
 
 #[derive(Default)]
 struct Boards {
-    /// Each workspace's instance, until it is let go.
+    /// Each project's instance, until it is let go.
     live: HashMap<String, Instance>,
-    /// The last life of each workspace's board: lives only rise in a run.
+    /// The last life of each project's board: lives only rise in a run.
     lives: HashMap<String, u64>,
 }
 
@@ -118,18 +118,18 @@ impl Instance {
 }
 
 impl Registry {
-    pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, hub: Arc<Hub>, workspaces: Arc<dyn Workspaces>) -> Registry {
+    pub fn new(base: Base, run: impl Into<String>, fence: Arc<dyn Fence>, hub: Arc<Hub>, projects: Arc<dyn Projects>) -> Registry {
         let alive = watch::Sender::new(());
-        Registry(Arc::new(Shared { base, run: run.into(), fence, hub, workspaces, boards: Mutex::default(), alive }))
+        Registry(Arc::new(Shared { base, run: run.into(), fence, hub, projects, boards: Mutex::default(), alive }))
     }
 
-    /// What the board of `ws` answers the ask `make` makes, once it is past
+    /// What the board of `project` answers the ask `make` makes, once it is past
     /// its loading. An ask that reached no machine is made once more, once
     /// that life is let go.
-    pub async fn ask(&self, ws: &str, make: impl Fn(AskId) -> Event) -> Result<Response<Answer>, Off> {
+    pub async fn ask(&self, project: &str, make: impl Fn(AskId) -> Event) -> Result<Response<Answer>, Off> {
         let mut again = true;
         loop {
-            let board = self.board(ws).await?;
+            let board = self.board(project).await?;
             match board.asks.request(&make).await {
                 Response::NotSent if again => {
                     again = false;
@@ -140,32 +140,32 @@ impl Registry {
         }
     }
 
-    /// `f` of the board of `ws`, past its loading, for a caller `closing` or
+    /// `f` of the board of `project`, past its loading, for a caller `closing` or
     /// not: refused as an ask is, in the same order. `f` runs under the
     /// borrow of the board's state, so the machine waits for it to publish
     /// its next one: it makes no store call, takes no lock, and calls
     /// nothing of the registry.
-    pub async fn read<T>(&self, ws: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
-        self.read_for(ws, closing, None, f).await
+    pub async fn read<T>(&self, project: &str, closing: bool, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
+        self.read_for(project, closing, None, f).await
     }
 
-    pub(super) async fn read_for<T>(&self, ws: &str, closing: bool, team: Option<&str>, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
-        let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+    pub(super) async fn read_for<T>(&self, project: &str, closing: bool, team: Option<&str>, f: impl FnOnce(Reading<'_>) -> T) -> Result<T, Unread> {
+        let board = self.board(project).await.map_err(|Off| Unread::Off)?;
         let states = board.asks.machine().state();
         let at = states.borrow();
         let held = at.value.met_by(closing, team).map_err(Unread::Refused)?;
         Ok(f(Reading { life: at.value.life, version: at.version, held }))
     }
 
-    /// The board of `ws` opened for the page to watch, past its loading:
+    /// The board of `project` opened for the page to watch, past its loading:
     /// the life the page is shown, once the page that subscribed last has
     /// been handed the board as it was met — a board that could not be read
     /// shown so too. A life whose publisher broke shows the page nothing
     /// more, and is refused here; one that ended before it showed the board
     /// leaves it to the next.
-    pub async fn open(&self, ws: &str) -> Result<u64, Unread> {
+    pub async fn open(&self, project: &str) -> Result<u64, Unread> {
         loop {
-            let board = self.board(ws).await.map_err(|Off| Unread::Off)?;
+            let board = self.board(project).await.map_err(|Off| Unread::Off)?;
             // The page asked for, taken before the board is met: a state met
             // after it is shown to this page, or a later one, before its
             // life ends — the publisher heeds a page subscribed first.
@@ -199,24 +199,24 @@ impl Registry {
         &self.0.base
     }
 
-    /// The board of `ws` past its loading, at whatever stage it is then.
-    async fn board(&self, ws: &str) -> Result<Instance, Off> {
-        let board = self.find(ws, Start::Open)?;
+    /// The board of `project` past its loading, at whatever stage it is then.
+    async fn board(&self, project: &str) -> Result<Instance, Off> {
+        let board = self.find(project, Start::Open)?;
         let mut states = board.asks.machine().state();
         // A machine gone while loading is what the ask then hears.
         let _ = states.wait_for(|at| !matches!(at.value.stage, Stage::Loading { .. })).await;
         Ok(board)
     }
 
-    /// Forgets the board of `ws` through its instance, or one started for it
+    /// Forgets the board of `project` through its instance, or one started for it
     /// — before the boards have opened too, deleting cold. A life that ended
     /// otherwise sends the forget to the next, once it is let go; a machine
     /// gone without an answer, once more: a delete is safe to make twice.
     /// What it then hears is the caller's to word.
-    pub async fn forget(&self, ws: &str) -> Response<Forgot> {
+    pub async fn forget(&self, project: &str) -> Response<Forgot> {
         let mut again = true;
         loop {
-            let Ok(board) = self.find(ws, Start::Forget) else { unreachable!("a forget's board is started before the boards have opened too") };
+            let Ok(board) = self.find(project, Start::Forget) else { unreachable!("a forget's board is started before the boards have opened too") };
             match board.commands.request(|command| Event::Forget { command }).await {
                 Response::Replied(Forgot::Closed) => board.released().await,
                 Response::NotSent | Response::Unanswered if again => {
@@ -233,13 +233,13 @@ impl Registry {
         on_base(&self.0.base, Base::enable).await
     }
 
-    /// The instance of `ws`, or one started for `start` while none stands:
+    /// The instance of `project`, or one started for `start` while none stands:
     /// one to open the board only with a lease, which the base does not give
     /// until the boards are open.
-    fn find(&self, ws: &str, start: Start) -> Result<Instance, Off> {
+    fn find(&self, project: &str, start: Start) -> Result<Instance, Off> {
         let shared = &self.0;
         let mut boards = lock(&shared.boards);
-        if let Some(board) = boards.live.get(ws) {
+        if let Some(board) = boards.live.get(project) {
             return Ok(board.clone());
         }
         let lease = shared.base.lease().ok();
@@ -247,38 +247,38 @@ impl Registry {
             return Err(Off);
         }
         let life = {
-            let life = boards.lives.entry(ws.to_string()).or_default();
+            let life = boards.lives.entry(project.to_string()).or_default();
             *life += 1;
             *life
         };
         // Read from the receivers that then follow them: a change in between
         // is the links' first.
         let mut store = shared.base.facts();
-        let mut workspace = shared.workspaces.follow(ws);
-        let (store_now, workspace_now) = (store.borrow_and_update().clone(), workspace.borrow_and_update().clone());
+        let mut updates = shared.projects.follow(project);
+        let (store_now, project_now) = (store.borrow_and_update().clone(), updates.borrow_and_update().clone());
         let facts = Facts {
             store: store_now.store,
             generation: store_now.generation,
-            teams: workspace_now.teams.clone(),
-            leaving: workspace_now.leaving.clone(),
-            forgotten: workspace_now.forgotten,
+            teams: project_now.teams.clone(),
+            leaving: project_now.leaving.clone(),
+            forgotten: project_now.forgotten,
             observed_at: now_ms(),
         };
         let (replies, commands) = (PendingReplies::default(), PendingCommands::default());
         let port = Arc::new(StorePort::new(&shared.base, lease, Arc::clone(&shared.fence)));
-        let handler = Handler::new(ws, port, replies.clone(), commands.clone());
-        let machine = Runtime::start(State::start(start, ws, life, shared.run.as_str(), facts), update, work, handler);
+        let handler = Handler::new(project, port, replies.clone(), commands.clone());
+        let machine = Runtime::start(State::start(start, project, life, shared.run.as_str(), facts), update, work, handler);
         let links = [
             tokio::spawn(forward(store, shared.alive.subscribe(), machine.clone(), store_now, store_facts)),
-            tokio::spawn(forward(workspace, shared.alive.subscribe(), machine.clone(), workspace_now, workspace_facts)),
+            tokio::spawn(forward(updates, shared.alive.subscribe(), machine.clone(), project_now, project_facts)),
         ];
         let (release, released) = watch::channel(false);
         let (shown, showing) = watch::channel(Showing::Nothing);
-        let ending = Ending { shared: Arc::downgrade(shared), ws: ws.to_string(), life, links, release, showing: Arc::new(shown) };
+        let ending = Ending { shared: Arc::downgrade(shared), project: project.to_string(), life, links, release, showing: Arc::new(shown) };
         tokio::spawn(ending.run(machine.state(), Arc::clone(&shared.hub)));
         let asks = Requester::new(machine.clone(), replies, AskId);
         let board = Instance { asks, commands: Commands::new(machine, commands, CommandId), released, showing };
-        boards.live.insert(ws.to_string(), board.clone());
+        boards.live.insert(project.to_string(), board.clone());
         Ok(board)
     }
 }
@@ -287,8 +287,8 @@ fn store_facts(facts: &BaseFacts) -> Event {
     Event::StoreFacts { store: facts.store, generation: facts.generation }
 }
 
-fn workspace_facts(facts: &WorkspaceFacts) -> Event {
-    Event::WorkspaceFacts { teams: facts.teams.clone(), leaving: facts.leaving.clone(), forgotten: facts.forgotten, observed_at: now_ms() }
+fn project_facts(facts: &ProjectFacts) -> Event {
+    Event::ProjectFacts { teams: facts.teams.clone(), leaving: facts.leaving.clone(), forgotten: facts.forgotten, observed_at: now_ms() }
 }
 
 /// Tells `machine` of each change of `facts`, as the event `event` makes of
@@ -327,7 +327,7 @@ async fn forward<T: Clone + PartialEq + Send + Sync + 'static>(
 /// that whatever breaks on the way, an unwind included, lets it go too.
 struct Ending {
     shared: Weak<Shared>,
-    ws: String,
+    project: String,
     life: u64,
     /// They hold the machine; the streams they follow outlast it.
     links: [JoinHandle<()>; 2],
@@ -347,7 +347,7 @@ impl Ending {
         let mut end = states.clone();
         if tokio::spawn(publish(states, Arc::clone(&hub), Arc::clone(&self.showing))).await.is_err() {
             self.showing.send_replace(Showing::Broke);
-            let gone = Published::Gone { ws: self.ws.clone(), life: self.life };
+            let gone = Published::Gone { project: self.project.clone(), life: self.life };
             let _ = std::panic::catch_unwind(AssertUnwindSafe(|| hub.send(gone)));
             let _ = end.wait_for(|at| matches!(at.value.stage, Stage::Done { .. })).await;
         }
@@ -358,7 +358,7 @@ impl Drop for Ending {
     /// The life let go, the one place that does it: its links stopped — so
     /// nothing holds the machine, its store or its claim once they are — and
     /// under the registry's lock its entry taken out and its release told
-    /// together: whoever hears it released finds the workspace free. The
+    /// together: whoever hears it released finds the project free. The
     /// entry is this life's: no other starts while it stands.
     fn drop(&mut self) {
         for link in &self.links {
@@ -366,7 +366,7 @@ impl Drop for Ending {
         }
         let shared = self.shared.upgrade();
         let mut boards = shared.as_ref().map(|shared| lock(&shared.boards));
-        let ended = boards.as_mut().and_then(|boards| boards.live.remove(&self.ws));
+        let ended = boards.as_mut().and_then(|boards| boards.live.remove(&self.project));
         self.release.send_replace(true);
         drop(boards);
         drop(ended);

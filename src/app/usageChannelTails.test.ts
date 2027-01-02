@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonl, type AgentUsage, type JsonlRequest, type SessionTailDialect, type TailWatch } from "@keepdeck/plugin-api";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
@@ -101,10 +101,10 @@ describe("the session-file tail lane", () => {
   const mount = (told: { dialect?: SessionTailDialect<JsonlRequest, unknown>; locate?: (id: string) => Promise<string | null>; session?: string } = {}) => {
     const store = createDeckStore();
     const deck = createDeckActions(store);
-    deck.createWorkspace(
+    deck.createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
         folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
@@ -112,7 +112,7 @@ describe("the session-file tail lane", () => {
       }),
     );
     const attribution = createPaneAttribution({
-      workspaces: () => store.getSnapshot().workspaces,
+      projects: () => store.getSnapshot().projects,
       reports: () => true,
       swapSources: () => [],
     });

@@ -1,7 +1,7 @@
 /**
- * What the stage shows over a workspace, decided once.
+ * What the stage shows over a project, decided once.
  *
- * The stage asked this in three places — a workspace with nothing in it
+ * The stage asked this in three places — a project with nothing in it
  * rendered a screen of its own, the cards level was a check beside the grid,
  * and the empty-grid word was a third — each spelling its own condition. One
  * answer here, and the stage only draws it:
@@ -21,8 +21,8 @@ import {
   stagePanes,
   teamsOf,
   type TeamActs,
-  type Workspace,
-  type WorkspaceView,
+  type Project,
+  type ProjectView,
 } from "../domain/deck";
 import { teamResumeOffer } from "./resumeWords";
 import { emptyGridMessage } from "./trayView";
@@ -80,20 +80,20 @@ function stageResume(teamId: string, acts: TeamActs | null): StageResume | null 
 }
 
 export function stageContent(
-  ws: Workspace,
-  view: WorkspaceView | undefined,
+  project: Project,
+  view: ProjectView | undefined,
   /** How many of the open team's panes are live on its grid. */
   liveCount: number,
   /** Whom a team's acts would take right now — the orchestrator's answer. */
   actsOf: (teamId: string) => TeamActs | null,
 ): StageContent {
-  if (teamsOf(ws).length === 0) {
-    return { kind: "no-teams", folders: `${counted(ws.folders.length, "folder")} connected` };
+  if (teamsOf(project).length === 0) {
+    return { kind: "no-teams", folders: `${counted(project.folders.length, "folder")} connected` };
   }
-  const team = openTeamOf(ws, view);
+  const team = openTeamOf(project, view);
   if (!team) return { kind: "cards" };
   if (liveCount > 0) return { kind: "grid" };
-  const panes = stagePanes(ws, view);
+  const panes = stagePanes(project, view);
   if (panes.length === 0 && team.location.kind === "attached") {
     return { kind: "team-sessions", teamId: team.id, cwd: team.location.cwd };
   }

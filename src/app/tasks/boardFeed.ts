@@ -1,5 +1,5 @@
 /**
- * The boards as the page holds them. Each workspace has one view, folded
+ * The boards as the page holds them. Each project has one view, folded
  * from the one channel the boards' machines publish on, and the feed also
  * holds the store as its facts say. The feed carries the wire and decides
  * nothing of a board: every view is what a machine published.
@@ -33,8 +33,8 @@ export interface BoardFeedDeps {
   /** The one channel. Every board and the store are told all over, then
    * each change. */
   subscribe(onPublished: (message: Published) => void): Promise<void>;
-  /** The board of `ws` opened for the page; refused with an `Unread`. */
-  open(ws: string): Promise<number>;
+  /** The board of `project` opened for the page; refused with an `Unread`. */
+  open(project: string): Promise<number>;
   /** What a door threw that is no code: for the log, never for the person. */
   warn(message: string): void;
 }
@@ -43,20 +43,20 @@ export interface BoardFeed {
   /** Subscribes to the channel, once in the page's life: a second call
    * gives the first one's promise. */
   start(): Promise<void>;
-  /** The view of `ws`'s board, or null while the channel has shown none.
+  /** The view of `project`'s board, or null while the channel has shown none.
    * The same object until it changes. */
-  view(ws: string): BoardView | null;
-  /** Why the board of `ws` did not open, until it opens or a Board of it
+  view(project: string): BoardView | null;
+  /** Why the board of `project` did not open, until it opens or a Board of it
    * comes. */
-  refused(ws: string): Unread | null;
+  refused(project: string): Unread | null;
   /** The store as its facts last said, once the boards are open (f); null
    * before. */
   store(): Store | null;
   /** Whether the boards are open (`opened`). */
   on(): boolean;
-  /** A surface shows `ws`. The feed opens its board: now, or once
+  /** A surface shows `project`. The feed opens its board: now, or once
    * the boards are open. Returns the release. */
-  watch(ws: string): () => void;
+  watch(project: string): () => void;
   /** The boards are open, for as long as the page lives. */
   opened(): void;
   /** Called when a view, a refusal or the store changes. */
@@ -114,9 +114,9 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
   const refusals = new Map<string, Unread>();
   let store: Store | null = null;
   let on = false;
-  /** How many surfaces show each workspace. */
+  /** How many surfaces show each project. */
   const watched = new Map<string, number>();
-  /** The open last made for each workspace: only its answer counts. */
+  /** The open last made for each project: only its answer counts. */
   const opening = new Map<string, number>();
   let opens = 0;
   let started: Promise<void> | null = null;
@@ -130,20 +130,20 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
     for (const hearer of [...hearers]) hearer(landed);
   };
 
-  function open(ws: string): void {
+  function open(project: string): void {
     const made = ++opens;
-    opening.set(ws, made);
-    deps.open(ws).then(
+    opening.set(project, made);
+    deps.open(project).then(
       () => {
-        if (opening.get(ws) === made && refusals.delete(ws)) changed();
+        if (opening.get(project) === made && refusals.delete(project)) changed();
       },
       (error: unknown) => {
-        if (opening.get(ws) !== made) return;
+        if (opening.get(project) !== made) return;
         if (isUnread(error)) {
-          refusals.set(ws, error);
+          refusals.set(project, error);
           changed();
         } else {
-          deps.warn(`tasks: the board of ${ws} did not open — ${errorMessage(error)}`);
+          deps.warn(`tasks: the board of ${project} did not open — ${errorMessage(error)}`);
         }
       },
     );
@@ -152,36 +152,36 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
   function receive(message: Published): void {
     switch (message.kind) {
       case "board": {
-        const was = views.get(message.ws);
+        const was = views.get(message.project);
         if (was && message.life < was.life) return;
-        const view: BoardView = { ws: message.ws, life: message.life, version: message.version, stage: stageOf(message.stage) };
-        views.set(message.ws, view);
-        refusals.delete(message.ws);
-        tell({ kind: "board", ws: message.ws, view });
+        const view: BoardView = { project: message.project, life: message.life, version: message.version, stage: stageOf(message.stage) };
+        views.set(message.project, view);
+        refusals.delete(message.project);
+        tell({ kind: "board", project: message.project, view });
         changed();
         return;
       }
       case "delta": {
-        const was = views.get(message.ws);
+        const was = views.get(message.project);
         if (!was || was.life !== message.life || was.version !== message.from) return;
         const board = heldBoard(was);
         if (!board) return;
         const stage: ViewStage = { kind: "ready", board: carried(board, message) };
-        views.set(message.ws, { ...was, version: message.to, stage });
-        tell({ kind: "delta", ws: message.ws, delta: message });
+        views.set(message.project, { ...was, version: message.to, stage });
+        tell({ kind: "delta", project: message.project, delta: message });
         changed();
         return;
       }
       case "withdrawn":
-        tell({ kind: "withdrawn", ws: message.ws, life: message.life, notices: message.notices });
+        tell({ kind: "withdrawn", project: message.project, life: message.life, notices: message.notices });
         return;
       case "gone": {
-        const was = views.get(message.ws);
+        const was = views.get(message.project);
         if (was && was.life <= message.life) {
-          views.delete(message.ws);
+          views.delete(message.project);
           changed();
         }
-        tell({ kind: "gone", ws: message.ws, life: message.life });
+        tell({ kind: "gone", project: message.project, life: message.life });
         return;
       }
       case "store":
@@ -200,27 +200,27 @@ export function createBoardFeed(deps: BoardFeedDeps): BoardFeed {
       if (started === null) started = deps.subscribe(receive);
       return started;
     },
-    view: (ws) => views.get(ws) ?? null,
-    refused: (ws) => refusals.get(ws) ?? null,
+    view: (project) => views.get(project) ?? null,
+    refused: (project) => refusals.get(project) ?? null,
     store: () => (on ? store : null),
     on: () => on,
-    watch(ws) {
-      const surfaces = watched.get(ws) ?? 0;
-      watched.set(ws, surfaces + 1);
-      if (surfaces === 0 && on) open(ws);
+    watch(project) {
+      const surfaces = watched.get(project) ?? 0;
+      watched.set(project, surfaces + 1);
+      if (surfaces === 0 && on) open(project);
       let watching = true;
       return () => {
         if (!watching) return;
         watching = false;
-        const left = (watched.get(ws) ?? 1) - 1;
-        if (left > 0) watched.set(ws, left);
-        else watched.delete(ws);
+        const left = (watched.get(project) ?? 1) - 1;
+        if (left > 0) watched.set(project, left);
+        else watched.delete(project);
       };
     },
     opened() {
       if (on) return;
       on = true;
-      for (const ws of watched.keys()) open(ws);
+      for (const project of watched.keys()) open(project);
       changed();
     },
     subscribe(listener) {

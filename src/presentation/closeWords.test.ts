@@ -29,7 +29,7 @@ describe("closeMessageFor", () => {
     last: targets > 0 ? { name: "wt", folders: Array.from({ length: targets }, () => ({})) } : null,
   });
   const team = (count: number): CloseWordsTarget => ({ kind: "team", count });
-  const whole = (count: number): CloseWordsTarget => ({ kind: "workspace", count });
+  const whole = (count: number): CloseWordsTarget => ({ kind: "project", count });
 
   it("says nothing without a target", () => {
     expect(closeMessageFor(null, 0)).toBe("");
@@ -85,7 +85,7 @@ describe("closeMessageFor", () => {
     ).not.toContain("Suspending");
   });
 
-  it("counts only a workspace's agents that still hold a session", () => {
+  it("counts only a project's agents that still hold a session", () => {
     expect(closeMessageFor(whole(0), 0)).toContain("This project has no agents.");
     expect(closeMessageFor(whole(3), 3)).toContain(
       "This ends 3 agents and their sessions.",
@@ -114,7 +114,7 @@ describe("closeMessageFor", () => {
       "This ends no sessions; disbanding removes 2 agents. The team is removed.",
     );
     // The carrier line rides a disband too — a team's conversations can be
-    // carried like a workspace's.
+    // carried like a project's.
     expect(closeMessageFor(team(2), 2, { kind: "background" })).toContain(
       "At least one conversation is carried",
     );

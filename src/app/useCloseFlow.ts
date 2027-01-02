@@ -2,14 +2,14 @@ import { useRef, useState } from "react";
 import {
   findPane,
   findTeam,
-  findWorkspace,
+  findProject,
   membersOf,
   paneHasProcess,
   type Pane,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import type { IntentOutcome, SuspendResult } from "../domain/lifecycle";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { Intent } from "../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../ipc/generated/lifecycle/Preview";
 import { closeMessageFor, type CarrierNote } from "../presentation/closeWords";
@@ -31,7 +31,7 @@ import type { Deck } from "./useDeck";
  * freezes it.
  *
  * A directory is a TEAM's: closing one agent is never asked about one, and
- * only a disband (or a workspace close, which disbands every team) carries
+ * only a disband (or a project close, which disbands every team) carries
  * the offer. The last member of a team is the one pane whose close dialog
  * speaks both verbs.
  */
@@ -54,7 +54,7 @@ export function useCloseFlow(
      * delete, or why it would refuse it now. */
     preview(intent: Intent): Promise<Preview>;
     /** Suspend an agent instead of closing it — the dialog's third action. */
-    suspendAgent(wsId: string, paneId: string): Promise<SuspendResult>;
+    suspendAgent(projectId: string, paneId: string): Promise<SuspendResult>;
     /** Carry out a close the user has confirmed, with exactly the consent
      * its dialog showed. */
     closeAgents(request: CloseRequest): Promise<IntentOutcome>;
@@ -135,28 +135,28 @@ export function useCloseFlow(
   const carrierEntries = (panes: readonly Pane[]) =>
     panes.flatMap((pane) => (pane.session?.id ? [{ agentType: pane.agentType, sessionId: pane.session.id }] : []));
 
-  const refOf = (ws: Workspace): WorkspaceRef => ({ id: ws.id, instance: ws.instance });
+  const refOf = (project: Project): ProjectRef => ({ id: project.id, instance: project.instance });
 
-  const requestCloseAgent = (wsId: string, paneId: string, label: string) => {
-    const ws = findWorkspace(deck.workspaces, wsId);
-    const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-    if (!ws || !pane) return;
-    const workspace = refOf(ws);
+  const requestCloseAgent = (projectId: string, paneId: string, label: string) => {
+    const project = findProject(deck.projects, projectId);
+    const pane = project?.panes.find((candidate) => candidate.id === paneId);
+    if (!project || !pane) return;
+    const projectRef = refOf(project);
     park(
-      { kind: "closeAgent", workspace: ws.id, pane: paneId, consent: NOTHING },
+      { kind: "closeAgent", project: project.id, pane: paneId, consent: NOTHING },
       (offer) => {
         // The last member of its team: the machine offers the team's
         // disband beside it, worktree and all — the primary verb there.
         const lastOf = offer.lastOf;
-        const team = lastOf ? findTeam(ws, lastOf[0]) : undefined;
+        const team = lastOf ? findTeam(project, lastOf[0]) : undefined;
         return {
           kind: "agent",
-          workspace,
+          project: projectRef,
           paneId,
           label,
           pane: paneFactsOf(
-            findWorkspace(deckRef.current.workspaces, wsId),
-            findPane(deckRef.current.workspaces, wsId, paneId),
+            findProject(deckRef.current.projects, projectId),
+            findPane(deckRef.current.projects, projectId, paneId),
             paneId in blockedRef.current,
             deps.canSuspend(paneId),
           ),
@@ -167,25 +167,25 @@ export function useCloseFlow(
     );
   };
 
-  const requestDisbandTeam = (wsId: string, teamId: string) => {
-    const ws = findWorkspace(deck.workspaces, wsId);
-    const team = ws ? findTeam(ws, teamId) : undefined;
-    if (!ws || !team) return;
-    const members = membersOf(ws, team.id);
+  const requestDisbandTeam = (projectId: string, teamId: string) => {
+    const project = findProject(deck.projects, projectId);
+    const team = project ? findTeam(project, teamId) : undefined;
+    if (!project || !team) return;
+    const members = membersOf(project, team.id);
     park(
-      { kind: "disband", workspace: ws.id, team: team.id, consent: NOTHING },
-      (offer) => ({ kind: "team", workspace: refOf(ws), teamId: team.id, name: team.name, count: members.length, ...offerOf(offer) }),
+      { kind: "disband", project: project.id, team: team.id, consent: NOTHING },
+      (offer) => ({ kind: "team", project: refOf(project), teamId: team.id, name: team.name, count: members.length, ...offerOf(offer) }),
       members,
     );
   };
 
-  const requestCloseWorkspace = (id: string) => {
-    const ws = findWorkspace(deck.workspaces, id);
-    if (!ws) return;
+  const requestCloseProject = (id: string) => {
+    const project = findProject(deck.projects, id);
+    if (!project) return;
     park(
-      { kind: "closeWorkspace", workspace: ws.id, consent: NOTHING },
-      (offer) => ({ kind: "workspace", workspace: refOf(ws), name: ws.name, count: ws.panes.length, ...offerOf(offer) }),
-      ws.panes,
+      { kind: "closeProject", project: project.id, consent: NOTHING },
+      (offer) => ({ kind: "project", project: refOf(project), name: project.name, count: project.panes.length, ...offerOf(offer) }),
+      project.panes,
     );
   };
 
@@ -212,7 +212,7 @@ export function useCloseFlow(
     // the dialog showed, frozen as the consent, against the box the user
     // actually ticked.
     const consent = (offer: TeamTeardownOffer) => consentTo(offer, deleteWorktree);
-    const wsId = closing.workspace.id;
+    const projectId = closing.project.id;
     switch (closing.kind) {
       case "agent": {
         // The last member's primary verb is disbanding: the pane goes, the
@@ -220,22 +220,22 @@ export function useCloseFlow(
         const { paneId, label } = closing;
         dismissWith(
           closing.last
-            ? { kind: "team", workspace: closing.workspace, teamId: closing.last.teamId, consent: consent(closing.last) }
-            : { kind: "agent", workspace: closing.workspace, paneId, consent: NOTHING },
-          () => requestCloseAgent(wsId, paneId, label),
+            ? { kind: "team", project: closing.project, teamId: closing.last.teamId, consent: consent(closing.last) }
+            : { kind: "agent", project: closing.project, paneId, consent: NOTHING },
+          () => requestCloseAgent(projectId, paneId, label),
         );
         return;
       }
       case "team": {
         const { teamId } = closing;
-        dismissWith({ kind: "team", workspace: closing.workspace, teamId, consent: consent(closing) }, () =>
-          requestDisbandTeam(wsId, teamId),
+        dismissWith({ kind: "team", project: closing.project, teamId, consent: consent(closing) }, () =>
+          requestDisbandTeam(projectId, teamId),
         );
         return;
       }
-      case "workspace":
-        dismissWith({ kind: "workspace", workspace: closing.workspace, consent: consent(closing) }, () =>
-          requestCloseWorkspace(wsId),
+      case "project":
+        dismissWith({ kind: "project", project: closing.project, consent: consent(closing) }, () =>
+          requestCloseProject(projectId),
         );
         return;
     }
@@ -246,8 +246,8 @@ export function useCloseFlow(
    * disband, and this is not one. */
   const closeAgentOnly = () => {
     if (closing?.kind !== "agent" || !closing.last) return;
-    const { workspace, paneId, label } = closing;
-    dismissWith({ kind: "agent", workspace, paneId, consent: NOTHING }, () => requestCloseAgent(workspace.id, paneId, label));
+    const { project, paneId, label } = closing;
+    dismissWith({ kind: "agent", project, paneId, consent: NOTHING }, () => requestCloseAgent(project.id, paneId, label));
   };
 
   const cancelClose = () => {
@@ -261,24 +261,24 @@ export function useCloseFlow(
 
   /** Whether the dialog offers suspending instead of closing at all — from
    * the snapshot it opened with, so the button row cannot reshuffle
-   * mid-gesture (see `ClosingTarget.pane`). A team or workspace close is
+   * mid-gesture (see `ClosingTarget.pane`). A team or project close is
    * deliberately never offered it. */
   const canSuspendInstead = closing?.kind === "agent" && closing.pane.canSuspend;
 
   /** Whether the dialog speaks the last member's two verbs. */
   const canCloseAgentOnly = closing?.kind === "agent" && closing.last !== null;
 
-  /** How many of a closing team's or workspace's agents still hold a
+  /** How many of a closing team's or project's agents still hold a
    * session. Live: such a close names no pane, so there is nothing to have
    * frozen, and the count only ever shrinks toward the truth. */
   const runningAgentsOf = (target: ClosingTarget | null): number => {
     if (!target || target.kind === "agent") return 0;
-    const ws = findWorkspace(deck.workspaces, target.workspace.id);
-    if (!ws) return 0;
-    const panes = target.kind === "team" ? membersOf(ws, target.teamId) : ws.panes;
+    const project = findProject(deck.projects, target.project.id);
+    if (!project) return 0;
+    const panes = target.kind === "team" ? membersOf(project, target.teamId) : project.panes;
     // A session exists only behind a live process: `idle` of ANY reason
     // means there is none, and a pane mid-create has never had one.
-    return panes.filter((pane) => paneHasProcess(ws, pane)).length;
+    return panes.filter((pane) => paneHasProcess(project, pane)).length;
   };
 
   const closeMessage = closeMessageFor(closing, runningAgentsOf(closing), carrier);
@@ -298,12 +298,12 @@ export function useCloseFlow(
    */
   const suspendInstead = () => {
     if (!canSuspendInstead || closing?.kind !== "agent" || deleteWorktree) return;
-    const { workspace, paneId, label } = closing;
+    const { project, paneId, label } = closing;
     setClosing(null);
     setDeleteWorktree(false);
     // The dialog is already gone by the time this settles, so a refusal has
     // nowhere to appear unless it is surfaced here.
-    void suspendAgent(workspace.id, paneId).then((result) => {
+    void suspendAgent(project.id, paneId).then((result) => {
       const why = suspendResultText(result, label);
       if (why !== null) onSuspendRefused(why);
     });
@@ -317,7 +317,7 @@ export function useCloseFlow(
     setDeleteWorktree,
     requestCloseAgent,
     requestDisbandTeam,
-    requestCloseWorkspace,
+    requestCloseProject,
     confirmClose,
     closeAgentOnly,
     canCloseAgentOnly,

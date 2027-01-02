@@ -13,7 +13,7 @@ describe("AllArchivedStage", () => {
   });
   afterEach(() => act(() => root.unmount()));
 
-  it("says where the workspaces went, and leads back to them or to a new one", () => {
+  it("says where the projects went, and leads back to them or to a new one", () => {
     const onOpenArchived = vi.fn();
     const onCreate = vi.fn();
     act(() => root.render(createElement(AllArchivedStage, { onOpenArchived, onCreate })));

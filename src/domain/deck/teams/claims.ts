@@ -5,13 +5,13 @@
  * lifecycle machine's answer (`lifecycle_claims`, `lifecycle_location`),
  * never derived here.
  */
-import type { Workspace } from "../workspaces";
+import type { Project } from "../projects";
 import type { Team } from "./model";
 
-/** The team of `ws` working in folder `cwd` — the one a new member asking
- * for that folder joins. Only `ws`'s own: a workspace's root is its own. */
-export function teamWorkingIn(ws: Pick<Workspace, "teams">, cwd: string): Team | undefined {
-  return (ws.teams ?? []).find((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, cwd));
+/** The team of `project` working in folder `cwd` — the one a new member asking
+ * for that folder joins. Only `project`'s own: a project's root is its own. */
+export function teamWorkingIn(project: Pick<Project, "teams">, cwd: string): Team | undefined {
+  return (project.teams ?? []).find((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, cwd));
 }
 
 /** The path a team holds for occupancy: the directory it runs in, or the one

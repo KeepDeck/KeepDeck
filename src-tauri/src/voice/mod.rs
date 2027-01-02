@@ -435,7 +435,7 @@ fn measure_hold(
 
 /// Stop the capture and transcribe it with the caller's engine + model path. `language` pins a
 /// whisper code ("en", "ru"); absent = auto-detect. `prompt` biases whisper
-/// vocabulary (workspace/branch names, command words) — parakeet detects its
+/// vocabulary (project/branch names, command words) — parakeet detects its
 /// 25 languages itself and takes no prompt.
 #[tauri::command]
 pub async fn voice_capture_stop(

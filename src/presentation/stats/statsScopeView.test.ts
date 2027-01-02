@@ -1,26 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { StatsTab } from "../../domain/usage/statsTabs";
-import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
-import { pickedNow, scopeWorkspace, statsScopeView, type ScopeOptionView, type StatsScopeView } from "./statsScopeView";
-import { menuAnswer, sumOf, workspaceOf } from "./usageReply.testSupport";
+import type { UsedProject } from "../../ipc/generated/usage/UsedProject";
+import { pickedNow, scopeProject, statsScopeView, type ScopeOptionView, type StatsScopeView } from "./statsScopeView";
+import { menuAnswer, sumOf, projectOf } from "./usageReply.testSupport";
 
-const A = workspaceOf("A");
-const B = workspaceOf("B");
-const C = workspaceOf("C");
-const OLD = workspaceOf("Old");
+const A = projectOf("A");
+const B = projectOf("B");
+const C = projectOf("C");
+const OLD = projectOf("Old");
 const spent = (costUsd: number) => sumOf({ input: 1_000 }, { costs: { input: costUsd } });
 const MENU = menuAnswer([[A, spent(6)], [B, spent(3)], [C, spent(1)]], "spend");
 const DECK = [A, B, C].map(({ name, folder }) => ({ id: name, name, folders: [{ path: folder }] }));
 
-const scope = (picked: UsedWorkspace | null, { tab = "overview", menu = MENU, deck = DECK }: { tab?: StatsTab; menu?: typeof MENU | null; deck?: typeof DECK } = {}) =>
+const scope = (picked: UsedProject | null, { tab = "overview", menu = MENU, deck = DECK }: { tab?: StatsTab; menu?: typeof MENU | null; deck?: typeof DECK } = {}) =>
   statsScopeView(menu, { tab, picked, deck });
 const shown = (option: ScopeOptionView) =>
   option.kind === "every" ? [option.name, option.amount] : option.kind === "used" ? [option.whole, option.amount, option.share] : [option.whole, option.note];
 const last = (view: StatsScopeView) => shown(present(view.options[view.options.length - 1], "the last option"));
 
-describe("the workspace scope", () => {
-  it("offers every workspace with the period's total, then each one with usage in it", () => {
+describe("the project scope", () => {
+  it("offers every project with the period's total, then each one with usage in it", () => {
     expect(scope(null).options.map(shown)).toEqual([
       ["All projects", "≈$10.00"],
       ["A", "≈$6.00", "60%"],
@@ -41,18 +41,18 @@ describe("the workspace scope", () => {
     expect(scope(null, { menu }).options.map(shown)).toEqual([["All projects", "1k"], ["A", "900", "90%"], ["B", "100", "10%"]]);
   });
 
-  it("keeps a picked workspace listed, and says so, when the period holds none of its usage", () => {
+  it("keeps a picked project listed, and says so, when the period holds none of its usage", () => {
     expect(last(scope(OLD))).toEqual(["Old · closed", "no usage in 7 days"]);
     expect(last(scope(OLD, { menu: menuAnswer([[A, spent(1)]], "spend", { kind: "today" }) }))).toEqual(["Old · closed", "no usage today"]);
     const view = scope(OLD);
-    expect(scopeWorkspace(view, view.value)).toBe(OLD);
+    expect(scopeProject(view, view.value)).toBe(OLD);
   });
 
-  it("hands back the workspace an option stands for — none for every workspace", () => {
+  it("hands back the project an option stands for — none for every project", () => {
     const view = scope(B);
-    expect(view.options.map((option) => scopeWorkspace(view, option.value))).toEqual([null, A, B, C]);
-    expect(scopeWorkspace(view, view.value)).toBe(B);
-    expect(scopeWorkspace(view, scope(null).value)).toBeNull();
+    expect(view.options.map((option) => scopeProject(view, option.value))).toEqual([null, A, B, C]);
+    expect(scopeProject(view, view.value)).toBe(B);
+    expect(scopeProject(view, scope(null).value)).toBeNull();
   });
 
   it("idles on a tab that never narrows, keeping the pick, with no way back offered there", () => {
@@ -63,16 +63,16 @@ describe("the workspace scope", () => {
       expect(last(scope(B, { tab, menu: null }))).toEqual(["B", ""]);
     }
     expect(statsScopeView(null, { tab: "overview", repairing: true, picked: B, deck: [] })).toMatchObject({ idle: true, clear: null });
-    // Nothing to clear while every workspace shows.
+    // Nothing to clear while every project shows.
     expect(scope(null).clear).toBeNull();
   });
 
-  it("says what a pick narrows and what always counts every workspace", () => {
+  it("says what a pick narrows and what always counts every project", () => {
     expect(scope(null).note).toBe("Narrows Overview and Breakdown. Limits, Weekly and Achievements always count every project.");
   });
 });
 
-describe("the picked workspace", () => {
+describe("the picked project", () => {
   it("is what the newest answer says of it, and stays itself while that is the same", () => {
     expect(pickedNow(MENU, B)).toBe(B);
     expect(pickedNow(MENU, { ...B })).toEqual(B);

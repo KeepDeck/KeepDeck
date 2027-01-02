@@ -70,16 +70,16 @@ describe("the agent dialog, on the host", () => {
   /** A new worktree where the machine puts one, as the form takes it. */
   const freePlace = async (d: Deck) => {
     const { locationFor } = await import("../ipc/lifecycle");
-    const { place, source } = await locationFor(d.workspace().id, null, d.workspace().folders[0].id);
+    const { place, source } = await locationFor(d.project().id, null, d.project().folders[0].id);
     if (!place || !source) throw new Error("no free place");
     return { kind: "new" as const, ...place, source };
   };
-  /** The workspace's own folder, picked in the form. */
-  const mainFolder = (d: Deck) => ({ kind: "main" as const, folderId: d.workspace().folders[0].id });
+  /** The project's own folder, picked in the form. */
+  const mainFolder = (d: Deck) => ({ kind: "main" as const, folderId: d.project().folders[0].id });
 
-  /** The first workspace's first team. */
+  /** The first project's first team. */
   const teamOf = (d: Deck) => {
-    const teamId = d.workspace().teams?.[0]?.id;
+    const teamId = d.project().teams?.[0]?.id;
     if (!teamId) throw new Error("no team on the deck");
     return teamId;
   };
@@ -87,7 +87,7 @@ describe("the agent dialog, on the host", () => {
    * flip, what was sent. */
   const trail = (teamId: string) => logged(`${teamId}: `).map((line) => line.replace(/^.*?\] /, "")).filter((line) => /dialog (opened|confirmed)|toggled/.test(line));
   /** The panes the deck holds now that it did not before. */
-  const newPanes = (d: Deck, before: readonly string[]) => d.workspace().panes.filter((pane) => !before.includes(pane.id));
+  const newPanes = (d: Deck, before: readonly string[]) => d.project().panes.filter((pane) => !before.includes(pane.id));
 
   describe("what a confirmed dialog says", () => {
     it("says in the log what YOLO a confirmed member dialog sent", async () => {
@@ -96,7 +96,7 @@ describe("the agent dialog, on the host", () => {
       const teamId = teamOf(d);
       const { flow } = await dialogOn(d);
       for (const [yolo, role] of [[true, "impl-1"], [false, "impl-2"]] as const) {
-        await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+        await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
         await act(async () => {
           flow().confirm({ agentType: "stub", name: "", yolo, role });
         });
@@ -113,7 +113,7 @@ describe("the agent dialog, on the host", () => {
       await d.agentUp();
       const teamId = teamOf(d);
       const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", yolo: false, role: "impl-1" });
       });
@@ -129,14 +129,14 @@ describe("the agent dialog, on the host", () => {
       const { flow } = await dialogOn(d);
       // "+ Team" submits its hidden picker's agent and the YOLO default; it
       // lands an empty team, so neither is what happened.
-      await act(async () => flow().openFor(d.workspace()));
+      await act(async () => flow().openFor(d.project()));
       const location = await freePlace(d);
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", location, yolo: true, teamName: "docs" });
       });
       await until("the form is closed", () => flow().dialog === null);
       // A member confirmed with no agent picked is refused: no YOLO either.
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       await act(async () => {
         flow().confirm({ agentType: null, name: "", yolo: false });
       });
@@ -148,13 +148,13 @@ describe("the agent dialog, on the host", () => {
       // The lead ran in YOLO, so its Fork opens on, and the reviewer's opens
       // off; a fresh member opens on the global default — off.
       const d = await open({ yolo: true });
-      await d.workspaceUp();
+      await d.projectUp();
       const lead = await d.addAgent({ role: "lead", yolo: true });
       const session = await d.upAndBound(lead);
       const teamId = teamOf(d);
       const reviewer = await d.memberUp(teamId, "reviewer");
       const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       act(() => flow().yoloToggled(true));
       act(() => flow().yoloToggled(false));
       act(() => flow().yoloToggled(true));
@@ -163,13 +163,13 @@ describe("the agent dialog, on the host", () => {
       });
       // A flip with no dialog open belongs to no trail.
       act(() => flow().yoloToggled(false));
-      await act(async () => flow().forkPaneSession(d.workspace().id, lead));
+      await act(async () => flow().forkPaneSession(d.project().id, lead));
       const fork = flow().dialog?.preset;
       if (!fork) throw new Error("no fork dialog");
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", yolo: true, role: "impl-2", session: { mode: "fork", handle: fork.handle } });
       });
-      await act(async () => flow().forkPaneSession(d.workspace().id, reviewer));
+      await act(async () => flow().forkPaneSession(d.project().id, reviewer));
       await until("the last dialog opened", () => trail(teamId).length === 8);
       expect(trail(teamId)).toEqual([
         `${teamId}: member dialog opened — YOLO starts off, the global default`,
@@ -192,8 +192,8 @@ describe("the agent dialog, on the host", () => {
       await d.agentUp();
       const teamId = teamOf(d);
       const { flow, failures } = await dialogOn(d);
-      const before = d.workspace().panes.map((pane) => pane.id);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      const before = d.project().panes.map((pane) => pane.id);
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       // Its lead is the one lead the team has.
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", yolo: false, role: "lead" });
@@ -207,9 +207,9 @@ describe("the agent dialog, on the host", () => {
       const d = await open();
       d.gitRepo();
       execFileSync("git", ["branch", "develop"], { cwd: host().work });
-      await d.workspaceUp();
+      await d.projectUp();
       const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace()));
+      await act(async () => flow().openFor(d.project()));
       const place = await freePlace(d);
       const asked = d.intents().length;
       await act(async () => {
@@ -219,8 +219,8 @@ describe("the agent dialog, on the host", () => {
       expect(d.intents().slice(asked)).toEqual([
         expect.objectContaining({ site: { kind: "new", place: { path: place.path, branch: place.branch }, base: "develop", source: place.source } }),
       ]);
-      await until("the team stands", () => (d.workspace().teams ?? []).some((made) => made.name === "docs"));
-      expect(d.workspace().panes).toEqual([]);
+      await until("the team stands", () => (d.project().teams ?? []).some((made) => made.name === "docs"));
+      expect(d.project().panes).toEqual([]);
     });
   });
 
@@ -230,13 +230,13 @@ describe("the agent dialog, on the host", () => {
     const handle = () => ({ agent: "stub", sessionId: "s-old", cwd: host().work, title: "auth" });
     /** The continuations the page asked of the machine since `from`. */
     const continued = (d: Deck, from: number) => d.intents().slice(from).filter((intent) => intent.kind === "continue");
-    const history = (ws: ReturnType<Deck["workspace"]>, team: string) => ({
+    const history = (project: ReturnType<Deck["project"]>, team: string) => ({
       kind: "history", team,
-      read: expect.objectContaining({ workspace: ws.id, instance: ws.instance, cwd: host().work, records: [] }),
+      read: expect.objectContaining({ project: project.id, instance: project.instance, cwd: host().work, records: [] }),
     });
     /** A member dialog confirmed to start from the session, as `mode`. */
     const startFrom = async (d: Deck, flow: () => Flow, mode: "resume" | "fork", over: { name?: string; yolo?: boolean; role: string }) => {
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: teamOf(d) }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId: teamOf(d) }));
       await act(async () => {
         flow().confirm({ agentType: "stub", name: over.name ?? "", yolo: over.yolo ?? false, role: over.role, session: { mode, handle: handle() } });
       });
@@ -251,7 +251,7 @@ describe("the agent dialog, on the host", () => {
       await startFrom(d, flow, "resume", { name: "  api  ", yolo: true, role: "impl-1" });
       await until("it is asked for", () => continued(d, from).length === 1);
       expect(continued(d, from)).toEqual([
-        expect.objectContaining({ how: "resume", landing: history(d.workspace(), teamId), source: { agent: "stub", session: "s-old" }, member: expect.objectContaining({ name: "api", yolo: true, role: "impl-1" }) }),
+        expect.objectContaining({ how: "resume", landing: history(d.project(), teamId), source: { agent: "stub", session: "s-old" }, member: expect.objectContaining({ name: "api", yolo: true, role: "impl-1" }) }),
       ]);
       expect(d.intents().slice(from).some((intent) => intent.kind === "seat")).toBe(false);
     });
@@ -272,13 +272,13 @@ describe("the agent dialog, on the host", () => {
       expect(member).not.toHaveProperty("name");
     });
 
-    it("tells the picker, and an empty team's Fork, how each found session ran, as the journal recorded it — the dialog's own workspace first", async () => {
+    it("tells the picker, and an empty team's Fork, how each found session ran, as the journal recorded it — the dialog's own project first", async () => {
       // The index knows sessions, not modes: what a continuation's YOLO
-      // starts from is the journal's, in any workspace — the dialog's own
+      // starts from is the journal's, in any project — the dialog's own
       // answering first, whichever is active — and a session no journal
       // recorded stays unknown.
       const d = await open({ history: true, yolo: true });
-      const one = await d.workspaceUp();
+      const one = await d.projectUp();
       const team = await d.teamUp("one", { kind: "root" }, one);
       const ran = async (yolo: boolean) => {
         const paneId = await d.addAgent({ role: "lead", team, yolo });
@@ -291,10 +291,10 @@ describe("the agent dialog, on the host", () => {
       const inYolo = await ran(true);
       const without = await ran(false);
       const twice = await ran(false);
-      // Taken up again in another workspace, in YOLO this time.
+      // Taken up again in another project, in YOLO this time.
       const elsewhere = join(host().home, "two");
       mkdirSync(elsewhere);
-      const two = await d.anotherWorkspace("two", elsewhere);
+      const two = await d.anotherProject("two", elsewhere);
       await flushed(host(), d);
       await d.deckSaved();
       await until("the previous operation has settled", () => d.decided());
@@ -309,13 +309,13 @@ describe("the agent dialog, on the host", () => {
       const empty = await d.teamUp("empty", { kind: "root" }, two);
       // One the agent's store holds that never ran on this deck.
       writeFileSync(join(d.stub.storeDir, "never-here.jsonl"), `${JSON.stringify({ type: "turn", role: "user", text: "never on a deck" })}\n`);
-      // The journal lists the first workspace first, and it is the active one.
+      // The journal lists the first project first, and it is the active one.
       const { createDeckActions } = await import("./deckActions");
-      createDeckActions(d.runtime.deckStore).selectWorkspace(one.id);
+      createDeckActions(d.runtime.deckStore).selectProject(one.id);
       const { flow } = await dialogOn(d);
-      const dialogWs = d.runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === two.id);
-      if (!dialogWs) throw new Error("the second workspace left the deck");
-      await act(async () => flow().openFor(dialogWs, { kind: "member", teamId: there }));
+      const dialogProject = d.runtime.deckStore.getSnapshot().projects.find((project) => project.id === two.id);
+      if (!dialogProject) throw new Error("the second project left the deck");
+      await act(async () => flow().openFor(dialogProject, { kind: "member", teamId: there }));
       // Read fresh, as the picker asks for its agent's store.
       const index = d.runtime.sessionIndex;
       const before = index.snapshot().revision;
@@ -335,10 +335,10 @@ describe("the agent dialog, on the host", () => {
       const from = d.intents().length;
       const opened: Record<string, boolean | "unknown"> = {};
       for (const { handle: found } of page.rows) {
-        await act(async () => flow().continueSession(dialogWs, empty, "fork", found, "lead"));
+        await act(async () => flow().continueSession(dialogProject, empty, "fork", found, "lead"));
         const dialog = flow().dialog;
-        expect(dialog).toMatchObject({ workspace: { id: two.id }, target: { kind: "member", teamId: empty }, role: "lead", preset: { mode: "fork", handle: found } });
-        expect(dialog && dialogHeld(dialog, [dialogWs])).toEqual([]);
+        expect(dialog).toMatchObject({ project: { id: two.id }, target: { kind: "member", teamId: empty }, role: "lead", preset: { mode: "fork", handle: found } });
+        expect(dialog && dialogHeld(dialog, [dialogProject])).toEqual([]);
         opened[found.sessionId] = dialog?.preset?.ranYolo ?? "unknown";
         act(() => flow().cancel());
       }
@@ -348,29 +348,29 @@ describe("the agent dialog, on the host", () => {
       // Resume asks nothing more: it goes to the team in the session's folder.
       const resumable = page.rows.find((row) => row.handle.sessionId === without);
       if (!resumable) throw new Error("the session is not in the list");
-      await act(async () => flow().continueSession(dialogWs, there, "resume", { ...resumable.handle, cwd: host().work }, "impl"));
+      await act(async () => flow().continueSession(dialogProject, there, "resume", { ...resumable.handle, cwd: host().work }, "impl"));
       expect(flow().dialog).toBeNull();
       await until("the resume is asked for", () => continued(d, from).length === 1);
-      expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: history(dialogWs, there), source: { agent: "stub", session: without }, member: expect.objectContaining({ role: "impl" }) })]);
+      expect(continued(d, from)).toEqual([expect.objectContaining({ how: "resume", landing: history(dialogProject, there), source: { agent: "stub", session: without }, member: expect.objectContaining({ role: "impl" }) })]);
 
       // One that ran in YOLO is shown first, its row not saying so: found in
-      // its own workspace or from another, on the session and role picked.
+      // its own project or from another, on the session and role picked.
       const ranOn = page.rows.find((row) => row.handle.sessionId === inYolo);
-      const own = d.runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === one.id);
-      if (!ranOn || !own) throw new Error("the first workspace or its session is gone");
+      const own = d.runtime.deckStore.getSnapshot().projects.find((project) => project.id === one.id);
+      if (!ranOn || !own) throw new Error("the first project or its session is gone");
       const found = { ...ranOn.handle, cwd: host().work };
       const shown = { role: "impl", preset: { mode: "resume", handle: found, ranYolo: true } };
       await act(async () => flow().continueSession(own, team, "resume", found, "impl"));
-      expect(flow().dialog).toMatchObject({ workspace: { id: one.id }, target: { teamId: team }, ...shown });
+      expect(flow().dialog).toMatchObject({ project: { id: one.id }, target: { teamId: team }, ...shown });
       act(() => flow().cancel());
-      await act(async () => flow().continueSession(dialogWs, there, "resume", found, "impl"));
-      expect(flow().dialog).toMatchObject({ workspace: { id: two.id }, target: { teamId: there }, ...shown });
+      await act(async () => flow().continueSession(dialogProject, there, "resume", found, "impl"));
+      expect(flow().dialog).toMatchObject({ project: { id: two.id }, target: { teamId: there }, ...shown });
       expect(continued(d, from)).toHaveLength(1);
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "", yolo: true, role: "impl", session: { mode: "resume", handle: found } });
       });
       await until("the confirmed resume is asked for", () => continued(d, from).length === 2);
-      expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: history(dialogWs, there), source: { agent: STUB_AGENT, session: inYolo }, member: { role: "impl", yolo: true } });
+      expect(continued(d, from)[1]).toMatchObject({ how: "resume", landing: history(dialogProject, there), source: { agent: STUB_AGENT, session: inYolo }, member: { role: "impl", yolo: true } });
     });
 
     it("forks into the team's own directory, each with the YOLO picked for it", async () => {
@@ -403,7 +403,7 @@ describe("the agent dialog, on the host", () => {
 
       // Each pane up, launched as its own ask said — its card, and the plan
       // its fork was built with — and no fork refused.
-      const forked = () => d.workspace().panes.filter((pane) => /^impl-/.test(pane.team.role));
+      const forked = () => d.project().panes.filter((pane) => /^impl-/.test(pane.team.role));
       await until("the three forks are up", () => forked().length === 3);
       for (const pane of forked()) await d.upAndBound(pane.id);
       const launched = Object.fromEntries(
@@ -436,14 +436,14 @@ describe("the agent dialog, on the host", () => {
   describe("who holds a session", () => {
     it("reads the panes' bindings: a running one, a suspended one, none, another agent's", async () => {
       const d = await open();
-      const { ws, paneId, session } = await d.agentUp();
+      const { project, paneId, session } = await d.agentUp();
       const other = await d.memberUp(teamOf(d), "reviewer");
       const dormant = d.pane(other).session?.id;
       if (!dormant) throw new Error("the reviewer bound nothing");
-      expect(await d.runtime.orchestrator.suspend(ws.id, other)).toEqual({ kind: "suspending" });
+      expect(await d.runtime.orchestrator.suspend(project.id, other)).toEqual({ kind: "suspending" });
       await until("suspended", () => d.phase(other) === "suspended" && d.settled() && d.slot(other) === "none");
       const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: teamOf(d) }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId: teamOf(d) }));
       expect(flow().sessionClaim({ agent: "stub", sessionId: session })).toBe("running");
       expect(flow().sessionClaim({ agent: "stub", sessionId: dormant })).toBe("stopped");
       expect(flow().sessionClaim({ agent: "stub", sessionId: "s-free" })).toBeNull();
@@ -484,15 +484,15 @@ describe("the agent dialog, on the host", () => {
   });
 
   describe("who the dialog opens for", () => {
-    const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByWs[d.workspace().id]?.teamOpen;
+    const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByProject[d.project().id]?.teamOpen;
 
-    it("preselects the agent for the first member of an empty workspace", async () => {
+    it("preselects the agent for the first member of an empty project", async () => {
       const d = await open();
-      const ws = await d.workspaceUp();
-      const teamId = await d.teamUp("one", { kind: "root" }, ws);
+      const project = await d.projectUp();
+      const teamId = await d.teamUp("one", { kind: "root" }, project);
       const { flow } = await dialogOn(d);
-      expect(d.workspace().panes).toHaveLength(0);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      expect(d.project().panes).toHaveLength(0);
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId }, defaultAgentType: "stub" });
     });
 
@@ -501,19 +501,19 @@ describe("the agent dialog, on the host", () => {
       const { paneId, session } = await d.agentUp();
       const teamId = teamOf(d);
       const { flow } = await dialogOn(d);
-      await act(async () => flow().forkPaneSession(d.workspace().id, paneId));
+      await act(async () => flow().forkPaneSession(d.project().id, paneId));
       expect(flow().dialog).toMatchObject({
         target: { kind: "member", teamId },
         defaultAgentType: "stub",
         preset: { mode: "fork", handle: { agent: "stub", sessionId: session, cwd: host().work } },
       });
       const dialog = flow().dialog;
-      expect(dialog && dialogHeld(dialog, [d.workspace()])).toEqual([{ address: "lead", roleId: null }]);
+      expect(dialog && dialogHeld(dialog, [d.project()])).toEqual([{ address: "lead", roleId: null }]);
     });
 
     it("opens a Fork carrying how its source pane runs now: the toggle starts there, not at the global default", async () => {
       const d = await open({ yolo: true });
-      await d.workspaceUp();
+      await d.projectUp();
       const lead = await d.addAgent({ role: "lead", yolo: true });
       await d.upAndBound(lead);
       const reviewer = await d.memberUp(teamOf(d), "reviewer");
@@ -524,10 +524,10 @@ describe("the agent dialog, on the host", () => {
         expect(dialog.defaultYolo).toBe(false);
         return dialog.preset.ranYolo;
       };
-      await act(async () => flow().forkPaneSession(d.workspace().id, lead));
+      await act(async () => flow().forkPaneSession(d.project().id, lead));
       expect(opensOn()).toBe(true);
       act(() => flow().cancel());
-      await act(async () => flow().forkPaneSession(d.workspace().id, reviewer));
+      await act(async () => flow().forkPaneSession(d.project().id, reviewer));
       expect(opensOn()).toBe(false);
       act(() => flow().cancel());
 
@@ -539,10 +539,10 @@ describe("the agent dialog, on the host", () => {
       tracker.report(reviewer, { agent: "mode", mode: "yolo" });
       const sessionOf = (paneId: string) => ({ agent: STUB_AGENT, sessionId: d.pane(paneId).session?.id ?? "", cwd: host().work });
       for (const [paneId, on] of [[lead, false], [reviewer, true]] as const) {
-        await act(async () => flow().forkPaneSession(d.workspace().id, paneId));
+        await act(async () => flow().forkPaneSession(d.project().id, paneId));
         expect(opensOn()).toBe(on);
         act(() => flow().cancel());
-        await act(async () => flow().continueSession(d.workspace(), teamOf(d), "fork", sessionOf(paneId), "impl"));
+        await act(async () => flow().continueSession(d.project(), teamOf(d), "fork", sessionOf(paneId), "impl"));
         expect(opensOn()).toBe(on);
         act(() => flow().cancel());
       }
@@ -550,22 +550,22 @@ describe("the agent dialog, on the host", () => {
 
     it("opens for a member with nothing to ask about where, lands it on the team under the role picked, and shows it", async () => {
       const d = await open();
-      const { ws } = await d.agentUp();
+      const { project } = await d.agentUp();
       const teamId = teamOf(d);
-      const teamName = d.workspace().teams?.[0]?.name;
+      const teamName = d.project().teams?.[0]?.name;
       const { flow } = await dialogOn(d);
-      const before = d.workspace().panes.map((pane) => pane.id);
+      const before = d.project().panes.map((pane) => pane.id);
       expect(teamOpen(d)).not.toBe(teamId);
       const from = host().tape.length;
       const asked = d.intents().length;
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       // No repo inspection, no suggestion: a member runs where its team runs.
       expect(callsOf(host(), "worktree_inspect", from)).toEqual([]);
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId, teamName, cwd: host().work }, newTeam: null });
       // The picker asks the catalog with the roster the team holds, and the
       // catalog answers what it is open to.
       const dialog = flow().dialog;
-      const held = dialog ? dialogHeld(dialog, [d.workspace()]) : [];
+      const held = dialog ? dialogHeld(dialog, [d.project()]) : [];
       expect(held).toEqual([{ address: "lead", roleId: null }]);
       const offered = (await rosterDoors.open(held)).verdict.map((role) => role.address);
       expect(offered).toContain("impl-1");
@@ -577,12 +577,12 @@ describe("the agent dialog, on the host", () => {
       // The person asked for it, and the member's draft says so.
       expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "seat", team: teamId, member: expect.objectContaining({ role: "impl-1", landing: { asker: "user" } }) })]);
       // So it lands shown, in the write that seats it: its team open, its
-      // workspace on screen, and it selected.
+      // project on screen, and it selected.
       const [member] = newPanes(d, before);
-      const { activeId, viewByWs } = d.runtime.deckStore.getSnapshot();
-      expect(activeId).toBe(ws.id);
+      const { activeId, viewByProject } = d.runtime.deckStore.getSnapshot();
+      expect(activeId).toBe(project.id);
       expect(teamOpen(d)).toBe(teamId);
-      expect(viewByWs[ws.id]?.select).toBe(member.id);
+      expect(viewByProject[project.id]?.select).toBe(member.id);
     });
 
     it("opens no dialog for a member of a team that is gone, and offers no directory for one still being made", async () => {
@@ -590,29 +590,29 @@ describe("the agent dialog, on the host", () => {
       d.gitRepo();
       await d.agentUp();
       const { flow } = await dialogOn(d);
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: "team-gone" }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId: "team-gone" }));
       expect(flow().dialog).toBeNull();
       // A team whose worktree is still being made: its settling is held.
       const settling = host().hold({ heard: '"kind":"settleTeam"' });
       const made = d.teamUp("web", { kind: "new", place: null, base: null });
-      await until("the team stands, still being made", () => (d.workspace().teams ?? []).some((team) => team.name === "web"));
-      const web = d.workspace().teams?.find((team) => team.name === "web")?.id;
+      await until("the team stands, still being made", () => (d.project().teams ?? []).some((team) => team.name === "web"));
+      const web = d.project().teams?.find((team) => team.name === "web")?.id;
       if (!web) throw new Error("no team web");
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId: web }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId: web }));
       expect(flow().dialog).toMatchObject({ target: { kind: "member", teamId: web, cwd: null } });
       settling.release();
       await made;
-      await until("the team settles in its worktree", () => d.workspace().teams?.find((team) => team.id === web)?.location?.kind === "attached");
+      await until("the team settles in its worktree", () => d.project().teams?.find((team) => team.id === web)?.location?.kind === "attached");
     });
 
   });
 
   describe("a new team", () => {
-    const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByWs[d.workspace().id]?.teamOpen;
+    const teamOpen = (d: Deck) => d.runtime.deckStore.getSnapshot().viewByProject[d.project().id]?.teamOpen;
     /** "+ Team" confirmed with `over` on its form — on a new worktree, returned
      * as `place`, unless `over` says where. */
     const plusTeam = async (flow: () => Flow, d: Deck, over: Partial<Parameters<Flow["confirm"]>[0]>) => {
-      await act(async () => flow().openFor(d.workspace()));
+      await act(async () => flow().openFor(d.project()));
       const team = flow().dialog;
       if (!team) throw new Error("no team dialog");
       // Only a repository has a new worktree to offer.
@@ -626,13 +626,13 @@ describe("the agent dialog, on the host", () => {
      * created, when git may yet be writing into the repository the row's
      * teardown removes. */
     const made = (d: Deck, name: string) =>
-      (d.workspace().teams ?? []).some((team) => team.name === name && team.location?.kind === "attached");
+      (d.project().teams ?? []).some((team) => team.name === name && team.location?.kind === "attached");
 
     it("is named the deck's next auto name, is made with nothing on it, and is entered", async () => {
       const d = await open();
       d.gitRepo();
       await d.agentUp();
-      const names = (d.workspace().teams ?? []).map((team) => team.name);
+      const names = (d.project().teams ?? []).map((team) => team.name);
       const { flow } = await dialogOn(d);
       const asked = d.intents().length;
       const team = await plusTeam(flow, d, { teamName: "docs" });
@@ -644,7 +644,7 @@ describe("the agent dialog, on the host", () => {
       expect(d.intents().slice(asked)).toEqual([
         expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: { kind: "new", place: { path: place.path, branch: place.branch }, base: null, source: place.source }, members: [] }),
       ]);
-      const docs = d.workspace().teams?.find((made) => made.name === "docs")?.id;
+      const docs = d.project().teams?.find((made) => made.name === "docs")?.id;
       await until("it is entered", () => teamOpen(d) === docs);
     });
 
@@ -652,7 +652,7 @@ describe("the agent dialog, on the host", () => {
       const d = await open();
       d.gitRepo();
       await d.agentUp();
-      const taken = d.workspace().teams?.[0]?.name ?? "";
+      const taken = d.project().teams?.[0]?.name ?? "";
       const { flow, failures } = await dialogOn(d);
       const refusal = () => flow().dialog?.newTeam?.refusal ?? null;
       const before = teamOpen(d);
@@ -663,13 +663,13 @@ describe("the agent dialog, on the host", () => {
       // A worktree another team already stands in: its place is held.
       const { place } = await plusTeam(flow, d, { teamName: "docs" });
       if (!place) throw new Error("no new worktree asked for");
-      const docsId = () => d.workspace().teams?.find((made) => made.name === "docs")?.id;
+      const docsId = () => d.project().teams?.find((made) => made.name === "docs")?.id;
       await until("docs is made, entered", () => made(d, "docs") && teamOpen(d) === docsId());
       await plusTeam(flow, d, { teamName: "web", location: { ...place, branch: "kd/web" } });
       await until("the held place is said in the form", () => refusal() !== null);
       // Its form is there to say it: no notice over it.
       expect(failures).toEqual([]);
-      expect((d.workspace().teams ?? []).some((made) => made.name === "web")).toBe(false);
+      expect((d.project().teams ?? []).some((made) => made.name === "web")).toBe(false);
       expect(teamOpen(d)).toBe(docsId());
     });
 
@@ -679,7 +679,7 @@ describe("the agent dialog, on the host", () => {
       await flushed(host(), d);
       await d.deckSaved();
       await until("the previous bindings are published", () => d.decided());
-      const holder = d.workspace().teams?.[0];
+      const holder = d.project().teams?.[0];
       if (!holder) throw new Error("no team");
       const { flow, failures } = await dialogOn(d);
       const asked = d.intents().length;
@@ -691,10 +691,10 @@ describe("the agent dialog, on the host", () => {
       expect(flow().dialog?.newTeam).toMatchObject({ sending: true, refusal: null });
       expect(d.intents().slice(asked).some((intent) => intent.kind === "createTeam")).toBe(false);
       await act(async () => flow().sharedAsk?.confirm());
-      await until("the team stands", () => (d.workspace().teams ?? []).some((made) => made.name === "docs"));
+      await until("the team stands", () => (d.project().teams ?? []).some((made) => made.name === "docs"));
       expect(d.intents().slice(asked)).toEqual([expect.objectContaining({ kind: "createTeam", draft: { name: "docs" }, site: expect.objectContaining({ kind: "checked", share: true, checked: expect.objectContaining({ cwd: host().work }) }) })]);
       expect(flow().sharedAsk).toBeNull();
-      await until("it is entered", () => teamOpen(d) === d.workspace().teams?.find((made) => made.name === "docs")?.id);
+      await until("it is entered", () => teamOpen(d) === d.project().teams?.find((made) => made.name === "docs")?.id);
       expect(flow().dialog).toBeNull();
     });
 
@@ -729,9 +729,9 @@ describe("the agent dialog, on the host", () => {
       /** The member a confirm landed, and the pane the page asked the
        * machine to seat for it. */
       const confirmed = async (yolo: boolean, role: string) => {
-        const before = d.workspace().panes.map((pane) => pane.id);
+        const before = d.project().panes.map((pane) => pane.id);
         const asked = d.intents().length;
-        await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+        await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
         await act(async () => {
           flow().confirm({ agentType: "stub", name: "", yolo, role });
         });
@@ -753,9 +753,9 @@ describe("the agent dialog, on the host", () => {
       await d.agentUp();
       const teamId = teamOf(d);
       const { flow } = await dialogOn(d);
-      const before = d.workspace().panes.map((pane) => pane.id);
+      const before = d.project().panes.map((pane) => pane.id);
       const asked = d.intents().length;
-      await act(async () => flow().openFor(d.workspace(), { kind: "member", teamId }));
+      await act(async () => flow().openFor(d.project(), { kind: "member", teamId }));
       await act(async () => {
         flow().confirm({ agentType: "stub", name: "vps agent", yolo: false, role: "impl-1", remoteEndpoint: "ws://127.0.0.1:9" });
       });

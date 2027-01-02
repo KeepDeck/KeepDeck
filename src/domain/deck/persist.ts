@@ -1,21 +1,21 @@
 import type { ModelChoice } from "@keepdeck/plugin-api";
 import { modelChoiceOf } from "../agents";
 import { emptyJournal } from "../journal";
-import type { DeckState, WorkspaceView } from "./reducer";
-import { ALL_TEAMS } from "./workspaceView";
+import type { DeckState, ProjectView } from "./reducer";
+import { ALL_TEAMS } from "./projectView";
 import type { Pane, WorktreeIntent } from "./panes";
 import { sameDirectory } from "./teams/claims";
 import { paneProvisioning, startFromTeam } from "./roots";
 import { liveSpotlights } from "./spotlights";
 import {
-  parseWorkspaceMark,
+  parseProjectMark,
   resolveActiveId,
-  workspaceIdsAreUnique,
+  projectIdsAreUnique,
   type ArchiveWarnings,
   type ProjectFolder,
-  type Workspace,
-  type WorkspaceArchived,
-} from "./workspaces";
+  type Project,
+  type ProjectArchived,
+} from "./projects";
 import {
   placementFromFields,
   placementToFields,
@@ -27,7 +27,7 @@ import {
   type TeamSource,
 } from "./teams";
 import { collectExtras } from "../json";
-import { createWorkspaceInstance } from "../workspaceInstance";
+import { createProjectInstance } from "../projectInstance";
 import { MAX_PANES } from "./layout";
 
 /**
@@ -88,7 +88,7 @@ export type HydrateDeckResult =
   | { kind: "incompatible"; version: number; minVersion: number };
 
 /** Serialize the deck for storage. A pane keeps its session binding so
- * an explicit start can resume it. A workspace's view is written inside it
+ * an explicit start can resume it. A project's view is written inside it
  * (`view`, since v12). The selected tool survives a restart. The dock
  * itself starts closed, with no detached window or hidden placements. */
 export function serializeDeck(
@@ -108,31 +108,31 @@ export function serializeDeck(
     activeId: state.activeId,
     // Sparse: before any team was on screen there is no list.
     ...(state.recentTeams.length > 0 && { recentTeams: state.recentTeams }),
-    workspaces: state.workspaces.map((ws) => {
-      const view = storedView(state.viewByWs[ws.id]);
+    projects: state.projects.map((project) => {
+      const view = storedView(state.viewByProject[project.id]);
       return {
-      ...ws.extras,
-      id: ws.id,
-      name: ws.name,
+      ...project.extras,
+      id: project.id,
+      name: project.name,
       // Sparse: only letters the person chose.
-      ...(ws.mark !== undefined && { mark: ws.mark }),
-      folders: ws.folders,
-      worktreeBaseDir: ws.worktreeBaseDir,
-      ...(ws.lastModels !== undefined && { lastModels: ws.lastModels }),
-      // Sparse: only a workspace put away carries the marker, written whole.
-      ...(ws.archived !== undefined && { archived: ws.archived }),
-      // Sparse: a workspace the person left at its defaults writes no view.
+      ...(project.mark !== undefined && { mark: project.mark }),
+      folders: project.folders,
+      worktreeBaseDir: project.worktreeBaseDir,
+      ...(project.lastModels !== undefined && { lastModels: project.lastModels }),
+      // Sparse: only a project put away carries the marker, written whole.
+      ...(project.archived !== undefined && { archived: project.archived }),
+      // Sparse: a project the person left at its defaults writes no view.
       ...(view !== undefined && { view }),
       // Sparse: an empty bag (the last slot just got deleted) never hits disk.
-      ...(ws.plugins !== undefined &&
-        Object.keys(ws.plugins).length > 0 && { plugins: ws.plugins }),
-      // The team objects, sparse like the field: a workspace with none writes
+      ...(project.plugins !== undefined &&
+        Object.keys(project.plugins).length > 0 && { plugins: project.plugins }),
+      // The team objects, sparse like the field: a project with none writes
       // no key. A team's placement goes to disk as the two fields a pane's
       // did — the directory and branch, or the create's intent alone (its
       // status is this run's; hydration stamps its own).
-      ...(ws.teams !== undefined &&
-        ws.teams.length > 0 && {
-          teams: ws.teams.map((team) => {
+      ...(project.teams !== undefined &&
+        project.teams.length > 0 && {
+          teams: project.teams.map((team) => {
             const placement = placementToFields(team.location);
             return {
               ...team.extras,
@@ -148,7 +148,7 @@ export function serializeDeck(
             };
           }),
         }),
-      panes: ws.panes.map((p) => ({
+      panes: project.panes.map((p) => ({
           ...p.extras,
           id: p.id,
           agentType: p.agentType,
@@ -170,7 +170,7 @@ export function serializeDeck(
             ...(p.team.roleId !== null && { roleId: p.team.roleId }),
             ...(p.team.assignmentUuid !== undefined && { assignmentUuid: p.team.assignmentUuid }),
           },
-          start: p.start ?? startFromTeam(ws, p),
+          start: p.start ?? startFromTeam(project, p),
           ...(p.session !== undefined && { session: p.session }),
         })),
       };
@@ -179,9 +179,9 @@ export function serializeDeck(
   return JSON.stringify(persisted);
 }
 
-/** A workspace's view as it goes to disk: its durable fields over the ones
+/** A project's view as it goes to disk: its durable fields over the ones
  * a newer revision wrote, or nothing when none is left. */
-function storedView(view: WorkspaceView | undefined): Record<string, unknown> | undefined {
+function storedView(view: ProjectView | undefined): Record<string, unknown> | undefined {
   if (view === undefined) return undefined;
   const stored: Record<string, unknown> = {
     ...view.extras,
@@ -197,33 +197,33 @@ function storedView(view: WorkspaceView | undefined): Record<string, unknown> | 
   return Object.keys(stored).length > 0 ? stored : undefined;
 }
 
-/** A workspace's stored view, read against what the workspace holds: the
+/** A project's stored view, read against what the project holds: the
  * selection must name one of its panes, each team's spotlight (maximize)
  * must also still RESOLVE — a solo team is never maximized, and a stale key
  * would otherwise maximize the wrong pane as soon as a second pane joins — and
  * the open team must be one of its teams; anything else is dropped, and the
  * stage shows its defaults. The folded epics are kept as written — the
  * board they name is not read yet; the list asks it — and so are the tasks
- * opened last and, while the workspace has the team, a team's folded groups. Undefined when
+ * opened last and, while the project has the team, a team's folded groups. Undefined when
  * nothing of it stands. */
-function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
+function readView(value: unknown, project: Project): ProjectView | undefined {
   if (!isJsonRecord(value)) return undefined;
-  const paneIds = new Set(ws.panes.map((pane) => pane.id));
-  const view: WorkspaceView = {};
+  const paneIds = new Set(project.panes.map((pane) => pane.id));
+  const view: ProjectView = {};
   if (typeof value.select === "string" && paneIds.has(value.select)) view.select = value.select;
   // Registrations can arrive after hydration. The dock resolves this key
-  // against the available views each time it presents the workspace.
+  // against the available views each time it presents the project.
   if (typeof value.dockTab === "string" && value.dockTab.trim()) view.dockTab = value.dockTab;
   const focus = Array.isArray(value.focus)
-    ? liveSpotlights(ws, value.focus.filter((id): id is string => typeof id === "string"))
+    ? liveSpotlights(project, value.focus.filter((id): id is string => typeof id === "string"))
     : undefined;
   if (focus !== undefined) view.focus = focus;
-  if (typeof value.teamOpen === "string" && teamsOf(ws).some((team) => team.id === value.teamOpen)) {
+  if (typeof value.teamOpen === "string" && teamsOf(project).some((team) => team.id === value.teamOpen)) {
     view.teamOpen = value.teamOpen;
   }
   const foldedEpics = readNames(value.foldedEpics);
   if (foldedEpics.length > 0) view.foldedEpics = foldedEpics;
-  const foldedGroups = readFoldedGroups(value.foldedGroups, ws);
+  const foldedGroups = readFoldedGroups(value.foldedGroups, project);
   if (foldedGroups !== undefined) view.foldedGroups = foldedGroups;
   // By status is no word, and so is one this build does not know.
   if (value.tasksBy === "parent") view.tasksBy = value.tasksBy;
@@ -240,21 +240,21 @@ function readView(value: unknown, ws: Workspace): WorkspaceView | undefined {
  * and almost all of it can wait; these facts cannot, because losing them to
  * a quit costs a decision or a conversation: which session each pane is
  * bound to (the resume key), its assignment, worktree creation in flight,
- * and which workspaces are archived, including their phase and any owed
+ * and which projects are archived, including their phase and any owed
  * cleanup. The persistence layer flushes whenever this key changes.
  */
-export function deckImmediateKey(state: Pick<DeckState, "workspaces">): string {
-  return state.workspaces
+export function deckImmediateKey(state: Pick<DeckState, "projects">): string {
+  return state.projects
     .map(
-      (workspace) =>
-        `${workspace.id}${archiveKey(workspace.archived)}:${workspace.panes
-          .map((pane) => `${pane.id}@${pane.team.assignmentUuid ?? ""}=${pane.session?.id ?? ""}${paneProvisioning(workspace, pane) ? "+wip" : ""}`)
+      (project) =>
+        `${project.id}${archiveKey(project.archived)}:${project.panes
+          .map((pane) => `${pane.id}@${pane.team.assignmentUuid ?? ""}=${pane.session?.id ?? ""}${paneProvisioning(project, pane) ? "+wip" : ""}`)
           .join(",")}`,
     )
     .join(";");
 }
 
-function archiveKey(archived: WorkspaceArchived | undefined): string {
+function archiveKey(archived: ProjectArchived | undefined): string {
   if (!archived) return "";
   const owed = archived.warnings;
   return `@${archived.phase}${owed ? `!${owed.reaps.join("|")}${owed.disarm ? "+disarm" : ""}` : ""}`;
@@ -265,7 +265,7 @@ function archiveKey(archived: WorkspaceArchived | undefined): string {
  * unparsable JSON, an unknown version, a malformed shape — so the caller can
  * quarantine the file and start empty instead of crashing on state.
  *
- * Panes come back parked. Restore a visible workspace and drop focus
+ * Panes come back parked. Restore a visible project and drop focus
  * and selection entries pointing at unknown ids.
  */
 export function hydrateDeck(json: string): HydrateDeckResult {
@@ -286,47 +286,47 @@ export function hydrateDeck(json: string): HydrateDeckResult {
   // A damaged reference is not permission to discard a project and
   // reconcile its stores against a new, empty deck.
   if (bound) corrupt = { kind: "corrupt", preserve: true };
-  if (!Array.isArray(raw.workspaces)) return corrupt;
+  if (!Array.isArray(raw.projects)) return corrupt;
 
-  const workspaces: Workspace[] = [];
-  for (const w of raw.workspaces) {
-    const ws = readWorkspace(w, bound);
-    if (!ws) return corrupt;
-    workspaces.push(ws);
+  const projects: Project[] = [];
+  for (const w of raw.projects) {
+    const project = readProject(w, bound);
+    if (!project) return corrupt;
+    projects.push(project);
   }
   // Duplicate ids make every by-id selector ambiguous and one close removes
   // several rows. Old buggy builds could persist them, so quarantine rather
   // than restoring a deck that violates the state owner's core invariant.
-  if (!workspaceIdsAreUnique(workspaces)) return corrupt;
+  if (!projectIdsAreUnique(projects)) return corrupt;
   // The same for teams, deck-wide: a team id is a mail address across
-  // workspaces, and a repeated one would deliver to whichever came first.
+  // projects, and a repeated one would deliver to whichever came first.
   // Every mint — the random one, and v10→v11's single deck-wide counter —
   // keeps them unique, so only a damaged or hand-edited file trips this.
-  if (!teamIdsAreUnique(workspaces)) return corrupt;
+  if (!teamIdsAreUnique(projects)) return corrupt;
 
   const activeId = resolveActiveId(
-    workspaces,
+    projects,
     typeof raw.activeId === "string" ? raw.activeId : "",
   );
 
-  // Each workspace's view, from inside it (v12); the reader above already
-  // turned away any document whose workspaces it could not read, so the
+  // Each project's view, from inside it (v12); the reader above already
+  // turned away any document whose projects it could not read, so the
   // two lists stand index for index.
-  const viewByWs: Record<string, WorkspaceView> = {};
-  raw.workspaces.forEach((value, at) => {
-    const view = readView(isJsonRecord(value) ? value.view : undefined, workspaces[at]);
-    if (view !== undefined) viewByWs[workspaces[at].id] = view;
+  const viewByProject: Record<string, ProjectView> = {};
+  raw.projects.forEach((value, at) => {
+    const view = readView(isJsonRecord(value) ? value.view : undefined, projects[at]);
+    if (view !== undefined) viewByProject[projects[at].id] = view;
   });
 
-  const teams = teamIdsOf(workspaces);
+  const teams = teamIdsOf(projects);
   return {
     kind: "ok",
     deck: {
       version,
       state: {
-        workspaces,
+        projects,
         activeId,
-        viewByWs,
+        viewByProject,
         // Those the deck still has; a file from before the list has none.
         recentTeams: readNames(raw.recentTeams).filter((id) => teams.has(id)),
         // deck.json carries no journal — the reducer's `hydrate` keeps the
@@ -361,21 +361,21 @@ const DOC_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "minVersion",
   "activeId",
   "recentTeams",
-  // Retired at v12, when a workspace's view moved inside it: known so a
+  // Retired at v12, when a project's view moved inside it: known so a
   // stray copy beside a v12 document is dropped, not carried.
   "focusByWs",
   "selectByWs",
   "teamOpenByWs",
-  // Retired: which workspaces the old rail listed teams under. Known so an
+  // Retired: which projects the old rail listed teams under. Known so an
   // older file's map is dropped on read rather than carried as an extra.
   "railExpandedByWs",
-  "workspaces",
+  "projects",
   // The revision and floor a newer revision wrote the document at (v16):
   // owned, so a revision this build knows the rules of drops it.
   "newer",
 ]);
 
-const WS_KNOWN_KEYS: ReadonlySet<string> = new Set([
+const PROJECT_KNOWN_KEYS: ReadonlySet<string> = new Set([
   "id",
   // Runtime-owned: ignore a hand-written/stale persisted value instead of
   // preserving it as a forward-compatible extra.
@@ -410,11 +410,11 @@ function readLastModels(value: unknown): Record<string, ModelChoice> | undefined
 }
 
 /** The groups folded on each team's board: a list for each team the
- * workspace has, and nothing where one was never written — folding nothing
+ * project has, and nothing where one was never written — folding nothing
  * is the person's choice, and stands as written. */
-function readFoldedGroups(value: unknown, ws: Workspace): Record<string, readonly string[]> | undefined {
+function readFoldedGroups(value: unknown, project: Project): Record<string, readonly string[]> | undefined {
   if (!isJsonRecord(value)) return undefined;
-  const lists = [...teamsOf(ws).map((team) => team.id), ALL_TEAMS];
+  const lists = [...teamsOf(project).map((team) => team.id), ALL_TEAMS];
   const byTeam = lists.flatMap((id) => (Array.isArray(value[id]) ? [[id, readNames(value[id])] as const] : []));
   return byTeam.length > 0 ? Object.fromEntries(byTeam) : undefined;
 }
@@ -522,7 +522,7 @@ function readStart(value: unknown, team: Team, pane: Pane): Pane["start"] {
   return { ...value, kind: "fixed", cwd: value.cwd };
 }
 
-function readWorkspace(value: unknown, bound: boolean): Workspace | null {
+function readProject(value: unknown, bound: boolean): Project | null {
   if (!isJsonRecord(value)) return null;
   const { id, name, worktreeBaseDir } = value;
   if (typeof id !== "string" || typeof name !== "string") return null;
@@ -574,9 +574,9 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   for (const size of rosterSizes.values()) {
     if (size > MAX_PANES) return null;
   }
-  const ws: Workspace = {
+  const project: Project = {
     id,
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name,
     folders,
     worktreeBaseDir,
@@ -585,36 +585,36 @@ function readWorkspace(value: unknown, bound: boolean): Workspace | null {
   };
   // Parsed unconditionally, like `run` — a plugin's slot must survive a
   // load-and-save even while the plugin system experiment is off.
-  const plugins = readWorkspacePlugins(value.plugins);
-  if (plugins) ws.plugins = plugins;
+  const plugins = readProjectPlugins(value.plugins);
+  if (plugins) project.plugins = plugins;
   const archived = readArchived(value.archived);
-  if (archived) ws.archived = archived;
+  if (archived) project.archived = archived;
   // Letters this build cannot take (too long, not text) are no letters: the
   // mark goes back to the name's — nothing about them is worth a quarantine.
   if (typeof value.mark === "string") {
-    const parsed = parseWorkspaceMark(value.mark);
-    if ("mark" in parsed && parsed.mark !== undefined) ws.mark = parsed.mark;
+    const parsed = parseProjectMark(value.mark);
+    if ("mark" in parsed && parsed.mark !== undefined) project.mark = parsed.mark;
   }
   const lastModels = readLastModels(value.lastModels);
-  if (lastModels) ws.lastModels = lastModels;
-  const extras = collectExtras(value, WS_KNOWN_KEYS);
-  if (Object.keys(extras).length > 0) ws.extras = extras;
-  return ws;
+  if (lastModels) project.lastModels = lastModels;
+  const extras = collectExtras(value, PROJECT_KNOWN_KEYS);
+  if (Object.keys(extras).length > 0) project.extras = extras;
+  return project;
 }
 
 /** The instant a marker reads when the document's own cannot be read. */
 const ARCHIVED_AT_UNKNOWN = new Date(0).toISOString();
 
 /**
- * A workspace's archive marker as the document spells it; absent, none.
+ * A project's archive marker as the document spells it; absent, none.
  *
  * A marker this build cannot read — a phase it does not know, an instant
- * that is not one, a damaged warnings list — fails CLOSED: the workspace
+ * that is not one, a damaged warnings list — fails CLOSED: the project
  * stays put away and reads `"archiving"`, so boot repair stops whatever
  * could run there and settles the archive. Reading it as absent would bring
- * an archived workspace back unasked and start its agents.
+ * an archived project back unasked and start its agents.
  */
-function readArchived(value: unknown): WorkspaceArchived | undefined {
+function readArchived(value: unknown): ProjectArchived | undefined {
   if (value === undefined) return undefined;
   if (!isJsonRecord(value)) return { at: ARCHIVED_AT_UNKNOWN, phase: "archiving" };
   const at = typeof value.at === "string" && parseInstant(value.at) !== null ? value.at : null;
@@ -662,7 +662,7 @@ function readTeam(value: unknown): Team | null {
 
 function readPane(
   value: unknown,
-  /** The ids of the workspace's teams: a membership naming any other id is
+  /** The ids of the project's teams: a membership naming any other id is
    * damage. */
   teamIds: ReadonlySet<string>,
 ): Pane | null {
@@ -678,7 +678,7 @@ function readPane(
   if (typeof value.agentType !== "string" || !value.agentType) return null;
   // Every agent is on a team (v11 seated every stored pane on one, and no
   // path since writes one off it), so a membership is required, and it is
-  // whole: an id this workspace holds and a role that is not blank. A pane
+  // whole: an id this project holds and a role that is not blank. A pane
   // with no team, one whose team is not here, or one with no role is not one
   // this deck could have written — the document is damaged. The role is
   // trimmed on the way in, as the role catalog writes it on the way out.
@@ -728,13 +728,13 @@ function readPane(
 }
 
 /** Tolerant read of a persisted plugin-slot bag: `null` for anything that
- * isn't a plain object (the workspace simply has no plugin state, degrading
+ * isn't a plain object (the project simply has no plugin state, degrading
  * like a bad `run` config rather than rejecting the deck). A valid bag's
  * entries are kept VERBATIM — a slot's content is the owning plugin's
  * business, never validated below the persistence boundary (mirrors the
  * unknown-agentType degradation above, one level up: only the bag shape is
  * ours). */
-function readWorkspacePlugins(value: unknown): Record<string, unknown> | null {
+function readProjectPlugins(value: unknown): Record<string, unknown> | null {
   if (!isJsonRecord(value)) return null;
   return { ...value };
 }
@@ -744,7 +744,7 @@ function readWorkspacePlugins(value: unknown): Record<string, unknown> | null {
  * the deck (mirrors the agentType degradation above).
  *
  * A `workspace` key — the name an older build wrote into every intent — is
- * ignored: the branch name is built from the workspace's live name when the
+ * ignored: the branch name is built from the project's live name when the
  * create is issued, so nothing on disk is a source for it. The key leaves the
  * file on the next save; it is not kept as an extra, since extras are
  * collected at the pane's top level and never inside a slot. */

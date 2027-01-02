@@ -40,7 +40,7 @@ function store(shape: {
 
 const base = {
   paneId: "pane-3",
-  workspace: { id: "ws-1", instance: "workspace-instance-1" },
+  project: { id: "ws-1", instance: "project-instance-1" },
   cwd: "/repo/target",
   sessionId: ID,
 };

@@ -63,7 +63,7 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
     for sent in state.ops.values_mut().flat_map(|op| &mut op.sent) {
         // An edit has no dependent steps until durable. A replacement
         // must compare its hydrated copy and may explicitly reject it.
-        if let crate::domain::command::Cmd::ApplyWorkspaceEdit { instance, .. }
+        if let crate::domain::command::Cmd::ApplyProjectEdit { instance, .. }
             | crate::domain::command::Cmd::AddFolder { instance, .. }
             | crate::domain::command::Cmd::ChangeFolder { instance, .. }
             | crate::domain::command::Cmd::DetachFolder { instance, .. } = &mut sent.cmd
@@ -74,7 +74,7 @@ pub(super) fn activate(state: &mut State, ask: AskId, page: u64, fx: &mut Fx) {
         }
         // No dependent operation starts before a creation or a move is
         // saved. The replacement page can therefore compare again.
-        if matches!(sent.cmd, crate::domain::command::Cmd::AddWorkspace { .. } | crate::domain::command::Cmd::MoveTeam { .. }) {
+        if matches!(sent.cmd, crate::domain::command::Cmd::AddProject { .. } | crate::domain::command::Cmd::MoveTeam { .. }) {
             sent.outcome = None;
             sent.needs_receipt = false;
         }
@@ -114,7 +114,7 @@ fn saved(state: &mut State, revision: Revision, fx: &mut Fx) {
     if let Some(mut pending) = state.migration.take() {
         // The old facts predate the starts the page just saved. Keep the
         // page's launch input separate until it reports the new facts.
-        for pane in pending.deck.workspaces.iter_mut().flat_map(|ws| &mut ws.panes) {
+        for pane in pending.deck.projects.iter_mut().flat_map(|project_record| &mut project_record.panes) {
             if let Some(super::migration::PaneStart::Fixed { cwd, .. }) = pending.plan.starts.get(&pane.id) {
                 pane.start = Some(crate::domain::dir::Dir::new(cwd));
             }
@@ -130,7 +130,7 @@ pub(super) fn receive(state: &mut State, page: u64, event: PageEvent, fx: &mut F
             if !state.accepts_handshake(page, starts.as_ref()) {
                 return fx.answer(ask, Answer::refused(Refusal::Busy));
             }
-            if deck.workspaces.iter().any(|ws| !ws.valid_folders()) {
+            if deck.projects.iter().any(|project_record| !project_record.valid_folders()) {
                 return fx.answer(ask, Answer::refused(Refusal::Changed));
             }
             if let Some(bindings) = bindings.filter(|_| load == Load::Loaded) {

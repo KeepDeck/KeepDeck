@@ -10,14 +10,14 @@
  * root already holds these facts, and a door that reached for them itself
  * would be a door that could not be asked in a test.
  */
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import type { TeamGates } from "../domain/lifecycle";
 import type { NotificationsMode } from "../domain/settings";
 import { addMemberRefusal } from "../presentation/teamMenuView";
 
-/** A team is born inside a workspace, with its directory and its first
+/** A team is born inside a project, with its directory and its first
  * agent. With none live there is nowhere to put it. */
-export function addTeamDoorOpen(active: Workspace | null): boolean {
+export function addTeamDoorOpen(active: Project | null): boolean {
   return active !== null;
 }
 
@@ -28,12 +28,12 @@ export function addTeamDoorOpen(active: Workspace | null): boolean {
  * owning the modal layer refuses silently — nothing is wrong, the person is
  * busy elsewhere. */
 export function memberDoor(
-  ws: Pick<Workspace, "panes">,
+  project: Pick<Project, "panes">,
   teamId: string,
   gates: TeamGates | null,
   modalOpen: boolean,
 ): { open: boolean; refusal: string | null } {
-  const refusal = addMemberRefusal(ws, teamId, gates);
+  const refusal = addMemberRefusal(project, teamId, gates);
   return { open: refusal === null && !modalOpen, refusal };
 }
 

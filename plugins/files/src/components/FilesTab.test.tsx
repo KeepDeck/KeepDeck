@@ -8,7 +8,7 @@ import type {
   FsFile,
   ViewInstance,
   VisibleView,
-  WorkspaceSnapshot,
+  ProjectSnapshot,
 } from "@keepdeck/plugin-api";
 import { setRuntime, type FilesPorts } from "../runtime";
 import { fsOf, inertPorts } from "../filesPorts.test-support";
@@ -25,7 +25,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 const TREE_PX = 220;
 const TREE_ROW_PX = 22;
 
-const workspace: WorkspaceSnapshot = {
+const project: ProjectSnapshot = {
   id: "ws-1",
   instance: "instance-1",
   name: "app",
@@ -131,7 +131,7 @@ describe("FilesTab", () => {
   let fs: ReturnType<typeof makeFs>;
   let host: HTMLElement;
   let root: Root;
-  const facts: VisibleView = { place: "panel", interactive: true, workspace, selectedPaneId: null, places: [{ id: "repo#1", cwd: "/repo" }] };
+  const facts: VisibleView = { place: "panel", interactive: true, project, selectedPaneId: null, places: [{ id: "repo#1", cwd: "/repo" }] };
   let view: ViewInstance | undefined;
 
   function instance() {
@@ -189,7 +189,7 @@ describe("FilesTab", () => {
     restoreViewport();
   });
 
-  it("loads the workspace root and lists children directories-first", async () => {
+  it("loads the project root and lists children directories-first", async () => {
     await mount();
     expect(fs.readDir).toHaveBeenCalledWith("/repo");
     expect(treeNames()).toEqual(["src", "readme.md"]);
@@ -362,7 +362,7 @@ describe("FilesTab", () => {
     expect(document.body.textContent).toContain("second line");
   });
 
-  it("binds a tree open to its workspace and retires the viewer before external opening", async () => {
+  it("binds a tree open to its project and retires the viewer before external opening", async () => {
     let live = true;
     let changed = () => {};
     const ctx = makeCtx(fs);
@@ -377,7 +377,7 @@ describe("FilesTab", () => {
     view = createFilesView(facts, ctx);
     await mount();
     await act(async () => { dblclick(present(rowByName("readme.md"), "file row")); });
-    expect(capture).toHaveBeenCalledWith("/repo/readme.md", { id: workspace.id, instance: workspace.instance });
+    expect(capture).toHaveBeenCalledWith("/repo/readme.md", { id: project.id, instance: project.instance });
     const external = present(document.querySelector<HTMLButtonElement>('[aria-label="Open readme.md in the default app"]'), "system opener");
     live = false;
     act(() => external.click());

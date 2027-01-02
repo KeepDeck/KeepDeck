@@ -58,8 +58,8 @@ impl Claim for RootClaim {
 pub(super) struct GateFence(pub(super) Gate);
 
 impl Fence for GateFence {
-    fn admits(&self, workspace: &str, team: Option<&str>) -> bool {
-        let source = Source { workspace: workspace.to_string(), team: team.map(str::to_string), pane: None };
+    fn admits(&self, project: &str, team: Option<&str>) -> bool {
+        let source = Source { project: project.to_string(), team: team.map(str::to_string), pane: None };
         self.0.admit(&source).is_ok()
     }
 }
@@ -83,13 +83,13 @@ mod tests {
     /// The refusal of a root another copy holds.
     const HELD: Enabling = Enabling::Claim { refusal: ClaimRefusal::Held };
 
-    /// Workspace `workspace`'s board, made by a change the way any is.
-    fn stored(store: &TasksStore, workspace: &str) {
-        store.base().with_store(|db| db.apply(&new_board(&format!("make-{workspace}"), workspace, None))).unwrap();
+    /// Project `project`'s board, made by a change the way any is.
+    fn stored(store: &TasksStore, project: &str) {
+        store.base().with_store(|db| db.apply(&new_board(&format!("make-{project}"), project, None))).unwrap();
     }
 
-    fn board_of(store: &TasksStore, workspace: &str) -> Option<tasks_db::StoredBoard> {
-        store.base().with_store(|db| db.load_workspace(workspace)).unwrap()
+    fn board_of(store: &TasksStore, project: &str) -> Option<tasks_db::StoredBoard> {
+        store.base().with_store(|db| db.load_project(project)).unwrap()
     }
 
     fn enabled_store() -> (tempfile::TempDir, TasksStore) {
@@ -100,7 +100,7 @@ mod tests {
     }
 
     #[test]
-    fn the_lifecycle_gate_fences_a_board_s_write_for_a_forgotten_workspace_or_team_and_nothing_lands() {
+    fn the_lifecycle_gate_fences_a_board_s_write_for_a_forgotten_project_or_team_and_nothing_lands() {
         let (_dir, store) = enabled_store();
         let forget = crate::forgotten::testing::Forget::default();
         let fence = GateFence(forget.gate());
@@ -108,7 +108,7 @@ mod tests {
         forget.forget("ws-gone");
         let lease = store.base().lease().unwrap();
         let write = |change: &ChangeSet| lease.write(&fence, change, 1, &Default::default());
-        assert_eq!(write(&new_board("r1", "ws-gone", None)), Err(StoreError::Forgotten), "a workspace");
+        assert_eq!(write(&new_board("r1", "ws-gone", None)), Err(StoreError::Forgotten), "a project");
         assert_eq!(write(&new_board("r2", "ws-1", Some("team-gone"))), Err(StoreError::StaleTeams), "a team");
         // A release can have no target team. The writer is still fenced,
         // but the same address in the history must not fence a system write.
@@ -121,12 +121,12 @@ mod tests {
         assert!(write(&new_board("r4", "ws-2", Some("team-a"))).is_ok());
     }
 
-    /// Boards not open yet are no reason to keep a closed workspace's board:
+    /// Boards not open yet are no reason to keep a closed project's board:
     /// nothing stored is nothing to delete, and no store is made for it; a
     /// board stored goes under the real lock, taken for the delete and let
     /// go, so opening the boards right after works.
     #[test]
-    fn a_store_not_open_deletes_a_workspace_s_board_all_the_same() {
+    fn a_store_not_open_deletes_a_project_s_board_all_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("tasks");
         let store = TasksStore::new(&root);

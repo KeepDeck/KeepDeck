@@ -64,10 +64,10 @@ pub struct AttemptId(pub u64);
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamId(pub String);
 
-/// `ws-` and a random token; older decks hold `ws-N`, which stays valid.
+/// `project-` and a random token; older decks hold `ws-N`, which stays valid.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]
 #[ts(export, export_to = "lifecycle/")]
-pub struct WorkspaceId(pub String);
+pub struct ProjectId(pub String);
 
 /// Lossless on the wire, including on volumes without birth times.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -81,10 +81,10 @@ pub struct LinkedKey {
 /// attachment within a host launch. A reader can miss intermediate states
 /// without confusing a later attachment to the same path for the first.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, std::sync::Arc<LiveWorkspace>>>);
+pub struct LiveRoots(pub std::sync::Arc<std::collections::BTreeMap<ProjectId, std::sync::Arc<LiveProject>>>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct LiveWorkspace {
+pub struct LiveProject {
     pub instance: String,
     /// The project's own stay on the page. It names no directory: a project
     /// may have none.
@@ -117,7 +117,7 @@ pub struct LiveGitFolder {
     pub common_identity: String,
 }
 
-impl LiveWorkspace {
+impl LiveProject {
     /// The directory a request names. One that names neither a team nor a
     /// folder has none: the project does not answer for it.
     pub fn git_directory(&self, team: Option<&TeamId>, folder_id: Option<&str>) -> Option<&LiveDirectory> {
@@ -141,10 +141,10 @@ impl LiveWorkspace {
 /// Confirmed project folders for the plugin contract, including those of
 /// archived projects. This view grants no team roots.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginRoots(pub std::sync::Arc<std::collections::BTreeMap<WorkspaceId, PluginWorkspace>>);
+pub struct PluginRoots(pub std::sync::Arc<std::collections::BTreeMap<ProjectId, PluginProject>>);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PluginWorkspace {
+pub struct PluginProject {
     pub instance: String,
     pub folders: std::collections::BTreeMap<String, LiveDirectory>,
 }

@@ -19,8 +19,8 @@
  * while it does not. The handshake brings the first set. A replacement
  * page sends its first set directly, continuing the same machine's sequence.
  */
-import type { WorkspaceSettings } from "../../ipc/generated/lifecycle/WorkspaceSettings";
-import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Team, type Workspace } from "../../domain/deck";
+import type { ProjectSettings } from "../../ipc/generated/lifecycle/ProjectSettings";
+import { membersOf, paneBranch, paneExecutionCwd, paneResumeSessionId, remoteEndpointOf, type DeckState, type Pane, type PaneIdle, type Team, type Project } from "../../domain/deck";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { Outcome } from "../../ipc/generated/lifecycle/Outcome";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
@@ -43,8 +43,8 @@ function canonical(value: unknown): string {
   );
 }
 
-/** Compare exactly the fields that a workspace edit can replace. */
-export function workspaceSettingsOf({ name, mark, worktreeBaseDir }: Workspace): WorkspaceSettings {
+/** Compare exactly the fields that a project edit can replace. */
+export function projectSettingsOf({ name, mark, worktreeBaseDir }: Project): ProjectSettings {
   return { name, mark: mark ?? null, worktreeBaseDir };
 }
 
@@ -104,7 +104,7 @@ export interface StartFactsPort {
   /** The newest set's number. */
   seq(): number;
   /** `target` still names its pane as the newest set shows it: the same
-   * workspace life, and the same inputs its plan is built from. */
+   * project life, and the same inputs its plan is built from. */
   names(target: StartTarget): boolean;
   /** What the pane's first size is measured from, as the newest set shows
    * it; none for a pane it does not show. */
@@ -132,7 +132,7 @@ export interface StartFactsSources {
   planInputs(agent: string): unknown;
   /** What `pane`'s first size is measured from: a key that moves when it
    * does. */
-  sizeKey(ws: Workspace, pane: Pane): string;
+  sizeKey(project: Project, pane: Pane): string;
   /** The machine's command the pane's plan was built for, while it stands. */
   planOf(pane: string): CommandId | null;
   slot(pane: string): PaneSessionState;
@@ -179,7 +179,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   // Keep the addressable rows separate from a wire object already
   // handed to a handshake or a send. No full copy on a local read.
   const rows = new Map<string, StartPane>();
-  let header: Omit<StartFacts, "panes" | "workspaces" | "seq"> | undefined;
+  let header: Omit<StartFacts, "panes" | "projects" | "seq"> | undefined;
   let previous: DeckState | undefined;
   let made: StartFacts | undefined;
   let seq = 0;
@@ -196,19 +196,19 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
   );
 
   /** `pane`'s versions as its inputs stand now. */
-  function versioned(ws: Workspace, pane: Pane, conversation: SessionKey | null, cwd: string | null, plugin: string, measure: boolean): Versions {
+  function versioned(project: Project, pane: Pane, conversation: SessionKey | null, cwd: string | null, plugin: string, measure: boolean): Versions {
     // The address and the role at that address identify the assignment.
     // Editing its charter affects the next build without invalidating this one.
     const { teamId, role, roleId } = pane.team;
     const built = canonical([
-      ws.id, ws.instance, teamId, role, roleId, pane.agentType,
+      project.id, project.instance, teamId, role, roleId, pane.agentType,
       plugin, pane.yolo ?? null, pane.modelChoice ?? null, remoteEndpointOf(pane),
     ]);
-    const restKey = canonical([built, cwd, paneBranch(ws, pane) ?? null]);
+    const restKey = canonical([built, cwd, paneBranch(project, pane) ?? null]);
     const inputKey = canonical([restKey, conversation]);
     const placeless = canonical([built, conversation]);
     const was = versions.get(pane.id);
-    const sizeKey = !was || measure ? sources.sizeKey(ws, pane) : was.sizeKey;
+    const sizeKey = !was || measure ? sources.sizeKey(project, pane) : was.sizeKey;
     let input = was?.input ?? 0;
     if (was && was.inputKey !== inputKey) {
       // The machine clearing the conversation it decided to is not a move
@@ -235,19 +235,19 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
 
   // A new deck only announces a revision. Compare membership once per
   // team, in deck order. A move changes both its old and its new frame.
-  function changedFrames(deck: DeckState, ws: Workspace, before: Workspace | undefined) {
+  function changedFrames(deck: DeckState, project: Project, before: Project | undefined) {
     const changed = new Map<string, boolean>();
-    const oldView = previous?.viewByWs[ws.id];
-    const view = deck.viewByWs[ws.id];
+    const oldView = previous?.viewByProject[project.id];
+    const view = deck.viewByProject[project.id];
     const layout = oldView?.focus !== view?.focus || oldView?.minimized !== view?.minimized
       || oldView?.suspendedTray !== view?.suspendedTray;
     return (team: string) => {
       if (!before || layout) return true;
-      if (before.panes === ws.panes) return false;
+      if (before.panes === project.panes) return false;
       const known = changed.get(team);
       if (known !== undefined) return known;
       const old = membersOf(before, team);
-      const now = membersOf(ws, team);
+      const now = membersOf(project, team);
       const moved = old.length !== now.length || old.some((pane, i) => pane.id !== now[i].id);
       changed.set(team, moved);
       return moved;
@@ -260,25 +260,25 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     let moved = !header || !sameFact(header, next);
     const agents = sources.agents();
     const plugins = new Map<string, string>();
-    const prior = new Map(previous?.workspaces.map((ws) => [ws.id, ws]));
+    const prior = new Map(previous?.projects.map((project) => [project.id, project]));
     const retained = new Set<string>();
-    for (const ws of deck.workspaces) {
-      const before = prior.get(ws.id);
-      const measure = changedFrames(deck, ws, before);
-      for (const pane of ws.panes) {
+    for (const project of deck.projects) {
+      const before = prior.get(project.id);
+      const measure = changedFrames(deck, project, before);
+      for (const pane of project.panes) {
         retained.add(pane.id);
-        if (!all && !resized && ws === before && !measure(pane.team.teamId) && !processes.has(pane.id)) continue;
+        if (!all && !resized && project === before && !measure(pane.team.teamId) && !processes.has(pane.id)) continue;
         const conversation = conversationOf(pane);
-        const cwd = paneExecutionCwd(ws, pane);
+        const cwd = paneExecutionCwd(project, pane);
         const agent = pane.agentType;
         let plugin = plugins.get(agent);
         if (plugin === undefined) {
           plugin = canonical(sources.planInputs(agent) ?? null);
           plugins.set(agent, plugin);
         }
-        const { input, sizeEpoch } = versioned(ws, pane, conversation, cwd, plugin, resized || measure(pane.team.teamId));
+        const { input, sizeEpoch } = versioned(project, pane, conversation, cwd, plugin, resized || measure(pane.team.teamId));
         const fact: StartPane = {
-          workspace: ws.id, instance: ws.instance, team: pane.team.teamId, agent,
+          project: project.id, instance: project.instance, team: pane.team.teamId, agent,
           ...(pane.team.assignmentUuid !== undefined && { assignmentUuid: pane.team.assignmentUuid }),
           available: agents.has(agent), supportsResume: agents.get(agent)?.supportsResume ?? false,
           remote: remoteEndpointOf(pane) !== null, cwd, idle: startIdleOf(pane.idle),
@@ -356,7 +356,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
       return made ??= {
         ...header,
         seq,
-        workspaces: Object.fromEntries(sources.deck.lifecycleRoots()),
+        projects: Object.fromEntries(sources.deck.lifecycleRoots()),
         panes: Object.fromEntries(rows),
       };
     },
@@ -364,7 +364,7 @@ export function createStartFacts(sources: StartFactsSources): StartFactsOwner {
     seq() { refresh(); return seq; },
     names(target) {
       const fact = pane(target.pane);
-      return fact !== undefined && fact.workspace === target.workspace && fact.instance === target.instance && fact.input === target.input;
+      return fact !== undefined && fact.project === target.project && fact.instance === target.instance && fact.input === target.input;
     },
     localCwd(id) {
       const fact = pane(id);

@@ -15,7 +15,7 @@ import { openTask } from "./openTask";
 // details, read at one state and carried on by the real Deltas, must be the
 // details the board gives at each later one.
 
-const WS = "ws-1";
+const PROJECT = "ws-1";
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -44,10 +44,10 @@ function opened(messages: Published[], id: string) {
   };
   send(...messages);
   const asks: Ask[] = [];
-  const task = (_ws: string, asked: string, read: PageRead) =>
+  const task = (_project: string, asked: string, read: PageRead) =>
     new Promise<Answered<PageAnswer>>((resolve, reject) => asks.push({ id: asked, read, answer: resolve, refuse: reject }));
   const warn = vi.fn();
-  const open = openTask({ feed, task, warn }, WS, id);
+  const open = openTask({ feed, task, warn }, PROJECT, id);
   const of = (kind: PageRead["kind"]) => asks.filter((ask) => ask.read.kind === kind);
   return { open, send, of, warn };
 }

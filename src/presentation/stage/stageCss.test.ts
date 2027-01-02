@@ -193,7 +193,7 @@ describe("placesOf", () => {
     expect(places.get("pane-4")?.form).toBeNull();
   });
 
-  it("keeps a background workspace's tiles in place, not on screen", () => {
+  it("keeps a background project's tiles in place, not on screen", () => {
     const places = placesOf({ ask: ask(["pane-1", "pane-2"]), frame: tiled(["pane-1", "pane-2"]) }, false);
     for (const pane of ["pane-1", "pane-2"]) {
       expect(places.get(pane)).toMatchObject({ visible: false, hidden: false });
@@ -215,7 +215,7 @@ describe("placesOf", () => {
     expect(two.get("pane-1")).toMatchObject({ solo: false, fullBleed: false });
   });
 
-  it("places no pane of another team, and none of a workspace with no frame", () => {
+  it("places no pane of another team, and none of a project with no frame", () => {
     const places = placesOf({ ask: ask(["pane-1"]), frame: tiled(["pane-1"]) }, true);
     expect(places.has("pane-9")).toBe(false);
     expect(placesOf(null, true).size).toBe(0);

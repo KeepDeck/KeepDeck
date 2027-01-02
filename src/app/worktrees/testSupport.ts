@@ -10,7 +10,7 @@ import { vi } from "vitest";
  */
 
 const skillsIpc = vi.hoisted(() => ({
-  fetchSkills: vi.fn(async () => [] as { scope: "global"; wsId: null; name: string; content: string }[]),
+  fetchSkills: vi.fn(async () => [] as { scope: "global"; projectId: null; name: string; content: string }[]),
   stageSkills: vi.fn(),
 }));
 vi.mock("../../ipc/skills", () => skillsIpc);
@@ -25,18 +25,18 @@ vi.mock("../../ipc/cwdArm", () => cwdArmIpc);
 export const skills = skillsIpc;
 export const cwdArming = cwdArmIpc;
 
-import type { WorkspaceRef } from "@keepdeck/plugin-api";
-import type { WorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "@keepdeck/plugin-api";
+import type { ProjectInstance } from "../../domain/projectInstance";
 import { createSkillsStaging, createWorktreePlantings } from "../worktreePlantings";
 import { createStagingTrimStore, type StagingTrimStore } from "../stagingTrims";
 import { deckViewOf, type WorktreePlantings } from ".";
 
 export type { WorktreePlantings };
 
-/** One workspace of the deck double. Its INSTANCE is optional: the
- * production adapter matches a workspace's LIFETIME and documents that as
+/** One project of the deck double. Its INSTANCE is optional: the
+ * production adapter matches a project's LIFETIME and documents that as
  * load-bearing, and the suites name one only where a lifetime matters. Left
- * off, it follows [`ref`]'s default. The deck view names each workspace by
+ * off, it follows [`ref`]'s default. The deck view names each project by
  * its id. */
 export interface DeckEntry {
   id: string;
@@ -45,25 +45,25 @@ export interface DeckEntry {
 
 /** The suites speak plain strings for lifetimes; this names that boundary
  * without an assertion in the deck view below. */
-function workspaceInstance(value: string): WorkspaceInstance;
-function workspaceInstance(value: string): string {
+function projectInstance(value: string): ProjectInstance;
+function projectInstance(value: string): string {
   return value;
 }
 
-/** A workspace REF: the id keys the disk, the instance names the lifetime a
+/** A project REF: the id keys the disk, the instance names the lifetime a
  * stage reports under. */
-export const ref = (id: string, instance = `${id}-life-1`): WorkspaceRef => ({
+export const ref = (id: string, instance = `${id}-life-1`): ProjectRef => ({
   id,
   instance,
 });
 
-export const stagedFor = (wsId: string) => ({
-  dir: `/staging/${wsId}/skills`,
+export const stagedFor = (projectId: string) => ({
+  dir: `/staging/${projectId}/skills`,
   skills: [{ name: "review", content: "---\ndescription: Reviews\n---\n" }],
 });
 
 /** The native stage's whole answer: `stagedFor`'s views, and nothing trimmed. */
-export const stageAnswerFor = (wsId: string) => ({ view: stagedFor(wsId), trims: [] });
+export const stageAnswerFor = (projectId: string) => ({ view: stagedFor(projectId), trims: [] });
 
 /** A fresh owner per test, over the deck as the suite's thunk reads it NOW,
  * through the PRODUCTION projection — a hand-copied one here meant a
@@ -72,10 +72,10 @@ export const stageAnswerFor = (wsId: string) => ({ view: stagedFor(wsId), trims:
  * unless a suite reads it. */
 export function plantingsFor(read: () => DeckEntry[], trims: StagingTrimStore = createStagingTrimStore()): WorktreePlantings {
   const deck = deckViewOf(() =>
-    read().map((ws) => ({
-      id: ws.id,
-      instance: workspaceInstance(ws.instance ?? `${ws.id}-life-1`),
-      name: ws.id,
+    read().map((project) => ({
+      id: project.id,
+      instance: projectInstance(project.instance ?? `${project.id}-life-1`),
+      name: project.id,
       folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       panes: [],
@@ -91,6 +91,6 @@ export function plantingsFor(read: () => DeckEntry[], trims: StagingTrimStore = 
  * test's recording stub would answer for every test declared after it. */
 export function armDoubles(): void {
   skills.fetchSkills.mockResolvedValue([]);
-  skills.stageSkills.mockImplementation(async (wsId: string) => stageAnswerFor(wsId));
+  skills.stageSkills.mockImplementation(async (projectId: string) => stageAnswerFor(projectId));
   cwdArming.cwdArm.mockResolvedValue({ armed: [], refused: [] });
 }

@@ -43,11 +43,11 @@ describe("Git reviews with the dock closed", () => {
       writeFileSync(path, "original\n");
       execFileSync("git", ["add", "story.txt"], { cwd: h.work });
       writeFileSync(path, "first\n");
-      const { ws, paneId: author } = await d.agentUp();
+      const { project, paneId: author } = await d.agentUp();
       const worker = await d.memberUp(d.pane(author).team.teamId, "impl");
       const assignmentUuid = present(d.pane(worker).team.assignmentUuid, "assignment");
       const port = present(ports[0], "Git activated without opening a view");
-      const scope = await port.discover(ws);
+      const scope = await port.discover(project);
       if (!scope.ok) throw new Error(scope.error);
 
       async function call(pane: string, operation: string, args: Record<string, unknown> = {}) {

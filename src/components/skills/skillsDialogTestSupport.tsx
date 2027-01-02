@@ -78,10 +78,10 @@ export const settingsState = hoistedSettings;
 
 export const skill = (
   name: string,
-  scope: "global" | "workspace" = "global",
-  wsId = "",
+  scope: "global" | "project" = "global",
+  projectId = "",
 ): LibrarySkill => ({
-  scope: scope === "global" ? { kind: "global" } : { kind: "workspace", wsId },
+  scope: scope === "global" ? { kind: "global" } : { kind: "project", projectId },
   name,
   content: `---\nname: ${name}\ndescription: About ${name}\n---\nBody of ${name}\n`,
 });
@@ -92,7 +92,7 @@ export const bundled = (name: string, content = skill(name).content): LibrarySki
   content,
 });
 
-export const WS = { id: "ws-1", name: "My project" };
+export const PROJECT = { id: "ws-1", name: "My project" };
 
 /** A mounted dialog for one suite: `setup` in beforeEach, `teardown` in
  * afterEach. `mockClear` only on the writes — NOT `mockResolvedValue`, which
@@ -100,7 +100,7 @@ export const WS = { id: "ws-1", name: "My project" };
  * untouched, i.e. put the double back in a state the real hook cannot be
  * in. A case that wants a failure says so with `mockResolvedValueOnce`. */
 export function skillsDialogHost(Dialog: FunctionComponent<{
-  activeWs: { id: string; name: string } | null;
+  activeProject: { id: string; name: string } | null;
   onClose(): void;
 }>) {
   let root: Root;
@@ -123,9 +123,9 @@ export function skillsDialogHost(Dialog: FunctionComponent<{
       act(() => root.unmount());
     },
     /** Render (or re-render, after the double's list moved). */
-    mount: (activeWs: { id: string; name: string } | null = WS) =>
+    mount: (activeProject: { id: string; name: string } | null = PROJECT) =>
       act(async () =>
-        root.render(createElement(Dialog, { activeWs, onClose: () => closed++ })),
+        root.render(createElement(Dialog, { activeProject, onClose: () => closed++ })),
       ),
     closed: () => closed,
   };

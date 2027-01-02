@@ -7,7 +7,7 @@ fn lease_arm(sim: &mut Sim) -> PermitId {
     sim.send(Event::Lease {
         ask,
         lease: LeaseAsk::Arm {
-            workspace: ws(),
+            project: test_project_id(),
             dir: Dir::new(FOLDER),
         },
     });
@@ -21,7 +21,7 @@ fn begin(
     sim: &mut Sim,
     permit: PermitId,
     command: CommandId,
-    workspace: WorkspaceId,
+    project: ProjectId,
     path: &str,
 ) -> Answer {
     let ask = sim.next_ask();
@@ -29,14 +29,14 @@ fn begin(
         ask,
         permit,
         command,
-        workspace,
+        project,
         dir: Dir::new(path),
     });
     sim.answer(ask).expect("a planting decision")
 }
 
 #[test]
-fn only_the_current_command_can_spend_a_planting_lease_for_its_own_workspace_and_folder() {
+fn only_the_current_command_can_spend_a_planting_lease_for_its_own_project_and_folder() {
     let mut sim = Sim::starting(start_facts());
     sim.facts(on_screen);
     let command = sim.steps(1).remove(0).id;
@@ -46,7 +46,7 @@ fn only_the_current_command_can_spend_a_planting_lease_for_its_own_workspace_and
         Answer::Refused { .. }
     ));
     assert!(matches!(
-        begin(&mut sim, permit, command, ws(), "/repo"),
+        begin(&mut sim, permit, command, test_project_id(), "/repo"),
         Answer::Refused { .. }
     ));
     assert!(matches!(
@@ -54,23 +54,23 @@ fn only_the_current_command_can_spend_a_planting_lease_for_its_own_workspace_and
         Answer::Refused { .. }
     ));
     assert_eq!(
-        begin(&mut sim, permit, command, ws(), FOLDER),
+        begin(&mut sim, permit, command, test_project_id(), FOLDER),
         Answer::Leased { permit }
     );
     assert!(matches!(
-        begin(&mut sim, permit, command, ws(), FOLDER),
+        begin(&mut sim, permit, command, test_project_id(), FOLDER),
         Answer::Refused { .. }
     ));
     sim.send(Event::WriteEnded { permit });
     assert!(matches!(
-        begin(&mut sim, permit, command, ws(), FOLDER),
+        begin(&mut sim, permit, command, test_project_id(), FOLDER),
         Answer::Refused { .. }
     ));
 
     let (mut sim, _, launch) = leased_on_screen();
     let command = sim.steps(1).remove(0).id;
     assert!(matches!(
-        begin(&mut sim, launch, command, ws(), FOLDER),
+        begin(&mut sim, launch, command, test_project_id(), FOLDER),
         Answer::Refused { .. }
     ));
     assert!(sim.state.permits.contains_key(&launch));
@@ -94,7 +94,7 @@ fn an_expired_lease_or_a_cancelled_or_replaced_plan_plants_nothing() {
         }
         assert!(
             matches!(
-                begin(&mut sim, permit, command, ws(), FOLDER),
+                begin(&mut sim, permit, command, test_project_id(), FOLDER),
                 Answer::Refused { .. }
             ),
             "{case}"
@@ -109,7 +109,7 @@ fn a_write_holds_the_checkout_until_the_native_writer_finishes() {
     let command = sim.steps(1).remove(0).id;
     let permit = lease_arm(&mut sim);
     assert_eq!(
-        begin(&mut sim, permit, command, ws(), FOLDER),
+        begin(&mut sim, permit, command, test_project_id(), FOLDER),
         Answer::Leased { permit }
     );
     let close = sim.close(disband("1", consent_for_team_1()));
@@ -213,7 +213,7 @@ fn the_remote_client_keeps_its_directory_without_claiming_it_for_the_agent() {
 }
 
 #[test]
-fn a_direct_lease_cannot_put_a_pane_in_another_folder_or_claim_someone_elses_workspace() {
+fn a_direct_lease_cannot_put_a_pane_in_another_folder_or_claim_someone_elses_project() {
     let mut sim = Sim::booted();
     let Answer::Leased { permit } = lease(&mut sim, 1, "/repo") else {
         panic!()
@@ -224,13 +224,13 @@ fn a_direct_lease_cannot_put_a_pane_in_another_folder_or_claim_someone_elses_wor
     ));
     let ask = sim.next_ask();
     let owner = LaunchOwner::Plugin {
-        workspace: elsewhere(),
+        project: elsewhere(),
         plugin: "run".into(),
     };
     sim.send(Event::Lease {
         ask,
         lease: LeaseAsk::Launch {
-            workspace: ws(),
+            project: test_project_id(),
             owner,
             dir: None,
         },
@@ -273,8 +273,8 @@ fn a_forks_placement_comes_from_its_own_seat_on_both_landings() {
 fn a_reopened_member_and_a_new_seat_launch_only_in_their_own_folders() {
     let old = "/wt/old";
     let mut deck = start_deck();
-    deck.workspaces[0].panes[0].start = Some(Dir::new(old));
-    deck.workspaces[0].panes[1].start = Some(Dir::new("/offline"));
+    deck.projects[0].panes[0].start = Some(Dir::new(old));
+    deck.projects[0].panes[1].start = Some(Dir::new("/offline"));
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
     sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(start_facts()) });
@@ -297,7 +297,7 @@ fn a_reopened_member_and_a_new_seat_launch_only_in_their_own_folders() {
 
     // The page can publish the replacement before it has saved the deck.
     let run = sim.row(2).unwrap().run;
-    let ask = sim.intent(Intent::StartFresh { workspace: ws(), pane: PaneId(2), run: Some(run) });
+    let ask = sim.intent(Intent::StartFresh { project: test_project_id(), pane: PaneId(2), run: Some(run) });
     assert!(matches!(&sim.steps(2)[0].cmd, Cmd::ProbeDir { dir, .. } if *dir == Dir::new(FOLDER)));
     sim.apply(|cmd| is_probe(cmd) && for_pane(cmd, 2));
     sim.apply(|cmd| matches!(cmd, Cmd::BeginFresh { .. }));

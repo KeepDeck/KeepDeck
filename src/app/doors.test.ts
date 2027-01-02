@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { MAX_PANES, TEAM_FULL_MESSAGE, type Workspace } from "../domain/deck";
+import { MAX_PANES, TEAM_FULL_MESSAGE, type Project } from "../domain/deck";
 import type { TeamGates } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { refusalText } from "../presentation/lifecycleWords";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 
-const workspace: Workspace = {
+const project: Project = {
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "web",
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
@@ -15,8 +15,8 @@ const workspace: Workspace = {
 };
 
 describe("the top bar's doors", () => {
-  it("offers a new team only with a live workspace to put it in", () => {
-    expect(addTeamDoorOpen(workspace)).toBe(true);
+  it("offers a new team only with a live project to put it in", () => {
+    expect(addTeamDoorOpen(project)).toBe(true);
     expect(addTeamDoorOpen(null)).toBe(false);
   });
 
@@ -55,7 +55,7 @@ describe("memberDoor", () => {
     const full = withMembers(MAX_PANES);
     expect(memberDoor(full, "t", open, false)).toEqual({ open: false, refusal: TEAM_FULL_MESSAGE });
     expect(memberDoor(full, "t", open, true)).toEqual({ open: false, refusal: TEAM_FULL_MESSAGE });
-    // Another team in the same workspace is not full.
+    // Another team in the same project is not full.
     expect(memberDoor(full, "other", open, false).open).toBe(true);
   });
 

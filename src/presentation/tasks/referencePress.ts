@@ -1,7 +1,7 @@
 /**
  * What a press on a task's number in a terminal does: the terminal knows
  * only that the app names something there. Which board the number is of,
- * the text does not say: it is read on the one of the workspace on screen,
+ * the text does not say: it is read on the one of the project on screen,
  * and no other is asked.
  */
 import { heldBoard, taskByKey, type BoardView } from "./boardView";

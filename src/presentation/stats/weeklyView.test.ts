@@ -9,7 +9,7 @@ import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import { awardsTold } from "./awards.testSupport";
 import { CALENDAR_WEEKS } from "./usageQuestions";
 import {
-  breakdownReply, calendarSteps, LAST_WEEK, modelGroup, overviewReply, sumOf, teamGroup, times, weeklyReply, workspaceOf,
+  breakdownReply, calendarSteps, LAST_WEEK, modelGroup, overviewReply, sumOf, teamGroup, times, weeklyReply, projectOf,
 } from "./usageReply.testSupport";
 import { badgesView, peaksView, squareStep, weeklyView, type PeaksView } from "./weeklyView";
 
@@ -178,20 +178,20 @@ describe("the teams and models of a week", () => {
   const placed = (team: Parameters<typeof teamGroup>[2][], deck: Parameters<typeof weeklyView>[1] = []) =>
     view(weeklyReply({ groups: { team: team.map((over, index) => teamGroup(`T${index}`, sum, over)) } }), deck).lists[0]?.rows.map((row) => row.source);
 
-  it("name a team's workspace as the deck does now, and one that left it as closed", () => {
-    const [here, gone] = [workspaceOf("ws-a", { name: "Deck" }), workspaceOf("ws-b", { name: "Docs" })];
-    const sources = placed([{ workspace: here }, { workspace: gone }], [{ id: "ws-a", name: "Renamed", folders: [{ path: here.folder }] }]);
+  it("name a team's project as the deck does now, and one that left it as closed", () => {
+    const [here, gone] = [projectOf("ws-a", { name: "Deck" }), projectOf("ws-b", { name: "Docs" })];
+    const sources = placed([{ project: here }, { project: gone }], [{ id: "ws-a", name: "Renamed", folders: [{ path: here.folder }] }]);
     expect(sources?.[0]).toContain("Renamed");
     expect(sources?.[1]).toContain("Docs · closed");
   });
 
-  it("tell workspaces of one name apart, but no workspace from itself", () => {
-    const [one, other] = [workspaceOf("ws-a", { name: "Deck", folder: "/work/one" }), workspaceOf("ws-b", { name: "Deck", folder: "/work/other" })];
+  it("tell projects of one name apart, but no project from itself", () => {
+    const [one, other] = [projectOf("ws-a", { name: "Deck", folder: "/work/one" }), projectOf("ws-b", { name: "Deck", folder: "/work/other" })];
     const deck = [{ id: "ws-a", name: "Deck", folders: [{ path: "/work/one" }] }, { id: "ws-b", name: "Deck", folders: [{ path: "/work/other" }] }];
-    const apart = placed([{ workspace: one }, { workspace: other }], deck);
+    const apart = placed([{ project: one }, { project: other }], deck);
     expect(apart?.[0]).toContain("one");
     expect(apart?.[1]).toContain("other");
-    const twice = placed([{ workspace: one }, { workspace: one }], deck);
+    const twice = placed([{ project: one }, { project: one }], deck);
     expect(twice?.[0]).toBe(twice?.[1]);
     expect(twice?.[0]).not.toMatch(/one|Dec \d/);
   });

@@ -9,12 +9,12 @@
  * lost once: the roster dialog that used to call it was deleted, and the
  * doors that replaced it never had.
  */
-import type { Workspace } from "../workspaces";
+import type { Project } from "../projects";
 
-/** Where one pane stands: its workspace, its team, its role — the address,
+/** Where one pane stands: its project, its team, its role — the address,
  * and the role beside it when the place holds another than it spells. */
 export interface RosterEntry {
-  workspaceId: string;
+  projectId: string;
   teamId: string;
   role: string;
   roleId: string | null;
@@ -22,23 +22,23 @@ export interface RosterEntry {
 
 /** A team, named the way a roster change names it. */
 export interface RosterTeam {
-  workspaceId: string;
+  projectId: string;
   teamId: string;
 }
 
 /** Every pane's standing, keyed by pane id — the deck mints pane ids from
- * one sequence, so an id names one pane across every workspace. */
+ * one sequence, so an id names one pane across every project. */
 export type Roster = ReadonlyMap<string, RosterEntry>;
 
-/** A team as a map key: team ids are per workspace. */
-const keyOf = (team: RosterTeam): string => `${team.workspaceId}/${team.teamId}`;
+/** A team as a map key: team ids are per project. */
+const keyOf = (team: RosterTeam): string => `${team.projectId}/${team.teamId}`;
 
-export function rosterOf(workspaces: readonly Workspace[]): Roster {
+export function rosterOf(projects: readonly Project[]): Roster {
   const roster = new Map<string, RosterEntry>();
-  for (const workspace of workspaces) {
-    for (const pane of workspace.panes) {
+  for (const project of projects) {
+    for (const pane of project.panes) {
       roster.set(pane.id, {
-        workspaceId: workspace.id,
+        projectId: project.id,
         teamId: pane.team.teamId,
         role: pane.team.role,
         roleId: pane.team.roleId,
@@ -60,14 +60,14 @@ export function rosterOf(workspaces: readonly Workspace[]): Roster {
 export function rosterChanges(before: Roster, after: Roster): RosterTeam[] {
   const moved = new Map<string, RosterTeam>();
   const touch = (entry: RosterEntry) =>
-    moved.set(keyOf(entry), { workspaceId: entry.workspaceId, teamId: entry.teamId });
+    moved.set(keyOf(entry), { projectId: entry.projectId, teamId: entry.teamId });
   for (const [paneId, was] of before) {
     const now = after.get(paneId);
     if (!now) {
       touch(was);
       continue;
     }
-    if (now.workspaceId !== was.workspaceId || now.teamId !== was.teamId) {
+    if (now.projectId !== was.projectId || now.teamId !== was.teamId) {
       touch(was);
       touch(now);
       continue;

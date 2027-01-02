@@ -32,13 +32,13 @@ function place(
 }
 
 /**
- * The deck as DeckStage really builds it: a `.deck__workspace` layer per
- * workspace, hidden ones carrying `--hidden`, panes inside the grid wrap.
+ * The deck as DeckStage really builds it: a `.deck__project` layer per
+ * project, hidden ones carrying `--hidden`, panes inside the grid wrap.
  * `pane-1` occupies the left half, `pane-2` the right.
  */
 function deck({ hidden = false } = {}): void {
   document.body.innerHTML = `
-    <main class="deck__workspace">
+    <main class="deck__project">
       <div class="deck__gridwrap"><div class="deck__grid">
         <section data-pane-id="pane-1"></section>
         <section data-pane-id="pane-2"></section>
@@ -46,7 +46,7 @@ function deck({ hidden = false } = {}): void {
     </main>
     ${
       hidden
-        ? `<main class="deck__workspace deck__workspace--hidden">
+        ? `<main class="deck__project deck__project--hidden">
              <div class="deck__gridwrap"><div class="deck__grid">
                <section data-pane-id="pane-99"></section>
              </div></div>
@@ -174,7 +174,7 @@ describe("deliverPathsToPoint — the whole drop, for both entry points", () => 
     expect(await deliverPathsToPoint(["/a"], { x: 50, y: 50 }, noImages)).toBe("pane-1");
   });
 
-  it("never delivers into a workspace nobody is looking at", async () => {
+  it("never delivers into a project nobody is looking at", async () => {
     // The hidden layer's pane sits at the same coordinates and keeps a real
     // rect, so the only thing keeping the drop out of it is the selector.
     deck({ hidden: true });

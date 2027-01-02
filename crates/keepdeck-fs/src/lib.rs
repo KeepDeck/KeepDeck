@@ -1,5 +1,5 @@
 //! One home for the filesystem rules KeepDeck's features share: the
-//! path-segment safety wall (skill names, workspace ids, role ids — one
+//! path-segment safety wall (skill names, project ids, role ids — one
 //! plain directory name, no traversal) and its verdict, the
 //! sorted-subdirectory listing, the sweep that removes directories and says
 //! which stayed, the durable atomic write, the kept generations of a
@@ -37,7 +37,7 @@ pub fn is_safe_segment(segment: &str) -> bool {
 /// A segment the wall refused: what it was to name, and what it was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnsafeSegment {
-    /// What the segment was to name — "workspace id", "role id".
+    /// What the segment was to name — "project id", "role id".
     pub what: &'static str,
     pub segment: String,
 }

@@ -205,9 +205,9 @@ pub enum BoardRefusal {
     Unreadable { fault: LoadFault },
     /// The board is still being read.
     Loading,
-    /// The pane, its team or its workspace is closing.
+    /// The pane, its team or its project is closing.
     Closing,
-    /// The workspace was forgotten: its board is gone, or going.
+    /// The project was forgotten: its board is gone, or going.
     Forgotten,
 }
 
@@ -252,7 +252,7 @@ pub enum ReadFailure {
     /// The store refused the read as malformed; its words.
     Invalid { detail: String },
     /// The store answered with a refusal only a write or a restore meets —
-    /// a change that conflicts, one for a closed workspace, a database that
+    /// a change that conflicts, one for a closed project, a database that
     /// is not to be replaced.
     Refused,
     /// The read gave no answer: it panicked, or ran past its limit.
@@ -394,7 +394,7 @@ pub(super) fn rebind(board: &Board, op: &Op, binding: &[Option<String>]) -> Resu
 }
 
 /// `op` decided on `board` as `actor` asks, at `at`, the task's team's role
-/// addresses being `roster` and the workspace's live teams `teams` — or why
+/// addresses being `roster` and the project's live teams `teams` — or why
 /// not. It is decided on a copy, and the board is taken only when all of it
 /// passed.
 pub(super) fn decide(board: &Board, teams: Option<&BTreeSet<String>>, op: &Op, actor: &Actor, roster: &[String], at: i64) -> Result<Decided, Refusal> {

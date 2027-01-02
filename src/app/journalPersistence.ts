@@ -13,7 +13,7 @@ import {
 } from "../domain/journal/persist";
 import { appendJournal, compactJournal, loadJournal, pruneJournal } from "../ipc/journal";
 import { log } from "../ipc/log";
-import { bindSession, findWorkspace, paneResumeSessionId, type Workspace } from "../domain/deck";
+import { bindSession, findProject, paneResumeSessionId, type Project } from "../domain/deck";
 import type { MissingBinding } from "../ipc/generated/lifecycle/MissingBinding";
 import { createDeckActions } from "./deckActions";
 import type { DeckPersistence } from "./deckPersistence";
@@ -23,7 +23,7 @@ import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
 
 interface LoadedJournal {
   records: JournalRecords;
-  compaction?: { source: string[]; workspaces: Set<string> };
+  compaction?: { source: string[]; projects: Set<string> };
   closeMarkers: Set<string>;
   complete: boolean;
   lines: number | null;
@@ -39,7 +39,7 @@ export interface StoredJournal {
   incomplete?: {
     garbage: number;
     foreign: number;
-    ambiguous: { wsId: string; sessionId: string }[];
+    ambiguous: { projectId: string; sessionId: string }[];
   };
 }
 
@@ -56,8 +56,8 @@ function sameLines(first: string[], second: string[]): boolean {
 
 /** Folder checks rely on these durable bindings, including the absence of
  * any additional binding. The file may also hold rows of absent projects. */
-function sameBindings(workspaces: readonly Workspace[], first: JournalRecords, second: JournalRecords): boolean {
-  return workspaces.every(({ id }) => {
+function sameBindings(projects: readonly Project[], first: JournalRecords, second: JournalRecords): boolean {
+  return projects.every(({ id }) => {
     const expected = first[id] ?? [];
     const actual = second[id] ?? [];
     return expected.length === actual.length && expected.every((binding, index) => {
@@ -109,17 +109,17 @@ export function createJournalPersistence(
   function drain(): void {
     if (disposed) return;
     void hydrateIfReady();
-    const { frozen, savedWorkspaces } = persistence.getSnapshot();
-    const { journal: { records, tail }, workspaces } = deck.getSnapshot();
+    const { frozen, savedProjects } = persistence.getSnapshot();
+    const { journal: { records, tail }, projects } = deck.getSnapshot();
     if (!hydrated || frozen !== null || writing) return;
     if (tail.length === 0) {
-      if (pendingCloses.size === 0 || !savedWorkspaces || pruneRetry !== null) return;
+      if (pendingCloses.size === 0 || !savedProjects || pruneRetry !== null) return;
       const live = deck.lifecycleRoots();
       const closed: string[] = [];
       for (const id of pendingCloses) {
-        if (!savedWorkspaces.has(id) && !live.has(id)) closed.push(id);
+        if (!savedProjects.has(id) && !live.has(id)) closed.push(id);
       }
-      if (closed.length > 0) void prune(closed, workspaces, records);
+      if (closed.length > 0) void prune(closed, projects, records);
       return;
     }
     writing = true;
@@ -135,7 +135,7 @@ export function createJournalPersistence(
             const physical = await loadJournal();
             if (disposed) return;
             const recovered = readLines(physical);
-            loaded.lines = sameBindings(workspaces, records, recovered.records) ? physical.length : null;
+            loaded.lines = sameBindings(projects, records, recovered.records) ? physical.length : null;
             loaded.incomplete = recovered.incomplete;
             recountAfterAppend = false;
           } catch (error) {
@@ -145,7 +145,7 @@ export function createJournalPersistence(
         if (disposed) return;
         writing = false;
         for (const event of tail) {
-          if (event.e === "wsClosing") pendingCloses.add(event.wsId);
+          if (event.e === "projectClosing") pendingCloses.add(event.projectId);
         }
         actions.journalFlushed(count);
         drain();
@@ -170,20 +170,20 @@ export function createJournalPersistence(
     );
   }
 
-  async function prune(closed: string[], workspaces: readonly Workspace[], records: JournalRecords): Promise<void> {
+  async function prune(closed: string[], projects: readonly Project[], records: JournalRecords): Promise<void> {
     writing = true;
     try {
       const expected = await loadJournal();
-      const { frozen, savedWorkspaces } = persistence.getSnapshot();
-      if (disposed || frozen !== null || !savedWorkspaces) return;
+      const { frozen, savedProjects } = persistence.getSnapshot();
+      if (disposed || frozen !== null || !savedProjects) return;
       const { records: stored, cleanupLines, incomplete } = readLines(expected);
       const live = deck.lifecycleRoots();
       const eligible = new Set<string>();
       for (const id of closed) {
-        if (!savedWorkspaces.has(id) && !live.has(id)) eligible.add(id);
+        if (!savedProjects.has(id) && !live.has(id)) eligible.add(id);
       }
-      for (const { wsId } of incomplete?.ambiguous ?? []) eligible.delete(wsId);
-      const verified = sameBindings(workspaces, records, stored);
+      for (const { projectId } of incomplete?.ambiguous ?? []) eligible.delete(projectId);
+      const verified = sameBindings(projects, records, stored);
       const count = await pruneJournal(expected, cleanupLines, [...eligible]);
       if (loaded && !disposed) {
         loaded.lines = verified ? count : null;
@@ -218,34 +218,34 @@ export function createJournalPersistence(
     }
     hydrateStarted = true;
     const { compaction, closeMarkers } = loaded;
-    const savedWorkspaces = state.load === "loaded" ? state.savedWorkspaces : undefined;
-    if (savedWorkspaces) {
+    const savedProjects = state.load === "loaded" ? state.savedProjects : undefined;
+    if (savedProjects) {
       const live = deck.lifecycleRoots();
       for (const id of closeMarkers) {
-        if (!savedWorkspaces.has(id) && !live.has(id)) pendingCloses.add(id);
+        if (!savedProjects.has(id) && !live.has(id)) pendingCloses.add(id);
       }
     }
     // The host's cold read may predate this page or a reporter's binding.
     // Recheck the exact key against both indexes before replaying a gap.
     let restored: JournalSlice = { records: loaded.records, tail: [] };
-    const { workspaces, journal } = deck.getSnapshot();
+    const { projects, journal } = deck.getSnapshot();
     const gaps = loaded.complete ? missingBindings?.() : undefined;
-    for (const { workspace, pane: id, conversation } of gaps ?? []) {
-      const ws = findWorkspace(workspaces, workspace);
-      const pane = ws?.panes.find(p => p.id === id);
-      if (!ws || pane?.start?.kind !== "fixed" || !pane.session || pane.agentType !== conversation.agent ||
+    for (const { project: projectId, pane: id, conversation } of gaps ?? []) {
+      const project = findProject(projects, projectId);
+      const pane = project?.panes.find(p => p.id === id);
+      if (!project || pane?.start?.kind !== "fixed" || !pane.session || pane.agentType !== conversation.agent ||
           paneResumeSessionId(pane) !== conversation.session) continue;
       const key = { agent: conversation.agent, sessionId: conversation.session };
-      if (restored.records[workspace]?.some(r => sameSession(r, key)) ||
-          journal.records[workspace]?.some(r => sameSession(r, key))) continue;
-      restored = bindSession(restored, ws, pane, pane.session);
+      if (restored.records[projectId]?.some(r => sameSession(r, key)) ||
+          journal.records[projectId]?.some(r => sameSession(r, key))) continue;
+      restored = bindSession(restored, project, pane, pane.session);
     }
     // Install the outbox before yielding to compaction. Even a close during
     // that write must wait for the missing bound to reach disk.
     actions.hydrateJournal(restored, loaded.complete);
     // Size-based snapshots must leave unconfirmed projects and uninterpreted
     // fields alone. The targeted rewrite copies survivors byte-for-byte.
-    if (compaction && savedWorkspaces && [...compaction.workspaces].every((id) => savedWorkspaces.has(id))) {
+    if (compaction && savedProjects && [...compaction.projects].every((id) => savedProjects.has(id))) {
       const { source } = compaction;
       const lines = snapshotJournal(loaded.records).map(encodeJournalEvent);
       try {
@@ -283,12 +283,12 @@ export function createJournalPersistence(
       const { records, cleanupLines, incomplete, foreign } = readLines(lines);
       const recordCount = Object.values(records).reduce((count, list) => count + list.length, 0);
       const closeMarkers = new Set<string>();
-      let workspaces = shouldCompactJournal(lines.length, recordCount, incomplete !== undefined)
+      let projects = shouldCompactJournal(lines.length, recordCount, incomplete !== undefined)
         ? new Set<string>() : undefined;
       for (const line of cleanupLines) {
-        if (line.kind === "close") closeMarkers.add(line.workspace);
-        if (line.kind === "history") workspaces?.add(line.workspace);
-        else workspaces = undefined;
+        if (line.kind === "close") closeMarkers.add(line.project);
+        if (line.kind === "history") projects?.add(line.project);
+        else projects = undefined;
       }
       if (incomplete) {
         log.warn(
@@ -298,7 +298,7 @@ export function createJournalPersistence(
       }
       loaded = {
         records,
-        ...(workspaces && { compaction: { source: lines, workspaces } }),
+        ...(projects && { compaction: { source: lines, projects } }),
         closeMarkers,
         lines: lines.length,
         incomplete,

@@ -6,7 +6,7 @@
  * every plan; the library refuses to author a name the service's bundled
  * tier holds. Wiring them at the root meant the root naming the bundled
  * server itself — a second home for a fact the tier owns — and composing the
- * per-workspace teardown by hand. Both live here now.
+ * per-project teardown by hand. Both live here now.
  */
 import { createMcpLibrary, type McpLibrary, type McpStorage } from "../mcpLibrary";
 import { createMcpService, type McpService, type McpServiceDeps } from "./service";
@@ -24,14 +24,14 @@ export interface Mcp {
 
 export function createMcp({ storage, ...serviceDeps }: McpDeps): Mcp {
   // The service goes first and reads the library through a thunk: nothing
-  // asks for a workspace's servers before a spawn, long after both exist.
+  // asks for a project's servers before a spawn, long after both exist.
   let library: McpLibrary | null = null;
   const service = createMcpService({
     ...serviceDeps,
     library: {
-      serversFor(workspaceId) {
+      serversFor(projectId) {
         if (!library) throw new Error("the MCP library is not wired yet");
-        return library.serversFor(workspaceId);
+        return library.serversFor(projectId);
       },
     },
   });

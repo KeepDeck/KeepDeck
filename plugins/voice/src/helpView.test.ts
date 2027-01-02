@@ -4,9 +4,9 @@ import { helpView, templateParts } from "./helpView";
 
 describe("templateParts", () => {
   it("splits a template into text and <slots>", () => {
-    expect(templateParts("switch to <workspace>")).toEqual([
+    expect(templateParts("switch to <project>")).toEqual([
       { text: "switch to ", slot: false },
-      { text: "<workspace>", slot: true },
+      { text: "<project>", slot: true },
     ]);
   });
 });

@@ -1,7 +1,7 @@
 import type {
   PluginLogger,
   PluginManifest,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { stripUnsafeText } from "@keepdeck/plugin-api/unsafe-text";
 import { makeAdmit, type GateMode } from "../capabilities/tier";
@@ -25,7 +25,7 @@ const REFILL_MS = 10_000; // one token per 10s
 const SEVERITIES = ["info", "warning", "error"] as const;
 
 
-function readWorkspaceRef(value: unknown): WorkspaceRef | undefined {
+function readProjectRef(value: unknown): ProjectRef | undefined {
   if (!isObjectLike(value)) return undefined;
   const { id, instance } = value;
   return typeof id === "string" &&
@@ -44,7 +44,7 @@ export interface PluginNotificationDelivery {
   title: string;
   body?: string;
   severity: (typeof SEVERITIES)[number];
-  workspace?: WorkspaceRef;
+  project?: ProjectRef;
   viewId?: string;
   /** Already namespaced `plugin:<id>:<tag>`. */
   tag?: string;
@@ -72,7 +72,7 @@ export function composePluginNotification(
   source: {
     type: "plugin";
     pluginId: string;
-    workspace?: WorkspaceRef;
+    project?: ProjectRef;
     viewId?: string;
   };
   tag?: string;
@@ -84,7 +84,7 @@ export function composePluginNotification(
     source: {
       type: "plugin",
       pluginId: d.pluginId,
-      workspace: d.workspace,
+      project: d.project,
       viewId: d.viewId,
     },
     tag: d.tag,
@@ -179,7 +179,7 @@ export function createPluginNotifyPort(
       typeof raw.body === "string" ? stripUnsafeText(raw.body) : "";
     const body = cleanBody !== "" ? cleanBody.slice(0, BODY_MAX) : undefined;
     const severity = isOneOf(SEVERITIES, raw.severity) ? raw.severity : "info";
-    const workspace = readWorkspaceRef(raw.workspace);
+    const project = readProjectRef(raw.project);
     const viewId =
       typeof raw.viewId === "string" && raw.viewId !== ""
         ? raw.viewId
@@ -196,7 +196,7 @@ export function createPluginNotifyPort(
       title: title.slice(0, TITLE_MAX),
       body,
       severity,
-      workspace,
+      project,
       viewId,
       tag,
     });

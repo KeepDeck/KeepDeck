@@ -47,30 +47,30 @@ fn applied(page: u64, id: CommandId, revision: u64) -> Event {
 }
 
 #[test]
-fn an_unsaved_workspace_edit_rechecks_the_replacement_and_finishes_even_on_conflict() {
+fn an_unsaved_project_edit_rechecks_the_replacement_and_finishes_even_on_conflict() {
     for conflict in [true, false] {
         let mut sim = Sim::starting(root_facts());
-        let ask = sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("new".into()), ..Default::default() }));
-        let id = sim.pending_matching(is_workspace_edit)[0].id;
+        let ask = sim.intent(edit_request(&sim, elsewhere(), model::ProjectPatch { name: Some("new".into()), ..Default::default() }));
+        let id = sim.pending_matching(is_project_edit)[0].id;
         sim.send(applied(0, id, 40));
         let base = activate(&mut sim, 1);
         assert!(base >= 40);
         sim.send(saved(0, base + 10));
         assert!(sim.answer(ask).is_none());
-        let replay = &sim.pending_matching(is_workspace_edit)[0];
+        let replay = &sim.pending_matching(is_project_edit)[0];
         assert_eq!(replay.id, id);
-        assert!(matches!(replay.cmd, Cmd::ApplyWorkspaceEdit { instance: None, .. }));
+        assert!(matches!(replay.cmd, Cmd::ApplyProjectEdit { instance: None, .. }));
         if conflict {
             sim.send(answer(1, id, Outcome::Rejected { why: why("failed") }));
             assert_eq!(sim.refusal(ask), Some(Refusal::Rejected { why: why("failed") }));
-            assert_eq!(sim.state.world.workspaces[&elsewhere()].name, "b");
+            assert_eq!(sim.state.world.projects[&elsewhere()].name, "b");
         } else {
             sim.send(answer(1, id, Outcome::Unchanged { revision: Some(Revision(base + 2)) }));
             sim.send(saved(1, base + 1));
             assert!(sim.answer(ask).is_none());
             sim.send(saved(1, base + 3));
             assert_eq!(sim.accepted_op(ask), id.op);
-            assert_eq!(sim.state.world.workspaces[&elsewhere()].name, "new");
+            assert_eq!(sim.state.world.projects[&elsewhere()].name, "new");
         }
         assert!(!sim.state.ops.contains_key(&id.op));
     }
@@ -140,10 +140,10 @@ fn an_unsaved_conversation_clear_rechecks_the_restored_pane_instead_of_waiting_f
 }
 
 #[test]
-fn a_workspace_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
+fn a_project_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
     for answered_before_reload in [false, true] {
         let mut sim = Sim::booted();
-        sim.close(close_workspace());
+        sim.close(close_project());
         sim.drive_leaving(&changes_rows);
         let id = sim.pending_matching(changes_rows)[0].id;
         activate(&mut sim, 1);
@@ -162,7 +162,7 @@ fn a_workspace_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
         sim.send(saved(1, 100));
         sim.flush_journals();
         assert!(sim.pending_matching(changes_rows).iter().any(|due| due.id == id));
-        assert!(sim.state.world.workspaces.contains_key(&ws()));
+        assert!(sim.state.world.projects.contains_key(&test_project_id()));
         assert!(!sim.pending().iter().any(|due| due.cmd.forgets()));
         assert!(!sim.owed().iter().any(|fx| matches!(fx, Effect::Clean { .. })));
         sim.send(saved(2, base + 2));
@@ -175,7 +175,7 @@ fn a_workspace_removal_waits_for_the_reloaded_deck_to_apply_and_save_it() {
 #[test]
 fn activation_preserves_native_work_and_only_native_answers_settle_it() {
     let mut sim = Sim::booted();
-    sim.close(close_workspace());
+    sim.close(close_project());
     sim.drive_leaving(&|cmd| cmd.owner() == Owner::Boards);
     let id = sim.pending_matching(|cmd| cmd.owner() == Owner::Boards)[0].id;
     activate(&mut sim, 1);
@@ -225,7 +225,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
                 assert_eq!(sim.refusal(ask), Some(Refusal::Busy));
             }
         }
-        let old = sim.state.live_roots().0[&ws()].folders["root"].generation;
+        let old = sim.state.live_roots().0[&test_project_id()].folders["root"].generation;
         if before_activation {
             let mut last = root_facts();
             last.seq = 81;
@@ -243,11 +243,11 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
             facts.seq = seq;
             facts.deck_rev = Revision(2);
             if page == 1 {
-                facts.workspaces.clear();
+                facts.projects.clear();
             } else {
-                let workspace = facts.workspaces.get_mut(&ws()).unwrap();
-                workspace.instance = "ws-a#2".into();
-                workspace.assigned_at = Revision(2);
+                let project = facts.projects.get_mut(&test_project_id()).unwrap();
+                project.instance = "ws-a#2".into();
+                project.assigned_at = Revision(2);
             }
             sim.send(Event::Page { page, event: PageEvent::StartFacts { facts } });
         };
@@ -263,7 +263,7 @@ fn only_the_active_page_can_boot_or_acknowledge_the_same_sequence() {
         send(&mut sim, 1, seq + 1);
         let starts = snapshot(&sim.state).starts.unwrap();
         assert_eq!((starts.page, starts.seq), (2, seq));
-        let live = &sim.state.live_roots().0[&ws()];
+        let live = &sim.state.live_roots().0[&test_project_id()];
         assert_eq!(live.instance, "ws-a#2");
         assert_eq!(live.folders["root"].assigned_at, 2);
         assert_ne!(live.folders["root"].generation, old);
@@ -274,14 +274,14 @@ use super::migration::{AmbiguousSession, BindingFacts, MissingBinding, PaneStart
 
 fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> AskId {
     let mut deck = start_deck();
-    deck.workspaces[0].teams.push(TeamFacts {
+    deck.projects[0].teams.push(TeamFacts {
         common: None,
         id: team("n"), at: TeamAtFacts::Provisioning {
             repo: Some(Dir::new("/repo")), path: Dir::new("/wt/new"),
             branch: Some("new".into()), base: Some(base.into()),
         },
     });
-    deck.workspaces[0].panes.push(pane_facts(4, "n"));
+    deck.projects[0].panes.push(pane_facts(4, "n"));
     let mut facts = root_facts();
     facts.deck_rev = Revision(revision);
     facts.panes.insert(PaneId(4), StartPane { cwd: None, ..start_pane("n", "") });
@@ -293,7 +293,7 @@ fn legacy_boot(sim: &mut Sim, revision: u64, incomplete: bool, base: &str) -> As
         unresolved: None,
         sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "missing".into())]),
         history: Some(SessionHistory {
-            records: BTreeMap::from([(ws(), vec![
+            records: BTreeMap::from([(test_project_id(), vec![
                 RecordedStart { session_id: "same".into(), agent: "cli-b".into(), cwd: "/other".into(), branch: None, team_id: None, bound_at: None },
                 RecordedStart { session_id: "same".into(), agent: "cli-a".into(), cwd: "/offline/old".into(), branch: Some("old".into()), team_id: None, bound_at: None },
             ])]),
@@ -318,7 +318,7 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
         };
         let op = OpId(5);
         let entry = Entry {
-            op, workspace: ws(), work: Work::Create { team: team("n"), ticket },
+            op, project: test_project_id(), work: Work::Create { team: team("n"), ticket },
             joined: vec![], commands: vec![], done: vec![],
         };
         let mut sim = Sim::new(vec![entry.clone()]);
@@ -362,8 +362,8 @@ fn legacy_bindings_wait_for_the_native_write_on_the_page_that_received_them() {
 fn upgrading(journal: Vec<Entry>, change: impl FnOnce(&mut Sim, &mut DeckFacts, &mut BindingFacts)) -> Sim {
     let mut deck = start_deck();
     let common = Some(Dir::new("/repo/.git"));
-    deck.workspaces[0].folders[0].common = common.clone();
-    deck.workspaces[0].teams[0].common = common;
+    deck.projects[0].folders[0].common = common.clone();
+    deck.projects[0].teams[0].common = common;
     let mut bindings = BindingFacts {
         unresolved: Some(BTreeMap::new()), sessions: BTreeMap::new(),
         history: Some(SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] }),
@@ -392,7 +392,7 @@ fn an_upgrade_ties_a_worktree_to_a_folder_only_by_the_receipt_of_that_very_check
         |sim, _, _| sim.state.receipts.clear(),
         |_, _, bindings| bindings.registrations.clear(),
         |_, _, bindings| bindings.registrations.get_mut(&team("1")).unwrap().checkout = "1:9".into(),
-        |_, deck, _| deck.workspaces[0].teams[0].common = Some(Dir::new("/other/.git")),
+        |_, deck, _| deck.projects[0].teams[0].common = Some(Dir::new("/other/.git")),
     ];
     for (at, change) in unproven.into_iter().enumerate() {
         let sim = upgrading(vec![], change);
@@ -404,7 +404,7 @@ fn an_upgrade_ties_a_worktree_to_a_folder_only_by_the_receipt_of_that_very_check
     let Ticket { path, branch, .. } = owned(1).ticket;
     let from = TeamDestination { cwd: path, branch: Some(branch), source: None };
     let work = Work::MoveTeam { team: team("1"), ticket: owned(2).ticket, from, stop: None };
-    let entry = Entry { op: OpId(5), workspace: ws(), work, joined: vec![], commands: vec![], done: vec![] };
+    let entry = Entry { op: OpId(5), project: test_project_id(), work, joined: vec![], commands: vec![], done: vec![] };
     assert_eq!(sources(&upgrading(vec![entry], |_, _, _| {})), None);
 }
 
@@ -412,11 +412,11 @@ fn an_upgrade_ties_a_worktree_to_a_folder_only_by_the_receipt_of_that_very_check
 fn a_creation_saved_without_its_repository_keeps_its_place_and_takes_none_from_the_ticket() {
     let ticket = Ticket { birth: None, ..owned(2).ticket };
     let work = Work::Create { team: team("n"), ticket: ticket.clone() };
-    let entry = Entry { op: OpId(5), workspace: ws(), work, joined: vec![], commands: vec![], done: vec![] };
+    let entry = Entry { op: OpId(5), project: test_project_id(), work, joined: vec![], commands: vec![], done: vec![] };
     let mut sim = upgrading(vec![entry.clone()], |_, deck, bindings| {
         bindings.unresolved = None;
         let at = TeamAtFacts::Provisioning { repo: None, path: ticket.path.clone(), branch: Some(ticket.branch.clone()), base: None };
-        deck.workspaces[0].teams.push(TeamFacts { common: None, id: team("n"), at });
+        deck.projects[0].teams.push(TeamFacts { common: None, id: team("n"), at });
     });
     let plan = snapshot(&sim.state).migration.expect("the rest of the deck still upgrades");
     sim.send(saved(0, plan.revision.0));
@@ -430,7 +430,7 @@ fn a_creation_saved_without_its_repository_keeps_its_place_and_takes_none_from_t
 #[test]
 fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_starting_the_pane() {
     let entry = Entry {
-        op: OpId(5), workspace: ws(),
+        op: OpId(5), project: test_project_id(),
         work: Work::RemoveUnheld { folder_id: None, selection: Some("selected".into()), path: Dir::new("/offline/old"), tag: None, repo: Some(Dir::new("/repo")), discard: true },
         joined: vec![], commands: vec![], done: vec![],
     };
@@ -448,11 +448,11 @@ fn incomplete_history_keeps_other_projects_open_without_replaying_removals_or_st
     facts.deck_rev = Revision(2);
     sim.send(Event::Page { page: 0, event: PageEvent::StartFacts { facts } });
     assert_eq!(start::decide(&sim.state, PaneId(1)).cause, start::Cause::Placement);
-    sim.intent(edit_request(&sim, elsewhere(), model::WorkspacePatch { name: Some("New".into()), ..Default::default() }));
-    assert_eq!(sim.pending_matching(is_workspace_edit).len(), 1);
-    assert!(queries::suggest(&sim.state, &ws(), "root", 1).is_none());
+    sim.intent(edit_request(&sim, elsewhere(), model::ProjectPatch { name: Some("New".into()), ..Default::default() }));
+    assert_eq!(sim.pending_matching(is_project_edit).len(), 1);
+    assert!(queries::suggest(&sim.state, &test_project_id(), "root", 1).is_none());
     assert!(!queries::claims(&sim.state, &Dir::new("/other")).is_empty());
-    let removal = sim.intent(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
+    let removal = sim.intent(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), project: elsewhere(), path: Dir::new("/other"), tag: None, discard: true });
     assert_eq!(sim.refusal(removal), Some(Refusal::LocationHeld));
     assert!(sim.state.ops[&entry.op].owed);
     assert_eq!(sim.disk[&entry.op], entry);
@@ -474,7 +474,7 @@ fn same_id_on_two_agents() -> StartFacts {
 fn closing_the_pane_that_disproved_a_binding_cannot_authorize_a_cross_folder_resume() {
     let mut sim = Sim::new(Vec::new());
     let mut deck = start_deck();
-    deck.workspaces[0].panes[0].start = Some(Dir::new("/old"));
+    deck.projects[0].panes[0].start = Some(Dir::new("/old"));
     let mut starts = root_facts();
     starts.panes.insert(PaneId(1), StartPane {
         bound: true, conversation: Some(conversation()), ..start_pane("1", "/old")
@@ -487,7 +487,7 @@ fn closing_the_pane_that_disproved_a_binding_cannot_authorize_a_cross_folder_res
         unverified: BTreeSet::new(), registrations: BTreeMap::new(),
         sessions: BTreeMap::from([(PaneId(1), "s-1".into())]), unresolved: Some(BTreeMap::new()),
         history: Some(SessionHistory {
-            records: BTreeMap::from([(ws(), vec![row.clone()])]), garbage: 0, foreign: 0, ambiguous: vec![],
+            records: BTreeMap::from([(test_project_id(), vec![row.clone()])]), garbage: 0, foreign: 0, ambiguous: vec![],
         }),
     };
     let event = PageEvent::Handshake {
@@ -502,9 +502,9 @@ fn closing_the_pane_that_disproved_a_binding_cannot_authorize_a_cross_folder_res
     sim.facts(|facts| { facts.panes.remove(&PaneId(1)); });
 
     let resume = |record| Intent::Continue {
-        workspace: ws(), source: conversation(), how: Continuation::Resume, member: draft(),
+        project: test_project_id(), source: conversation(), how: Continuation::Resume, member: draft(),
         landing: Landing::History { team: team("r"), read: Box::new(history::ResumeRead {
-            workspace: ws(), instance: "ws-a#1".into(), cwd: "/old".into(), records: vec![record],
+            project: test_project_id(), instance: "ws-a#1".into(), cwd: "/old".into(), records: vec![record],
             supports_resume: true, busy_outside: false, dir_present: true,
         }) },
     };
@@ -522,8 +522,8 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
     };
     let facts = same_id_on_two_agents();
     let mut history = SessionHistory {
-        records: BTreeMap::from([(ws(), vec![record("cli-a", "/first"), record("cli-b", "/second")])]),
-        garbage: 0, foreign: 0, ambiguous: vec![AmbiguousSession { ws_id: ws(), session_id: "same".into() }],
+        records: BTreeMap::from([(test_project_id(), vec![record("cli-a", "/first"), record("cli-b", "/second")])]),
+        garbage: 0, foreign: 0, ambiguous: vec![AmbiguousSession { project_id: test_project_id(), session_id: "same".into() }],
     };
     let open = |history| {
         let mut sim = Sim::new(Vec::new());
@@ -549,7 +549,7 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
     }
     assert!(snapshot(&sim.state).missing_bindings.is_none());
     history.ambiguous.clear();
-    history.records.get_mut(&ws()).unwrap().pop();
+    history.records.get_mut(&test_project_id()).unwrap().pop();
     let mut sim = open(history);
     let plan = snapshot(&sim.state).migration.unwrap();
     assert_eq!(plan.starts, BTreeMap::from([
@@ -561,7 +561,7 @@ fn ambiguous_old_events_hold_both_agents_until_a_complete_cold_read_repairs_only
     sim.send(saved(0, plan.revision.0));
     assert!(sim.state.open());
     assert_eq!(snapshot(&sim.state).missing_bindings, Some(vec![MissingBinding {
-        workspace: ws(), pane: PaneId(2), conversation: model::SessionKey { agent: "cli-b".into(), session: "same".into() },
+        project: test_project_id(), pane: PaneId(2), conversation: model::SessionKey { agent: "cli-b".into(), session: "same".into() },
     }]));
 }
 
@@ -574,7 +574,7 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
         let mut facts = same_id_on_two_agents();
         facts.panes.get_mut(&PaneId(2)).unwrap().idle = StartIdle::Parked;
         if !legacy {
-            for pane in &mut deck.workspaces[0].panes {
+            for pane in &mut deck.projects[0].panes {
                 pane.start = facts.panes[&pane.id].cwd.clone();
             }
         }
@@ -583,11 +583,11 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
             sessions: BTreeMap::from([(PaneId(1), "same".into()), (PaneId(2), "same".into())]),
             unresolved: (!legacy).then(BTreeMap::new),
             history: Some(SessionHistory {
-                records: BTreeMap::from([(ws(), vec![RecordedStart {
+                records: BTreeMap::from([(test_project_id(), vec![RecordedStart {
                     agent: "cli-b".into(), session_id: "same".into(), cwd: "/wt/kd-app-1".into(), branch: None, team_id: None, bound_at: None,
                 }])]),
                 garbage: u32::from(!legacy), foreign: 0,
-                ambiguous: if legacy { vec![AmbiguousSession { ws_id: elsewhere(), session_id: "other".into() }] } else { vec![] },
+                ambiguous: if legacy { vec![AmbiguousSession { project_id: elsewhere(), session_id: "other".into() }] } else { vec![] },
             }),
         };
         let mut sim = Sim::new(Vec::new());
@@ -602,7 +602,7 @@ fn an_incomplete_read_keeps_the_only_copy_of_a_fixed_session_on_its_pane() {
         assert!(sim.state.open());
         assert!(snapshot(&sim.state).missing_bindings.is_none());
         assert_eq!(sim.state.world.pane_cwd(&PaneId(1)), Some(Dir::new("/wt/kd-app-1")));
-        for intent in [close_agent(1), disband("1", Consent::default()), close_workspace(), wake(1), relocate(1), assign(None)] {
+        for intent in [close_agent(1), disband("1", Consent::default()), close_project(), wake(1), relocate(1), assign(None)] {
             let ask = sim.intent(intent);
             assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
         }
@@ -629,27 +629,27 @@ fn a_restored_project_close_is_held_by_another_projects_history_but_not_by_its_o
         let mut removals = vec![];
         let mut commands = vec![];
         if gone {
-            deck.workspaces.remove(0);
-            starts.workspaces.remove(&ws());
+            deck.projects.remove(0);
+            starts.projects.remove(&test_project_id());
             starts.panes.clear();
             removals.push(crate::domain::journal::Removal {
                 repo: Dir::new("/repo"), path: tree.clone(), branches: vec!["kd/app/1".into()], owner: Some(Box::new(owned(1))),
                 observations: BTreeMap::from([("kd/app/1".into(), BRANCH_OBSERVATION.into())]),
             });
             commands.push(crate::domain::journal::Sent {
-                command: crate::domain::command::Command { id: CommandId { op: OpId(7), index: 0 }, cmd: Cmd::RemoveWorkspace { workspace: ws() } },
+                command: crate::domain::command::Command { id: CommandId { op: OpId(7), index: 0 }, cmd: Cmd::RemoveProject { project: test_project_id() } },
                 settled: true, rejected: None,
             });
         }
         let close = Entry {
-            op: OpId(7), workspace: ws(), joined: vec![], commands, done: vec![],
+            op: OpId(7), project: test_project_id(), joined: vec![], commands, done: vec![],
             work: Work::Close {
                 progress: Default::default(),
-                target: Target::Workspace, teams: vec![team("1"), team("r")], panes: vec![PaneId(1), PaneId(2), PaneId(3)],
+                target: Target::Project, teams: vec![team("1"), team("r")], panes: vec![PaneId(1), PaneId(2), PaneId(3)],
                 consent: consent_for_team_1(), removals, space: Some(Dir::new("/repo/.git")),
             },
         };
-        let mut records = BTreeMap::from([(ws(), vec![record()])]);
+        let mut records = BTreeMap::from([(test_project_id(), vec![record()])]);
         if shared {
             records.insert(elsewhere(), vec![record()]);
         }
@@ -666,7 +666,7 @@ fn a_restored_project_close_is_held_by_another_projects_history_but_not_by_its_o
         };
         sim.send(Event::Page { page: 0, event });
         sim.drive();
-        assert!(!sim.state.world.workspaces.contains_key(&ws()), "gone {gone}, shared {shared}");
+        assert!(!sim.state.world.projects.contains_key(&test_project_id()), "gone {gone}, shared {shared}");
         let removed = sim.cleaned.iter().find_map(|how| match how {
             Clean::Checkout { ticket, protected } if ticket.path == tree => Some(protected),
             _ => None,
@@ -685,7 +685,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     use queries::{folder_usage, FolderUsage, FolderUsageFacts, FolderUser};
 
     let mut deck = start_deck();
-    let project = &mut deck.workspaces[0];
+    let project = &mut deck.projects[0];
     project.folders = ["kernel", "k0", "notes"].map(|id| plain(id, &format!("/{id}"), None)).to_vec();
     project.teams.truncate(1);
     project.teams[0].at = TeamAtFacts::Attached { cwd: Dir::new("/k0"), branch: None };
@@ -702,7 +702,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     };
     let mut history = SessionHistory {
         records: BTreeMap::from([
-            (ws(), vec![record("cli-a", "/kernel"), record("audit", "/notes")]),
+            (test_project_id(), vec![record("cli-a", "/kernel"), record("audit", "/notes")]),
             (elsewhere(), vec![record("cli-a", "/notes")]),
         ]),
         garbage: 0, foreign: 0, ambiguous: vec![],
@@ -728,7 +728,7 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
             path: path.clone(), resolved: path.clone(), key: (1, 2), id: "unused".into(), identity: None, linked: false,
             git: (id != "notes").then(|| GitIdentity { root: path, common: Dir::new(&format!("/{id}/.git")), identity: None }),
         };
-        folder_usage(&sim.state, &ws(), id, None, FolderUsageFacts {
+        folder_usage(&sim.state, &test_project_id(), id, None, FolderUsageFacts {
             inspection: Some(&Observations { selected: vec![selected], linked: vec![Dir::new(linked)], ..Default::default() }),
             history: Some(history), supports_resume: &BTreeMap::from([("audit".into(), false)]),
             resolved: &BTreeMap::from([
@@ -749,21 +749,21 @@ fn folder_usage_keeps_the_leads_original_start_after_close_and_reload() {
     assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: vec![lead.clone()] });
 
     // Same session id in another agent's store, bound after the first read.
-    history.records.get_mut(&ws()).unwrap().push(record("cli-b", "/alias"));
+    history.records.get_mut(&test_project_id()).unwrap().push(record("cli-b", "/alias"));
     let users = vec![lead, FolderUser::Session {
         conversation: SessionKey { agent: "cli-b".into(), session: "s-1".into() }, path: Dir::new("/alias"),
     }];
     assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: users.clone() });
-    deck.workspaces[0].panes.remove(0);
+    deck.projects[0].panes.remove(0);
     starts.panes.remove(&PaneId(1));
-    deck.workspaces[0].archived = true;
+    deck.projects[0].archived = true;
     let sim = open(&deck, &starts, &history);
     assert_eq!(kernel(&sim, &history), FolderUsage::InUse { users: users.clone() });
     assert!(matches!(read(&sim, "k0", &history, "/other/review"), FolderUsage::InUse { users }
         if matches!(users.as_slice(), [FolderUser::Team { .. }, FolderUser::Pane { pane: PaneId(2), .. }])));
     assert_eq!(read(&sim, "notes", &history, "/trees/review"), FolderUsage::Free);
     assert_eq!(read(&sim, "notes", &history, "/notes"), FolderUsage::Unknown { users: vec![] });
-    history.ambiguous.push(AmbiguousSession { ws_id: ws(), session_id: "s-1".into() });
+    history.ambiguous.push(AmbiguousSession { project_id: test_project_id(), session_id: "s-1".into() });
     assert_eq!(kernel(&sim, &history), FolderUsage::Unknown { users });
     assert_eq!(read(&sim, "notes", &history, "/trees/review"), FolderUsage::Unknown { users: vec![] });
 }
@@ -778,12 +778,12 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     let git = |path: &str| GitIdentity {
         root: Dir::new(path), common: Dir::new(&format!("{path}/.git")), identity: Some("common".into()),
     };
-    let folder = &mut sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().folders[0];
+    let folder = &mut sim.state.world.projects.get_mut(&elsewhere()).unwrap().folders[0];
     folder.identity = Some("original".into());
     folder.git_identity = Some(git("/b"));
     let from = folder.clone();
     let mut read = FolderUsageRead {
-        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, project: elsewhere(),
         instance: "ws-b#1".into(), folder_id: from.id.clone(), journal_lines: Some(0),
         history: SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
         supports_resume: BTreeMap::new(),
@@ -820,7 +820,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
 
     disk.inspection = None;
     let mut receipt = owned(2);
-    receipt.workspace = elsewhere();
+    receipt.project = elsewhere();
     // The creation still names the checkout before its first move.
     // The planned root id is the one now observed at /moved.
     receipt.ticket.repo = Dir::new("/original");
@@ -838,7 +838,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     moved.linked.push(destination.clone());
     moved.linked_ids.insert(destination.clone(), id);
     let child = plain("kernel", "/b/kernel", None);
-    sim.state.world.workspaces.get_mut(&elsewhere()).unwrap().folders.push(child.clone());
+    sim.state.world.projects.get_mut(&elsewhere()).unwrap().folders.push(child.clone());
     read.history.records.get_mut(&elsewhere()).unwrap()[0].cwd = child.path.as_str().into();
     let Ok(FolderChange::Plan { plan }) = preview(&sim, &read, &disk, moved.clone()) else { panic!("verified move") };
     assert_eq!(plan.action, FolderChangeAction::Relink);
@@ -847,7 +847,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     // The old path now resolves to an unrelated checkout. Only the original
     // conversation follows this binding, even if a different team resumes it.
     let mut restarted = Sim::starting(root_facts());
-    let project = restarted.state.world.workspaces.get_mut(&elsewhere()).unwrap();
+    let project = restarted.state.world.projects.get_mut(&elsewhere()).unwrap();
     project.folders = vec![plan.selected, child.clone()];
     let mut current = disk.clone();
     current.resolved.insert(child.path.clone(), child.path.clone());
@@ -885,7 +885,7 @@ fn change_folder_preserves_closed_starts_and_refuses_a_lost_or_replaced_checkout
     sim.facts(|_| {});
     assert_eq!(
         pending.answer(&sim.state, &disk, Ok(observed("/other", "different")), &links),
-        Err(Refusal::WorkspaceChanged),
+        Err(Refusal::ProjectChanged),
     );
 }
 
@@ -897,15 +897,15 @@ fn relinking_a_folder_withdraws_only_the_teams_verified_in_it_until_saved() {
     let mut deck = start_deck();
     let mut from = plain("second", "/old", None);
     from.identity = Some("same".into());
-    deck.workspaces[1].folders = vec![plain("root", "/b", None), from.clone()];
+    deck.projects[1].folders = vec![plain("root", "/b", None), from.clone()];
     let mut facts = root_facts();
     let verified = crate::domain::command::TeamSource { folder_id: from.id.clone(), registration: None };
     for (id, source) in [(team("main"), Some(verified)), (team("legacy"), None)] {
-        deck.workspaces[1].teams.push(TeamFacts {
+        deck.projects[1].teams.push(TeamFacts {
             common: None,
             id: id.clone(), at: TeamAtFacts::Attached { cwd: from.path.clone(), branch: None },
         });
-        facts.workspaces.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {
+        facts.projects.get_mut(&elsewhere()).unwrap().teams.insert(id, start::StartDirectory {
             cwd: "/old".into(), assigned_at: Revision(0), source,
         });
     }
@@ -914,7 +914,7 @@ fn relinking_a_folder_withdraws_only_the_teams_verified_in_it_until_saved() {
     sim.send(Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(facts) });
     sim.drive();
     let read = FolderUsageRead {
-        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, workspace: elsewhere(),
+        page: 0, seq: sim.state.starts.facts.as_ref().unwrap().seq, project: elsewhere(),
         instance: "ws-b#1".into(), folder_id: from.id.clone(), journal_lines: Some(0),
         history: SessionHistory { records: BTreeMap::new(), garbage: 0, foreign: 0, ambiguous: vec![] },
         supports_resume: BTreeMap::new(),
@@ -938,7 +938,7 @@ fn relinking_a_folder_withdraws_only_the_teams_verified_in_it_until_saved() {
     let before = sim.state.live_roots().0[&elsewhere()].clone();
     let generation = before.teams[&team("main")].generation;
     let write = sim.next_ask();
-    sim.send(Event::BeginRootWrite { ask: write, workspace: elsewhere(), team: Some(team("main")), folder_id: None, generation, registration: None, claim: Default::default() });
+    sim.send(Event::BeginRootWrite { ask: write, project: elsewhere(), team: Some(team("main")), folder_id: None, generation, registration: None, claim: Default::default() });
     let Some(Answer::Leased { permit }) = sim.answer(write) else { panic!("writer") };
     let busy = sim.intent(intent.clone());
     assert_eq!(sim.refusal(busy), Some(Refusal::Busy));
@@ -953,12 +953,12 @@ fn relinking_a_folder_withdraws_only_the_teams_verified_in_it_until_saved() {
     let grant = sim.next_ask();
     sim.send(Event::BeginChange { ask: grant, id, read: Box::new(read), disk: Box::new(disk) });
     sim.apply(|_| true);
-    sim.facts(|facts| facts.workspaces.get_mut(&elsewhere()).unwrap().teams.get_mut(&team("main")).unwrap().cwd = "/new".into());
+    sim.facts(|facts| facts.projects.get_mut(&elsewhere()).unwrap().teams.get_mut(&team("main")).unwrap().cwd = "/new".into());
     assert!(!sim.state.live_roots().0[&elsewhere()].teams.contains_key(&team("main")));
     assert_eq!(sim.state.world.team_cwd(&team("main")), Some(from.path.clone()));
     sim.save();
     sim.accepted_op(change);
-    let folder = &sim.state.world.workspaces[&elsewhere()].folders[1];
+    let folder = &sim.state.world.projects[&elsewhere()].folders[1];
     assert_eq!(folder.id, from.id);
     assert_eq!(folder.path, Dir::new("/new"));
     assert_eq!(sim.state.world.team_cwd(&team("legacy")), Some(from.path));

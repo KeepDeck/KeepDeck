@@ -5,11 +5,11 @@ import {
   PERSON,
   resetCoreCommandTestState,
   setup,
-  workspace,
+  project as makeProject,
 } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
@@ -19,9 +19,9 @@ beforeEach(() => {
   resetCoreCommandTestState();
 });
 
-/** A workspace with one team on a worktree of its own, one member on it. */
-const teamed = (over: Partial<Workspace> = {}): Workspace =>
-  workspace({
+/** A project with one team on a worktree of its own, one member on it. */
+const teamed = (over: Partial<Project> = {}): Project =>
+  makeProject({
     folders: [{ id: "repo", path: "/repo" }, { id: "api", path: "/wt/api" }],
     teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
     panes: [{ id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
@@ -32,12 +32,12 @@ const value = (result: { ok: boolean; value?: unknown }) => recordOf(result.valu
 const message = (result: { ok: boolean; error?: { message: string } }) => result.error?.message ?? "";
 
 /** A call from the agent in `p1`, the lead of `team-1`. */
-const FROM_LEAD: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
+const FROM_LEAD: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", projectId: "ws-1", label: "Claude" } };
 
 describe("who may start an agent", () => {
   it("is the catalog's to judge, asked by the seat of the agent calling — for a new team, onto none", async () => {
     const { registry, judgeSpawn, createTeam } = setup([teamed()]);
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, FROM_LEAD);
+    const made = await registry.execute("team.create", { project: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(true);
     expect(judgeSpawn).toHaveBeenLastCalledWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, null, [], "lead");
     expect(createTeam).toHaveBeenCalledOnce();
@@ -45,7 +45,7 @@ describe("who may start an agent", () => {
 
   it("asks it of a plugin as the person, who acts through it", async () => {
     const { registry, judgeSpawn } = setup([teamed()]);
-    await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "team-1", role: "impl-1" }, PERSON);
+    await registry.execute("team.add", { project: "web", agentType: "claude", team: "team-1", role: "impl-1" }, PERSON);
     // The team's seats as they stand: the judge reads the role asked as the
     // team's admission does.
     expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "user" }, "team-1", [{ address: "lead", roleId: null }], "impl-1");
@@ -55,18 +55,18 @@ describe("who may start an agent", () => {
     const { registry, judgeSpawn, createTeam, deck } = setup([teamed()]);
     const refusal: SpawnRefusal = { kind: "power", refusal: { kind: "mayNot", power: "manageAgents" } };
     judgeSpawn.mockResolvedValueOnce(refusal);
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, FROM_LEAD);
+    const made = await registry.execute("team.create", { project: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, FROM_LEAD);
     expect(made.ok).toBe(false);
     expect(message(made)).toBe(spawnRefusalWords(refusal));
     expect(createTeam).not.toHaveBeenCalled();
-    expect(deck.workspaces[0].teams).toHaveLength(1);
+    expect(deck.projects[0].teams).toHaveLength(1);
   });
 
   it("starts nothing for an outside call no pane on the deck holds, and asks nobody", async () => {
     const { registry, judgeSpawn, createTeam, createPane } = setup([teamed()]);
-    const gone: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", workspaceId: "ws-1", label: "Claude" } };
-    const made = await registry.execute("team.create", { workspace: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, gone);
-    const added = await registry.execute("team.add", { workspace: "web", agentType: "claude", model: "cli-default", team: "team-1", role: "impl-1" }, gone);
+    const gone: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", projectId: "ws-1", label: "Claude" } };
+    const made = await registry.execute("team.create", { project: "web", agentType: "claude", model: "cli-default", directory: "/repo", role: "lead" }, gone);
+    const added = await registry.execute("team.add", { project: "web", agentType: "claude", model: "cli-default", team: "team-1", role: "impl-1" }, gone);
     for (const result of [made, added]) {
       expect(result.ok).toBe(false);
       expect(message(result)).toContain("only an agent pane can manage agents");
@@ -79,57 +79,57 @@ describe("who may start an agent", () => {
 
 describe("team.create", () => {
   it("lands the first agent in the named folder even with a worktree base configured", async () => {
-    const { registry, deck } = setup([workspace({
+    const { registry, deck } = setup([makeProject({
       folders: [{ id: "kernel", path: "/kernel" }, { id: "k0", path: "/k0" }], worktreeBaseDir: "/wt",
     })]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "api", role: "lead", paneName: "planner", directory: "/k0" },
+      { project: "web", agentType: "claude", name: "api", role: "lead", paneName: "planner", directory: "/k0" },
       PERSON,
     );
     expect(result.ok).toBe(true);
-    const ws = deck.workspaces[0];
-    const [member] = ws.panes;
+    const project = deck.projects[0];
+    const [member] = project.panes;
     expect(value(result)).toMatchObject({
       teamId: "team-1",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       name: "api",
       paneId: member.id,
       worktree: null,
     });
-    expect(ws.teams?.[0].location).toEqual({ kind: "attached", cwd: "/k0" });
-    expect(ws.panes).toHaveLength(1);
+    expect(project.teams?.[0].location).toEqual({ kind: "attached", cwd: "/k0" });
+    expect(project.panes).toHaveLength(1);
     expect(member).toMatchObject({ name: "planner", team: { teamId: "team-1", role: "lead" } });
   });
 
   it("asks for the first agent's role, and lands no team without one", async () => {
     // An agent never makes an empty team; the person's "+ Team" door is
     // the one way to one.
-    const { registry, deck, createTeam } = setup([workspace({})]);
-    const result = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/repo" }, PERSON);
+    const { registry, deck, createTeam } = setup([makeProject({})]);
+    const result = await registry.execute("team.create", { project: "web", agentType: "claude", directory: "/repo" }, PERSON);
     expect(result.ok).toBe(false);
     expect(createTeam).not.toHaveBeenCalled();
-    expect(deck.workspaces[0].teams ?? []).toEqual([]);
+    expect(deck.projects[0].teams ?? []).toEqual([]);
   });
 
   it("lands nothing when its first agent cannot be seated", async () => {
-    const { registry, deck, roster } = setup([workspace({})]);
+    const { registry, deck, roster } = setup([makeProject({})]);
     roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "unknown" }, address: "wizard", open: [] } });
-    const result = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/repo", role: "wizard" }, PERSON);
+    const result = await registry.execute("team.create", { project: "web", agentType: "claude", directory: "/repo", role: "wizard" }, PERSON);
     expect(result.ok).toBe(false);
-    expect(deck.workspaces[0].teams ?? []).toEqual([]);
-    expect(deck.workspaces[0].panes).toEqual([]);
+    expect(deck.projects[0].teams ?? []).toEqual([]);
+    expect(deck.projects[0].panes).toEqual([]);
   });
 
   it("gives a team an automatic name when none is given", async () => {
-    const { registry, deck } = setup([workspace({})]);
+    const { registry, deck } = setup([makeProject({})]);
     const made = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", directory: "/repo", role: "lead" },
+      { project: "web", agentType: "claude", directory: "/repo", role: "lead" },
       PERSON,
     );
     expect(value(made)).toMatchObject({ teamId: "team-1", name: "Team 1", worktree: null });
-    expect(deck.workspaces[0].teams?.[0]).toMatchObject({
+    expect(deck.projects[0].teams?.[0]).toMatchObject({
       name: "Team 1",
       location: { kind: "attached", cwd: "/repo" },
     });
@@ -141,7 +141,7 @@ describe("team.create", () => {
     const { registry } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: " API ", directory: "/repo", role: "lead" },
+      { project: "web", agentType: "claude", name: " API ", directory: "/repo", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -153,7 +153,7 @@ describe("team.create", () => {
     const { registry, createTeam } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", role: "lead" },
+      { project: "web", agentType: "claude", name: "second", directory: "/wt/api/", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -170,7 +170,7 @@ describe("team.create", () => {
     createTeam.mockResolvedValueOnce(held);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "second", directory: "/repo", shared: true, role: "lead" },
+      { project: "web", agentType: "claude", name: "second", directory: "/repo", shared: true, role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -179,12 +179,12 @@ describe("team.create", () => {
 
   it("names a holder abroad as such, and sends the agent to no team there", async () => {
     const { registry } = setup([
-      workspace({ folders: [{ id: "api", path: "/wt/api" }] }),
-      workspace({ id: "ws-2", name: "site", teams: [{ id: "team-9", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }),
+      makeProject({ folders: [{ id: "api", path: "/wt/api" }] }),
+      makeProject({ id: "ws-2", name: "site", teams: [{ id: "team-9", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] }),
     ]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api", role: "lead" },
+      { project: "web", agentType: "claude", name: "second", directory: "/wt/api", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -198,11 +198,11 @@ describe("team.create", () => {
     const { registry, deck } = setup([teamed()]);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "second", directory: "/wt/api/", shared: true, shareConfirmation: "test-share", role: "lead" },
+      { project: "web", agentType: "claude", name: "second", directory: "/wt/api/", shared: true, shareConfirmation: "test-share", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(true);
-    const teams = deck.workspaces[0].teams ?? [];
+    const teams = deck.projects[0].teams ?? [];
     expect(teams).toHaveLength(2);
     expect(teams.map((team) => team.name)).toEqual(["api", "second"]);
     expect(
@@ -212,12 +212,12 @@ describe("team.create", () => {
     ).toBe(true);
   });
 
-  it("refuses a directory another workspace's team holds, naming the other workspace", async () => {
-    // team.add cannot reach a team in another workspace, so the refusal
-    // says which workspace to go to instead of a bare "held".
+  it("refuses a directory another project's team holds, naming the other project", async () => {
+    // team.add cannot reach a team in another project, so the refusal
+    // says which project to go to instead of a bare "held".
     const { registry, deck } = setup([
-      workspace({ folders: [{ id: "shared", path: "/wt/shared" }, { id: "repo", path: "/repo" }] }),
-      workspace({
+      makeProject({ folders: [{ id: "shared", path: "/wt/shared" }, { id: "repo", path: "/repo" }] }),
+      makeProject({
         id: "ws-2",
         name: "site",
         teams: [{ id: "team-1", name: "shared", location: { kind: "attached", cwd: "/wt/shared" } }],
@@ -225,40 +225,40 @@ describe("team.create", () => {
     ]);
     const abroad = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "mine", directory: "/wt/shared/", role: "lead" },
+      { project: "web", agentType: "claude", name: "mine", directory: "/wt/shared/", role: "lead" },
       PERSON,
     );
     expect(abroad.ok).toBe(false);
     expect(message(abroad)).toContain("shared");
     expect(message(abroad)).toContain("site");
-    expect(deck.workspaces[0].teams ?? []).toEqual([]);
+    expect(deck.projects[0].teams ?? []).toEqual([]);
 
     // The same checkout is occupied across project boundaries.
     const createdThere = await registry.execute(
       "team.create",
-      { workspace: "site", agentType: "claude", name: "repo", directory: "/repo", role: "lead" },
+      { project: "site", agentType: "claude", name: "repo", directory: "/repo", role: "lead" },
       PERSON,
     );
     expect(createdThere.ok).toBe(true);
     const refusedHere = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", name: "repo", directory: "/repo", role: "lead" },
+      { project: "web", agentType: "claude", name: "repo", directory: "/repo", role: "lead" },
       PERSON,
     );
     expect(refusedHere.ok).toBe(false);
     expect(message(refusedHere)).toContain("site");
-    expect(deck.workspaces[0].teams ?? []).toEqual([]);
+    expect(deck.projects[0].teams ?? []).toEqual([]);
   });
 
-  it("says so when the workspace is gone by the time the team would be made", async () => {
+  it("says so when the project is gone by the time the team would be made", async () => {
     // The landing's own refusal, translated: a caller that got a teamId
-    // for a team no workspace holds would go on addressing it.
-    const { registry, createTeam } = setup([workspace({})]);
+    // for a team no project holds would go on addressing it.
+    const { registry, createTeam } = setup([makeProject({})]);
     const gone = { kind: "refused", refusal: { kind: "notFound" } } as const;
     createTeam.mockResolvedValueOnce(gone);
     const result = await registry.execute(
       "team.create",
-      { workspace: "web", agentType: "claude", directory: "/repo", role: "lead" },
+      { project: "web", agentType: "claude", directory: "/repo", role: "lead" },
       PERSON,
     );
     expect(result.ok).toBe(false);
@@ -273,32 +273,32 @@ describe("team.add", () => {
     // ASKED for has to be the one that lands.
     const byId = await registry.execute(
       "team.add",
-      { workspace: "web", team: "team-1", agentType: "codex", role: "reviewer-1" },
+      { project: "web", team: "team-1", agentType: "codex", role: "reviewer-1" },
       PERSON,
     );
     expect(byId.ok).toBe(true);
     expect(value(byId)).toMatchObject({ teamId: "team-1" });
     const byName = await registry.execute(
       "team.add",
-      { workspace: "web", agentType: "claude", team: " Api ", role: "impl-1" },
+      { project: "web", agentType: "claude", team: " Api ", role: "impl-1" },
       PERSON,
     );
     expect(byName.ok).toBe(true);
-    const members = deck.workspaces[0].panes.map((pane) => pane.team);
+    const members = deck.projects[0].panes.map((pane) => pane.team);
     expect(members[1]).toEqual({ teamId: "team-1", role: "reviewer-1", roleId: null });
     expect(members[2]).toEqual({ teamId: "team-1", role: "impl-1", roleId: null });
-    expect(deck.workspaces[0].teams).toHaveLength(1);
+    expect(deck.projects[0].teams).toHaveLength(1);
   });
 
   it("refuses a team that is not here, and says the catalog's refusal of a role with what the team is open to", async () => {
     const { registry, roster } = setup([teamed()]);
-    const missing = await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "nope", role: "impl-1" }, PERSON);
+    const missing = await registry.execute("team.add", { project: "web", agentType: "claude", team: "nope", role: "impl-1" }, PERSON);
     expect(missing.ok).toBe(false);
     expect(message(missing)).toContain('no team "nope"');
     roster.admit.mockReturnValueOnce({ kind: "refused", refusal: { why: { kind: "taken" }, address: "lead", open: [{ role: "impl", address: "impl-1" }] } });
     const taken = await registry.execute(
       "team.add",
-      { workspace: "web", agentType: "claude", team: "team-1", role: "lead" },
+      { project: "web", agentType: "claude", team: "team-1", role: "lead" },
       PERSON,
     );
     expect(roster.admit).toHaveBeenLastCalledWith([{ address: "lead", roleId: null }], ["lead"]);
@@ -314,26 +314,26 @@ describe("team.add", () => {
       team: { roleId: null, teamId: "team-1", role: i === 0 ? "lead" : `impl-${i}` },
     }));
     const { registry, deck } = setup([teamed({ panes: crowd })]);
-    const result = await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "team-1", role: "reviewer-1" }, PERSON);
+    const result = await registry.execute("team.add", { project: "web", agentType: "claude", team: "team-1", role: "reviewer-1" }, PERSON);
     expect(result.ok).toBe(false);
     expect(message(result)).toContain("full");
-    expect(deck.workspaces[0].panes).toHaveLength(16);
+    expect(deck.projects[0].panes).toHaveLength(16);
   });
   it("asks the catalog's judge onto the team it named, and an agent onto another team is refused before anything is asked of the machine", async () => {
     const { registry, deck, createPane, judgeSpawn } = setup([teamed()]);
     judgeSpawn.mockResolvedValueOnce({ kind: "otherTeam" });
-    const refused = await registry.execute("team.add", { workspace: "web", agentType: "claude", model: "cli-default", team: "api", role: "impl-1" }, FROM_LEAD);
+    const refused = await registry.execute("team.add", { project: "web", agentType: "claude", model: "cli-default", team: "api", role: "impl-1" }, FROM_LEAD);
     expect(judgeSpawn).toHaveBeenCalledExactlyOnceWith({ kind: "agent", seat: { address: "lead", roleId: null }, teamId: "team-1" }, "team-1", [{ address: "lead", roleId: null }], "impl-1");
     expect(refused.ok).toBe(false);
     expect(message(refused)).toBe(spawnRefusalWords({ kind: "otherTeam" }));
     expect(createPane).not.toHaveBeenCalled();
-    expect(deck.workspaces[0].panes).toHaveLength(1);
+    expect(deck.projects[0].panes).toHaveLength(1);
   });
 
   it.each([
-    { command: "team.create", args: { workspace: "web", directory: "/repo", role: "lead" } },
-    { command: "team.add", args: { workspace: "web", team: "team-1", role: "impl-1" } },
-  ])("$command requires an agent type even when the workspace has a selectable agent", async ({ command, args }) => {
+    { command: "team.create", args: { project: "web", directory: "/repo", role: "lead" } },
+    { command: "team.add", args: { project: "web", team: "team-1", role: "impl-1" } },
+  ])("$command requires an agent type even when the project has a selectable agent", async ({ command, args }) => {
     const { registry, createPane, createTeam } = setup([teamed()]);
     expect(await registry.execute(command, args, PERSON)).toMatchObject({
       ok: false,
@@ -349,12 +349,12 @@ describe("team.add", () => {
 
   it("refuses an agent nobody named a role for — through either door, and adds nobody", async () => {
     const { registry, deck } = setup([teamed()]);
-    const added = await registry.execute("team.add", { workspace: "web", agentType: "claude", team: "team-1" }, PERSON);
+    const added = await registry.execute("team.add", { project: "web", agentType: "claude", team: "team-1" }, PERSON);
     expect(added.ok).toBe(false);
     expect(message(added)).toContain('"role"');
-    const created = await registry.execute("team.create", { workspace: "web", agentType: "claude", directory: "/repo" }, PERSON);
+    const created = await registry.execute("team.create", { project: "web", agentType: "claude", directory: "/repo" }, PERSON);
     expect(created.ok).toBe(false);
     expect(message(created)).toContain('"role"');
-    expect(deck.workspaces[0].panes).toHaveLength(1);
+    expect(deck.projects[0].panes).toHaveLength(1);
   });
 });

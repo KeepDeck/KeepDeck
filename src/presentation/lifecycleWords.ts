@@ -54,7 +54,7 @@ export function refusalText(refusal: Refusal): string {
       return `${refusal.path} is already in this project.`;
     case "linkedFolder":
       return `${refusal.path} is a linked worktree. Choose a folder in the main checkout.`;
-    case "workspaceChanged":
+    case "projectChanged":
       return "The project changed while you were editing it. Check its settings and try again.";
     case "blankCwd":
       return "A project folder path cannot be blank.";
@@ -96,7 +96,7 @@ export function refusalText(refusal: Refusal): string {
 }
 
 /** What a person calls the thing an owner's refusal names. */
-const OWNED_NOUN = { workspace: "project", team: "team", agent: "agent" } as const;
+const OWNED_NOUN = { project: "project", team: "team", agent: "agent" } as const;
 
 /** An owner's refusal, said by its kind. */
 export function ownerRefusalText(refusal: OwnerRefusal): string {
@@ -215,5 +215,5 @@ export function standingNotice(standing: Standing): { title: string; body: strin
   }
 }
 
-export const terminalWorkspaceChanged =
+export const terminalProjectChanged =
   "The active project changed before launch. Return to the original project and try again.";

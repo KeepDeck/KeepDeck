@@ -89,7 +89,7 @@ export function toolWords(rules: ToolRules, searchLimit: number) {
   const { caps } = rules;
   const priorities = rules.priorities.join(" | ");
   const id = "The task id (task-N)";
-  const destination = 'Use "project" for no team or an exact team ID from workspace.list in this project';
+  const destination = 'Use "project" for no team or an exact team ID from project.list in this project';
   const comma = "comma-separated: replaces the list, empty clears it";
   return {
     scope: "team (default) for your queue or project for all teams and tasks without a team",
@@ -218,7 +218,7 @@ const SAID_AS_A_CHOICE = 3;
 /** An argument that is not what its command takes, said to the agent that
  * sent it. */
 export const BAD_ARGUMENT = {
-  blankDestination: 'to must be "project" or a team ID from workspace.list',
+  blankDestination: 'to must be "project" or a team ID from project.list',
   twoDestinations: "use to or assignment, never both",
   conflictingAssignment: 'omit assignee when using to=project or assignment="none"',
   badExpectedParent: 'expectedParent must be a task id (task-N) or "none"',

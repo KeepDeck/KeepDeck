@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceView } from "../../domain/deck";
+import type { ProjectView } from "../../domain/deck";
 import { deckWith } from "../../presentation/deckSteps.test-support";
 import { stageDeck } from "../deckWrites.test-support";
 import { endMaximizeOn, flipSpotlightOn, keepOn, settleLoneLoanOn, unhideOn } from "../../presentation/stage/unhide";
 
 /** pane-2 off the grid by each reason alone, and by both at once — as a
  * suspend from the grid leaves it. */
-const offTheGrid: [string, WorkspaceView][] = [
+const offTheGrid: [string, ProjectView][] = [
   ["minimized", { minimized: ["pane-2"] }],
   ["suspendedTray", { suspendedTray: ["pane-2"] }],
   ["both reasons", { minimized: ["pane-2"], suspendedTray: ["pane-2"] }],
@@ -22,7 +22,7 @@ describe("unhideOn", () => {
 
       await deck.write((steps) => unhideOn(steps, "ws-1", "pane-2", "take"));
 
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
     },
   );
 
@@ -33,7 +33,7 @@ describe("unhideOn", () => {
 
     await deck.write((steps) => unhideOn(steps, "ws-1", "pane-2", "take"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
   });
 
   it("ends its own team's maximize only: another team's spotlight stays", async () => {
@@ -43,7 +43,7 @@ describe("unhideOn", () => {
 
     await deck.write((steps) => unhideOn(steps, "ws-1", "pane-3", "take"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-2"] });
   });
 
   it.each(offTheGrid)(
@@ -53,7 +53,7 @@ describe("unhideOn", () => {
 
       await deck.write((steps) => unhideOn(steps, "ws-1", "pane-2", "leave"));
 
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
     },
   );
 
@@ -74,10 +74,10 @@ describe("endMaximizeOn", () => {
 
     await deck.write((steps) => endMaximizeOn(steps, "ws-1", "team-1"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1" });
   });
 
-  it.each<[string, WorkspaceView]>([
+  it.each<[string, ProjectView]>([
     ["none is up", { select: "pane-1" }],
     ["a grid of one shows none", { select: "pane-1", focus: ["pane-1"], minimized: ["pane-2", "pane-3"] }],
   ])("changes nothing when %s", async (_, view) => {
@@ -93,7 +93,7 @@ describe("endMaximizeOn", () => {
 describe("a member on loan to the maximize", () => {
   /** pane-3 off the grid by each reason, yet on loan to team-1's maximize,
    * and selected. */
-  const loans: [string, WorkspaceView][] = [
+  const loans: [string, ProjectView][] = [
     ["minimized", { minimized: ["pane-3"] }],
     ["suspendedTray", { suspendedTray: ["pane-3"] }],
     ["both reasons", { minimized: ["pane-3"], suspendedTray: ["pane-3"] }],
@@ -104,11 +104,11 @@ describe("a member on loan to the maximize", () => {
 
     await deck.write((steps) => keepOn(steps, "ws-1", "pane-3"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
   });
 
   it("keeps nothing of a member on no loan: hidden with the maximize on another, or on the grid", async () => {
-    const cases: [WorkspaceView, string][] = [
+    const cases: [ProjectView, string][] = [
       [{ focus: ["pane-1"], minimized: ["pane-3"] }, "pane-3"],
       [{ focus: ["pane-1"] }, "pane-1"],
     ];
@@ -129,7 +129,7 @@ describe("a member on loan to the maximize", () => {
 
       await deck.write((steps) => endMaximizeOn(steps, "ws-1", "team-1"));
 
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", ...hidden });
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", ...hidden });
     },
   );
 
@@ -139,7 +139,7 @@ describe("a member on loan to the maximize", () => {
     await deck.write((steps) => flipSpotlightOn(steps, "ws-1", "pane-2"));
 
     // pane-2 alone on the grid now: its key is masked, and it is selected.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-2",
       focus: ["pane-2"],
@@ -152,7 +152,7 @@ describe("a member on loan to the maximize", () => {
 
     await deck.write((steps) => flipSpotlightOn(steps, "ws-1", "pane-3"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", minimized: ["pane-3"] });
   });
 });
 
@@ -161,17 +161,17 @@ describe("flipSpotlightOn", () => {
     const deck = stageDeck(deckWith({ select: "pane-2" }));
 
     await deck.write((steps) => flipSpotlightOn(steps, "ws-1", "pane-2"));
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2", focus: ["pane-2"] });
 
     await deck.write((steps) => flipSpotlightOn(steps, "ws-1", "pane-2"));
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-2" });
   });
 });
 
 describe("settleLoneLoanOn — a loan its grid shows no maximize for", () => {
   /** pane-3 on loan, hidden by each reason alone and by both, alone on its
    * grid: pane-1 and pane-2 minimized. */
-  const alone: [string, WorkspaceView][] = [
+  const alone: [string, ProjectView][] = [
     ["minimized", { minimized: ["pane-1", "pane-2", "pane-3"] }],
     ["suspendedTray", { minimized: ["pane-1", "pane-2"], suspendedTray: ["pane-3"] }],
     ["both reasons", { minimized: ["pane-1", "pane-2", "pane-3"], suspendedTray: ["pane-3"] }],
@@ -182,7 +182,7 @@ describe("settleLoneLoanOn — a loan its grid shows no maximize for", () => {
 
     await deck.write((steps) => settleLoneLoanOn(steps, "ws-1", "team-1"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
   it("keeps the member alone selected as the person saw it, though a minimize away left the deck no selection", async () => {
@@ -190,20 +190,20 @@ describe("settleLoneLoanOn — a loan its grid shows no maximize for", () => {
 
     await deck.write((steps) => settleLoneLoanOn(steps, "ws-1", "team-1"));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1", "pane-2"] });
   });
 
   it("reads the loan off the deck the person saw: one alone then is kept though another stands beside it now", async () => {
     const deck = stageDeck(deckWith({ select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }));
     const seen = deck.getSnapshot();
-    deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
+    deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" });
 
     await deck.write((steps) => settleLoneLoanOn(steps, "ws-1", "team-1", seen));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3", minimized: ["pane-1"] });
   });
 
-  it.each<[string, WorkspaceView]>([
+  it.each<[string, ProjectView]>([
     ["a loan with another member after it, its maximize shown", { select: "pane-1", focus: ["pane-1"], minimized: ["pane-1", "pane-3"] }],
     ["a loan with another member before it, its maximize shown", { select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }],
     ["a member alone with no reason, its own key masked", { select: "pane-3", focus: ["pane-3"], minimized: ["pane-1", "pane-2"] }],

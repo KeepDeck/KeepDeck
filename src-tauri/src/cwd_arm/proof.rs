@@ -2,9 +2,9 @@
 //! never from a record alone. The one authority every change asks.
 //!
 //! - A LINK is ours when it points into the plugin's own directories for its
-//!   workspace: the plugin's workspace directory, or the workspace's skills
+//!   project: the plugin's project directory, or the project's skills
 //!   staging. Where it points is what KeepDeck chose; a link anywhere else —
-//!   the user's, another workspace's, another KeepDeck home's — is not ours.
+//!   the user's, another project's, another KeepDeck home's — is not ours.
 //! - A FILE is ours when it is exactly the file KeepDeck landed: the same
 //!   entry (device, inode and birth time — an inode reused by a later file is
 //!   not this one) holding the same bytes. A copy with equal bytes is not
@@ -27,15 +27,15 @@ use sha2::{Digest as _, Sha256};
 use super::registry::Landed;
 use crate::fs_beneath::Identity;
 
-/// The directories one plugin's links in one workspace point into.
+/// The directories one plugin's links in one project point into.
 pub(super) struct Roots {
     roots: [PathBuf; 2],
 }
 
 impl Roots {
     /// `home` is KeepDeck's home, real path.
-    pub fn of(home: &Path, plugin: &str, ws: &str) -> Self {
-        Roots { roots: [crate::plugin_workspaces::path_in(home, plugin, ws), crate::skills::staging_in(home, ws)] }
+    pub fn of(home: &Path, plugin: &str, project: &str) -> Self {
+        Roots { roots: [crate::plugin_projects::path_in(home, plugin, project), crate::skills::staging_in(home, project)] }
     }
 
     /// Whether a link written as `text` points into these directories: an
@@ -72,7 +72,7 @@ fn plain(text: &Path) -> bool {
 pub(super) const HISTORICAL_FOLDER_LINK: &str = ".agents/skills";
 
 /// Whether `text`, at `path`, is the link older builds made at
-/// [`HISTORICAL_FOLDER_LINK`]: to some workspace's staged skills view in this
+/// [`HISTORICAL_FOLDER_LINK`]: to some project's staged skills view in this
 /// home, exactly, and truly there.
 pub(super) fn historical_folder_link(home: &Path, path: &str, text: &Path) -> bool {
     super::registry::slot(path).as_deref() == Some(HISTORICAL_FOLDER_LINK)
@@ -101,7 +101,7 @@ mod tests {
     }
 
     /// A home of real directories: `skills/staging/ws-1/skills`, and a
-    /// plugin's workspace directory.
+    /// plugin's project directory.
     fn home() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let home = std::fs::canonicalize(tmp.path()).unwrap().join("kd");
@@ -111,7 +111,7 @@ mod tests {
     }
 
     #[test]
-    fn a_link_is_ours_only_into_this_plugins_and_workspaces_directories() {
+    fn a_link_is_ours_only_into_this_plugins_and_projects_directories() {
         let (_tmp, home) = home();
         let roots = Roots::of(&home, "keepdeck.codex", "ws-1");
         for ours in [

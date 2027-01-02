@@ -111,7 +111,7 @@ export function makeWatchFanout(backend: Backend) {
       do {
         recheck = false;
         // The native join also checks that the registration still observes
-        // the same directory on disk after a change of workspace facts.
+        // the same directory on disk after a change of project facts.
         if (rejoin && access.check) {
           rejoin = false;
           await backend.start(path, access.roots, scope === "everywhere", true);

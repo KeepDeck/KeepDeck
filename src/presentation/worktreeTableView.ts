@@ -1,9 +1,9 @@
 /**
- * The Workspaces page's Worktrees table — the checkouts listed from each
+ * The Projects page's Worktrees table — the checkouts listed from each
  * project folder and who holds them.
  *
  * Who holds a folder is the lifecycle machine's answer (`lifecycle_claims`),
- * over EVERY workspace, archived ones included: an archive keeps its
+ * over EVERY project, archived ones included: an archive keeps its
  * directories. The deck only names the team a claim points at. Only a
  * checkout nobody holds offers Remove — a held one names its holder, and is
  * closed with its team.
@@ -16,7 +16,7 @@ import {
   type ProjectFolder,
   type RepoCheckout,
   type UnheldRemovalRequest,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import { claimingTeams, type Claim, type IntentOutcome } from "../domain/lifecycle";
 import { byCount, counted } from "./countWords";
@@ -73,8 +73,8 @@ export interface WorktreeRowView extends SourcedWorktree {
   holder: string;
   /** `busy`: a worktree is being made or removed there. */
   holderKind: "root" | "team" | "busy" | "free";
-  /** A team the person can open from the row: one of a workspace in use. */
-  team: { wsId: string; teamId: string } | null;
+  /** A team the person can open from the row: one of a project in use. */
+  team: { projectId: string; teamId: string } | null;
   /** What is in it, in words, and what kind of state that is. */
   state: string;
   stateKind: "clean" | "changed" | "unknown" | "gone";
@@ -109,17 +109,17 @@ export function worktreeFolder(path: string, repo: string): string {
 
 type Holder = Pick<WorktreeRowView, "holder" | "holderKind" | "team">;
 
-/** Who holds `path`: a workspace's own folder, the machine's word on it — a
+/** Who holds `path`: a project's own folder, the machine's word on it — a
  * worktree being made or removed there, a team (here, or in another
- * workspace — an archived one said so), a session running there or a team
+ * project — an archived one said so), a session running there or a team
  * this deck does not show — or nobody. Claims that could not be read
  * (`null`) hold it too: «free» is the machine's answer, never a guess. */
-function holderOf(path: string, claims: readonly Claim[] | null, workspace: Workspace, workspaces: readonly Workspace[]): Holder {
-  const roots = workspaces.filter((ws) => ws.folders.some((folder) => sameDirectory(folder.path, path)));
+function holderOf(path: string, claims: readonly Claim[] | null, project: Project, projects: readonly Project[]): Holder {
+  const roots = projects.filter((project) => project.folders.some((folder) => sameDirectory(folder.path, path)));
   if (roots.length > 0) {
-    const elsewhere = roots.filter((ws) => ws.id !== workspace.id).map((ws) => ws.name);
+    const elsewhere = roots.filter((other) => other.id !== project.id).map((project) => project.name);
     return {
-      holder: roots.some((ws) => ws.id === workspace.id) ? WORKTREE_WORDS.root : `${WORKTREE_WORDS.root} · ${elsewhere.join(", ")}`,
+      holder: roots.some((other) => other.id === project.id) ? WORKTREE_WORDS.root : `${WORKTREE_WORDS.root} · ${elsewhere.join(", ")}`,
       holderKind: "root",
       team: null,
     };
@@ -128,20 +128,20 @@ function holderOf(path: string, claims: readonly Claim[] | null, workspace: Work
   if (claims.some((claim) => claim.kind === "creation")) return { holder: WORKTREE_WORDS.creating, holderKind: "busy", team: null };
   if (claims.some((claim) => claim.kind === "removal")) return { holder: WORKTREE_WORDS.removing, holderKind: "busy", team: null };
   const holding = claimingTeams(claims)
-    .map((teamId) => findTeamInDeck(workspaces, teamId))
+    .map((teamId) => findTeamInDeck(projects, teamId))
     .find((found) => found !== undefined);
   if (!holding) {
     return claims.length === 0
       ? { holder: WORKTREE_WORDS.free, holderKind: "free", team: null }
       : { holder: WORKTREE_WORDS.inUse, holderKind: "busy", team: null };
   }
-  const here = holding.workspace.id === workspace.id;
+  const here = holding.project.id === project.id;
   return {
     holder: here
       ? holding.team.name
-      : `${holding.team.name} · ${holding.workspace.name}${holding.workspace.archived ? " (archived)" : ""}`,
+      : `${holding.team.name} · ${holding.project.name}${holding.project.archived ? " (archived)" : ""}`,
     holderKind: "team",
-    team: holding.workspace.archived ? null : { wsId: holding.workspace.id, teamId: holding.team.id },
+    team: holding.project.archived ? null : { projectId: holding.project.id, teamId: holding.team.id },
   };
 }
 
@@ -161,13 +161,13 @@ function stateOf(row: RepoCheckout): Pick<WorktreeRowView, "state" | "stateKind"
 /** A listed checkout carries its source and the machine's claims together. */
 export function worktreeTableView(
   listed: readonly ListedWorktree[],
-  workspace: Workspace,
-  workspaces: readonly Workspace[],
+  project: Project,
+  projects: readonly Project[],
 ): WorktreeTableView | null {
   if (listed.length === 0) return null;
-  const multipleSources = workspace.folders.length > 1;
+  const multipleSources = project.folders.length > 1;
   const rows = listed.map(({ source, checkout, claims, stale = false }): WorktreeRowView => {
-    const holder = holderOf(checkout.path, claims, workspace, workspaces);
+    const holder = holderOf(checkout.path, claims, project, projects);
     const folder = worktreeFolder(checkout.path, source.path);
     const showSource = multipleSources && !sameDirectory(checkout.path, source.path);
     return {
@@ -180,7 +180,7 @@ export function worktreeTableView(
       detached: checkout.branch === null,
       ...holder,
       ...stateOf(checkout),
-      start: !workspace.archived && folderHolders(claims ?? [], workspace.id, workspaces).available ? pickable(checkout) : null,
+      start: !project.archived && folderHolders(claims ?? [], project.id, projects).available ? pickable(checkout) : null,
       removable: holder.holderKind === "free" && !!checkout.selection && !checkout.prunable && !checkout.locked,
       stale,
     };
@@ -195,12 +195,12 @@ export function worktreeTableView(
 /** A ref name part git takes whatever the name held: only letters, digits,
  * dashes and underscores — no dot, so never "..", a leading "." or a
  * trailing ".lock". */
-const refSafe = (text: string) => text.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
+const refSafe = (text: string) => text.replace(/[^A-Za-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "project";
 
 /** The tag a detached checkout's commit is kept under before it goes. */
-export function keptHeadName(workspace: Workspace, path: string, now: number): string {
+export function keptHeadName(project: Project, path: string, now: number): string {
   const day = new Date(now).toISOString().slice(0, 10);
-  return `archive/${refSafe(workspace.name)}/${refSafe(baseName(path))}-${day}`;
+  return `archive/${refSafe(project.name)}/${refSafe(baseName(path))}-${day}`;
 }
 
 /** What asking for a removal did, said after it: under way — the commit
@@ -225,11 +225,11 @@ export interface WorktreeRemovalConfirm {
 /** What the person is asked before a checkout nobody holds goes. */
 export function worktreeRemovalConfirm(
   { source, checkout: row }: SourcedWorktree,
-  workspace: Workspace,
+  project: Project,
   now: number,
 ): WorktreeRemovalConfirm {
   const changed = row.changed ?? 0;
-  const keepHeadAs = row.detached && row.head ? keptHeadName(workspace, row.path, now) : undefined;
+  const keepHeadAs = row.detached && row.head ? keptHeadName(project, row.path, now) : undefined;
   const lines = [
     `Remove ${row.path} from the repository at ${source.path}.`,
     changed > 0

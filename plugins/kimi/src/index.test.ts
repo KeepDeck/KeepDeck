@@ -119,7 +119,7 @@ function activate(options: ActivationOptions = {}) {
 const output = (): SpawnPlanOutput => ({ command: "kimi", args: [], env: [] });
 const input = {
   paneId: "pane-k",
-  workspace: { id: "ws-1", instance: "workspace-instance-1" },
+  project: { id: "ws-1", instance: "project-instance-1" },
   cwd: "/repo",
 };
 

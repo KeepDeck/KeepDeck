@@ -21,20 +21,20 @@ import { SettingsDialog } from "./components/settings/SettingsDialog";
 import { SkillsDialog } from "./components/skills/SkillsDialog";
 import { McpDialog } from "./components/mcp/McpDialog";
 import { StatsDialog } from "./components/stats/StatsDialog";
-import { AgentDialog, type AgentDialogProps } from "./components/workspace/AgentDialog";
+import { AgentDialog, type AgentDialogProps } from "./components/project/AgentDialog";
 import { useRoleChoice } from "./app/useRosterAnswers";
 import { dialogHeld, dialogPlace, dialogTarget } from "./app/useAgentDialog";
 import type { TeamSeat } from "./domain/mail";
-import type { WorkspaceRef } from "./domain/workspaceInstance";
-import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
-import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
+import type { ProjectRef } from "./domain/projectInstance";
+import { ProjectStrip } from "./components/project/ProjectStrip";
+import { ProjectForm } from "./components/project/ProjectForm";
 import { WelcomeStage } from "./components/welcome/WelcomeStage";
-import { WorkspacesDialog } from "./components/workspaces/WorkspacesDialog";
+import { ProjectsDialog } from "./components/projects/ProjectsDialog";
 import { AllArchivedStage } from "./components/deck/AllArchivedStage";
 import {
   DECK_STATE_VERSION,
-  findWorkspace,
-  findWorkspaceByRef,
+  findProject,
+  findProjectByRef,
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listLinkedWorktrees } from "./ipc/worktree";
@@ -109,7 +109,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     teamSuspendFlow,
     hintHost,
     markActs,
-    workspacesWindow,
+    projectsWindow,
     deck,
     dismissAlert,
     setDock,
@@ -124,8 +124,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     frozenAck,
     gitHeads,
     goTo,
-    handleCreateWorkspace,
-    handleSelectWorkspace,
+    handleCreateProject,
+    handleSelectProject,
     handleEnterTeam,
     info,
     openNotification,
@@ -136,7 +136,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
     pushReviewAlert,
     strip,
     markOf,
-    workspaceCrumb,
+    projectCrumb,
     addTeamMember,
     changeTeamDirectory,
     runView,
@@ -177,11 +177,11 @@ function App({ runtime }: { runtime: AppRuntime }) {
     settingsSection,
     showBell,
     needsYou,
-    workspaceForm,
+    projectForm,
     showWelcome,
     allArchived,
     welcome,
-    newWorkspace,
+    newProject,
     skillsOpen,
     mcpOpen,
     artifactsOpen,
@@ -197,8 +197,8 @@ function App({ runtime }: { runtime: AppRuntime }) {
     keyboardFocusEnabled,
   } = controller;
   // The new team's form removes a folder the way Projects does.
-  const folderRemovalFor = (ref: WorkspaceRef) => {
-    const project = findWorkspaceByRef(deck.workspaces, ref);
+  const folderRemovalFor = (ref: ProjectRef) => {
+    const project = findProjectByRef(deck.projects, ref);
     return project
       ? { project, folderUsage: runtime.folderUsage, onDetachFolder: orchestrator.detachFolder }
       : null;
@@ -210,20 +210,20 @@ function App({ runtime }: { runtime: AppRuntime }) {
   const layoutWarning = storageWarning(arrangement?.storage);
   return (
     <div className="deck">
-      <WorkspaceStrip
+      <ProjectStrip
         view={strip}
-        workspacesOpen={workspacesWindow.open}
-        onSelect={handleSelectWorkspace}
+        projectsOpen={projectsWindow.open}
+        onSelect={handleSelectProject}
         onEnterTeam={handleEnterTeam}
-        onAdd={newWorkspace}
-        onReorder={deck.moveWorkspace}
+        onAdd={newProject}
+        onReorder={deck.moveProject}
         markActs={markActs}
-        onOpenArchived={workspacesWindow.openArchived}
+        onOpenArchived={projectsWindow.openArchived}
         version={info?.version ?? null}
       />
       <div className="deck__main">
       <DeckBar
-        workspace={workspaceCrumb}
+        project={projectCrumb}
         agents={agents}
         usageLiveAgents={usageLiveAgents}
         updateAction={updateAction}
@@ -248,7 +248,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         needsYou={needsYou}
         notifications={
           showBell
-            ? { center: notificationCenter, onOpen: openNotification, places: { workspaces: deck.workspaces, onScreen: deck.activeId } }
+            ? { center: notificationCenter, onOpen: openNotification, places: { projects: deck.projects, onScreen: deck.activeId } }
             : null
         }
       />
@@ -256,13 +256,13 @@ function App({ runtime }: { runtime: AppRuntime }) {
       <CloseFailures closes={runtime.closeResolution} />
       <div className="deck__body">
         <div className="deck__stage">
-          {/* No stage until the frames of every workspace on it are in: the
+          {/* No stage until the frames of every project on it are in: the
               bar, the strip and the dock stand meanwhile. */}
           {frames.shows && (
             <DeckStage
-              workspaces={deck.workspaces}
+              projects={deck.projects}
               activeId={deck.activeId}
-              viewByWs={deck.viewByWs}
+              viewByProject={deck.viewByProject}
               frameOf={frames.of}
               selectedPaneId={selectedPaneId}
               keyboardFocusEnabled={keyboardFocusEnabled}
@@ -273,9 +273,9 @@ function App({ runtime }: { runtime: AppRuntime }) {
               markOf={markOf}
               reachOf={orchestrator.reachOf}
               journal={deck.journal.records}
-              onContinueSession={(wsId, teamId, mode, record, role) => {
-                const ws = findWorkspace(deck.workspaces, wsId);
-                if (ws) agentFlow.continueSession(ws, teamId, mode, record, role);
+              onContinueSession={(projectId, teamId, mode, record, role) => {
+                const project = findProject(deck.projects, projectId);
+                if (project) agentFlow.continueSession(project, teamId, mode, record, role);
               }}
               browserShared={browserShared}
               onSelectPane={deck.selectPane}
@@ -312,41 +312,41 @@ function App({ runtime }: { runtime: AppRuntime }) {
               specByPane={specByPane}
               failedPanes={failedPanes}
               onStartFresh={runtime.application.startFresh}
-              onStopAgent={(workspace, paneId) => {
-                void orchestrator.stop(workspace, paneId).then((outcome) => {
+              onStopAgent={(project, paneId) => {
+                void orchestrator.stop(project, paneId).then((outcome) => {
                   const refused = intentOutcomeText(outcome);
                   if (refused) pushAlert("Can't stop this agent", refused);
                 });
               }}
-              onResumeAgent={(wsId, paneId) => {
-                void askForPaneBack(orchestrator.resume, deck.workspaces, agents, wsId, paneId).then((refused) => {
+              onResumeAgent={(projectId, paneId) => {
+                void askForPaneBack(orchestrator.resume, deck.projects, agents, projectId, paneId).then((refused) => {
                   if (refused) pushAlert("Can't resume this agent", refused);
                 });
               }}
               onRetryProvision={runtime.application.retryProvisioning}
-              onAgentExited={(wsId, paneId, code) => {
+              onAgentExited={(projectId, paneId, code) => {
                 // Activity cleanup is NOT wired here on purpose: the status
                 // channel watches the session registry and clears a dead
                 // pane's activity itself — before this callback can even
                 // fire, and even when the terminal is unmounted.
-                void orchestrator.exitObserved(wsId, paneId, code).then((taken) => {
+                void orchestrator.exitObserved(projectId, paneId, code).then((taken) => {
                   if (!taken && code !== 0) {
-                    notifyAgentCrashed(deck.workspaces, wsId, paneId, code, agents);
+                    notifyAgentCrashed(deck.projects, projectId, paneId, code, agents);
                   }
                 });
               }}
-              onAgentSpawnFailed={(wsId, paneId, message) =>
+              onAgentSpawnFailed={(projectId, paneId, message) =>
                 notifyAgentSpawnFailed(
-                  deck.workspaces,
-                  wsId,
+                  deck.projects,
+                  projectId,
                   paneId,
                   message,
                   agents,
                 )
               }
               onStartAgent={orchestrator.start}
-              onRestartAgent={async (wsId, paneId, mode, target) => {
-                const outcome = await orchestrator.restart(wsId, paneId, mode, target);
+              onRestartAgent={async (projectId, paneId, mode, target) => {
+                const outcome = await orchestrator.restart(projectId, paneId, mode, target);
                 // The exit card reports its own refusals inline.
                 if (mode === "resume") {
                   const refused = restartOutcomeText(outcome, mode);
@@ -358,16 +358,16 @@ function App({ runtime }: { runtime: AppRuntime }) {
               onRetryPlanBuild={orchestrator.retryPlanBuild}
             />
           )}
-          {workspacesWindow.open && (
-            <WorkspacesDialog
-              workspaces={deck.workspaces}
+          {projectsWindow.open && (
+            <ProjectsDialog
+              projects={deck.projects}
               activeId={deck.activeId}
-              focus={workspacesWindow.focus}
-              onFocus={workspacesWindow.onFocus}
-              onRestore={workspacesWindow.onRestore}
-              onArchive={workspacesWindow.onArchive}
-              onCloseWorkspace={workspacesWindow.onCloseWorkspace}
-              onUpdate={workspacesWindow.onUpdate}
+              focus={projectsWindow.focus}
+              onFocus={projectsWindow.onFocus}
+              onRestore={projectsWindow.onRestore}
+              onArchive={projectsWindow.onArchive}
+              onCloseProject={projectsWindow.onCloseProject}
+              onUpdate={projectsWindow.onUpdate}
               onAddFolder={orchestrator.addFolder}
               folderUsage={runtime.folderUsage}
               onDetachFolder={orchestrator.detachFolder}
@@ -377,29 +377,29 @@ function App({ runtime }: { runtime: AppRuntime }) {
               inspectRepo={inspectRepo}
               listWorktrees={listLinkedWorktrees}
               claimsOn={claimsOn}
-              onRemoveWorktree={workspacesWindow.onRemoveWorktree}
-              onNewTeam={workspacesWindow.onNewTeam}
-              teamFormOpen={workspacesWindow.teamFormOpen}
-              onChangeTeamDirectory={workspacesWindow.onChangeTeamDirectory}
-              onOpenTeam={workspacesWindow.onOpenTeam}
-              creationOpen={workspacesWindow.creationOpen}
-              onNewProject={workspacesWindow.onNewProject}
-              onClose={workspacesWindow.onClose}
+              onRemoveWorktree={projectsWindow.onRemoveWorktree}
+              onNewTeam={projectsWindow.onNewTeam}
+              teamFormOpen={projectsWindow.teamFormOpen}
+              onChangeTeamDirectory={projectsWindow.onChangeTeamDirectory}
+              onOpenTeam={projectsWindow.onOpenTeam}
+              creationOpen={projectsWindow.creationOpen}
+              onNewProject={projectsWindow.onNewProject}
+              onClose={projectsWindow.onClose}
               canClose={canCloseDialog}
             />
           )}
-          {workspaceForm && (
+          {projectForm && (
             <ModalOverlay>
-              <WorkspaceForm
-                onCreate={handleCreateWorkspace}
+              <ProjectForm
+                onCreate={handleCreateProject}
                 save={runtime.deckPersistence}
-                {...workspaceForm}
+                {...projectForm}
               />
             </ModalOverlay>
           )}
           {allArchived && (
             <div className="deck__overlay">
-              <AllArchivedStage onOpenArchived={workspacesWindow.openArchived} onCreate={newWorkspace} />
+              <AllArchivedStage onOpenArchived={projectsWindow.openArchived} onCreate={newProject} />
             </div>
           )}
           {showWelcome && (
@@ -407,28 +407,28 @@ function App({ runtime }: { runtime: AppRuntime }) {
               <WelcomeStage
                 flow={welcome}
                 agents={agents}
-                onCreate={handleCreateWorkspace}
+                onCreate={handleCreateProject}
                 save={runtime.deckPersistence}
               />
             </div>
           )}
           {agentFlow.dialog && (
             <AgentDialogOnTeam
-              key={JSON.stringify([agentFlow.dialog.workspace.instance, agentFlow.dialog.target.kind, "teamId" in agentFlow.dialog.target ? agentFlow.dialog.target.teamId : null])}
-              workspace={agentFlow.dialog.workspace}
+              key={JSON.stringify([agentFlow.dialog.project.instance, agentFlow.dialog.target.kind, "teamId" in agentFlow.dialog.target ? agentFlow.dialog.target.teamId : null])}
+              project={agentFlow.dialog.project}
               journal={deck.journal.records}
-              target={dialogTarget(agentFlow.dialog, deck.workspaces)}
-              held={dialogHeld(agentFlow.dialog, deck.workspaces)}
+              target={dialogTarget(agentFlow.dialog, deck.projects)}
+              held={dialogHeld(agentFlow.dialog, deck.projects)}
               defaultAgentType={agentFlow.dialog.defaultAgentType}
               preset={agentFlow.dialog.preset}
               role={agentFlow.dialog.role}
               defaultYolo={agentFlow.dialog.defaultYolo}
               remoteEnabled={agentFlow.dialog.remoteEnabled}
               newTeam={agentFlow.dialog.newTeam}
-              teamPlace={dialogPlace(agentFlow.dialog, deck.workspaces, gitHeads)}
+              teamPlace={dialogPlace(agentFlow.dialog, deck.projects, gitHeads)}
               placeReads={agentFlow.placeReads}
               pickFolder={pickFolder}
-              folderRemoval={folderRemovalFor(agentFlow.dialog.workspace)}
+              folderRemoval={folderRemovalFor(agentFlow.dialog.project)}
               searchSessions={agentFlow.searchSessions}
               sessionClaim={agentFlow.sessionClaim}
               liveOutside={liveOutside}
@@ -490,7 +490,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               tab={statsTab}
               onSelectTab={selectStatsTab}
               view={statsView}
-              workspaces={deck.workspaces}
+              projects={deck.projects}
               sessions={statsSessions}
               onClose={closeStats}
               canClose={canCloseDialog}
@@ -498,21 +498,21 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {skillsOpen && (
             <SkillsDialog
-              activeWs={active ? { id: active.id, name: active.name } : null}
+              activeProject={active ? { id: active.id, name: active.name } : null}
               onClose={closeSkills}
               canClose={canCloseDialog}
             />
           )}
           {mcpOpen && (
             <McpDialog
-              activeWs={active ? { id: active.id, name: active.name } : null}
+              activeProject={active ? { id: active.id, name: active.name } : null}
               onClose={closeMcp}
               canClose={canCloseDialog}
             />
           )}
           {artifactsOpen && (
             <ArtifactsDialog
-              activeWs={active ? { id: active.id, name: active.name } : null}
+              activeProject={active ? { id: active.id, name: active.name } : null}
               reads={registryReads}
               onOpenTask={openTaskFromArtifacts}
               onClose={closeArtifacts}
@@ -521,7 +521,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
           )}
           {goTo.window && <GoToWindow key={active?.id} {...goTo.window} tasks={tasks} recent={recentTasks.uids} />}
           {review && (
-            <ReviewDialog review={review} workspace={active} onClose={closeReview} canClose={canCloseDialog}
+            <ReviewDialog review={review} project={active} onClose={closeReview} canClose={canCloseDialog}
               tasks={tasks} onOpenTask={openTasksFromReview} pushAlert={pushReviewAlert} />
           )}
           {tasksOpen && (
@@ -536,7 +536,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               tasks={tasks}
               artifactReads={registryReads}
               onOpenUrl={runtime.shell.openUrl}
-              workspace={active}
+              project={active}
               focus={tasksFocus}
               onFocus={focusTask}
               onClose={closeTasks}

@@ -8,7 +8,7 @@ import { intentOutcomeText } from "../../presentation/lifecycleWords";
 import { useRestart } from "./useRestart";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
+const ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } };
 const REFUSED: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 
 /** Drive the hook from a throwaway component, exposing its state to the test.

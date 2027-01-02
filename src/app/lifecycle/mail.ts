@@ -1,6 +1,6 @@
 /**
  * The mail's owner for the lifecycle machine's commands: a closed pane's
- * mail goes — every pane of a closed team or workspace is named — and at
+ * mail goes — every pane of a closed team or project is named — and at
  * boot, the mail of every pane no longer on the deck. Forgetting twice is
  * forgetting once.
  */

@@ -705,7 +705,7 @@ describe("the terminal surface's frame", () => {
   });
 
   it("detaches a plugin log without Gone, rejects stale input and releases its view once", async () => {
-    const owner = createTerminalRetention("workspace", true);
+    const owner = createTerminalRetention("project", true);
     const open = vi.fn();
     const log = () => {
       const row = holeElement();

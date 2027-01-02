@@ -1,11 +1,11 @@
 //! What doors ask of the machine's state without changing it: the offer of a
 //! Close or archive dialog, a place for a new team, who holds a folder, and
-//! what a workspace's task board is told of it.
+//! what a project's task board is told of it.
 
 use super::{capture, create, Kind, State};
 use crate::domain::dir::Dir;
 use crate::domain::doors::Observations;
-use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, ProjectId};
 use crate::domain::journal::{CreationPlan, Receipt, Ticket};
 use crate::domain::model::{Consent, Folder, Intent, Place, Refusal, TreeSource};
 use crate::domain::places;
@@ -56,7 +56,7 @@ pub struct FolderUsageRead {
     #[ts(type = "number")]
     pub page: u64,
     pub seq: u32,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     pub folder_id: String,
     pub history: super::migration::SessionHistory,
@@ -73,12 +73,12 @@ impl FolderUsageRead {
     }
 
     pub(super) fn current_for_detach(&self, state: &State) -> bool {
-        self.same_revision(state) && super::roots::live_binding(state, &self.workspace, &self.instance)
+        self.same_revision(state) && super::roots::live_binding(state, &self.project, &self.instance)
     }
 
     pub fn current(&self, state: &State) -> bool {
         self.same_revision(state)
-            && state.plugin_roots().0.get(&self.workspace).is_some_and(|root| root.instance == self.instance)
+            && state.plugin_roots().0.get(&self.project).is_some_and(|root| root.instance == self.instance)
     }
 
     pub fn answer(&self, state: &State, disk: &FolderUsageDisk) -> FolderUsage {
@@ -98,7 +98,7 @@ impl FolderUsageRead {
             inspection,
             resolved: &disk.resolved,
         };
-        let usage = folder_usage(state, &self.workspace, &self.folder_id, moved, facts);
+        let usage = folder_usage(state, &self.project, &self.folder_id, moved, facts);
         match usage {
             FolderUsage::Free if !disk.journal_confirmed => FolderUsage::Unknown { users: Vec::new() },
             FolderUsage::InUse { users } if !disk.journal_confirmed => FolderUsage::Unknown { users },
@@ -128,23 +128,23 @@ pub struct Preview {
     pub last_of: Option<(TeamId, Box<Preview>)>,
 }
 
-/// What a workspace's task board is told of it: the teams it holds, by which
+/// What a project's task board is told of it: the teams it holds, by which
 /// the board reconciles assignments, and whether it is forgotten.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardFacts {
-    /// None until the deck has loaded whole, and for a workspace the world
+    /// None until the deck has loaded whole, and for a project the world
     /// does not hold: no board is cut down by a deck that was not read, or
-    /// by a world that does not know its workspace.
+    /// by a world that does not know its project.
     pub teams: Option<Vec<TeamId>>,
     pub leaving: Vec<TeamId>,
     pub forgotten: bool,
 }
 
-pub fn board_facts(state: &State, workspace: &WorkspaceId) -> BoardFacts {
-    let held = state.boot.cleans() && state.world.workspaces.contains_key(workspace);
-    let teams = held.then(|| state.world.teams_of(workspace));
+pub fn board_facts(state: &State, project: &ProjectId) -> BoardFacts {
+    let held = state.boot.cleans() && state.world.projects.contains_key(project);
+    let teams = held.then(|| state.world.teams_of(project));
     let leaving = teams.iter().flatten().filter(|id| state.forgotten.teams.contains(*id)).cloned().collect();
-    BoardFacts { teams, leaving, forgotten: state.forgotten.source(workspace, None, None) }
+    BoardFacts { teams, leaving, forgotten: state.forgotten.source(project, None, None) }
 }
 
 fn empty(refusal: Option<Refusal>) -> Preview {
@@ -177,14 +177,14 @@ pub fn preview_owner<'a>(state: &'a State, folder: &Folder) -> Option<(&'a Ticke
 }
 
 /// The folders a teardown of `teams` may delete: each team's own folder,
-/// never the workspace's root, and none with another team that stays anywhere
+/// never the project's root, and none with another team that stays anywhere
 /// in it, since a removal takes all that is under it — and the creations still out, whose checkout is the close's only once
 /// git says their ticket made it.
-fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<Folder>, Vec<OpId>) {
+fn deletable(state: &State, project: &ProjectId, teams: &[TeamId]) -> (Vec<Folder>, Vec<OpId>) {
     if state.usage.unknown() {
         return (Vec::new(), Vec::new());
     }
-    if !state.world.workspaces.contains_key(workspace) { return (Vec::new(), Vec::new()) }
+    if !state.world.projects.contains_key(project) { return (Vec::new(), Vec::new()) }
     let leaving: BTreeSet<&TeamId> = teams.iter().collect();
     let mut folders = Vec::new();
     let mut creations = Vec::new();
@@ -205,7 +205,7 @@ fn deletable(state: &State, workspace: &WorkspaceId, teams: &[TeamId]) -> (Vec<F
         }
         let shared = state.world.teams.iter().any(|(other, row)| !leaving.contains(other) && row.at.folder().is_some_and(|held| path.contains(held)));
         let Some(receipt) = owner(state, std::slice::from_ref(team), &path, branch.as_deref()) else { continue };
-        if !shared && receipt.workspace == *workspace {
+        if !shared && receipt.project == *project {
             folders.push(Folder { repo: receipt.ticket.repo.clone(), path, branch, stays: false });
         }
     }
@@ -256,14 +256,14 @@ pub fn close_agent_offer(pane: PaneId) -> Offer {
     Offer { stops: vec![pane], folders: Vec::new(), creations: Vec::new() }
 }
 
-/// The panes still landing in the workspace — on `team`, or on any team for
-/// a whole-workspace close — that are not members yet. A Close begun now
+/// The panes still landing in the project — on `team`, or on any team for
+/// a whole-project close — that are not members yet. A Close begun now
 /// waits for them and takes them.
-fn landing(state: &State, workspace: &WorkspaceId, team: Option<&TeamId>) -> Vec<PaneId> {
+fn landing(state: &State, project: &ProjectId, team: Option<&TeamId>) -> Vec<PaneId> {
     state
         .ops
         .values()
-        .filter(|op| &op.workspace == workspace)
+        .filter(|op| &op.project == project)
         .filter_map(|op| create::landing(op, state.saved))
         .filter(|(onto, _)| team.is_none_or(|team| onto == team))
         .map(|(_, pane)| pane)
@@ -279,15 +279,15 @@ fn with_landing(mut stops: Vec<PaneId>, landing: Vec<PaneId>) -> Vec<PaneId> {
     stops
 }
 
-pub fn disband_offer(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Offer {
-    let (folders, creations) = deletable(state, workspace, std::slice::from_ref(team));
-    let stops = with_landing(state.world.members(team), landing(state, workspace, Some(team)));
+pub fn disband_offer(state: &State, project: &ProjectId, team: &TeamId) -> Offer {
+    let (folders, creations) = deletable(state, project, std::slice::from_ref(team));
+    let stops = with_landing(state.world.members(team), landing(state, project, Some(team)));
     Offer { stops, folders, creations }
 }
 
-pub fn close_workspace_offer(state: &State, workspace: &WorkspaceId) -> Offer {
-    let (folders, creations) = deletable(state, workspace, &state.world.teams_of(workspace));
-    let stops = with_landing(state.world.panes_of(workspace), landing(state, workspace, None));
+pub fn close_project_offer(state: &State, project: &ProjectId) -> Offer {
+    let (folders, creations) = deletable(state, project, &state.world.teams_of(project));
+    let stops = with_landing(state.world.panes_of(project), landing(state, project, None));
     Offer { stops, folders, creations }
 }
 
@@ -295,39 +295,39 @@ pub fn preview(state: &State, intent: &Intent) -> Preview {
     if !state.open() {
         return empty(Some(Refusal::BarrierUp));
     }
-    let workspace = intent.workspace();
-    if !state.world.workspaces.contains_key(workspace) {
+    let project = intent.project();
+    if !state.world.projects.contains_key(project) {
         return empty(Some(Refusal::NotFound));
     }
     match intent {
         // Each refusal is its intent's own rule, so the dialog never says
         // what the confirm would not.
         Intent::CloseAgent { pane, .. } => {
-            let refusal = capture::close_agent_blocked(state, workspace, pane);
+            let refusal = capture::close_agent_blocked(state, project, pane);
             if refusal == Some(Refusal::NotFound) {
                 return empty(refusal);
             }
             let team = state.world.panes.get(pane).map(|row| row.team.clone());
             let last_of = team.filter(|team| state.world.members(team) == [*pane]).map(|team| {
-                let disband = Intent::Disband { workspace: workspace.clone(), team: team.clone(), consent: Default::default() };
+                let disband = Intent::Disband { project: project.clone(), team: team.clone(), consent: Default::default() };
                 (team, Box::new(preview(state, &disband)))
             });
             Preview { last_of, ..close_agent_offer(*pane).preview(refusal) }
         }
         Intent::Disband { team, .. } => {
-            let refusal = capture::disband_blocked(state, workspace, team);
+            let refusal = capture::disband_blocked(state, project, team);
             if refusal == Some(Refusal::NotFound) {
                 return empty(refusal);
             }
-            disband_offer(state, workspace, team).preview(refusal)
+            disband_offer(state, project, team).preview(refusal)
         }
-        Intent::CloseWorkspace { .. } => {
-            let refusal = capture::close_workspace_blocked(state, workspace);
-            close_workspace_offer(state, workspace).preview(refusal)
+        Intent::CloseProject { .. } => {
+            let refusal = capture::close_project_blocked(state, project);
+            close_project_offer(state, project).preview(refusal)
         }
         Intent::Archive { .. } => {
-            let refusal = capture::archive_blocked(state, workspace);
-            Preview { refusal, stops: super::teardown::archive_marks(&state.world, workspace).suspend, folders: Vec::new(), creations: Vec::new(), last_of: None }
+            let refusal = capture::archive_blocked(state, project);
+            Preview { refusal, stops: super::teardown::archive_marks(&state.world, project).suspend, folders: Vec::new(), creations: Vec::new(), last_of: None }
         }
         _ => empty(None),
     }
@@ -366,8 +366,8 @@ pub struct Location {
 
 /// The choice of `folder` as its plan found it on disk. None until the page
 /// has confirmed the project's folders.
-pub fn tree_source(state: &State, workspace: &WorkspaceId, folder: &ProjectFolder, plan: &CreationPlan) -> Option<TreeSource> {
-    let root = state.plugin_roots().0.get(workspace)?;
+pub fn tree_source(state: &State, project: &ProjectId, folder: &ProjectFolder, plan: &CreationPlan) -> Option<TreeSource> {
+    let root = state.plugin_roots().0.get(project)?;
     Some(TreeSource {
         instance: root.instance.clone(), folder_id: folder.id.clone(), checkout: plan.checkout_key(&folder.path),
     })
@@ -376,23 +376,23 @@ pub fn tree_source(state: &State, workspace: &WorkspaceId, folder: &ProjectFolde
 /// The first place a new team of this folder would get now, from `from`,
 /// with its number — the hint of the agent dialog; the decision is the
 /// creation's own. A place the disk holds is skipped by asking past its number.
-pub fn suggest(state: &State, workspace: &WorkspaceId, folder: &str, from: u32) -> Option<(u32, Place)> {
+pub fn suggest(state: &State, project: &ProjectId, folder: &str, from: u32) -> Option<(u32, Place)> {
     if state.usage.unknown() {
         return None;
     }
-    let ws = state.world.workspaces.get(workspace)?;
-    let source = ws.folder(folder)?;
-    let (base, name) = (&ws.tree_base(source)?, ws.tree_name(source));
+    let project_record = state.world.projects.get(project)?;
+    let source = project_record.folder(folder)?;
+    let (base, name) = (&project_record.tree_base(source)?, project_record.tree_name(source));
     let held = create::held_except(state, Some(source), None);
     let n = places::first_free(&held, base, name, from)?;
     Some((n, Place { path: places::path(base, name, n), branch: places::branch(name, n) }))
 }
 
-/// What holds a place typed by hand for a folder of `workspace`, if anything
+/// What holds a place typed by hand for a folder of `project`, if anything
 /// does, by the rule a creation meets (`create::held_except`): any
-/// workspace's path, and the branches of the folder's own repository.
-pub fn check(state: &State, workspace: &WorkspaceId, folder: &str, place: &Place) -> Option<PlaceHeld> {
-    let source = state.world.workspaces.get(workspace).and_then(|ws| ws.folder(folder));
+/// project's path, and the branches of the folder's own repository.
+pub fn check(state: &State, project: &ProjectId, folder: &str, place: &Place) -> Option<PlaceHeld> {
+    let source = state.world.projects.get(project).and_then(|project_record| project_record.folder(folder));
     for (id, team) in &state.world.teams {
         let branches = source.is_some_and(|folder| create::shares_branches(state, folder, id, team, false));
         match &team.at {
@@ -480,10 +480,10 @@ pub fn unheld_protection(state: &State, repo: &Dir) -> Option<crate::domain::doo
 mod tests {
     use super::*;
     use crate::domain::machine::{update, Event, Load};
-    use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+    use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, ProjectFacts};
 
-    fn ws() -> WorkspaceId {
-        WorkspaceId("ws-a".into())
+    fn test_project_id() -> ProjectId {
+        ProjectId("ws-a".into())
     }
 
     fn team(name: &str) -> TeamId {
@@ -496,10 +496,10 @@ mod tests {
         let attached = |cwd: &str, branch: Option<&str>| TeamAtFacts::Attached { cwd: Dir::new(cwd), branch: branch.map(str::to_owned) };
         let pane = |n: u64, name: &str| PaneFacts { start: None, id: PaneId(n), team: team(name), remote: false, suspended: false };
         let deck = DeckFacts {
-            workspaces: vec![WorkspaceFacts {
+            projects: vec![ProjectFacts {
                 folders: vec![ProjectFolder { id: "app".into(), path: Dir::new("/repo"), identity: None, git_identity: None, session_origins: None, common: None }],
                 mark: None,
-                id: ws(),
+                id: test_project_id(),
                 name: "app".into(),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,
@@ -526,26 +526,26 @@ mod tests {
         previous.team = team("old");
         state.receipts[0].ticket.repo = Dir::new("/second");
         state.receipts.push(previous);
-        let own = preview(&state, &Intent::Disband { workspace: ws(), team: team("1"), consent: Default::default() });
+        let own = preview(&state, &Intent::Disband { project: test_project_id(), team: team("1"), consent: Default::default() });
         assert_eq!(own.folders.iter().map(|folder| folder.path.clone()).collect::<Vec<_>>(), [Dir::new("/wt/kd-app-1")]);
         assert_eq!(own.folders[0].repo, Dir::new("/second"));
         assert_eq!(own.folders[0].branch.as_deref(), Some("kd/app/1"));
         assert_eq!(own.stops, [PaneId(1)]);
-        let shared = preview(&state, &Intent::Disband { workspace: ws(), team: team("2"), consent: Default::default() });
+        let shared = preview(&state, &Intent::Disband { project: test_project_id(), team: team("2"), consent: Default::default() });
         assert!(shared.folders.is_empty(), "team-3 stays in /wt/shared");
-        let root = preview(&state, &Intent::Disband { workspace: ws(), team: team("r"), consent: Default::default() });
+        let root = preview(&state, &Intent::Disband { project: test_project_id(), team: team("r"), consent: Default::default() });
         assert!(root.folders.is_empty(), "the root is never a deletion target");
-        let everything = preview(&state, &Intent::CloseWorkspace { workspace: ws(), consent: Default::default() });
+        let everything = preview(&state, &Intent::CloseProject { project: test_project_id(), consent: Default::default() });
         let paths: Vec<_> = everything.folders.iter().map(|folder| folder.path.as_str().to_owned()).collect();
         assert_eq!(paths, ["/wt/kd-app-1"], "a shared external checkout is never offered");
         state.receipts.remove(0);
-        assert!(disband_offer(&state, &ws(), &team("1")).folders.is_empty());
+        assert!(disband_offer(&state, &test_project_id(), &team("1")).folders.is_empty());
     }
 
     #[test]
     fn closing_the_last_member_offers_the_disband_beside_it() {
         let state = booted();
-        let last = preview(&state, &Intent::CloseAgent { workspace: ws(), pane: PaneId(1), consent: Default::default() });
+        let last = preview(&state, &Intent::CloseAgent { project: test_project_id(), pane: PaneId(1), consent: Default::default() });
         let (with, disband) = last.last_of.expect("the last member");
         assert_eq!(with, team("1"));
         assert_eq!(disband.folders.len(), 1);
@@ -555,13 +555,13 @@ mod tests {
     #[test]
     fn the_hint_and_a_typed_place_meet_the_same_rule() {
         let state = booted();
-        assert_eq!(suggest(&state, &ws(), "app", 1), Some((2, Place { path: Dir::new("/wt/kd-app-2"), branch: "kd/app/2".into() })));
+        assert_eq!(suggest(&state, &test_project_id(), "app", 1), Some((2, Place { path: Dir::new("/wt/kd-app-2"), branch: "kd/app/2".into() })));
         let taken = Place { path: Dir::new("/wt/kd-app-1"), branch: "other".into() };
-        assert_eq!(check(&state, &ws(), "app", &taken), Some(PlaceHeld::Team));
+        assert_eq!(check(&state, &test_project_id(), "app", &taken), Some(PlaceHeld::Team));
         let branch = Place { path: Dir::new("/wt/new"), branch: "kd/app/1".into() };
-        assert_eq!(check(&state, &ws(), "app", &branch), Some(PlaceHeld::Team), "the branch is the place's key too");
+        assert_eq!(check(&state, &test_project_id(), "app", &branch), Some(PlaceHeld::Team), "the branch is the place's key too");
         let free = Place { path: Dir::new("/wt/new"), branch: "new".into() };
-        assert_eq!(check(&state, &ws(), "app", &free), None);
+        assert_eq!(check(&state, &test_project_id(), "app", &free), None);
     }
 
     #[test]

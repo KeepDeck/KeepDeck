@@ -254,7 +254,7 @@ fn an_anchor_requires_the_verified_operation_and_the_exact_git_snapshot() {
 }
 
 #[test]
-fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_workspace() {
+fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_project() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");
     let owner = Owner::default();
@@ -294,8 +294,8 @@ fn an_anchor_is_private_and_rolls_back_and_disappears_with_its_workspace() {
         owner.run(&mut store, agent(FIRST), get),
         Err(Failure::Unavailable)
     );
-    let forget = Operation::ForgetWorkspace {
-        workspace: git().resource.workspace,
+    let forget = Operation::ForgetProject {
+        project: git().resource.project,
     };
     assert_eq!(
         owner.run(&mut store, Subject::Lifecycle, forget),

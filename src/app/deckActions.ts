@@ -2,7 +2,7 @@ import type { ModelChoice } from "@keepdeck/plugin-api";
 import {
   findPane,
   findTeam,
-  findWorkspace,
+  findProject,
   paneFrozenTitle,
   type ArchiveWarnings,
   type DeckState,
@@ -11,15 +11,15 @@ import {
   type Team,
   type TeamSource,
   type TeamLocation,
-  type Workspace,
-  type WorkspacePlace,
+  type Project,
+  type ProjectPlace,
   type TasksBy,
 } from "../domain/deck";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { JournalSlice } from "../domain/journal";
 import { nextAutoTitle } from "../presentation/paneAutoTitle";
 import type { DeckStore } from "./deckStore";
-import { mintWorkspaceId } from "./ids";
+import { mintProjectId } from "./ids";
 
 /**
  * Every transition the app can ask of the deck, bound to one store — but
@@ -39,7 +39,7 @@ import { mintWorkspaceId } from "./ids";
  * hook), and the moment an action carries per-instance state — a debounce, a
  * batching buffer — two sets would silently be two behaviours.
  */
-export type DeckActions = Omit<AllDeckActions, FrameKeyAction | "identifyAssignments" | "applyWorkspaceEdit">;
+export type DeckActions = Omit<AllDeckActions, FrameKeyAction | "identifyAssignments" | "applyProjectEdit">;
 
 /** Every transition of the deck, the ones that move a frame's key included:
  * the set a draft of the deck's one queue of writes is given (`deckWrites`). */
@@ -92,19 +92,19 @@ function titleLookup<T extends { id: string }>() {
   };
 }
 
-const titleWorkspace = titleLookup<Workspace>();
+const titleProject = titleLookup<Project>();
 const titlePane = titleLookup<Pane>();
 
 // A real title change replaces the list. Keep the ordinary findPane
 // for a fresh list and save its result only if the title stayed put.
-const firstTitlePane = new WeakMap<Workspace[], { wsId: string; paneId: string; pane: Pane }>();
+const firstTitlePane = new WeakMap<Project[], { projectId: string; paneId: string; pane: Pane }>();
 
-function findTitlePane(workspaces: Workspace[], wsId: string, paneId: string): Pane | undefined {
-  const first = firstTitlePane.get(workspaces);
-  if (!first) return findPane(workspaces, wsId, paneId);
-  if (first.wsId === wsId && first.paneId === paneId) return first.pane;
-  const ws = titleWorkspace(workspaces, wsId);
-  return ws && titlePane(ws.panes, paneId);
+function findTitlePane(projects: Project[], projectId: string, paneId: string): Pane | undefined {
+  const first = firstTitlePane.get(projects);
+  if (!first) return findPane(projects, projectId, paneId);
+  if (first.projectId === projectId && first.paneId === paneId) return first.pane;
+  const project = titleProject(projects, projectId);
+  return project && titlePane(project.panes, paneId);
 }
 
 export function createDeckActions(store: DeckStore): DeckActions {
@@ -125,8 +125,8 @@ function buildDeckActions(store: DeckStore) {
   const dispatch = store.dispatch;
   /** The title a pane's journal record would freeze with, if the transition
    * seals one — what its header shows right now. */
-  const sealTitle = (wsId: string, paneId: string): { sealTitle?: string } => {
-    const pane = findPane(store.getSnapshot().workspaces, wsId, paneId);
+  const sealTitle = (projectId: string, paneId: string): { sealTitle?: string } => {
+    const pane = findPane(store.getSnapshot().projects, projectId, paneId);
     const title = pane ? paneFrozenTitle(pane, store.titleAgents()) : undefined;
     return title !== undefined ? { sealTitle: title } : {};
   };
@@ -135,158 +135,158 @@ function buildDeckActions(store: DeckStore) {
      * work that outlives the render which started it needs to know whether the
      * pane it is working for is still there, and a no-op dispatch cannot say
      * so. Live against the store, like every action here. */
-    hasPane: (wsId: string, paneId: string): boolean =>
-      !!findPane(store.getSnapshot().workspaces, wsId, paneId),
-    selectWorkspace: (id: string) => dispatch({ type: "selectWorkspace", id }),
-    createWorkspace: (workspace: Workspace) =>
-      dispatch({ type: "createWorkspace", workspace, at: nowIso() }),
-    /** Mint an id, build the workspace with it, and insert it — against
+    hasPane: (projectId: string, paneId: string): boolean =>
+      !!findPane(store.getSnapshot().projects, projectId, paneId),
+    selectProject: (id: string) => dispatch({ type: "selectProject", id }),
+    createProject: (project: Project) =>
+      dispatch({ type: "createProject", project, at: nowIso() }),
+    /** Mint an id, build the project with it, and insert it — against
      * the latest deck snapshot, in one synchronous state-owner operation, so
      * two creates in one React batch cannot observe or append the same id.
      * The id is drawn against every id that snapshot holds, so the insert
      * cannot be refused; one that is anyway is a broken invariant, thrown. */
-    createWorkspaceWithMintedId: (build: (id: string) => Workspace): Workspace => {
+    createProjectWithMintedId: (build: (id: string) => Project): Project => {
       const before = store.getSnapshot();
-      const workspace = build(mintWorkspaceId(new Set(before.workspaces.map((ws) => ws.id))));
-      const next = dispatch({ type: "createWorkspace", workspace, at: nowIso() });
-      if (next === before) throw new Error(`workspace ${workspace.id} was not inserted`);
-      return workspace;
+      const project = build(mintProjectId(new Set(before.projects.map((project) => project.id))));
+      const next = dispatch({ type: "createProject", project, at: nowIso() });
+      if (next === before) throw new Error(`project ${project.id} was not inserted`);
+      return project;
     },
     addAgentPane: (id: string, pane: Pane) =>
       dispatch({ type: "addAgentPane", id, pane }),
-    applyWorkspaceEdit: (workspace: Workspace) => dispatch({ type: "applyWorkspaceEdit", workspace }),
+    applyProjectEdit: (project: Project) => dispatch({ type: "applyProjectEdit", project }),
     /** What a person last started an agent on; null = the CLI's own settings. */
-    rememberModel: (ref: WorkspaceRef, agentType: string, choice: ModelChoice | null) =>
+    rememberModel: (ref: ProjectRef, agentType: string, choice: ModelChoice | null) =>
       dispatch({ type: "rememberModel", ref, agentType, choice }),
-    moveWorkspace: (id: string, place: WorkspacePlace) =>
-      dispatch({ type: "moveWorkspace", id, place }),
-    closeAgent: (wsId: string, paneId: string) =>
-      dispatch({ type: "closeAgent", wsId, paneId, at: nowIso(), ...sealTitle(wsId, paneId) }),
-    closeWorkspace: (id: string) =>
-      dispatch({ type: "closeWorkspace", id, at: nowIso() }),
-    archiveWorkspace: (id: string, panes: readonly string[], park: readonly string[] = []) =>
-      dispatch({ type: "archiveWorkspace", id, at: nowIso(), panes, park }),
+    moveProject: (id: string, place: ProjectPlace) =>
+      dispatch({ type: "moveProject", id, place }),
+    closeAgent: (projectId: string, paneId: string) =>
+      dispatch({ type: "closeAgent", projectId, paneId, at: nowIso(), ...sealTitle(projectId, paneId) }),
+    closeProject: (id: string) =>
+      dispatch({ type: "closeProject", id, at: nowIso() }),
+    archiveProject: (id: string, panes: readonly string[], park: readonly string[] = []) =>
+      dispatch({ type: "archiveProject", id, at: nowIso(), panes, park }),
     settleArchive: (id: string, warnings: ArchiveWarnings) =>
       dispatch({ type: "settleArchive", id, warnings }),
-    restoreWorkspace: (id: string) => dispatch({ type: "restoreWorkspace", id }),
-    toggleFocus: (wsId: string, paneId: string) =>
-      dispatch({ type: "toggleFocus", wsId, paneId }),
-    toggleMinimize: (wsId: string, paneId: string) =>
-      dispatch({ type: "toggleMinimize", wsId, paneId }),
-    restoreSuspendedPane: (wsId: string, paneId: string) =>
-      dispatch({ type: "restoreSuspendedPane", wsId, paneId }),
-    selectPane: (wsId: string, paneId: string) =>
-      dispatch({ type: "selectPane", wsId, paneId }),
+    restoreProject: (id: string) => dispatch({ type: "restoreProject", id }),
+    toggleFocus: (projectId: string, paneId: string) =>
+      dispatch({ type: "toggleFocus", projectId, paneId }),
+    toggleMinimize: (projectId: string, paneId: string) =>
+      dispatch({ type: "toggleMinimize", projectId, paneId }),
+    restoreSuspendedPane: (projectId: string, paneId: string) =>
+      dispatch({ type: "restoreSuspendedPane", projectId, paneId }),
+    selectPane: (projectId: string, paneId: string) =>
+      dispatch({ type: "selectPane", projectId, paneId }),
     /** Drill into a team on the stage — from its card, a reveal, a door. */
-    openTeam: (wsId: string, teamId: string) => dispatch({ type: "openTeam", wsId, teamId }),
-    /** Back up to the workspace's team cards. */
-    closeTeam: (wsId: string) => dispatch({ type: "closeTeam", wsId }),
-    toggleDock: (wsId: string) => dispatch({ type: "toggleDock", wsId }),
-    setDockTab: (wsId: string, tabId: string) =>
-      dispatch({ type: "setDockTab", wsId, tabId }),
+    openTeam: (projectId: string, teamId: string) => dispatch({ type: "openTeam", projectId, teamId }),
+    /** Back up to the project's team cards. */
+    closeTeam: (projectId: string) => dispatch({ type: "closeTeam", projectId }),
+    toggleDock: (projectId: string) => dispatch({ type: "toggleDock", projectId }),
+    setDockTab: (projectId: string, tabId: string) =>
+      dispatch({ type: "setDockTab", projectId, tabId }),
     teamShown: (teamId: string) => dispatch({ type: "teamShown", teamId }),
-    setRecentTasks: (wsId: string, uids: readonly string[]) =>
-      dispatch({ type: "setRecentTasks", wsId, uids }),
-    setTasksBy: (wsId: string, by: TasksBy) => dispatch({ type: "setTasksBy", wsId, by }),
-    setFoldedEpics: (wsId: string, uids: readonly string[]) =>
-      dispatch({ type: "setFoldedEpics", wsId, uids }),
-    setFoldedGroups: (wsId: string, list: string, groups: readonly string[]) =>
-      dispatch({ type: "setFoldedGroups", wsId, list, groups }),
-    renamePane: (wsId: string, paneId: string, name: string) =>
-      dispatch({ type: "renamePane", wsId, paneId, name }),
-    setPaneAutoTitle: (wsId: string, paneId: string, title: string) => {
+    setRecentTasks: (projectId: string, uids: readonly string[]) =>
+      dispatch({ type: "setRecentTasks", projectId, uids }),
+    setTasksBy: (projectId: string, by: TasksBy) => dispatch({ type: "setTasksBy", projectId, by }),
+    setFoldedEpics: (projectId: string, uids: readonly string[]) =>
+      dispatch({ type: "setFoldedEpics", projectId, uids }),
+    setFoldedGroups: (projectId: string, list: string, groups: readonly string[]) =>
+      dispatch({ type: "setFoldedGroups", projectId, list, groups }),
+    renamePane: (projectId: string, paneId: string, name: string) =>
+      dispatch({ type: "renamePane", projectId, paneId, name }),
+    setPaneAutoTitle: (projectId: string, paneId: string, title: string) => {
       const state = store.getSnapshot();
-      const pane = findTitlePane(state.workspaces, wsId, paneId);
+      const pane = findTitlePane(state.projects, projectId, paneId);
       if (!pane) return state;
       const next = nextAutoTitle(pane, title, store.titleAgents());
       if (next === pane.autoTitle) {
-        if (!firstTitlePane.has(state.workspaces)) firstTitlePane.set(state.workspaces, { wsId, paneId, pane });
+        if (!firstTitlePane.has(state.projects)) firstTitlePane.set(state.projects, { projectId, paneId, pane });
         return state;
       }
-      return dispatch({ type: "setPaneAutoTitle", wsId, paneId, title: next ?? "" });
+      return dispatch({ type: "setPaneAutoTitle", projectId, paneId, title: next ?? "" });
     },
     /** Settle a team's roster — name and every member's role — as one
      * change: the one write the roster surfaces make. */
     settleRoster: (
-      wsId: string,
+      projectId: string,
       teamId: string,
       name: string,
       members: readonly { paneId: string; role: string; roleId: string | null }[],
-    ) => dispatch({ type: "settleRoster", wsId, teamId, name, members }),
+    ) => dispatch({ type: "settleRoster", projectId, teamId, name, members }),
     identifyAssignments: (assignments: Readonly<Record<string, string | undefined>>) =>
       dispatch({ type: "identifyAssignments", assignments }),
     hydrate: (state: DeckState) => dispatch({ type: "hydrate", state }),
-    clearPaneIdle: (wsId: string, paneId: string) =>
-      dispatch({ type: "clearPaneIdle", wsId, paneId }),
-    suspendPanes: (wsId: string, paneIds: readonly string[]) =>
-      dispatch({ type: "suspendPanes", wsId, paneIds, at: nowIso() }),
-    moveSuspendedToTray: (wsId: string, paneId: string) =>
-      dispatch({ type: "moveSuspendedToTray", wsId, paneId }),
-    requestPanesWake: (wsId: string, paneIds: readonly string[]) =>
-      dispatch({ type: "requestPanesWake", wsId, paneIds }),
-    failPaneWake: (wsId: string, paneId: string) =>
-      dispatch({ type: "failPaneWake", wsId, paneId }),
-    parkPane: (wsId: string, paneId: string, reason: "stop" | "restore") =>
-      dispatch({ type: "parkPane", wsId, paneId, reason }),
-    resetPaneSession: (wsId: string, paneId: string) =>
-      dispatch({ type: "resetPaneSession", wsId, paneId }),
+    clearPaneIdle: (projectId: string, paneId: string) =>
+      dispatch({ type: "clearPaneIdle", projectId, paneId }),
+    suspendPanes: (projectId: string, paneIds: readonly string[]) =>
+      dispatch({ type: "suspendPanes", projectId, paneIds, at: nowIso() }),
+    moveSuspendedToTray: (projectId: string, paneId: string) =>
+      dispatch({ type: "moveSuspendedToTray", projectId, paneId }),
+    requestPanesWake: (projectId: string, paneIds: readonly string[]) =>
+      dispatch({ type: "requestPanesWake", projectId, paneIds }),
+    failPaneWake: (projectId: string, paneId: string) =>
+      dispatch({ type: "failPaneWake", projectId, paneId }),
+    parkPane: (projectId: string, paneId: string, reason: "stop" | "restore") =>
+      dispatch({ type: "parkPane", projectId, paneId, reason }),
+    resetPaneSession: (projectId: string, paneId: string) =>
+      dispatch({ type: "resetPaneSession", projectId, paneId }),
     setPaneSession: (
-      wsId: string,
+      projectId: string,
       paneId: string,
       session: PaneSession | null,
       transcriptPath?: string,
     ) =>
       dispatch({
         type: "setPaneSession",
-        wsId,
+        projectId,
         paneId,
         session,
         ...(transcriptPath !== undefined && { transcriptPath }),
         at: nowIso(),
-        ...sealTitle(wsId, paneId),
+        ...sealTitle(projectId, paneId),
       }),
     /** Is this team still in the deck? A read, like `hasPane`, for the
      * background create that outlives the render which started it. */
-    hasTeam: (wsId: string, teamId: string): boolean => {
-      const ws = findWorkspace(store.getSnapshot().workspaces, wsId);
-      return !!ws && findTeam(ws, teamId) !== undefined;
+    hasTeam: (projectId: string, teamId: string): boolean => {
+      const project = findProject(store.getSnapshot().projects, projectId);
+      return !!project && findTeam(project, teamId) !== undefined;
     },
-    createTeam: (wsId: string, team: Team & { location: TeamLocation }) =>
-      dispatch({ type: "createTeam", wsId, team }),
+    createTeam: (projectId: string, team: Team & { location: TeamLocation }) =>
+      dispatch({ type: "createTeam", projectId, team }),
     resolveTeamProvisioning: (
-      wsId: string,
+      projectId: string,
       teamId: string,
       worktree: { cwd: string; branch: string; source?: TeamSource | null },
     ) =>
       dispatch({
         type: "resolveTeamProvisioning",
-        wsId,
+        projectId,
         teamId,
         ...worktree,
       }),
-    setTeamProvisioningError: (wsId: string, teamId: string, error: string | null) =>
-      dispatch({ type: "setTeamProvisioningError", wsId, teamId, error }),
-    renameTeam: (wsId: string, teamId: string, name: string) =>
-      dispatch({ type: "renameTeam", wsId, teamId, name }),
-    joinTeam: (wsId: string, paneId: string, teamId: string, role: string, roleId: string | null) =>
-      dispatch({ type: "joinTeam", wsId, paneId, teamId, role, roleId }),
-    dissolveTeam: (wsId: string, teamId: string) =>
-      dispatch({ type: "dissolveTeam", wsId, teamId }),
+    setTeamProvisioningError: (projectId: string, teamId: string, error: string | null) =>
+      dispatch({ type: "setTeamProvisioningError", projectId, teamId, error }),
+    renameTeam: (projectId: string, teamId: string, name: string) =>
+      dispatch({ type: "renameTeam", projectId, teamId, name }),
+    joinTeam: (projectId: string, paneId: string, teamId: string, role: string, roleId: string | null) =>
+      dispatch({ type: "joinTeam", projectId, paneId, teamId, role, roleId }),
+    dissolveTeam: (projectId: string, teamId: string) =>
+      dispatch({ type: "dissolveTeam", projectId, teamId }),
     conversationRan: (paneId: string, sessionId: string, choice: ModelChoice, at: string) =>
       dispatch({ type: "conversationRan", paneId, sessionId, choice, at }),
     hydrateJournal: ({ records, tail }: JournalSlice, complete = true) =>
       dispatch({ type: "hydrateJournal", records, recovered: tail, complete, at: nowIso() }),
     journalFlushed: (count: number) => dispatch({ type: "journalFlushed", count }),
-    setWorkspacePluginSlot: (
-      wsId: string,
-      workspaceInstance: Workspace["instance"],
+    setProjectPluginSlot: (
+      projectId: string,
+      projectInstance: Project["instance"],
       pluginId: string,
       value: unknown,
     ) =>
       dispatch({
-        type: "setWorkspacePluginSlot",
-        wsId,
-        workspaceInstance,
+        type: "setProjectPluginSlot",
+        projectId,
+        projectInstance,
         pluginId,
         value,
       }),

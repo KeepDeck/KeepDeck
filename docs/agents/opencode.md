@@ -42,7 +42,7 @@ nothing is installed on the user's side.
   one.
 - Local managed clients use [the terminal's library connections](shared-services.md#library-mcp-connections).
 - Skills come through `OPENCODE_CONFIG_DIR` as an env default on 1.x. The
-  plugin builds that directory itself in its own workspace directory
+  plugin builds that directory itself in its own project directory
   (`src/layout.ts`: `config/skills/`, a copy of the host's staged skills
   view made with `fsWrite.copyDir`, and a `/name` palette command per skill
   under `config/command/`, each subtree published whole and left as it is

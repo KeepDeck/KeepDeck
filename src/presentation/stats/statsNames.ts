@@ -37,7 +37,7 @@ const PROVENANCE: Record<TeamProvenance, string | null> = {
   mixed: "partly inferred",
 };
 
-/** What a team says beside its workspace of how it is known: nothing when it
+/** What a team says beside its project of how it is known: nothing when it
  * was recorded; inferred, or partly, when history supplied it. */
 export function provenanceWords(provenance: TeamProvenance): string | null {
   return PROVENANCE[provenance];

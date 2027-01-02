@@ -22,7 +22,7 @@ import type { GroupName } from "./statsNames";
 import { groupId } from "./usageGroups";
 import { awardsOf, CALENDAR_WEEKS, groupsOf, rhythmOf, shortList, timelineOf, totalsOf, type Answered } from "./usageQuestions";
 import { leadingSentences, sessionsSentence, weekCompared, weekDays, weekSpoken } from "./weekWords";
-import { workspaceNames, type DeckWorkspace } from "./workspaceNames";
+import { projectNames, type DeckProject } from "./projectNames";
 
 /**
  * The Weekly tab, settled: one calendar week as a report in the reader's
@@ -128,7 +128,7 @@ const HEADLINES: Record<UsageMeasure, [thatWeek: string, thisWeek: string]> = {
 /** Null where one of the answers it is made of is missing. Every word goes by
  * what the answer was asked, for the reader may have picked something else
  * since. */
-export function weeklyView(reply: UsageReply, deck: readonly DeckWorkspace[]): WeeklyView | null {
+export function weeklyView(reply: UsageReply, deck: readonly DeckProject[]): WeeklyView | null {
   const [totals, models, teams] = [totalsOf(reply), groupsOf(reply, "model"), groupsOf(reply, "team")];
   const [rhythm, calendar, awards] = [rhythmOf(reply), timelineOf(reply), awardsOf(reply)];
   const week = totals?.week ?? null;
@@ -242,9 +242,9 @@ const CALENDAR_CAPTIONS: Record<UsageMeasure, string> = {
 /** The first groups, by the names Breakdown gives them, and the rest as one.
  * `today` is the calendar's, not the last day of a week that is over.
  * No session stands in these lists, so no agent is needed to name one. */
-function list(title: string, { found, question: { measure } }: Answered<"groups">, deck: readonly DeckWorkspace[], today: string, empty: string | null): WeeklyView["lists"][number] {
+function list(title: string, { found, question: { measure } }: Answered<"groups">, deck: readonly DeckProject[], today: string, empty: string | null): WeeklyView["lists"][number] {
   const groups = shortList(found);
-  const nameOf = groupNames(groups, { workspaces: workspaceNames(groups.flatMap(teamsWorkspace), deck, today), agents: [], today });
+  const nameOf = groupNames(groups, { projects: projectNames(groups.flatMap(teamsProject), deck, today), agents: [], today });
   const rows = groups.map((group): WeeklyListRowView => ({
     key: groupId(group.of),
     ...nameOf(group),
@@ -258,7 +258,7 @@ function list(title: string, { found, question: { measure } }: Answered<"groups"
   return { title, empty, rows };
 }
 
-const teamsWorkspace = ({ of }: UsageGroup) => (of.kind === "team" ? [of.workspace] : []);
+const teamsProject = ({ of }: UsageGroup) => (of.kind === "team" ? [of.project] : []);
 
 function bars(sums: readonly UsageSum[], labelOf: (index: number) => string, measure: UsageMeasure): BarView[] {
   const top = Math.max(...sums.map((sum) => sumValue(sum, measure)), 0);

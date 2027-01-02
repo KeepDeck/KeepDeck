@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DeckState, Pane, Workspace } from "../../domain/deck";
-import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import type { DeckState, Pane, Project } from "../../domain/deck";
+import { deckState, teamedProject } from "../../domain/deck/reducer.testSupport";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { Cmd } from "../../ipc/generated/lifecycle/Cmd";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
@@ -37,8 +37,8 @@ const OPEN: Snapshot = {
   page: 1,
   open: true,
   sessionsDown: false,
-  forgotten: { workspaces: [], teams: [], panes: [] },
-  workspaces: {},
+  forgotten: { projects: [], teams: [], panes: [] },
+  projects: {},
   teams: {},
   gates: {},
   panes: {},
@@ -57,7 +57,7 @@ function sizeDoor() {
   let moved = () => {};
   const port = {
     ask: vi.fn(
-      (_ws: Workspace, _pane: Pane) =>
+      (_project: Project, _pane: Pane) =>
         new Promise<TileAnswer>((answer, fail) => {
           waiting.push({ answer, fail });
         }),
@@ -96,7 +96,7 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   const machine = {
     published: async () => 1,
     send: vi.fn(async (_intent: Intent): Promise<Reply> => ({ kind: "unavailable" })),
-    watchWorkspaceCreation: () => () => {},
+    watchProjectCreation: () => () => {},
     snapshot: () => OPEN,
     subscribe(listener: () => void) {
       told.add(listener);
@@ -147,8 +147,8 @@ function orchestratorOver(state: DeckState, store: DeckStore = createDeckStore(s
   return { store, size, machine, sessions, opens, orchestrator, asked, machineMoved };
 }
 
-/** pane-1, on the workspace on screen, with nothing holding it down. */
-const ONE = deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1"])], activeId: "ws-1" });
+/** pane-1, on the project on screen, with nothing holding it down. */
+const ONE = deckState({ projects: [teamedProject("ws-1", ["pane-1"])], activeId: "ws-1" });
 
 describe("a pane's start", () => {
   it("skips acknowledgement-only publications but refreshes direct selectors and action targets", () => {
@@ -239,9 +239,9 @@ describe("a pane's start", () => {
     });
     machineMoved();
     expect(orchestrator.getView().paneActions["pane-1"]).toBeDefined();
-    const ws = ONE.workspaces[0];
-    store.dispatch({ type: "hydrate", state: { ...ONE, workspaces: [{ ...ws, panes: [] }] } });
-    expect(store.getSnapshot().workspaces[0].teams).toBe(ws.teams);
+    const project = ONE.projects[0];
+    store.dispatch({ type: "hydrate", state: { ...ONE, projects: [{ ...project, panes: [] }] } });
+    expect(store.getSnapshot().projects[0].teams).toBe(project.teams);
     expect(orchestrator.getView().paneActions).toEqual({});
   });
 
@@ -263,7 +263,7 @@ describe("a pane's start", () => {
     const { store, size, sessions, asked } = orchestratorOver(ONE);
     await flush();
     size.moved();
-    store.dispatch({ type: "renameTeam", wsId: "ws-1", teamId: "team-1", name: "renamed" });
+    store.dispatch({ type: "renameTeam", projectId: "ws-1", teamId: "team-1", name: "renamed" });
     await flush();
     expect(asked()).toEqual([]);
     expect(sessions.acquire).not.toHaveBeenCalled();
@@ -278,10 +278,10 @@ describe("a pane's wake", () => {
     expect(orchestrator.getView().paneActions["pane-1"]).toBeUndefined();
     // Nor for a parked pane the deck loads only after, until the machine
     // says it would take its wake.
-    const empty = orchestratorOver(deckState({ workspaces: [], activeId: "" }));
-    const ws = teamedWorkspace("ws-1", ["pane-1"]);
-    const parked = { ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
-    empty.store.dispatch({ type: "hydrate", state: deckState({ workspaces: [parked], activeId: "ws-1" }) });
+    const empty = orchestratorOver(deckState({ projects: [], activeId: "" }));
+    const project = teamedProject("ws-1", ["pane-1"]);
+    const parked = { ...project, panes: project.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
+    empty.store.dispatch({ type: "hydrate", state: deckState({ projects: [parked], activeId: "ws-1" }) });
     expect(empty.orchestrator.getView().paneActions["pane-1"]).toBeUndefined();
     empty.machine.snapshot = () => ({
       ...OPEN,
@@ -329,8 +329,8 @@ describe("a card's Try again and Leave it", () => {
     orchestrator.dismissOccupied("pane-1", 4);
     await flush();
     expect(machine.send.mock.calls.map(([intent]) => intent)).toEqual([
-      { kind: "retryPlan", workspace: "ws-1", pane: "pane-1", run: 4, failedBuild: { op: 9, index: 0 } },
-      { kind: "dismissOccupied", workspace: "ws-1", pane: "pane-1", run: 4 },
+      { kind: "retryPlan", project: "ws-1", pane: "pane-1", run: 4, failedBuild: { op: 9, index: 0 } },
+      { kind: "dismissOccupied", project: "ws-1", pane: "pane-1", run: 4 },
     ]);
   });
 });
@@ -340,8 +340,8 @@ describe("a wake by request that failed", () => {
    * by the machine's command for attempt 4, and the card read as the
    * machine's start view says. */
   async function failedBuild(options: { takenBack?: boolean } = {}) {
-    const ws = teamedWorkspace("ws-1", ["pane-1"]);
-    const parked = { ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
+    const project = teamedProject("ws-1", ["pane-1"]);
+    const parked = { ...project, panes: project.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) };
     let taken = false;
     const throwing = agentContribution({
       id: "claude",
@@ -353,12 +353,12 @@ describe("a wake by request that failed", () => {
         },
       },
     });
-    const run = orchestratorOver(deckState({ workspaces: [parked], activeId: "ws-1" }), undefined, throwing);
+    const run = orchestratorOver(deckState({ projects: [parked], activeId: "ws-1" }), undefined, throwing);
     const { orchestrator, machine, machineMoved } = run;
     machine.due = () => !taken;
     const facts = orchestrator.startFacts.current();
     const pane = facts.panes["pane-1"];
-    const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
+    const target = { project: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const resume: Cmd = { kind: "preparePlan", target, mode: { kind: "resume", source: { agent: "claude", session: "s-1" }, origin: "manual", retry: false }, cwd: "/tmp" };
     const carried = await orchestrator.runState.runState.carry({ id: { op: 4, index: 1 }, owner: "runState", cmd: resume });
     const held = (attempt: number, wakeFailed: WakeFailure | null) => {
@@ -415,15 +415,15 @@ describe("a process's end", () => {
   /** pane-1, parked — nothing of the page's own starts it — opened by the
    * machine's own steps under permit 11, its plan fresh. */
   async function openedByTheMachine() {
-    const ws = teamedWorkspace("ws-1", ["pane-1"]);
-    const run = orchestratorOver(deckState({ workspaces: [{ ...ws, panes: ws.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) }], activeId: "ws-1" }));
+    const project = teamedProject("ws-1", ["pane-1"]);
+    const run = orchestratorOver(deckState({ projects: [{ ...project, panes: project.panes.map((pane) => ({ ...pane, idle: { reason: "parked" as const } })) }], activeId: "ws-1" }));
     const facts = run.orchestrator.startFacts.current();
     const pane = facts.panes["pane-1"];
     run.machine.snapshot = () => ({
       ...OPEN,
       starts: { page: 1, teams: {}, runningTeams: {}, seq: facts.seq, panes: { "pane-1": { run: 4, status: { kind: "starting" }, cause: "ready", actions: { canWake: false, suspendBlock: null, canStop: true, restart: null }, missingDir: null, failedBuild: null, wakeFailed: null, occupied: null, permit: 11 } } },
     });
-    const target = { workspace: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
+    const target = { project: "ws-1", instance: pane.instance, pane: "pane-1", run: 4, input: pane.input };
     const carry = (id: CommandId, cmd: Cmd) => run.orchestrator.runState.runState.carry({ id, owner: "runState", cmd });
     expect(await carry(PLAN, { kind: "preparePlan", target, mode: { kind: "fresh" }, cwd: "/tmp" })).toEqual({
       kind: "start",
@@ -453,7 +453,7 @@ describe("a process's end", () => {
     await flush();
     expect(said).toEqual(["pane-1 true", "pane-9 false"]);
     expect(machine.exitObserved).toHaveBeenCalledTimes(1);
-    expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED, code: 1 }));
+    expect(machine.exitObserved).toHaveBeenCalledWith(expect.objectContaining({ project: "ws-1", pane: "pane-1", run: 4, open: OPENED, code: 1 }));
 
     // The same end told again, its slot still holding the launch: told
     // the machine again under the same launch, it is decided as it was —
@@ -461,7 +461,7 @@ describe("a process's end", () => {
     machine.exitObserved.mockResolvedValueOnce({ kind: "answered", answer: { kind: "exitObserved", action: "handled" } });
     expect(await orchestrator.exitObserved("ws-1", "pane-1", 1)).toBe(true);
     expect(machine.exitObserved).toHaveBeenCalledTimes(2);
-    expect(machine.exitObserved).toHaveBeenLastCalledWith(expect.objectContaining({ workspace: "ws-1", pane: "pane-1", run: 4, open: OPENED }));
+    expect(machine.exitObserved).toHaveBeenLastCalledWith(expect.objectContaining({ project: "ws-1", pane: "pane-1", run: 4, open: OPENED }));
   });
 
   it("takes nothing up the machine left to the page, did not answer, or could not be asked — and never rejects", async () => {

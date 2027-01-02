@@ -1,5 +1,5 @@
 //! Which team's usage a row is, as its readers tell teams apart: always
-//! inside one workspace.
+//! inside one project.
 //!
 //! - A RECORDED TEAM IS ITS ID, and called as in its newest row: two of one
 //!   name are two, and a renamed one is one.
@@ -65,7 +65,7 @@ impl Team {
     }
 }
 
-/// What tells a team from every other of its workspace.
+/// What tells a team from every other of its project.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "TeamIdentity")]
@@ -99,19 +99,19 @@ impl Teams {
     pub(super) fn of<'a>(rows: impl Iterator<Item = &'a Entry>) -> Self {
         let uses = candidates(rows.map(|row| {
             let team = &row.pane.team;
-            ((row.workspace.clone(), team.key()), (row.at, team.clone()))
+            ((row.project.clone(), team.key()), (row.at, team.clone()))
         }));
-        let named = candidates(uses.iter().filter_map(|((workspace, _), values)| {
+        let named = candidates(uses.iter().filter_map(|((project, _), values)| {
             let ((_, team), _) = values.last()?;
             let Team::Recorded { name, .. } = team else { return None };
-            Some(((workspace.clone(), name.clone()), team.clone()))
+            Some(((project.clone(), name.clone()), team.clone()))
         }));
         Self { uses, named }
     }
 
     pub(super) fn change(&mut self, change: Change, row: &Entry) {
         let team = &row.pane.team;
-        let key = (row.workspace.clone(), team.key());
+        let key = (row.project.clone(), team.key());
         let recorded = matches!(team, Team::Recorded { .. });
         let previous = if recorded { self.latest(&key).cloned() } else { None };
         change.apply(&mut self.uses, key.clone(), (row.at, team.clone()));
@@ -121,7 +121,7 @@ impl Teams {
                 for (change, team) in [(Change::Remove, previous), (Change::Add, current)] {
                     if let Some(team) = team {
                         if let Team::Recorded { name, .. } = &team {
-                            change.apply(&mut self.named, (row.workspace.clone(), name.clone()), team);
+                            change.apply(&mut self.named, (row.project.clone(), name.clone()), team);
                         }
                     }
                 }
@@ -135,8 +135,8 @@ impl Teams {
         Some(team)
     }
 
-    fn unique(&self, workspace: &Arc<Identity>, name: &str) -> Option<&Team> {
-        let named = self.named.get(&(workspace.clone(), name.to_owned()))?;
+    fn unique(&self, project: &Arc<Identity>, name: &str) -> Option<&Team> {
+        let named = self.named.get(&(project.clone(), name.to_owned()))?;
         if named.size() != 1 {
             return None;
         }
@@ -147,25 +147,25 @@ impl Teams {
     pub fn team<'a>(&'a self, row: &'a Entry) -> &'a Team {
         let team = &row.pane.team;
         let known = match team {
-            Team::Recorded { .. } => self.latest(&(row.workspace.clone(), team.key())),
-            Team::Filled { name } => self.unique(&row.workspace, name),
+            Team::Recorded { .. } => self.latest(&(row.project.clone(), team.key())),
+            Team::Filled { name } => self.unique(&row.project, name),
             Team::None | Team::Unknown => None,
         };
         known.unwrap_or(team)
     }
 
     /// When a team, as [`Teams::team`] gives it, was used first and last.
-    pub fn used(&self, workspace: &Identity, team: &Team) -> Option<(i64, i64)> {
-        let workspace = Arc::new(workspace.clone());
+    pub fn used(&self, project: &Identity, team: &Team) -> Option<(i64, i64)> {
+        let project = Arc::new(project.clone());
         let span = |key| {
-            let uses = self.uses.get(&(workspace.clone(), key))?;
+            let uses = self.uses.get(&(project.clone(), key))?;
             let ((first, _), _) = uses.first()?;
             let ((last, _), _) = uses.last()?;
             Some((*first, *last))
         };
         let (first, last) = span(team.key())?;
         if let Team::Recorded { name, .. } = team {
-            if self.unique(&workspace, name) == Some(team) {
+            if self.unique(&project, name) == Some(team) {
                 if let Some((from, to)) = span(TeamKey::Filled { name: name.clone() }) {
                     return Some((first.min(from), last.max(to)));
                 }
@@ -177,7 +177,7 @@ impl Teams {
 
 #[cfg(test)]
 mod tests {
-    use super::super::sums::fixtures::{entry, in_pane, tokens, workspace};
+    use super::super::sums::fixtures::{entry, in_pane, tokens, project};
     use super::*;
     use crate::domain::model::InferredBy;
 
@@ -242,18 +242,18 @@ mod tests {
     }
 
     #[test]
-    fn a_team_is_one_only_inside_its_workspace() {
-        let rows = [row(1, filled("Core")), workspace("ws-b", row(2, recorded("a", "Core"))), workspace("ws-b", row(3, Team::None)), row(4, Team::None)];
+    fn a_team_is_one_only_inside_its_project() {
+        let rows = [row(1, filled("Core")), project("ws-b", row(2, recorded("a", "Core"))), project("ws-b", row(3, Team::None)), row(4, Team::None)];
         assert_eq!(told(&rows)[0], filled("Core"));
         let teams = teams(&rows);
-        assert_eq!(teams.used(&rows[2].workspace, teams.team(&rows[2])), Some((3, 3)));
-        assert_eq!(teams.used(&rows[3].workspace, teams.team(&rows[3])), Some((4, 4)));
+        assert_eq!(teams.used(&rows[2].project, teams.team(&rows[2])), Some((3, 3)));
+        assert_eq!(teams.used(&rows[3].project, teams.team(&rows[3])), Some((4, 4)));
     }
 
     #[test]
     fn a_team_was_used_from_the_first_of_all_its_rows_to_the_last() {
         let rows = [row(5, recorded("a", "Core")), row(1, filled("Core")), row(9, recorded("a", "Core")), row(20, Team::Unknown)];
         let teams = teams(&rows);
-        assert_eq!(teams.used(&rows[1].workspace, teams.team(&rows[1])), Some((1, 9)));
+        assert_eq!(teams.used(&rows[1].project, teams.team(&rows[1])), Some((1, 9)));
     }
 }

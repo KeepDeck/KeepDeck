@@ -1,7 +1,7 @@
 /**
  * Where a point dropped on the stage lands: the pane under a file dropped
  * from Finder or dragged from a plugin's tree — the pane half of what
- * `domain/deck/stripDnd.ts` does for the workspace strip — and the zone a
+ * `domain/deck/stripDnd.ts` does for the project strip — and the zone a
  * tile moved by its header is aimed at, with what its preview draws there.
  *
  * Pure: the DOM read feeding it lives in `app/dragDrop.ts`. A move's zones,

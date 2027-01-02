@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import type { Project } from "../domain/deck";
+import { createProjectInstance } from "../domain/projectInstance";
 import { teamBirth } from "./teamBirth";
 
-const ws = (id: string, name: string, teams: { id: string; name: string; cwd: string }[]): Workspace => ({
+const project = (id: string, name: string, teams: { id: string; name: string; cwd: string }[]): Project => ({
   id,
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name,
   folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: "/wt",
@@ -13,7 +13,7 @@ const ws = (id: string, name: string, teams: { id: string; name: string; cwd: st
   teams: teams.map((team) => ({ id: team.id, name: team.name, location: { kind: "attached", cwd: team.cwd } })),
 });
 
-const here = ws("ws-1", "web", [{ id: "team-1", name: "api", cwd: "/wt/api" }]);
+const here = project("ws-1", "web", [{ id: "team-1", name: "api", cwd: "/wt/api" }]);
 
 describe("teamBirth", () => {
   it("stops at a name a team here answers to, before the machine is asked anything", async () => {

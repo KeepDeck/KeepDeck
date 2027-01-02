@@ -48,7 +48,7 @@ describe("useMenuHotkeys", () => {
     calls.push(name);
   };
   const actions: MenuActions = {
-    newWorkspace: record("newWorkspace"),
+    newProject: record("newProject"),
     newAgent: record("newAgent"),
     closeAgent: record("closeAgent"),
     suspendAgent: record("suspendAgent"),
@@ -78,27 +78,27 @@ describe("useMenuHotkeys", () => {
     if (at) act(() => at.unmount());
   };
 
-  it("drops workspace and maximize commands until the host confirms the page", async () => {
+  it("drops project and maximize commands until the host confirms the page", async () => {
     const render = await mount(false);
-    tell("newWorkspace");
+    tell("newProject");
     tell("toggleMaximize");
     expect(calls).toEqual([]);
     await render(true);
     expect(calls).toEqual([]);
-    tell("newWorkspace");
+    tell("newProject");
     tell("toggleMaximize");
-    expect(calls).toEqual(["newWorkspace", "toggleMaximize"]);
+    expect(calls).toEqual(["newProject", "toggleMaximize"]);
     await render(false);
-    tell("newWorkspace");
+    tell("newProject");
     tell("toggleMaximize");
-    expect(calls).toEqual(["newWorkspace", "toggleMaximize"]);
+    expect(calls).toEqual(["newProject", "toggleMaximize"]);
   });
 
   it("does for every action of the menu its own", async () => {
     await mount();
     // Every action the menu tells, by the compiler's own count.
     const routes: Record<MenuAction, keyof MenuActions> = {
-      newWorkspace: "newWorkspace",
+      newProject: "newProject",
       newAgent: "newAgent",
       closeAgent: "closeAgent",
       suspendAgent: "suspendAgent",

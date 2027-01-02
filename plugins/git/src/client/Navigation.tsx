@@ -1,5 +1,5 @@
 import { Fragment, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import type { GitReference, GitRemote, GitResult, GitWorktree, ProjectPlace, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitReference, GitRemote, GitResult, GitWorktree, ProjectPlace, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { Button, CheckIcon, ChevronDownIcon, ChevronUpIcon, DisclosureChevron, GitBranchIcon, noAutoCorrect, PlusIcon } from "@keepdeck/ui-kit";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { branchCheckout, type BranchTarget } from "./objectMenu";
@@ -19,7 +19,7 @@ interface AddControl {
 }
 
 interface Props {
-  workspace: WorkspaceSnapshot;
+  workspace: ProjectSnapshot;
   /** The project's folders, each to be opened as the person's own choice. */
   folders?: readonly ProjectPlace[];
   scope?: string;

@@ -95,15 +95,15 @@ function retryDelay(changes: number) {
  * directory: the project may have no single folder to stand for it. */
 export function targetOf(facts: ViewFacts, teamId?: string, picked?: Pick<NonNullable<GitOpenedWorktree["worktree"]>, "path">) {
   if (facts.place === "hidden") return undefined;
-  const { workspace } = facts;
+  const { project } = facts;
   const cwd = picked ? picked.path
-    : teamId === undefined ? workspace.cwd : workspace.teams.find((team) => team.id === teamId)?.cwd;
-  return cwd ? JSON.stringify([workspace.id, workspace.instance, teamId, cwd]) : undefined;
+    : teamId === undefined ? project.cwd : project.teams.find((team) => team.id === teamId)?.cwd;
+  return cwd ? JSON.stringify([project.id, project.instance, teamId, cwd]) : undefined;
 }
 
-function stageTeam({ openTeamId, selectedPaneId, workspace }: VisibleView) {
+function stageTeam({ openTeamId, selectedPaneId, project }: VisibleView) {
   if (openTeamId !== undefined) return openTeamId;
-  return workspace.panes.find(pane => pane.id === selectedPaneId)?.team ?? null;
+  return project.panes.find(pane => pane.id === selectedPaneId)?.team ?? null;
 }
 
 function draftKey(target: string, head: GitHead) {
@@ -147,9 +147,9 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
   const pendingSetups = new Map<string, { checkout?: string | null }>();
   const activity = createActivity();
   let state: SessionState = { ...readPreferences(), facts: initial, loading: false, watchLost: false, draft: "" };
-  let workspaceId = initial.workspace.id;
-  let instance = initial.workspace.instance;
-  let preferences = bindPreferences(storage, initial.workspace, applyPreferences);
+  let workspaceId = initial.project.id;
+  let instance = initial.project.instance;
+  let preferences = bindPreferences(storage, initial.project, applyPreferences);
   let active: Selection | undefined;
   // Stage changes while Git is visible only affect the next opening.
   let openingTeam = stageTeam(initial);
@@ -235,7 +235,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     const rechecking = changes && target && active?.target === target ? displayedIdentity() : undefined;
     const unsettled = changes > 4;
     const switching = facts.place !== "hidden" && state.facts.place !== "hidden" &&
-      facts.workspace.instance === state.facts.workspace.instance && facts.workspace.id === state.facts.workspace.id &&
+      facts.project.instance === state.facts.project.instance && facts.project.id === state.facts.project.id &&
       (!!rechecking || (!!state.switching && !state.rechecking && !unsettled) || (!!state.snapshot && teamId !== state.teamId));
     release();
     if (facts.place !== "hidden") {
@@ -292,8 +292,8 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     });
   }
 
-  async function discover(selection: Selection, { workspace }: VisibleView, teamId?: string, expectedCheckout?: string) {
-    const { id, instance } = workspace;
+  async function discover(selection: Selection, { project }: VisibleView, teamId?: string, expectedCheckout?: string) {
+    const { id, instance } = project;
     const { worktree } = state;
     const { signal } = selection.discovery = new AbortController();
     if (worktree) {
@@ -328,7 +328,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     if (!result.ok) {
       if ("setup" in result && result.setup) {
         return offerSetup(selection, result.setup,
-          teamId === undefined ? workspace.cwd : workspace.teams.find(team => team.id === teamId)?.cwd);
+          teamId === undefined ? project.cwd : project.teams.find(team => team.id === teamId)?.cwd);
       }
       return fail(selection, result.error);
     }
@@ -862,13 +862,13 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
         }
         return;
       }
-      const changed = workspaceId !== facts.workspace.id || instance !== facts.workspace.instance;
+      const changed = workspaceId !== facts.project.id || instance !== facts.project.instance;
       if (changed) {
         preferences.dispose();
-        workspaceId = facts.workspace.id;
-        instance = facts.workspace.instance;
+        workspaceId = facts.project.id;
+        instance = facts.project.instance;
         state = { ...state, ...readPreferences() };
-        preferences = bindPreferences(storage, facts.workspace, applyPreferences);
+        preferences = bindPreferences(storage, facts.project, applyPreferences);
       }
       const { teamId } = state;
       if (changed || state.facts.place === "hidden") {
@@ -959,7 +959,7 @@ export function createSession(git: GitOperations, initial: VisibleView, storage?
     openFolder(place: string) {
       const { facts } = state;
       if (disposed || facts.place === "hidden" || active?.setup) return;
-      const { id, instance } = facts.workspace;
+      const { id, instance } = facts.project;
       const worktree = git.folder?.({ id, instance }, place);
       if (!worktree) return publish({ worktreeFailure: "revoked" });
       chosenFolder = undefined;

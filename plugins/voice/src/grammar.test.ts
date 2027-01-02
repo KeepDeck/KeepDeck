@@ -16,42 +16,42 @@ describe("parseCommand — english", () => {
   it("spawn with and without a task, naming the role the agent takes", () => {
     expect(parseCommand("Create a lead using My-Agent in KeepDeck.")).toEqual({
       locale: "en",
-      intent: { kind: "spawn", role: "lead", agentType: "my-agent", workspace: "keepdeck" },
+      intent: { kind: "spawn", role: "lead", agentType: "my-agent", project: "keepdeck" },
     });
     expect(
       parseCommand("spawn peer agent in website with task fix the header"),
     ).toEqual({
       locale: "en",
-      intent: { kind: "spawn", role: "peer", workspace: "website", task: "fix the header" },
+      intent: { kind: "spawn", role: "peer", project: "website", task: "fix the header" },
     });
     expect(
       parseCommand("start a new lead in KeepDeck and tell it to run the tests"),
     ).toEqual({
       locale: "en",
-      intent: { kind: "spawn", role: "lead", workspace: "keepdeck", task: "run the tests" },
+      intent: { kind: "spawn", role: "lead", project: "keepdeck", task: "run the tests" },
     });
-    // No workspace spoken = the active one decides later.
+    // No project spoken = the active one decides later.
     expect(parseCommand("create a new peer")).toEqual({
       locale: "en",
       intent: { kind: "spawn", role: "peer" },
     });
   });
 
-  it("hears the folder apart from the workspace and the task", () => {
+  it("hears the folder apart from the project and the task", () => {
     expect(
       parseCommand("create a lead using codex in keep deck from folder k0-debug with task copy from folder a")?.intent,
-    ).toMatchObject({ workspace: "keep deck", folder: "k0-debug", task: "copy from folder a" });
+    ).toMatchObject({ project: "keep deck", folder: "k0-debug", task: "copy from folder a" });
     const here = parseCommand("create a peer in the folder app")?.intent;
     expect(here).toEqual({ kind: "spawn", role: "peer", folder: "app" });
     const ru = parseCommand("создай лида в кипдек из папки app с задачей прогнать тесты")?.intent;
-    expect(ru).toMatchObject({ workspace: "кипдек", folder: "app", task: "прогнать тесты" });
+    expect(ru).toMatchObject({ project: "кипдек", folder: "app", task: "прогнать тесты" });
     expect(parseCommand("запусти пира в папке app")?.intent).toEqual({ kind: "spawn", role: "peer", folder: "app" });
   });
 
   it("hears a spawn that names no role — for the controller to refuse", () => {
     expect(parseCommand("Create an agent in KeepDeck.")).toEqual({
       locale: "en",
-      intent: { kind: "spawn", workspace: "keepdeck" },
+      intent: { kind: "spawn", project: "keepdeck" },
     });
     expect(parseCommand("spawn agent with task fix the header")).toEqual({
       locale: "en",
@@ -62,39 +62,35 @@ describe("parseCommand — english", () => {
   it("switch", () => {
     expect(parseCommand("Switch to Website")).toEqual({
       locale: "en",
-      intent: { kind: "switch", workspace: "website" },
+      intent: { kind: "switch", project: "website" },
     });
-    expect(parseCommand("go to workspace keepdeck")).toEqual({
+    expect(parseCommand("go to keepdeck")).toEqual({
       locale: "en",
-      intent: { kind: "switch", workspace: "keepdeck" },
-    });
-    expect(parseCommand("open workspace mnemo")).toEqual({
-      locale: "en",
-      intent: { kind: "switch", workspace: "mnemo" },
+      intent: { kind: "switch", project: "keepdeck" },
     });
   });
 
   it("takes “project” for the noun, and keeps the words as said beside the name", () => {
     for (const text of ["switch to project keepdeck", "go to the project keepdeck", "open project keepdeck"]) {
-      expect(parseCommand(text)?.intent, text).toMatchObject({ kind: "switch", workspace: "keepdeck" });
+      expect(parseCommand(text)?.intent, text).toMatchObject({ kind: "switch", project: "keepdeck" });
     }
     expect(parseCommand("open project keepdeck")?.intent).toEqual({
       kind: "switch",
-      workspace: "keepdeck",
+      project: "keepdeck",
       withNoun: "project keepdeck",
     });
     expect(parseCommand("create a lead using codex in the project keep deck from folder app")?.intent).toMatchObject({
-      workspace: "keep deck",
+      project: "keep deck",
       withNoun: "the project keep deck",
       folder: "app",
     });
-    expect(parseCommand("перейди в проект mnemo")?.intent).toMatchObject({ workspace: "mnemo" });
-    expect(parseCommand("создай лида в проекте кипдек")?.intent).toMatchObject({ workspace: "кипдек" });
+    expect(parseCommand("перейди в проект mnemo")?.intent).toMatchObject({ project: "mnemo" });
+    expect(parseCommand("создай лида в проекте кипдек")?.intent).toMatchObject({ project: "кипдек" });
     // A project may be called just that, and "open" alone is still no command.
     expect(parseCommand("create a peer in project from folder app")?.intent).toEqual({
       kind: "spawn",
       role: "peer",
-      workspace: "project",
+      project: "project",
       folder: "app",
     });
     expect(parseCommand("open mnemo")).toBeNull();
@@ -121,19 +117,19 @@ describe("parseCommand — russian", () => {
   it("spawn with and without a task", () => {
     expect(parseCommand("Создай лида в KeepDeck")).toEqual({
       locale: "ru",
-      intent: { kind: "spawn", role: "lead", workspace: "keepdeck" },
+      intent: { kind: "spawn", role: "lead", project: "keepdeck" },
     });
     expect(
       parseCommand("создай агента-пира через Codex в вебсайте с задачей поправить хедер"),
     ).toEqual({
       locale: "ru",
-      intent: { kind: "spawn", role: "peer", agentType: "codex", workspace: "вебсайте", task: "поправить хедер" },
+      intent: { kind: "spawn", role: "peer", agentType: "codex", project: "вебсайте", task: "поправить хедер" },
     });
     expect(
       parseCommand("запусти лида в keepdeck и скажи ему прогнать тесты"),
     ).toEqual({
       locale: "ru",
-      intent: { kind: "spawn", role: "lead", workspace: "keepdeck", task: "прогнать тесты" },
+      intent: { kind: "spawn", role: "lead", project: "keepdeck", task: "прогнать тесты" },
     });
     // No role named: heard, and refused by the controller.
     expect(parseCommand("Запусти нового агента.")).toEqual({
@@ -145,11 +141,11 @@ describe("parseCommand — russian", () => {
   it("switch, focus, close", () => {
     expect(parseCommand("Переключись на Website")).toEqual({
       locale: "ru",
-      intent: { kind: "switch", workspace: "website" },
+      intent: { kind: "switch", project: "website" },
     });
-    expect(parseCommand("перейди в воркспейс mnemo")).toEqual({
+    expect(parseCommand("перейди в mnemo")).toEqual({
       locale: "ru",
-      intent: { kind: "switch", workspace: "mnemo" },
+      intent: { kind: "switch", project: "mnemo" },
     });
     expect(parseCommand("выбери агента claude 2")).toEqual({
       locale: "ru",
@@ -193,7 +189,7 @@ describe("grammar vocabulary", () => {
 
   it("the model hint carries both locales' words once", () => {
     const words = commandVocabulary();
-    expect(words).toContain("open workspace");
+    expect(words).toContain("open project");
     expect(words).toContain("перейди");
     expect(new Set(words).size).toBe(words.length);
   });
@@ -204,7 +200,7 @@ describe("RU spawn with a spaced role", () => {
     expect(parseCommand("создай агента лида в кипдек")?.intent).toEqual({
       kind: "spawn",
       role: "lead",
-      workspace: "кипдек",
+      project: "кипдек",
     });
     expect(parseCommand("создай агента-пира в кипдек")?.intent).toMatchObject({ role: "peer" });
   });

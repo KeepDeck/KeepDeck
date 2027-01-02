@@ -164,8 +164,8 @@ export function createRunViewStore(deck: DeckStore, read: () => RenderInputs | n
     const occupied: Record<string, OccupiedNote> = {};
     const projection = inputs?.starts;
     const views = projection?.panes ?? {};
-    for (const ws of deck.getSnapshot().workspaces) {
-      for (const pane of ws.panes) {
+    for (const project of deck.getSnapshot().projects) {
+      for (const pane of project.panes) {
         const spec = peekPaneSpawnSpec(pane.id);
         if (spec) specs[pane.id] = spec;
         const start = views[pane.id];

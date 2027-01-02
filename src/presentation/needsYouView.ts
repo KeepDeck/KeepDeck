@@ -2,13 +2,13 @@
  * What the bell says — its badge, and the "Needs you" list in its panel — decided apart from the markup, the [`stripView`] precedent.
  *
  * The list is the deck's answer to "who is blocked on me", across every
- * workspace: an agent waiting for a person, or one whose turn died. Failed
+ * project: an agent waiting for a person, or one whose turn died. Failed
  * rows lead (a dead turn does nothing until someone looks), then waiting;
  * inside each, the longest-blocked first. Working and done agents are not
  * here — the tiles and the tray already say them, and a list of everything
  * is a list of nothing.
  */
-import { blockedAgents, paneDisplayTitle, type TitleAgent, type Workspace } from "../domain/deck";
+import { blockedAgents, paneDisplayTitle, type TitleAgent, type Project } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import { activityBadge } from "./activityBadge";
 import { badgeCount } from "./countWords";
@@ -24,13 +24,13 @@ export type NeedsYouAgent = TitleAgent & { failureLabels?: Readonly<Record<strin
 
 /** One agent that is blocked on the person. */
 export interface NeedsYouRow {
-  wsId: string;
+  projectId: string;
   paneId: string;
   tone: NeedsYouTone;
   /** The agent's name, as its tile says it. */
   title: string;
   /** The task it is on, as its pane's header names it, and where it is: the
-   * workspace, its team and its role. No task while its workspace's board is
+   * project, its team and its role. No task while its project's board is
    * not held. */
   about: string;
   /** Each task it has under way on a line of its own; null with none. */
@@ -51,22 +51,22 @@ export interface BellTrigger {
 }
 
 /** The blocked agents (domain `blockedAgents`: who, and in what order), in
- * words. `boardOf` answers a workspace's board, where one is held. */
+ * words. `boardOf` answers a project's board, where one is held. */
 export function needsYouRows(
-  workspaces: readonly Workspace[],
+  projects: readonly Project[],
   activities: ReadonlyMap<string, PaneActivity>,
   agents: readonly NeedsYouAgent[],
-  boardOf: (wsId: string) => HeldBoard | null,
+  boardOf: (projectId: string) => HeldBoard | null,
 ): NeedsYouRow[] {
-  return blockedAgents(workspaces, activities).map(({ ws, pane, index, team, activity, since }) => {
-    const task = paneTaskOf(boardOf(ws.id), pane.team);
+  return blockedAgents(projects, activities).map(({ project, pane, index, team, activity, since }) => {
+    const task = paneTaskOf(boardOf(project.id), pane.team);
     const onTask = task === null ? [] : [task.more === null ? task.id : `${task.id} ${task.more.text}`];
     return {
-      wsId: ws.id,
+      projectId: project.id,
       paneId: pane.id,
       tone: activity.state,
       title: paneDisplayTitle(pane, index, agents),
-      about: [...onTask, ws.name, team.name, pane.team.role].join(" · "),
+      about: [...onTask, project.name, team.name, pane.team.role].join(" · "),
       tip: task && task.tip,
       label: activityBadge(activity, agents.find((agent) => agent.id === pane.agentType)?.failureLabels).label,
       since,

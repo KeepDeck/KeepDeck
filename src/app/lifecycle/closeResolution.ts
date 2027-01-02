@@ -46,7 +46,7 @@ export function createCloseResolution(deps: {
   let view: readonly UnfinishedClose[] = [];
   let stale = false;
 
-  const closeOf = ({ workspace, op }: CloseFailure) => `${workspace}:${op}`;
+  const closeOf = ({ project, op }: CloseFailure) => `${project}:${op}`;
 
   function current() {
     const failures = deps.snapshot.current()?.closeFailures;
@@ -87,14 +87,14 @@ export function createCloseResolution(deps: {
       };
     },
     resolve(failure, action) {
-      const { workspace, op, attempt } = failure;
+      const { project, op, attempt } = failure;
       const close = closeOf(failure);
       const made = choices.get(close);
       if (made?.attempt === attempt && made.refused === null) return Promise.resolve();
       const choice: Choice = { attempt, refused: null };
       choices.set(close, choice);
       changed();
-      return deps.send({ kind: "resolveClose", workspace, op, attempt, action })
+      return deps.send({ kind: "resolveClose", project, op, attempt, action })
         .then(intentOutcomeOf, (): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }))
         .then((outcome) => {
           // A taken choice stays marked until the machine stops asking; a

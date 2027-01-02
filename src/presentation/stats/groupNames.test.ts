@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import { groupNames, type GroupNaming } from "./groupNames";
-import { agentGroup, groupOf, sessionGroup, sumOf, teamGroup, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
-import { workspaceNames } from "./workspaceNames";
+import { agentGroup, groupOf, sessionGroup, sumOf, teamGroup, projectGroup, projectOf } from "./usageReply.testSupport";
+import { projectNames } from "./projectNames";
 
-const A = workspaceOf("A");
+const A = projectOf("A");
 const SUM = sumOf({ input: 1 });
 const TODAY = "2026-12-22";
 /** The deck has A still, under another name, and B no more. */
 const naming: GroupNaming = {
-  workspaces: workspaceNames([A, workspaceOf("B")], [{ id: "A", name: "Now A", folders: [{ path: "/work/A" }] }], TODAY),
+  projects: projectNames([A, projectOf("B")], [{ id: "A", name: "Now A", folders: [{ path: "/work/A" }] }], TODAY),
   agents: [{ id: "claude", label: "Claude", titleGlyphs: ["✳", "⠂"] }, { id: "codex", label: "Codex", titleGlyphs: ["⠋"] }],
   today: TODAY,
 };
@@ -22,13 +22,13 @@ const named = (...groups: UsageGroup[]) => {
 };
 
 describe("what the groups of a table are called", () => {
-  it("is a workspace's name in the deck now, else its last one", () => {
-    expect(named(workspaceGroup(A, SUM), workspaceGroup(workspaceOf("B"), SUM))).toEqual([["Now A", null], ["B", "closed"]]);
-    expect(named(workspaceGroup(workspaceOf("C"), SUM)), "one the menu does not have").toEqual([["C", null]]);
+  it("is a project's name in the deck now, else its last one", () => {
+    expect(named(projectGroup(A, SUM), projectGroup(projectOf("B"), SUM))).toEqual([["Now A", null], ["B", "closed"]]);
+    expect(named(projectGroup(projectOf("C"), SUM)), "one the menu does not have").toEqual([["C", null]]);
     expect(named(agentGroup("codex", SUM))).toEqual([["codex", null]]);
   });
 
-  it("is a team's name beside its workspace, and how it is known", () => {
+  it("is a team's name beside its project, and how it is known", () => {
     expect(
       named(
         teamGroup("Core", SUM),
@@ -46,8 +46,8 @@ describe("what the groups of a table are called", () => {
     ]);
   });
 
-  it("tells two teams of one name in one workspace apart by the days they were used", () => {
-    const elsewhere = { workspace: workspaceOf("B") };
+  it("tells two teams of one name in one project apart by the days they were used", () => {
+    const elsewhere = { project: projectOf("B") };
     expect(
       named(
         teamGroup("Core", SUM, { team: { kind: "recorded", id: "1" }, first: "2026-12-01", last: "2026-12-05" }),

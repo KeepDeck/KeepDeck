@@ -14,7 +14,7 @@ const LATER: &str = "33333333-3333-4333-8333-333333333333";
 fn seat(pane: u64, session: u64, team: &str, role: &str, assignment: &str) -> Seat {
     serde_json::from_value(
         json!({"pane":format!("pane-{pane}"),"session":session,"assignment":assignment,
-        "workspace":ws().0,"instance":"ws-a#1","team":team,"role":role,
+        "project":test_project_id().0,"instance":"ws-a#1","team":team,"role":role,
         "roleId":null,"shared":true,"epoch":"live"}),
     )
     .unwrap()

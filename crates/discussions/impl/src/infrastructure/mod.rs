@@ -415,8 +415,8 @@ impl<A: Authority> Store<A> {
             }
             _ => return Err(Failure::Denied),
         };
-        // A draft is bound to the workspace instance and its live grant.
-        // Storage reports cover multiple workspaces: keep them serialized
+        // A draft is bound to the project instance and its live grant.
+        // Storage reports cover multiple projects: keep them serialized
         // with cleanup until delivered so a forgotten project cannot reappear.
         let (now, delivery_guard) = if matches!(operation, Operation::Draft { .. }) {
             drop(db);
@@ -435,9 +435,9 @@ impl<A: Authority> Store<A> {
         }
         if let Ok(Reply::Storage(report)) = &mut reply {
             // Profile usage still counts the bytes awaiting cleanup.
-            report.workspaces.retain(|row| {
+            report.projects.retain(|row| {
                 self.authority
-                    .storage_workspace_visible(&delivery_guard, &row.workspace)
+                    .storage_project_visible(&delivery_guard, &row.project)
             });
         }
         deliver(reply);

@@ -20,7 +20,7 @@ import { useSkillsLibrary } from "../../app/useSkills";
 import { useLibraryEditor, type LibraryConfirm } from "../library/useLibraryEditor";
 import type { SkillsNavGroup } from "./SkillsNav";
 import { bundledUnlockHint } from "./bundledTier";
-import { buildSkillGroups, type GroupWorkspace } from "./skillGroups";
+import { buildSkillGroups, type GroupProject } from "./skillGroups";
 import { bundledRowAt, skillAt, skillFormVerdicts } from "./skillFormVerdicts";
 
 const EMPTY_FORM: SkillDraft = {
@@ -33,12 +33,12 @@ const EMPTY_FORM: SkillDraft = {
 export type SkillsConfirm = LibraryConfirm<SkillLibraryScope>;
 
 export interface SkillsEditorDeps {
-  activeWs: GroupWorkspace | null;
+  activeProject: GroupProject | null;
   onClose(): void;
   canClose: boolean;
 }
 
-export function useSkillsEditor({ activeWs, onClose, canClose }: SkillsEditorDeps) {
+export function useSkillsEditor({ activeProject, onClose, canClose }: SkillsEditorDeps) {
   const { skills, ...state } = useSkillsLibrary(true);
   // The settings PORT, not the artifacts feature: the machine pulls one
   // boolean and hands it to the tier's own text. `null` is the unsettled
@@ -75,14 +75,14 @@ export function useSkillsEditor({ activeWs, onClose, canClose }: SkillsEditorDep
     canClose,
   });
 
-  // On the FIELDS, not the object: `activeWs` is built as a fresh literal by
+  // On the FIELDS, not the object: `activeProject` is built as a fresh literal by
   // the caller on every App render. A narrowed identity carries the two
   // fields the builder reads, so the groups rebuild exactly when one changes.
-  const wsId = activeWs?.id;
-  const wsName = activeWs?.name;
-  const activeIdentity = useMemo<GroupWorkspace | null>(
-    () => (wsId !== undefined && wsName !== undefined ? { id: wsId, name: wsName } : null),
-    [wsId, wsName],
+  const projectId = activeProject?.id;
+  const projectName = activeProject?.name;
+  const activeIdentity = useMemo<GroupProject | null>(
+    () => (projectId !== undefined && projectName !== undefined ? { id: projectId, name: projectName } : null),
+    [projectId, projectName],
   );
   const groups = useMemo<SkillsNavGroup[]>(
     () => buildSkillGroups(skills, activeIdentity),

@@ -5,7 +5,7 @@ import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../../ipc/generated/usage/UsageMeasure";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
-import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import type { ProjectIdentity } from "../../ipc/generated/usage/ProjectIdentity";
 import { formatAge } from "../format";
 import { formatShare, formatTokens } from "../usage/format";
 import { seriesColorFor } from "../usagePalette";
@@ -16,7 +16,7 @@ import { changeView, sumAmount, type ChangeView } from "./statsMeasures";
 import type { GroupName } from "./statsNames";
 import { groupId, groupKey, groupKeyId } from "./usageGroups";
 import { groupingIn, groupingsIn, type Answered } from "./usageQuestions";
-import { workspaceNames, type DeckWorkspace } from "./workspaceNames";
+import { projectNames, type DeckProject } from "./projectNames";
 
 /**
  * The Breakdown tab, settled: one table, any grouping, in the reader's
@@ -31,13 +31,13 @@ import { workspaceNames, type DeckWorkspace } from "./workspaceNames";
 export type BreakdownOrder = "amount" | "change";
 
 /** How Breakdown groups and orders until the reader picks otherwise: by
- * workspace, the biggest first. */
-export const DEFAULT_BREAKDOWN_DIMENSION: UsageGrouping = "workspace";
+ * project, the biggest first. */
+export const DEFAULT_BREAKDOWN_DIMENSION: UsageGrouping = "project";
 export const DEFAULT_BREAKDOWN_ORDER: BreakdownOrder = "amount";
 
 /** Exhaustive: a new grouping names itself or fails to compile. */
 const DIMENSION_LABELS: Record<UsageGrouping, string> = {
-  workspace: "Project",
+  project: "Project",
   team: "Team",
   agent: "Agent",
   model: "Model",
@@ -139,23 +139,23 @@ export interface BreakdownAnswers {
 export function breakdownView(
   { totals, table, opened, menu }: BreakdownAnswers,
   input: {
-    /** The reader's picks. By workspace inside one workspace shows that
-     * workspace's sessions; the pick itself stands for when the scope goes. */
+    /** The reader's picks. By project inside one project shows that
+     * project's sessions; the pick itself stands for when the scope goes. */
     dimension: UsageGrouping;
     order: BreakdownOrder;
-    workspace: WorkspaceIdentity | null;
-    deck: readonly DeckWorkspace[];
+    project: ProjectIdentity | null;
+    deck: readonly DeckProject[];
     agents: readonly TitleAgent[];
     colors: ReadonlyMap<string, string>;
     /** The reader's clock, by which "last" grows older. */
     now: number;
   },
 ): BreakdownView {
-  const { workspace, deck, agents, colors, now } = input;
+  const { project, deck, agents, colors, now } = input;
   const { measure, span, by } = table.question;
   const { comparable } = table.found;
   const today = totals.last;
-  const naming = { workspaces: workspaceNames(menu.found.workspaces.map((line) => line.workspace), deck, today), agents, today };
+  const naming = { projects: projectNames(menu.found.projects.map((line) => line.project), deck, today), agents, today };
   const order = comparable ? input.order : "amount";
   const within = opened?.question.within ?? null;
   const openedId = within === null ? null : groupKeyId(within);
@@ -191,11 +191,11 @@ export function breakdownView(
     });
   };
 
-  const active = groupingIn(workspace, input.dimension);
+  const active = groupingIn(project, input.dimension);
   return {
     dimensions: {
       label: "Group by",
-      items: groupingsIn(workspace).map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === active, disabled: false })),
+      items: groupingsIn(project).map((id) => ({ id, label: DIMENSION_LABELS[id], active: id === active, disabled: false })),
     },
     orders: {
       label: "Order",

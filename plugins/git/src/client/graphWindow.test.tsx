@@ -13,7 +13,7 @@ import { createSession } from "./session";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+  project: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
 };
 const oid = (index: number) => index.toString(16).padStart(40, "0");
 const head = { kind: "detached", oid: oid(0) } as const;
@@ -455,7 +455,7 @@ it.each(["target", "version"] as const)("drops the hidden scroll position on a d
     git.snapshot.mockResolvedValueOnce(ok({ ...snapshot, repository: { ...snapshot.repository, graphVersion: "new" } }));
   }
   git.graph.mockClear().mockImplementation(async (scope, version) => ok({ ...page(), scope, version }));
-  session.update(change === "target" ? { ...panel, workspace: { ...panel.workspace, instance: "two" } } : panel);
+  session.update(change === "target" ? { ...panel, project: { ...panel.project, instance: "two" } } : panel);
   await ready();
   expect(graph.place(false)).toBeUndefined();
   expect(history.getSnapshot().rows.length).toBe(128);

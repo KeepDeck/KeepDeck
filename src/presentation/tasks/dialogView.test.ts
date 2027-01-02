@@ -23,7 +23,7 @@ const base = {
   ladder: { kind: "board" } as TasksLadder,
   drag: IDLE,
   inFlight: null as RowInFlight | null,
-  workspace: "KeepDeck" as string | null,
+  project: "KeepDeck" as string | null,
   backTo: null as string | null,
   teams: TEAMS,
   choice: oneTeam("team-1") as TeamChoice | null,
@@ -109,10 +109,10 @@ describe("tasksDialogView", () => {
     expect(view({ ladder: { kind: "loading" }, detail: CARD }).headCover).toBe("none");
   });
 
-  it("names the workspace, and the way back while there is one — over any rung", () => {
+  it("names the project, and the way back while there is one — over any rung", () => {
     expect(view({ backTo: "Site" }).back).toBe("Back to Site");
     expect(view({ backTo: "Site", ladder: { kind: "loading" } }).back).toBe("Back to Site");
-    expect(view({ workspace: null }).place).toBeNull();
+    expect(view({ project: null }).place).toBeNull();
   });
 
   it("says no task matches when the filter lets none through", () => {

@@ -24,7 +24,7 @@ use crate::domain::places::Identity;
 /// What several questions need, worked out once for all of them.
 struct Shared<'a> {
     known: Known<'a>,
-    /// The menu is a grouping by workspace too.
+    /// The menu is a grouping by project too.
     groupings: BTreeMap<Of<'a>, Arc<Grouping<'a>>>,
 }
 
@@ -92,7 +92,7 @@ impl<'a> Asked<'a> {
             }
         };
         let whose = Whose { scope, ..Whose::default() };
-        // Everything there is of a workspace begins with its own first row.
+        // Everything there is of a project begins with its own first row.
         let began = whose.since(&figures.rows, i64::MIN).next().map(|row| row.at);
         Some(asked(Some(period), whose, spans(period, now, began, zone)?))
     }
@@ -173,9 +173,9 @@ impl<'a> Asked<'a> {
                 Found::Window { step: window.step(), steps }
             }
             Question::Menu { measure, .. } => {
-                let grouping = self.grouping(By::Workspace, None, false, shared);
-                let workspaces = grouping.menu(*measure, &shared.known)?;
-                Found::Menu { workspaces, sum: grouping.whole().sum() }
+                let grouping = self.grouping(By::Project, None, false, shared);
+                let projects = grouping.menu(*measure, &shared.known)?;
+                Found::Menu { projects, sum: grouping.whole().sum() }
             }
             Question::Streak => match &self.beside.reports {
                 Some(reports) => Found::Streak { days: Some(streak(|from| self.whose.since(&self.figures.rows, from).next().map(|row| row.at), reports, self.now, self.zone)?) },
@@ -223,10 +223,10 @@ impl<'a> Whose<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::ask::{Group, GroupOf, List, UsedWorkspace};
+    use super::super::ask::{Group, GroupOf, List, UsedProject};
     use super::super::compare::Comparison;
     use super::super::state::fixtures::{self, figures};
-    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, workspace};
+    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, project};
     use super::super::sums::Measure;
     use super::super::teams::{Provenance, Team, TeamKey};
     use super::*;
@@ -311,8 +311,8 @@ mod tests {
     }
 
     #[test]
-    fn only_the_workspace_asked_for_counts() {
-        let rows = vec![workspace("ws-a", used(at(9, 0, 0), 9.0)), workspace("ws-a", used(at(20, 9, 0), 1.0)), workspace("ws-b", used(at(21, 9, 0), 2.0))];
+    fn only_the_project_asked_for_counts() {
+        let rows = vec![project("ws-a", used(at(9, 0, 0), 9.0)), project("ws-a", used(at(20, 9, 0), 1.0)), project("ws-b", used(at(21, 9, 0), 2.0))];
         let figures = figures(rows);
         let tokens = |scope| match asked(&figures, totals(WEEK, scope)).found {
             Found::Totals { sum, .. } => sum.tokens,
@@ -333,7 +333,7 @@ mod tests {
             let mine = [used(at(14, 9, 0), 2.0), used(at(21, 9, 0), 2.0), used(at(22, 9, 0), 1.0)];
             let begun = |began: i64| {
                 let mine = mine.iter().filter(|row| row.at > began).cloned();
-                comparison(asked(&figures(std::iter::once(workspace("ws-b", used(began, 1.0))).chain(mine).collect()), totals(period, of("ws-a"))))
+                comparison(asked(&figures(std::iter::once(project("ws-b", used(began, 1.0))).chain(mine).collect()), totals(period, of("ws-a"))))
             };
             assert!(matches!(begun(at(first, 0, 0)), Comparison::Changed { .. }), "{period:?}: at its very start");
             assert_eq!(begun(at(first, 0, 1)), Comparison::LedgerTooYoung, "{period:?}");
@@ -494,8 +494,8 @@ mod tests {
     }
 
     #[test]
-    fn everything_of_a_workspace_begins_with_its_own_first_row() {
-        let figures = figures(vec![workspace("ws-b", used(at(1, 9, 0), 1.0)), workspace("ws-a", used(at(20, 9, 0), 1.0))]);
+    fn everything_of_a_project_begins_with_its_own_first_row() {
+        let figures = figures(vec![project("ws-b", used(at(1, 9, 0), 1.0)), project("ws-a", used(at(20, 9, 0), 1.0))]);
         let told = |scope| {
             let answer = asked(&figures, days(Period::All, scope));
             let Found::Timeline { steps } = answer.found else { panic!() };
@@ -507,11 +507,11 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_tells_when_it_was_used_over_the_whole_ledger() {
-        let figures = figures(vec![workspace("ws-a", used(at(3, 9, 0), 9.0)), workspace("ws-a", used(at(21, 9, 0), 1.0)), workspace("ws-b", used(at(22, 9, 0), 3.0))]);
-        let groups = listed(&figures, groups(By::Workspace, Period::Last { days: 3 }, None));
+    fn a_project_tells_when_it_was_used_over_the_whole_ledger() {
+        let figures = figures(vec![project("ws-a", used(at(3, 9, 0), 9.0)), project("ws-a", used(at(21, 9, 0), 1.0)), project("ws-b", used(at(22, 9, 0), 3.0))]);
+        let groups = listed(&figures, groups(By::Project, Period::Last { days: 3 }, None));
         let told = |group: &Group| match &group.of {
-            GroupOf::Workspace(of) => (of.name.clone(), of.folder.clone(), of.first, of.last, group.sum.tokens),
+            GroupOf::Project(of) => (of.name.clone(), of.folder.clone(), of.first, of.last, group.sum.tokens),
             other => panic!("{other:?}"),
         };
         let a = ("ws-a by name".to_string(), "/r".to_string(), date(3), date(21), 1.0);
@@ -572,14 +572,14 @@ mod tests {
     }
 
     #[test]
-    fn a_team_carries_its_workspace_and_the_days_it_was_ever_used() {
-        let row = |team, at| in_pane("", team, workspace("ws-b", used(at, 1.0)));
+    fn a_team_carries_its_project_and_the_days_it_was_ever_used() {
+        let row = |team, at| in_pane("", team, project("ws-b", used(at, 1.0)));
         let core = |at| row(recorded("a", "Core"), at);
         let figures = figures(vec![row(Team::None, at(1, 9, 0)), core(at(3, 9, 0)), core(at(20, 9, 0))]);
         match &listed(&figures, groups(By::Team, WEEK, None))[..] {
-            [Group { of: GroupOf::Team { workspace, first, last, .. }, .. }] => {
-                let whole = UsedWorkspace { identity: of("ws-b").unwrap(), name: "ws-b by name".into(), folder: "/r".into(), first: date(1), last: date(20) };
-                assert_eq!((workspace, *first, *last), (&whole, date(3), date(20)));
+            [Group { of: GroupOf::Team { project, first, last, .. }, .. }] => {
+                let whole = UsedProject { identity: of("ws-b").unwrap(), name: "ws-b by name".into(), folder: "/r".into(), first: date(1), last: date(20) };
+                assert_eq!((project, *first, *last), (&whole, date(3), date(20)));
             }
             other => panic!("{other:?}"),
         }
@@ -588,14 +588,14 @@ mod tests {
     #[test]
     fn a_session_is_called_by_its_panes_last_name_for_every_period() {
         let row = |day, name: &str| in_pane(name, Team::Unknown, used(at(day, 9, 0), 1.0));
-        let figures = figures(vec![row(1, "Fix the feed"), row(21, ""), workspace("ws-b", row(22, ""))]);
+        let figures = figures(vec![row(1, "Fix the feed"), row(21, ""), project("ws-b", row(22, ""))]);
         for span in [Period::Today, WEEK, Period::All] {
             let told = listed(&figures, groups(By::Session, span, None)).remove(0).of;
             let session = GroupOf::Session {
                 agent: "claude".into(),
                 id: "s".into(),
-                workspace: of("ws-b").unwrap(),
-                workspace_name: "ws-b by name".into(),
+                project: of("ws-b").unwrap(),
+                project_name: "ws-b by name".into(),
                 name: Some("Fix the feed".into()),
             };
             assert_eq!(told, session, "{span:?}");
@@ -610,7 +610,7 @@ mod tests {
             in_team(recorded("a", "Core"), row("one", 3.0)),
             in_team(filled("Core"), row("two", 1.0)),
             in_team(Team::None, agent("codex", row("three", 12.0))),
-            workspace("ws-b", in_team(recorded("a", "Core"), Entry { model: None, ..row("four", 8.0) })),
+            project("ws-b", in_team(recorded("a", "Core"), Entry { model: None, ..row("four", 8.0) })),
         ]);
         let within = |key| {
             let of = |group: Group| match group.of {
@@ -620,10 +620,10 @@ mod tests {
             listed(&figures, sessions_within(key, WEEK)).into_iter().map(of).collect::<Vec<_>>()
         };
         let told = |sessions: &[(&str, f64)]| sessions.iter().map(|(id, share)| (id.to_string(), Some(*share))).collect::<Vec<_>>();
-        let core = GroupKey::Team { workspace: of("ws-a").unwrap(), team: TeamKey::Recorded { id: "a".into() } };
-        assert_eq!(within(core), told(&[("one", 0.75), ("two", 0.25)]), "with what was filled in, and nothing of another workspace");
-        assert_eq!(within(GroupKey::Team { workspace: of("ws-a").unwrap(), team: TeamKey::None }), told(&[("three", 1.0)]));
-        assert_eq!(within(GroupKey::Workspace { identity: of("ws-b").unwrap() }), told(&[("four", 1.0)]));
+        let core = GroupKey::Team { project: of("ws-a").unwrap(), team: TeamKey::Recorded { id: "a".into() } };
+        assert_eq!(within(core), told(&[("one", 0.75), ("two", 0.25)]), "with what was filled in, and nothing of another project");
+        assert_eq!(within(GroupKey::Team { project: of("ws-a").unwrap(), team: TeamKey::None }), told(&[("three", 1.0)]));
+        assert_eq!(within(GroupKey::Project { identity: of("ws-b").unwrap() }), told(&[("four", 1.0)]));
         assert_eq!(within(GroupKey::Agent { agent: "codex".into() }), told(&[("three", 1.0)]));
         assert_eq!(within(GroupKey::UnknownModel), told(&[("four", 1.0)]));
         let opus = (*model("anthropic", "opus", None).key).clone();
@@ -690,16 +690,16 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_has_every_workspace_used_and_what_they_spent_together() {
+    fn the_menu_has_every_project_used_and_what_they_spent_together() {
         let figures = figures(vec![
-            workspace("ws-a", used(at(20, 9, 0), 1_000.0)),
-            workspace("ws-b", used(at(21, 9, 0), 3_000.0)),
-            workspace("ws-c", unpriced(at(21, 9, 0), "s", tokens(9_000.0, 0.0, 0.0, 0.0))),
-            workspace("ws-d", used(at(1, 9, 0), 1.0)),
+            project("ws-a", used(at(20, 9, 0), 1_000.0)),
+            project("ws-b", used(at(21, 9, 0), 3_000.0)),
+            project("ws-c", unpriced(at(21, 9, 0), "s", tokens(9_000.0, 0.0, 0.0, 0.0))),
+            project("ws-d", used(at(1, 9, 0), 1.0)),
         ]);
         let menu = |measure| {
-            let Found::Menu { workspaces, sum } = asked(&figures, Question::Menu { span: WEEK, measure }).found else { panic!() };
-            (workspaces.into_iter().map(|line| (line.workspace.name, line.sum, line.share)).collect::<Vec<_>>(), sum)
+            let Found::Menu { projects, sum } = asked(&figures, Question::Menu { span: WEEK, measure }).found else { panic!() };
+            (projects.into_iter().map(|line| (line.project.name, line.sum, line.share)).collect::<Vec<_>>(), sum)
         };
         let (lines, sum) = menu(Measure::Spend);
         let spent = |id: &str, cost, share| (format!("ws-{id} by name"), cost, share);
@@ -711,10 +711,10 @@ mod tests {
     }
 
     /// A grouping is worked out once for all who ask for it, but never for
-    /// another workspace, period or grouping.
+    /// another project, period or grouping.
     #[test]
     fn what_was_worked_out_for_one_question_is_not_the_answer_to_another() {
-        let figures = figures(vec![workspace("ws-a", used(at(20, 9, 0), 1.0)), workspace("ws-b", agent("codex", used(at(22, 9, 0), 3.0)))]);
+        let figures = figures(vec![project("ws-a", used(at(20, 9, 0), 1.0)), project("ws-b", agent("codex", used(at(22, 9, 0), 3.0)))]);
         let questions = [
             groups(By::Agent, WEEK, None),
             groups(By::Session, WEEK, None),
@@ -723,7 +723,7 @@ mod tests {
             groups(By::Team, WEEK, None),
             groups(By::Agent, WEEK, of("ws-a")),
             groups(By::Agent, Period::Today, None),
-            groups(By::Workspace, WEEK, None),
+            groups(By::Project, WEEK, None),
             Question::Menu { span: Period::Today, measure: Measure::Tokens },
             Question::Menu { span: WEEK, measure: Measure::Spend },
         ];
@@ -736,9 +736,9 @@ mod tests {
     fn an_answer_holds_as_long_as_what_it_tells() {
         let until = |rows: Vec<Entry>, question| answer(&figures(rows), &[question], &Beside::default(), now(), &utc()).unwrap().holds_until;
         // Yesterday at 14:55 comes into what today is compared with.
-        let rows = || vec![used(at(1, 0, 0), 1.0), workspace("ws-b", used(at(21, 14, 55), 1.0)), used(now(), 1.0)];
+        let rows = || vec![used(at(1, 0, 0), 1.0), project("ws-b", used(at(21, 14, 55), 1.0)), used(now(), 1.0)];
         assert_eq!(until(rows(), totals(Period::Today, None)), at(22, 14, 55));
-        assert_eq!(until(rows(), totals(Period::Today, of("ws-a"))), at(22, 15, 0), "it is another workspace's");
+        assert_eq!(until(rows(), totals(Period::Today, of("ws-a"))), at(22, 15, 0), "it is another project's");
         assert_eq!(until(rows(), days(Period::Today, None)), at(22, 15, 0), "it compares nothing");
         assert_eq!(until(rows(), groups(By::Agent, Period::Today, None)), at(22, 14, 55), "so are groups compared");
         assert_eq!(until(rows(), sessions_within(GroupKey::UnknownModel, Period::Today)), at(22, 15, 0));

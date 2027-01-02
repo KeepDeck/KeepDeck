@@ -82,7 +82,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
     ipc.indexSearch.mock.calls[n]?.[4];
 
   it("a SCOPE CHANGE starts a NEW page zero — old rows leave, pages don't splice onto them", async () => {
-    // The workspace's folder set grows while the browser is mounted (the
+    // The project's folder set grows while the browser is mounted (the
     // journal arrives after the screen, on every cold start where it
     // settles late). The ask's scope moves — and the change MUST read as
     // a new question: fresh page zero under a new generation, old rows
@@ -100,7 +100,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
           root.render(createElement(Probe, { dirs: OLD })),
         ),
       );
-      // Page zeros of the OLD scope land (the workspace ask fires first,
+      // Page zeros of the OLD scope land (the project ask fires first,
       // then the other): 2 rows on screen in the other lane.
       await act(async () =>
         resolvers[0]({ hits: [], total: 0 }),
@@ -147,7 +147,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
 
   it("the two asks carry Only and Except of the SAME directory set", async () => {
     await mount(new Set(["/wt/kd-x"]));
-    // Two asks fire on mount — the workspace lane first, the other
+    // Two asks fire on mount — the project lane first, the other
     // second (engine order).
     expect(ipc.indexSearch).toHaveBeenCalledTimes(2);
     expect(scopeOfCall(0)).toEqual({ mode: "only", dirs: ["/wt/kd-x"] });
@@ -167,7 +167,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
       undefined,
       { mode: "except", dirs: ["/wt/kd-x", "/gone"] },
     );
-    act(() => api.workspace.loadMore());
+    act(() => api.project.loadMore());
     expect(ipc.indexSearch).toHaveBeenLastCalledWith(
       "",
       20,
@@ -201,7 +201,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
     // Page zeros land.
     await act(async () => resolvers[0]({ hits: mkHits(0, 3), total: 3 }));
     await act(async () => resolvers[1]({ hits: mkHits(10, 4), total: 4 }));
-    expect(api.workspace.total).toBe(3);
+    expect(api.project.total).toBe(3);
     expect(api.other.total).toBe(4);
 
     // The index moved: both engines re-ask page zero under the new
@@ -229,10 +229,10 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
       // The OLD other page lands after the new query was asked: dropped.
       await act(async () => resolvers[1]({ hits: mkHits(50, 20), total: 20 }));
       expect(api.other.hits).toHaveLength(2); // untouched, still the old rows
-      // The new query's page zeros: the workspace ask fired first
+      // The new query's page zeros: the project ask fired first
       // (resolvers[2]), the other's is the third pending resolution.
       await act(async () => resolvers[2]({ hits: mkHits(60, 5), total: 5 }));
-      expect(api.workspace.hits).toHaveLength(5);
+      expect(api.project.hits).toHaveLength(5);
       await act(async () => resolvers[3]({ hits: mkHits(70, 6), total: 6 }));
       expect(api.other.hits).toHaveLength(6);
     } finally {
@@ -268,9 +268,9 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
     // ENGINE's answer, not a locally filtered count.
     await mount();
     await act(async () => resolvers[0]({ hits: mkHits(0, 50), total: 500 }));
-    expect(api.workspace.hits).toHaveLength(50);
-    expect(api.workspace.total).toBe(500);
-    expect(api.workspace.hasMore).toBe(true);
+    expect(api.project.hits).toHaveLength(50);
+    expect(api.project.total).toBe(500);
+    expect(api.project.hasMore).toBe(true);
   });
 
   it("the first-page flag: true while either lane's page zero rides, gone when both land", async () => {
@@ -296,7 +296,7 @@ describe("useSessionsBrowser — two folder-scoped engines", () => {
       expect(api.firstPagePending).toBe(true);
       expect(api.other.hits).toHaveLength(2);
 
-      // The WORKSPACE lane's new page lands: still pending — the
+      // The PROJECT lane's new page lands: still pending — the
       // other's page zero rides.
       await act(async () => resolvers[2]({ hits: mkHits(60, 5), total: 5 }));
       expect(api.firstPagePending).toBe(true);

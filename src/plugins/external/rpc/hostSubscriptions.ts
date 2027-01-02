@@ -26,8 +26,8 @@ export function createHostSubscriptions(
   // How to attach each channel to the real context. Adding a channel is one
   // line here; the dispatch validates the name before it reaches us.
   const attach: Record<string, () => Disposable> = {
-    workspaceClosed: () =>
-      ctx.events.onWorkspaceClosed((e) => push("workspaceClosed", e)),
+    projectClosed: () =>
+      ctx.events.onProjectClosed((e) => push("projectClosed", e)),
     paneSelected: () =>
       ctx.events.onPaneSelected((e) => push("paneSelected", e)),
     deckChanged: () => ctx.events.onDeckChanged(() => push("deckChanged", undefined)),

@@ -10,7 +10,7 @@ export function deckNoticeWords(notice: DeckNotice): { title: string; body: stri
   switch (notice.kind) {
     case "tooOld":
       // Honest about what follows: the file is kept as it was, but the next
-      // ordinary launch lets go of what KeepDeck keeps for workspaces the
+      // ordinary launch lets go of what KeepDeck keeps for projects the
       // deck no longer names — putting the old file back later does not
       // bring those back. Task boards are kept.
       return {

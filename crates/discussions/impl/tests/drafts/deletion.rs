@@ -150,7 +150,7 @@ fn only_the_author_deletes_a_comment_and_its_thread_goes_on_without_the_text() {
 
     // A link from before and both of its readings.
     let link = ReviewLink {
-        workspace: "workspace".into(),
+        project: "workspace".into(),
         review_uid: uid.clone(),
         publication_id: batch.id.clone(),
     };

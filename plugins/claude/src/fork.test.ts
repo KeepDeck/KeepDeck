@@ -45,7 +45,7 @@ function fakeStore(files: string[], ids = ["F", "T"]) {
 
 const input = (over: Partial<ForkPlanInput> = {}): ForkPlanInput => ({
   paneId: "pane-1",
-  workspace: { id: "ws-1", instance: "i-1" },
+  project: { id: "ws-1", instance: "i-1" },
   cwd: "/repo/wt_2.x",
   sessionId: "S",
   sourceCwd: "/old/worktree",

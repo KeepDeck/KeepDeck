@@ -13,10 +13,10 @@ use crate::terminal_core::recording::RecordingWindow;
 use crate::terminal_core::tests::NoClipboard;
 use crate::terminal_core::TerminalCore;
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{PaneId, PermitId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::machine::{Event, LaunchOwner, LeaseAsk, Load};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, ProjectFacts};
 use keepdeck_lifecycle_api::{ModelChoice, SessionId};
 use keepdeck_pty_sessions::domain::mode::{Refused, SessionMode, Writer};
 use keepdeck_pty_sessions::domain::screens::Screens;
@@ -27,8 +27,8 @@ use keepdeck_pty_sessions::infrastructure::sessions::NotDriven;
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(crate) fn ws() -> WorkspaceId {
-    WorkspaceId("ws-a".into())
+pub(crate) fn test_project_id() -> ProjectId {
+    ProjectId("ws-a".into())
 }
 
 /// The home a copy on `home` would own.
@@ -39,9 +39,9 @@ fn claimed(home: &std::path::Path) -> crate::single::Owned {
 
 fn deck(cwd: &str) -> DeckFacts {
     DeckFacts {
-        workspaces: vec![WorkspaceFacts {
+        projects: vec![ProjectFacts {
             mark: None,
-            id: ws(),
+            id: test_project_id(),
             name: "app".into(),
             folders: vec![crate::lifecycle::testing::folder("root", cwd)],
             worktree_base: None,
@@ -109,7 +109,7 @@ impl Rig {
     }
 
     pub(crate) async fn permit(&self, pane: u64) -> PermitId {
-        let lease = LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Pane { pane: PaneId(pane) }, dir: Some(Dir::new(&self.cwd)) };
+        let lease = LeaseAsk::Launch { project: test_project_id(), owner: LaunchOwner::Pane { pane: PaneId(pane) }, dir: Some(Dir::new(&self.cwd)) };
         match self.lifecycle().request(|ask| Event::Lease { ask, lease }).await {
             Response::Replied(Answer::Leased { permit }) => permit,
             other => panic!("no permit: {other:?}"),

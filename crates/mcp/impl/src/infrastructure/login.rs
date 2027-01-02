@@ -17,7 +17,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 pub struct McpLoginRequest {
     attempt: String,
-    workspace: Option<String>,
+    project: Option<String>,
     url: String,
     previous: Option<String>,
     saved_name: Option<String>,
@@ -74,9 +74,9 @@ impl Logins {
         }
     }
 
-    pub fn forget(&self, ws: &str) {
-        for (workspace, token) in self.0.lock().unwrap().values() {
-            if workspace.as_deref() == Some(ws) {
+    pub fn forget(&self, project: &str) {
+        for (owner, token) in self.0.lock().unwrap().values() {
+            if owner.as_deref() == Some(project) {
                 token.cancel();
             }
         }
@@ -95,7 +95,7 @@ impl Logins {
             if active.contains_key(&key) {
                 return McpLoginResult::Invalid;
             }
-            active.insert(key.clone(), (request.workspace.clone(), cancel.clone()));
+            active.insert(key.clone(), (request.project.clone(), cancel.clone()));
         }
         let result = tokio::select! {
             biased;
@@ -112,12 +112,12 @@ async fn authorize(
     req: McpLoginRequest,
     open: impl FnOnce(String) -> Result<(), Error> + Send,
 ) -> Result<McpLoginResult, Error> {
-    let ws = req.workspace.as_deref();
-    let original = accounts.original(ws, req.saved_name.as_deref())?;
+    let project = req.project.as_deref();
+    let original = accounts.original(project, req.saved_name.as_deref())?;
     let (granted, extra) = match req
         .previous
         .as_deref()
-        .map(|id| accounts.status(ws, &req.url, id))
+        .map(|id| accounts.status(project, &req.url, id))
     {
         Some(McpLoginResult::Account { granted, extra, .. }) => (granted, extra),
         _ => (vec![], vec![]),
@@ -150,7 +150,7 @@ async fn authorize(
     };
     let credentials = oauth::login(&req.url, scopes, open).await?;
     let granted = credentials.scopes();
-    let id = accounts.stage_from(ws, req.url, req.previous, credentials, original)?;
+    let id = accounts.stage_from(project, req.url, req.previous, credentials, original)?;
     let owner = accounts.clone();
     let pending = id.clone();
     tokio::spawn(async move {

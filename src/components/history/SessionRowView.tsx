@@ -150,7 +150,7 @@ export function SessionRowActions({
 
 /**
  * The ONE row component both sessions tracks render. The tracks differ
- * by which side of the workspace boundary a session sits on — never by
+ * by which side of the project boundary a session sits on — never by
  * markup: the skeleton (glyph, name+snippet, actions, the meta line) is
  * this component, and a source's silence is an empty meta part, not a
  * different template. The serialization guard in the suite pins that.

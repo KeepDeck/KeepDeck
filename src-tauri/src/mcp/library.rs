@@ -1,6 +1,6 @@
 //! The user's library of MCP servers: the bytes on disk, and nothing else.
 //!
-//! `<home>/mcp/library/{global,ws/<wsId>}/<name>.json` — one file per server,
+//! `<home>/mcp/library/{global,ws/<projectId>}/<name>.json` — one file per server,
 //! the way the skills library keeps one directory per skill; the NAME is the
 //! filename, so the two can never drift. The webview owns the schema (what a
 //! server body is, what makes a name acceptable to every client); this side
@@ -55,7 +55,7 @@ impl McpLibraryLock {
 }
 
 /// One write into a scope: under the library's lock, the commit gate asked
-/// first — a closed agent writes nowhere, and a forgotten workspace's scope,
+/// first — a closed agent writes nowhere, and a forgotten project's scope,
 /// which its forgetting removes under this same lock, takes nothing more.
 fn write_in(
     lock: &McpLibraryLock,
@@ -63,11 +63,11 @@ fn write_in(
     root: &Path,
     writer: Option<&Source>,
     scope: &str,
-    ws_id: Option<&str>,
+    project_id: Option<&str>,
     write: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), String> {
-    gate.write_under(&lock.0, writer, ws_id, || {
-        let dir = scope_dir(root, scope, ws_id)?;
+    gate.write_under(&lock.0, writer, project_id, || {
+        let dir = scope_dir(root, scope, project_id)?;
         write(&dir).map_err(|e| e.to_string())
     })
 }
@@ -79,7 +79,7 @@ fn write_in(
 #[serde(rename_all = "camelCase")]
 pub struct McpServerDto {
     pub scope: String,
-    pub ws_id: Option<String>,
+    pub project_id: Option<String>,
     pub name: String,
     pub content: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -87,10 +87,10 @@ pub struct McpServerDto {
 }
 
 /// The directory a scope stores its servers in.
-pub(super) fn scope_dir(root: &Path, scope: &str, ws_id: Option<&str>) -> Result<PathBuf, String> {
-    match (scope, ws_id) {
-        ("global", None) | ("workspace", Some(_)) => directory(root, ws_id).map_err(|e| e.to_string()),
-        _ => Err(format!("invalid scope: {scope:?} (wsId {ws_id:?})")),
+pub(super) fn scope_dir(root: &Path, scope: &str, project_id: Option<&str>) -> Result<PathBuf, String> {
+    match (scope, project_id) {
+        ("global", None) | ("project", Some(_)) => directory(root, project_id).map_err(|e| e.to_string()),
+        _ => Err(format!("invalid scope: {scope:?} (projectId {project_id:?})")),
     }
 }
 
@@ -98,7 +98,7 @@ fn server_file(scope_dir: &Path, name: &str) -> PathBuf {
     scope_dir.join(format!("{name}.{SERVER_FILE_EXT}"))
 }
 
-/// Every server in the library, global scope first, then workspaces, names
+/// Every server in the library, global scope first, then projects, names
 /// alphabetical — a deterministic order the UI can render as-is.
 pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
     let mut out = Vec::new();
@@ -106,18 +106,18 @@ pub(super) fn list(root: &Path) -> io::Result<Vec<McpServerDto>> {
         out.push(McpServerDto {
             login: None,
             scope: "global".into(),
-            ws_id: None,
+            project_id: None,
             name,
             content,
         });
     }
-    for ws in keepdeck_fs::sorted_dirs(&root.join("ws"))? {
-        let ws_id = ws.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for (name, content) in scope_servers(&ws)? {
+    for project in keepdeck_fs::sorted_dirs(&root.join("ws"))? {
+        let project_id = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        for (name, content) in scope_servers(&project)? {
             out.push(McpServerDto {
                 login: None,
-                scope: "workspace".into(),
-                ws_id: Some(ws_id.clone()),
+                scope: "project".into(),
+                project_id: Some(project_id.clone()),
                 name,
                 content,
             });
@@ -249,20 +249,20 @@ fn same_file(a: &Path, b: &Path) -> io::Result<bool> {
     }
 }
 
-/// Forget a workspace's whole library scope. Workspace ids are REUSED slots,
+/// Forget a project's whole library scope. Project ids are REUSED slots,
 /// so a scope left behind would be inherited — servers, tokens and all — by
-/// the next workspace to take the id. Missing is fine.
-pub(super) fn forget_workspace(root: &Path, ws_id: &str) -> io::Result<()> {
-    require_safe(ws_id, "workspace id").map_err(io::Error::other)?;
-    match fs::remove_dir_all(root.join("ws").join(ws_id)) {
+/// the next project to take the id. Missing is fine.
+pub(super) fn forget_project(root: &Path, project_id: &str) -> io::Result<()> {
+    require_safe(project_id, "project id").map_err(io::Error::other)?;
+    match fs::remove_dir_all(root.join("ws").join(project_id)) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         other => other,
     }
 }
 
-/// Drop the scopes of workspaces that no longer exist — the crash path,
-/// where the deck never got to call [`forget_workspace`] and the next
-/// workspace to take a freed id would inherit the scope. One stubborn
+/// Drop the scopes of projects that no longer exist — the crash path,
+/// where the deck never got to call [`forget_project`] and the next
+/// project to take a freed id would inherit the scope. One stubborn
 /// directory does not keep the rest, and is said.
 pub(super) fn prune(root: &Path, live: &[String]) -> io::Result<()> {
     let dead = keepdeck_fs::sorted_dirs(&root.join("ws"))?
@@ -271,16 +271,16 @@ pub(super) fn prune(root: &Path, live: &[String]) -> io::Result<()> {
     keepdeck_fs::remove_each(dead, |dir| fs::remove_dir_all(dir))
 }
 
-/// One closed workspace's scope goes, under the library's lock.
-pub(crate) fn forget_scope(lock: &McpLibraryLock, ws_id: &str) -> Result<(), String> {
+/// One closed project's scope goes, under the library's lock.
+pub(crate) fn forget_scope(lock: &McpLibraryLock, project_id: &str) -> Result<(), String> {
     let _held = lock.hold();
     let root = library_root()?;
-    let dir = scope_dir(&root, "workspace", Some(ws_id))?;
-    lock.2.forget(ws_id);
-    lock.1.forget(&dir, || forget_workspace(&root, ws_id)).map_err(|e| e.to_string())
+    let dir = scope_dir(&root, "project", Some(project_id))?;
+    lock.2.forget(project_id);
+    lock.1.forget(&dir, || forget_project(&root, project_id)).map_err(|e| e.to_string())
 }
 
-/// Keep only the `live` workspaces' scopes, under the library's lock.
+/// Keep only the `live` projects' scopes, under the library's lock.
 pub(crate) fn retain_scopes(lock: &McpLibraryLock, live: &[String]) -> Result<(), String> {
     let _held = lock.hold();
     let pruned = prune(&library_root()?, live);
@@ -315,9 +315,9 @@ pub fn mcp_login_discard(lock: tauri::State<'_, McpLibraryLock>, id: String) {
 }
 
 #[tauri::command(async)]
-pub fn mcp_login_status(lock: tauri::State<'_, McpLibraryLock>, workspace: Option<String>,
+pub fn mcp_login_status(lock: tauri::State<'_, McpLibraryLock>, project: Option<String>,
     url: String, id: String) -> McpLoginResult {
-    lock.1.status(workspace.as_deref(), &url, &id)
+    lock.1.status(project.as_deref(), &url, &id)
 }
 
 /// Every server in the library, in the order [`list`] gives.
@@ -326,7 +326,7 @@ pub fn mcp_library_list(lock: tauri::State<'_, McpLibraryLock>) -> Result<Vec<Mc
     let _held = lock.hold();
     let mut rows = list(&library_root()?).map_err(|e| e.to_string())?;
     for row in &mut rows {
-        row.login = lock.1.summary(row.ws_id.as_deref(), &row.content);
+        row.login = lock.1.summary(row.project_id.as_deref(), &row.content);
     }
     Ok(rows)
 }
@@ -366,14 +366,14 @@ pub fn mcp_library_save<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     name: String,
     content: ServerWrite,
     expect_new: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
     let (lock, gate) = (app.state::<McpLibraryLock>(), app.state::<Gate>());
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, project_id.as_deref(), |dir| {
         let content = content.resolve(dir, &name)?;
         lock.1.commit(dir, &name, Some(&content), writer.is_some(), || {
             if expect_new {
@@ -392,10 +392,10 @@ pub fn mcp_library_delete(
     gate: tauri::State<'_, Gate>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     name: String,
 ) -> Result<(), String> {
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, project_id.as_deref(), |dir| {
         lock.1.commit(dir, &name, None, writer.is_some(), || delete(dir, &name))
     })
 }
@@ -407,11 +407,11 @@ pub fn mcp_library_rename(
     gate: tauri::State<'_, Gate>,
     writer: Option<Source>,
     scope: String,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     from: String,
     to: String,
 ) -> Result<(), String> {
-    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, ws_id.as_deref(), |dir| {
+    write_in(&lock, &gate, &library_root()?, writer.as_ref(), &scope, project_id.as_deref(), |dir| {
         lock.1.rename(dir, &from, &to, || rename(dir, &from, &to))
     })
 }
@@ -430,7 +430,7 @@ mod tests {
         root.join("global")
     }
 
-    fn ws(root: &Path, id: &str) -> PathBuf {
+    fn project(root: &Path, id: &str) -> PathBuf {
         root.join("ws").join(id)
     }
 
@@ -442,43 +442,43 @@ mod tests {
         let gate = forget.gate();
         forget.forget("ws-gone");
         forget.forget("pane-7");
-        let closed = Source { workspace: "ws-1".into(), team: None, pane: Some("pane-7".into()) };
-        let into = |writer: Option<&Source>, ws_id: &str| {
-            write_in(&lock, &gate, &root, writer, "workspace", Some(ws_id), |dir| save(dir, "git", "{}"))
+        let closed = Source { project: "ws-1".into(), team: None, pane: Some("pane-7".into()) };
+        let into = |writer: Option<&Source>, project_id: &str| {
+            write_in(&lock, &gate, &root, writer, "project", Some(project_id), |dir| save(dir, "git", "{}"))
         };
         assert!(into(None, "ws-gone").unwrap_err().contains("closed"));
         assert!(into(Some(&closed), "ws-1").is_err());
-        assert!(!ws(&root, "ws-gone").exists() && !ws(&root, "ws-1").exists(), "nothing written");
-        into(None, "ws-1").expect("the person writes into a live workspace");
-        assert!(ws(&root, "ws-1").join("git.json").is_file());
+        assert!(!project(&root, "ws-gone").exists() && !project(&root, "ws-1").exists(), "nothing written");
+        into(None, "ws-1").expect("the person writes into a live project");
+        assert!(project(&root, "ws-1").join("git.json").is_file());
     }
 
     #[test]
-    fn save_list_roundtrip_orders_global_before_workspaces() {
+    fn save_list_roundtrip_orders_global_before_projects() {
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-2"), "github", "{ws two}").unwrap();
+        save(&project(&root, "ws-2"), "github", "{project two}").unwrap();
         save(&global(&root), "github", "{global github}").unwrap();
         save(&global(&root), "fs", "{global fs}").unwrap();
 
         let all = list(&root).unwrap();
         let brief: Vec<(&str, Option<&str>, &str)> = all
             .iter()
-            .map(|s| (s.scope.as_str(), s.ws_id.as_deref(), s.name.as_str()))
+            .map(|s| (s.scope.as_str(), s.project_id.as_deref(), s.name.as_str()))
             .collect();
         assert_eq!(
             brief,
             vec![
                 ("global", None, "fs"),
                 ("global", None, "github"),
-                ("workspace", Some("ws-2"), "github"),
+                ("project", Some("ws-2"), "github"),
             ]
         );
         assert_eq!(all[1].content, "{global github}");
 
         // The wire shape the webview reads — pin the camelCase field.
         let json = serde_json::to_value(&all[2]).unwrap();
-        assert_eq!(json["wsId"], "ws-2");
-        assert_eq!(json["scope"], "workspace");
+        assert_eq!(json["projectId"], "ws-2");
+        assert_eq!(json["scope"], "project");
     }
 
     #[test]
@@ -523,8 +523,8 @@ mod tests {
         // parent to 0700 — so the library sets its own walls.
         use std::os::unix::fs::PermissionsExt;
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-1"), "github", "{}").unwrap();
-        for dir in [root.clone(), root.join("ws"), ws(&root, "ws-1")] {
+        save(&project(&root, "ws-1"), "github", "{}").unwrap();
+        for dir in [root.clone(), root.join("ws"), project(&root, "ws-1")] {
             let mode = fs::metadata(&dir).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700, "{}", dir.display());
         }
@@ -536,8 +536,8 @@ mod tests {
         for bad in ["", "../evil", "a/b", ".hidden", "-lead", &"x".repeat(65)] {
             assert!(save(&global(&root), bad, "{}").is_err(), "accepted {bad:?}");
         }
-        assert!(scope_dir(&root, "workspace", Some("../up")).is_err());
-        assert!(scope_dir(&root, "workspace", None).is_err());
+        assert!(scope_dir(&root, "project", Some("../up")).is_err());
+        assert!(scope_dir(&root, "project", None).is_err());
         assert!(scope_dir(&root, "other", None).is_err());
     }
 
@@ -579,23 +579,23 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_a_workspace_takes_its_scope_and_nothing_else() {
+    fn forgetting_a_project_takes_its_scope_and_nothing_else() {
         // Ids are reused slots: a scope left behind would hand the next
-        // workspace with this id the old one's servers and tokens.
+        // project with this id the old one's servers and tokens.
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-1"), "github", "{token}").unwrap();
-        save(&ws(&root, "ws-2"), "fs", "{}").unwrap();
+        save(&project(&root, "ws-1"), "github", "{token}").unwrap();
+        save(&project(&root, "ws-2"), "fs", "{}").unwrap();
         save(&global(&root), "shared", "{}").unwrap();
 
-        forget_workspace(&root, "ws-1").unwrap();
+        forget_project(&root, "ws-1").unwrap();
         let all = list(&root).unwrap();
         let brief: Vec<(&str, &str)> =
             all.iter().map(|s| (s.scope.as_str(), s.name.as_str())).collect();
-        assert_eq!(brief, vec![("global", "shared"), ("workspace", "fs")]);
-        assert!(!ws(&root, "ws-1").exists());
+        assert_eq!(brief, vec![("global", "shared"), ("project", "fs")]);
+        assert!(!project(&root, "ws-1").exists());
 
-        forget_workspace(&root, "ws-1").unwrap(); // absence is fine
-        assert!(forget_workspace(&root, "../global").is_err());
+        forget_project(&root, "ws-1").unwrap(); // absence is fine
+        assert!(forget_project(&root, "../global").is_err());
         assert!(global(&root).join("shared.json").exists());
     }
 
@@ -641,12 +641,12 @@ mod tests {
     }
 
     #[test]
-    fn pruning_drops_the_scopes_of_workspaces_that_are_gone() {
-        // The crash path: the deck never got to forget the workspace, and its
+    fn pruning_drops_the_scopes_of_projects_that_are_gone() {
+        // The crash path: the deck never got to forget the project, and its
         // id will be handed to the next one.
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-1"), "github", "{token}").unwrap();
-        save(&ws(&root, "ws-2"), "fs", "{}").unwrap();
+        save(&project(&root, "ws-1"), "github", "{token}").unwrap();
+        save(&project(&root, "ws-2"), "fs", "{}").unwrap();
         save(&global(&root), "shared", "{}").unwrap();
 
         prune(&root, &["ws-2".to_string()]).unwrap();
@@ -657,9 +657,9 @@ mod tests {
             .collect();
         assert_eq!(
             brief,
-            vec![("global".to_string(), "shared".to_string()), ("workspace".to_string(), "fs".to_string())]
+            vec![("global".to_string(), "shared".to_string()), ("project".to_string(), "fs".to_string())]
         );
-        // No workspaces at all is a pass over nothing, not an error.
+        // No projects at all is a pass over nothing, not an error.
         prune(&root.join("elsewhere"), &[]).unwrap();
     }
 }

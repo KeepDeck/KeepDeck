@@ -24,7 +24,7 @@ describe("rootSelection", () => {
   it("labels the host's places and lands on the highlight's, by id", () => {
     const { targets, input } = projectRoots({
       places: [{ id: "one#1", cwd: "/wt/one", branch: "topic" }, { id: "two#1", cwd: "/wt/two" }, { id: "repo#1", cwd: "/repo" }],
-      workspace: { cwd: "/repo", panes: [{ id: "shared", cwd: "/wt/one" }] },
+      project: { cwd: "/repo", panes: [{ id: "shared", cwd: "/wt/one" }] },
       selectedPaneId: "shared",
     });
     expect(targets.map(({ value, label }) => [value, label])).toEqual([["one#1", "topic"], ["two#1", "wt/two"], ["repo#1", "Project folder"]]);
@@ -34,7 +34,7 @@ describe("rootSelection", () => {
   it("falls back on a project's only folder, never on one of several, and drops an ended attachment", () => {
     const a = { id: "a#1", cwd: "/a" }, b = { id: "b#1", cwd: "/b" };
     const at = (cwd: string | undefined, selectedPaneId: string | null, places = [a, b]) => projectRoots({
-      places, workspace: { cwd, panes: [{ id: "old", cwd: "/a" }, { id: "new", cwd: "/b" }] }, selectedPaneId,
+      places, project: { cwd, panes: [{ id: "old", cwd: "/a" }, { id: "new", cwd: "/b" }] }, selectedPaneId,
     }).input;
     const alone = initialRootSelection(at("/a", null, [a]));
     expect(alone.target).toBe("a#1");
@@ -49,13 +49,13 @@ describe("rootSelection", () => {
     expect(followRootSelection(picked, at(undefined, null, [a, { ...b, id: "b#2" }])).target).toBeUndefined();
   });
 
-  it("starts on the highlight's directory, or the workspace folder", () => {
+  it("starts on the highlight's directory, or the project folder", () => {
     expect(initialRootSelection(input({ selectedPaneId: "p1" }))).toEqual({
       target: "/wt/one",
       seenSelected: "p1",
     });
     expect(initialRootSelection(input({}))).toMatchObject({ target: "/repo", seenSelected: null });
-    // A highlighted pane with no directory yet lands on the workspace folder.
+    // A highlighted pane with no directory yet lands on the project folder.
     expect(initialRootSelection(input({ selectedPaneId: "p3" })).target).toBe("/repo");
   });
 

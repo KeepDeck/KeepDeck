@@ -85,12 +85,12 @@ export function createModelCatalogs(agents: ModelsAgentsPort, doors: ModelCatalo
     }
   };
 
-  const read = async ({ agent, workspace, cwd }: ModelsPlace) => {
+  const read = async ({ agent, project, cwd }: ModelsPlace) => {
     try {
       const version = await doors.cliVersion(agent);
       const hook = hookOf(agent);
       if (!hook) return null;
-      const catalog = readModelCatalog(await hook({ workspace, cwd, ...(version ? { cliVersion: version } : {}) }));
+      const catalog = readModelCatalog(await hook({ project, cwd, ...(version ? { cliVersion: version } : {}) }));
       note(agent, catalog ? "read" : "unreadable", "the answer is no list of models");
       return catalog && { catalog, version };
     } catch (error) {

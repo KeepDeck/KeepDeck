@@ -9,7 +9,7 @@ import type { UsagePeriod } from "../../ipc/generated/usage/UsagePeriod";
 import type { UsageQuestion } from "../../ipc/generated/usage/UsageQuestion";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
-import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import type { ProjectIdentity } from "../../ipc/generated/usage/ProjectIdentity";
 import { localDayFromOrdinal, localDayName } from "./calendar";
 import { isPreset, type StatsPeriod } from "./statsPeriods";
 import { TAB_SPECS } from "./statsTabs";
@@ -38,7 +38,7 @@ export const CALENDAR_WEEKS = 18;
 
 export interface Picked {
   period: StatsPeriod;
-  workspace: WorkspaceIdentity | null;
+  project: ProjectIdentity | null;
   measure: UsageMeasure;
   /** How Breakdown groups. */
   dimension: UsageGrouping;
@@ -50,22 +50,22 @@ export interface Picked {
   week: number | null;
 }
 
-/** What Breakdown can group by. Inside one workspace a group per workspace
+/** What Breakdown can group by. Inside one project a group per project
  * would only repeat the pick. */
-export function groupingsIn(workspace: WorkspaceIdentity | null): readonly UsageGrouping[] {
-  return workspace === null ? GROUPINGS : GROUPINGS.filter((by) => by !== "workspace");
+export function groupingsIn(project: ProjectIdentity | null): readonly UsageGrouping[] {
+  return project === null ? GROUPINGS : GROUPINGS.filter((by) => by !== "project");
 }
 
-const GROUPINGS: readonly UsageGrouping[] = ["workspace", "team", "agent", "model", "session"];
+const GROUPINGS: readonly UsageGrouping[] = ["project", "team", "agent", "model", "session"];
 
 /** What it then groups by: the pick, or where that is not on offer the
  * sessions themselves. */
-export function groupingIn(workspace: WorkspaceIdentity | null, picked: UsageGrouping): UsageGrouping {
-  return groupingsIn(workspace).includes(picked) ? picked : "session";
+export function groupingIn(project: ProjectIdentity | null, picked: UsageGrouping): UsageGrouping {
+  return groupingsIn(project).includes(picked) ? picked : "session";
 }
 
 /** Everything the tab shows of the figures, asked together. A tab that
- * narrows to a workspace asks for the menu too while it is shut: it would
+ * narrows to a project asks for the menu too while it is shut: it would
  * open empty otherwise. */
 export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
   const menu: UsageQuestion = { kind: "menu", span: spanOf(picked.period), measure: picked.measure };
@@ -77,16 +77,16 @@ export function tabQuestions(tab: StatsTab, picked: Picked): UsageQuestion[] {
 }
 
 /** Each grouping once: the legend of the chart names every agent, and inside
- * one workspace, where a list of workspaces would only repeat the pick, the
+ * one project, where a list of projects would only repeat the pick, the
  * list of agents reads the same answer. */
-function overviewQuestions({ period, workspace: scope, measure }: Picked): UsageQuestion[] {
+function overviewQuestions({ period, project: scope, measure }: Picked): UsageQuestion[] {
   const of = { span: spanOf(period), scope, measure };
   const groups = { kind: "groups", within: null, compare: false, ...of } as const;
   const top = { kind: "top", n: LIST_TOP } as const;
   return [
     { kind: "totals", ...of, compare: true },
     ...(scope === null
-      ? ([{ ...groups, by: "workspace", list: top }, { ...groups, by: "agent", list: { kind: "every" } }] as const)
+      ? ([{ ...groups, by: "project", list: top }, { ...groups, by: "agent", list: { kind: "every" } }] as const)
       : ([{ ...groups, by: "agent", list: { kind: "everyAndTop", n: LIST_TOP } }] as const)),
     { ...groups, by: "model", list: top },
     { kind: "timeline", step: stepOf(period), ...of },
@@ -95,7 +95,7 @@ function overviewQuestions({ period, workspace: scope, measure }: Picked): Usage
 
 /** The table's groups, and the sessions of the opened one beside them: of one
  * reply, so that they add up. The totals are for the notes under it. */
-function breakdownQuestions({ period, workspace: scope, measure, dimension, opened }: Picked): UsageQuestion[] {
+function breakdownQuestions({ period, project: scope, measure, dimension, opened }: Picked): UsageQuestion[] {
   const of = { span: spanOf(period), scope, measure };
   const by = groupingIn(scope, dimension);
   const list = { kind: "every" } as const;
@@ -107,7 +107,7 @@ function breakdownQuestions({ period, workspace: scope, measure, dimension, open
 }
 
 /** A week and the calendar it sits in, of one reply, so that they agree. Of
- * every workspace, whichever is picked. How near the next badges are is about
+ * every project, whichever is picked. How near the next badges are is about
  * now: a past week does not ask it. */
 function weeklyQuestions({ week, measure }: Picked): UsageQuestion[] {
   const monday = week === null ? null : localDayFromOrdinal(week);
@@ -190,7 +190,7 @@ export function openedOf(reply: UsageReply | null): Answered<"groups"> | null {
 /** A tab whose figures are the core's answers. */
 export type FiguresTab = Exclude<StatsTab, "limits">;
 
-/** The workspaces to choose from. */
+/** The projects to choose from. */
 export function menuOf(reply: UsageReply | null): Answered<"menu"> | null {
   return reply?.answers.find((answer): answer is Answered<"menu"> => answer.found.kind === "menu") ?? null;
 }

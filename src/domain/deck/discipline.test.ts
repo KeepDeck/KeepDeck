@@ -3,7 +3,7 @@
  * `roots.ts`, and nothing in `src/app` or `src/domain` spells its own.
  *
  * A guard, not a proof. It catches the two shapes a copy has taken — the
- * coalescence `?? ws.folders[0]` and the ternary on the attached variant — and it
+ * coalescence `?? project.folders[0]` and the ternary on the attached variant — and it
  * is deliberately narrow: `||`, a re-invented rule, or a fallback moved into
  * a helper all walk past it. What it buys is that every copy has to be made
  * on purpose and named here.
@@ -15,8 +15,8 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 
 const COPIES = [
-  /\?\?\s*(?:(?:ws|workspace)\.)?folders\[0\]/,
-  /kind === "attached"\s*\?\s*[\w.]+\.cwd\s*:\s*(?:(?:ws|workspace)\.)?folders\[0\]/,
+  /\?\?\s*(?:(?:project|project)\.)?folders\[0\]/,
+  /kind === "attached"\s*\?\s*[\w.]+\.cwd\s*:\s*(?:(?:project|project)\.)?folders\[0\]/,
 ];
 
 function productionSources(area: "app" | "domain"): string[] {

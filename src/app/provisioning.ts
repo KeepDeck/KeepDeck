@@ -22,7 +22,7 @@ export interface ProvisionCallbacks {
 }
 
 /** The runner's sinks for creates a TEAM asked for: the deck's team
- * provisioning actions for `wsId`, keyed by team id. Both no-op inside the
+ * provisioning actions for `projectId`, keyed by team id. Both no-op inside the
  * reducer when the team was dissolved mid-create. A team is abandoned
  * once it is out of the deck — or once a confirmed close HOLDS it
  * (`closing`): the team is still there while that close waits for this
@@ -31,21 +31,21 @@ export interface ProvisionCallbacks {
 export function provisionTeamsInto(
   deck: {
     resolveTeamProvisioning(
-      wsId: string,
+      projectId: string,
       teamId: string,
       worktree: { cwd: string; branch: string },
     ): void;
-    setTeamProvisioningError(wsId: string, teamId: string, error: string | null): void;
+    setTeamProvisioningError(projectId: string, teamId: string, error: string | null): void;
     /** Is this team still in the deck? Read live — the create outlives the
      * render that started it. */
-    hasTeam(wsId: string, teamId: string): boolean;
+    hasTeam(projectId: string, teamId: string): boolean;
   },
-  wsId: string,
+  projectId: string,
   closing: (teamId: string) => boolean = () => false,
 ): ProvisionCallbacks {
   return {
-    onResolved: (teamId, worktree) => deck.resolveTeamProvisioning(wsId, teamId, worktree),
-    onFailed: (teamId, error) => deck.setTeamProvisioningError(wsId, teamId, error),
-    abandoned: (teamId) => !deck.hasTeam(wsId, teamId) || closing(teamId),
+    onResolved: (teamId, worktree) => deck.resolveTeamProvisioning(projectId, teamId, worktree),
+    onFailed: (teamId, error) => deck.setTeamProvisioningError(projectId, teamId, error),
+    abandoned: (teamId) => !deck.hasTeam(projectId, teamId) || closing(teamId),
   };
 }

@@ -59,13 +59,13 @@ pub(super) fn serve_artifact(
     // The artifact's own events endpoint, absolute — built by the caller,
     // which owns the url grammar.
     events_url: &str,
-    ws: &str,
+    project: &str,
     manifest: &Manifest,
     slug: &str,
     version: Option<u64>,
 ) {
     let n = version.unwrap_or_else(|| manifest.versions.last().map(|v| v.n).unwrap_or(1));
-    let Some(bytes) = read_version_bytes(root, ws, slug, manifest, n) else {
+    let Some(bytes) = read_version_bytes(root, project, slug, manifest, n) else {
         let _ = respond(stream, crate::http::Status::NotFound, MIME_HTML, b"version unavailable");
         return;
     };
@@ -105,12 +105,12 @@ pub(super) fn serve_artifact(
 pub(super) fn serve_export(
     stream: &mut TcpStream,
     root: &Path,
-    ws: &str,
+    project: &str,
     manifest: &Manifest,
     slug: &str,
 ) {
     let n = manifest.versions.last().map(|v| v.n).unwrap_or(1);
-    let Some(bytes) = read_version_bytes(root, ws, slug, manifest, n) else {
+    let Some(bytes) = read_version_bytes(root, project, slug, manifest, n) else {
         let _ = respond(stream, crate::http::Status::NotFound, MIME_HTML, b"version unavailable");
         return;
     };
@@ -140,13 +140,13 @@ pub(super) fn serve_export(
     ]);
 }
 
-/// The workspace index (B7's template, zero-JS): a directory, not a
+/// The project index (B7's template, zero-JS): a directory, not a
 /// canvas — every interpolation escapes, links to artifact pages and
 /// export routes, refresh = browser reload.
-pub(super) fn serve_index(stream: &mut TcpStream, root: &Path, ws: &str) {
+pub(super) fn serve_index(stream: &mut TcpStream, root: &Path, project: &str) {
     let mut entries = String::new();
     let mut any = false;
-    for meta in store_meta(root, ws) {
+    for meta in store_meta(root, project) {
         any = true;
         let slug = escape_html(&meta.id);
         let token = escape_html(&meta.token);

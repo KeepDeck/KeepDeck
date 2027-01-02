@@ -98,7 +98,7 @@ function offerOf({ session, model, quarter, tokens }: UsageRepairRow): UsageRepa
 }
 
 interface LineView {
-  /** Its session, and the workspace if that is known. */
+  /** Its session, and the project if that is known. */
   name: string;
   /** The whole id of the session. */
   title: string;
@@ -139,7 +139,7 @@ export interface RepairView {
 function lineView(row: UsageRepairRow): LineView {
   const time = (at: number) => formatStep(at, "hour");
   return {
-    name: [shortSession(row.session.id), row.place?.workspaceName].filter(Boolean).join(" · "),
+    name: [shortSession(row.session.id), row.place?.projectName].filter(Boolean).join(" · "),
     title: row.session.id,
     about: `${formatLocalDay(row.start, true)}, ${time(row.start)}–${time(row.end)} · ${row.modelName ?? UNKNOWN_MODEL}`,
   };

@@ -99,7 +99,7 @@ async function setup(dialect = dialects[0], prompt = true) {
     { paneOf: (id) => id === terminal ? "pane" : null, state: () => ({ kind: live ? "live" : "exited", session: terminal }),
       subscribe(fn) { processChanged = fn; return () => {}; }, canReport: () => true,
       onSessionBegan(fn) { began = fn; return () => { began = () => {}; }; } },
-    createPaneAttribution({ workspaces: () => deck.getSnapshot().workspaces, reports: () => true, swapSources: () => [] }),
+    createPaneAttribution({ projects: () => deck.getSnapshot().projects, reports: () => true, swapSources: () => [] }),
     { subscribe(fn) { key = fn; return () => { key = () => {}; }; } }, replies.answer, () => released,
     { subscribe(fn) { tell = fn; return () => { tell = () => {}; }; } });
   disposers.push(() => { channel.dispose(); manager.dispose(); });
@@ -123,9 +123,9 @@ async function setup(dialect = dialects[0], prompt = true) {
   released.mockClear();
   const states: string[] = [];
   tracker.subscribe(() => states.push(activity()?.state ?? "absent"));
-  const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", workspaceId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
+  const send = () => manager.send({ roleId: null, team: [], from:{ paneId: "lead", projectId: "ws", label: "Lead", role: "lead", team: { id: "team-1" } },
     toPaneId: "pane", kind: "task", body: "Check the parser" });
-  const bind = (id: string) => deck.dispatch({ type: "setPaneSession", wsId: "ws-1", paneId: "pane",
+  const bind = (id: string) => deck.dispatch({ type: "setPaneSession", projectId: "ws-1", paneId: "pane",
     session: { id, boundAt: "2026-01-01T00:00:00Z" }, at: "2026-01-01T00:00:00Z" });
   const rebind = () => { tracker.sessionChanged("pane"); began("pane"); };
   return { tracker, activity, manager, reply, emit, program, press, bind, rebind, states, send, resolve, reject,

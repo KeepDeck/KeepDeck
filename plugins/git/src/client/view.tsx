@@ -447,14 +447,14 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
     return detach;
   }, [firstDisplay, ready]);
   if (facts.place === "hidden") return null;
-  const { workspace, places } = facts;
+  const { project, places } = facts;
   const head = snapshot?.head ?? scope?.head;
   const current = head?.kind === "branch" && typeof head.branch === "string" ? "refs/heads/" + head.branch : null;
   const name = head && branchLabel(head);
   const directory = selectedPath ? { cwd: selectedPath, name: gitName(selectedPath.split("/").pop() || selectedPath) }
-    : teamId === undefined ? workspace : workspace.teams.find(team => team.id === teamId);
+    : teamId === undefined ? project : project.teams.find(team => team.id === teamId);
   // Nothing stands for a project with no folder or with several.
-  const unchosen = failure === "revoked" && !selectedPath && teamId === undefined && !workspace.cwd;
+  const unchosen = failure === "revoked" && !selectedPath && teamId === undefined && !project.cwd;
   const first = repo && snapshot && workingRows(snapshot.changes)[0];
   const conflicts = first?.kind === "heading" && first.group === "conflict" ? first.count : 0;
   // Opening a form is safe during a read. Its confirmation still needs
@@ -673,12 +673,12 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       </header>
       </Hold>
       {accessOpen && <ReviewAccess git={git} scope={access.scope} changes={assignmentChanges}
-        panes={workspace.panes} close={closeAccess} />}
+        panes={project.panes} close={closeAccess} />}
       {scope?.extent === "folder" && <p className="kdg-note">
         <bdi className="kd-selectable">{directory?.cwd && gitName(directory.cwd)}</bdi> · Only changes in this folder are shown. Open the working tree root for repository actions.
       </p>}
       {failure ? <p className="kdg-note" role="status">{!unchosen ? problems[failure]
-        : places?.length || workspace.teams.some(team => team.cwd) ? "Choose a working directory in Git navigation."
+        : places?.length || project.teams.some(team => team.cwd) ? "Choose a working directory in Git navigation."
         : "This project has no folder for Git to open yet."}</p>
         : watchLost && <p className="kdg-note" role="status">Automatic updates stopped. Refresh to reconnect.</p>}
       {state.worktreeFailure && state.worktreeFailure !== failure &&
@@ -712,7 +712,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       <div className="kdg-workspace">
         <ProjectWorktreesContext.Provider value={switching ? undefined : projectWorktrees}>
         <Hold paused={switching}>
-        {visible && <Navigation workspace={workspace} folders={places} teamId={teamId} scope={catalogScope} selectedPath={selectedPath}
+        {visible && <Navigation workspace={project} folders={places} teamId={teamId} scope={catalogScope} selectedPath={selectedPath}
           openProjectWorktree={catalogScope && !navigationBusy ? openWorktree : undefined} referenceGroups={graph.referenceGroups()}
           onCheckout={canPlan && !navigationBusy ? action => openForm({ type: "branch", action }) : undefined}
           initialFolded={state.folded} onFold={session.fold}
@@ -782,14 +782,14 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             : <BranchForm git={git} worktrees={session.worktrees} snapshot={snapshot} target={target.action} busy={actions.busy}
                 revision={navigationRevision} remotes={remotes?.ok ? remotes.value : undefined}
                 openWorktree={tree => openForm({ type: "worktree", action: { kind: "open", tree } })}
-                workspace={workspace} teamId={teamId} selectedPath={selectedPath} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
+                workspace={project} teamId={teamId} selectedPath={selectedPath} leaving={leaving} close={closeForm} visit={id => activate({ teamId: id })}
                 start={startPlan} />}
         </NavigationForm>}
         <Hold paused={!!state.switching}>
         {snapshot ? reviewingBranch && reviewIdentity ? (
           <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
-            checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
-            snapshot={snapshot} branch={branch} panes={workspace.panes} teams={workspace.teams} changes={assignmentChanges}
+            checkout={reviewInputCheckout(project.id, scope?.checkoutId, reviewIdentity)}
+            snapshot={snapshot} branch={branch} panes={project.panes} teams={project.teams} changes={assignmentChanges}
             copy={copy} invalidate={session.invalidate}
             back={closeBranchReview} />
         ) : (
@@ -854,7 +854,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
                       diffMode={state.diffMode ?? "hunks"} wrap={state.wrap ?? true}
                       setDiffMode={session.setDiffMode} setWrap={session.setWrap}
                       discussion={repo && !state.worktree && !reviewing && !file.unsupported && !lines?.status && file.comparison
-                        ? { git, panes: workspace.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
+                        ? { git, panes: project.panes, copy, inputs: preview.reviewInputs, changes: assignmentChanges } : undefined}
                       path={file.source.path} versionLabel={diffChoice ? direction(diffChoice) : fileLabel(file.source)}
                       closeRef={closeDiff} stepRef={stepChange} onClose={preview.close} />
                     {file.failure ? (
@@ -963,7 +963,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             </div>
           </div>
         ) : state.setup ? (
-          <RepositorySetup key={directoryKey} workspace={workspace} folders={places} selectedPath={selectedPath} teamId={teamId}
+          <RepositorySetup key={directoryKey} workspace={project} folders={places} selectedPath={selectedPath} teamId={teamId}
             cwd={state.setup.cwd} status={state.setupStatus} session={session} />
         ) : null}
         </Hold>
@@ -972,7 +972,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       <GitActivity key={directoryKey} index={state.index} recent={state.recent} loading={loading}
         cancel={session.cancelIndex} refresh={session.refreshProject} showCommit={showCommit} previous={previousHeadAction} />
       {interactive && !switching && menu && <ContextMenu owner={menu.owner} at={menu.point} ariaLabel="Git actions"
-        actions={actionsFor(menu.item, workspace, inspect, item => activate(item, true), copy,
+        actions={actionsFor(menu.item, project, inspect, item => activate(item, true), copy,
           repo?.operation.kind === "none" && head?.kind === "branch" && !navigationBusy && !preview.hasDrafts()
             ? target => { enterBody(); integration.open(target); } : undefined,
           canPlan && !navigationBusy ? { current, tracking: graph.referenceGroups().tracking,

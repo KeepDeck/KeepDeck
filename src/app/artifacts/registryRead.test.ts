@@ -16,15 +16,15 @@ describe("artifactsRegistryReads", () => {
     vi.mocked(artifactVersions).mockResolvedValue([{ n: 1, at: 1, size: 10 }]);
     const reads = artifactsRegistryReads();
 
-    await expect(reads.list({ workspaceId: "ws-1" })).resolves.toEqual([
+    await expect(reads.list({ projectId: "ws-1" })).resolves.toEqual([
       expect.objectContaining({ id: "auth-flow" }),
     ]);
-    expect(artifactList).toHaveBeenCalledWith({ workspaceId: "ws-1" });
+    expect(artifactList).toHaveBeenCalledWith({ projectId: "ws-1" });
 
-    await expect(reads.versions({ workspaceId: "ws-1", slug: "auth-flow" })).resolves.toEqual([
+    await expect(reads.versions({ projectId: "ws-1", slug: "auth-flow" })).resolves.toEqual([
       { n: 1, at: 1, size: 10 },
     ]);
-    expect(artifactVersions).toHaveBeenCalledWith({ workspaceId: "ws-1", slug: "auth-flow" });
+    expect(artifactVersions).toHaveBeenCalledWith({ projectId: "ws-1", slug: "auth-flow" });
 
     // The surface is handed reads and only reads: open, delete and url
     // resolution stay behind this layer's own facades.

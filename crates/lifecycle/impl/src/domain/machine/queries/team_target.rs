@@ -8,10 +8,10 @@ use crate::domain::{
     command::TeamSource,
     dir::Dir,
     doors::{FolderCheck, Inspection, InspectionError, LinkedKey, Observations, Selected},
-    ids::{TeamId, WorkspaceId},
+    ids::{TeamId, ProjectId},
     machine::{capture, create, managed, project, roots, snapshot::Reading, State},
     model::{Refusal, SessionKey, Site},
-    world::{GitIdentity, ProjectFolder, TeamAt, Workspace},
+    world::{GitIdentity, ProjectFolder, TeamAt, Project},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -42,7 +42,7 @@ pub enum ExistingTeamTarget {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct TeamTargetRequest {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     pub team: Option<TeamId>,
     pub folder_id: String,
@@ -136,31 +136,31 @@ fn unavailable(path: &Dir) -> Refusal {
 }
 
 /// The project a request is bound to, while it takes new teams.
-fn bound<'a>(state: &'a State, workspace: &WorkspaceId, instance: &str) -> Result<&'a Workspace, Refusal> {
+fn bound<'a>(state: &'a State, project: &ProjectId, instance: &str) -> Result<&'a Project, Refusal> {
     if !state.open() {
         return Err(Refusal::BarrierUp);
     }
     let reading = Reading::live(state);
-    if let Some(refusal) = capture::workspace_refusal(&reading, workspace) {
+    if let Some(refusal) = capture::project_refusal(&reading, project) {
         return Err(refusal);
     }
-    if !roots::live_binding(state, workspace, instance) {
-        return Err(Refusal::WorkspaceChanged);
+    if !roots::live_binding(state, project, instance) {
+        return Err(Refusal::ProjectChanged);
     }
-    Ok(&state.world.workspaces[workspace])
+    Ok(&state.world.projects[project])
 }
 
 impl TeamTargetRequest {
     // Older pickers name a folder or supply a registration. Resolve their
     // path here. The proof of membership is the same for every caller.
     pub(crate) fn path(&self, state: &State) -> Result<Dir, Refusal> {
-        let project = bound(state, &self.workspace, &self.instance)?;
+        let project = bound(state, &self.project, &self.instance)?;
         let path = match &self.target {
-            ExistingTeamTarget::Main => project.folder(&self.folder_id).ok_or(Refusal::WorkspaceChanged)?.path.clone(),
+            ExistingTeamTarget::Main => project.folder(&self.folder_id).ok_or(Refusal::ProjectChanged)?.path.clone(),
             ExistingTeamTarget::Linked { path, .. } | ExistingTeamTarget::ProjectPath { path } => path.clone(),
             ExistingTeamTarget::Attach { path } => {
                 if self.team.is_some() {
-                    return Err(Refusal::WorkspaceChanged);
+                    return Err(Refusal::ProjectChanged);
                 }
                 Dir::new(path)
             },
@@ -179,7 +179,7 @@ impl TeamTargetRequest {
 
     fn addition(&self, state: &State) -> Result<Option<Box<project::Pending>>, Refusal> {
         let ExistingTeamTarget::Attach { path } = &self.target else { return Ok(None) };
-        project::add(state, &self.workspace, state.page, self.instance.clone(), path.clone(), None).map(Some)
+        project::add(state, &self.project, state.page, self.instance.clone(), path.clone(), None).map(Some)
     }
 
     pub fn inspection(&self, state: &State) -> Result<FolderCheck, Refusal> {
@@ -197,7 +197,7 @@ impl TeamTargetRequest {
     fn previous(&self, state: &State) -> Result<Option<PreviousTeamTarget>, Refusal> {
         self.team
             .as_ref()
-            .map(|team| previous_target(state, &self.workspace, team))
+            .map(|team| previous_target(state, &self.project, team))
             .transpose()
     }
 }
@@ -205,14 +205,14 @@ impl TeamTargetRequest {
 /// Where the team runs now, for a choice made over it to be compared with.
 pub fn previous_target(
     state: &State,
-    workspace: &WorkspaceId,
+    project: &ProjectId,
     team: &TeamId,
 ) -> Result<PreviousTeamTarget, Refusal> {
     let row = state
         .world
         .teams
         .get(team)
-        .filter(|row| &row.workspace == workspace)
+        .filter(|row| &row.project == project)
         .ok_or(Refusal::NotFound)?;
     let TeamAt::Attached { cwd, branch } = &row.at else {
         return Err(Refusal::Provisioning);
@@ -220,9 +220,9 @@ pub fn previous_target(
     let bound = state
         .live_roots()
         .0
-        .get(workspace)
-        .and_then(|workspace| workspace.teams.get(team))
-        .ok_or(Refusal::WorkspaceChanged)?;
+        .get(project)
+        .and_then(|project| project.teams.get(team))
+        .ok_or(Refusal::ProjectChanged)?;
     Ok(PreviousTeamTarget {
         cwd: cwd.clone(),
         branch: branch.clone(),
@@ -267,23 +267,23 @@ impl CheckedTeamTarget {
 impl FolderUsageRead {
     /// The page captured the project before its first wait. The current
     /// common directory comes from the host, never from that snapshot.
-    fn mcp_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Result<&'a Workspace, Refusal> {
-        let ws = bound(state, &self.workspace, &self.instance)?;
-        if self.page != state.page || ws.folders.len() != folders.len()
-            || !ws.folders.iter().all(|folder| folders.iter().any(|saved| {
+    fn mcp_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Result<&'a Project, Refusal> {
+        let project_record = bound(state, &self.project, &self.instance)?;
+        if self.page != state.page || project_record.folders.len() != folders.len()
+            || !project_record.folders.iter().all(|folder| folders.iter().any(|saved| {
                 folder.id == saved.id && folder.path == saved.path
                     && folder.identity == saved.identity && folder.git_identity == saved.git_identity
             }))
         {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
-        Ok(ws)
+        Ok(project_record)
     }
 
-    fn listing_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Option<&'a Workspace> {
+    fn listing_project<'a>(&self, state: &'a State, folders: &[ProjectFolder]) -> Option<&'a Project> {
         let project = self.mcp_project(state, folders).ok()?;
-        let live = state.live_roots().0.get(&self.workspace)?;
-        (self.same_revision(state) && !project::detaching(state, &self.workspace)
+        let live = state.live_roots().0.get(&self.project)?;
+        (self.same_revision(state) && !project::detaching(state, &self.project)
             && project.folders.iter().all(|folder| live.folders.contains_key(&folder.id)))
             .then_some(project)
     }
@@ -368,7 +368,7 @@ impl FolderUsageRead {
         self.history
             .records
             .iter()
-            .flat_map(move |(workspace, records)| {
+            .flat_map(move |(project, records)| {
                 records
                     .iter()
                     .filter(|record| self.supports_resume.get(&record.agent) != Some(&false))
@@ -379,7 +379,7 @@ impl FolderUsageRead {
                         };
                         state
                             .usage
-                            .disputed_starts(workspace, &source, record)
+                            .disputed_starts(project, &source, record)
                             .into_iter()
                             .flatten()
                     })
@@ -402,7 +402,7 @@ impl FolderUsageRead {
         target: ExistingTeamTarget,
     ) -> TeamTargetRequest {
         TeamTargetRequest {
-            workspace: self.workspace.clone(),
+            project: self.project.clone(),
             instance: self.instance.clone(),
             team,
             folder_id: self.folder_id.clone(),
@@ -428,7 +428,7 @@ impl FolderUsageRead {
     ) -> TeamTargetPreview {
         if !self.same_revision(state) {
             return TeamTargetPreview::Refused {
-                refusal: Refusal::WorkspaceChanged,
+                refusal: Refusal::ProjectChanged,
             };
         }
         let Some(inspection) = &disk.inspection else {
@@ -450,7 +450,7 @@ impl FolderUsageRead {
         };
         let scope = UserScope::All {
             journal_confirmed: disk.journal_confirmed,
-            own_team: checked.request.team.as_ref().map(|team| (&checked.request.workspace, team)),
+            own_team: checked.request.team.as_ref().map(|team| (&checked.request.project, team)),
         };
         let absent = absences::IndependentAbsences::new(state, &checked, disk, inspection);
         let used = collect_users(state, scope, &facts, |path, _| {
@@ -467,7 +467,7 @@ impl FolderUsageRead {
                 }
                 user
             })
-            .filter(|user| !scope.excludes(&user.workspace, user.team.as_ref()))
+            .filter(|user| !scope.excludes(&user.project, user.team.as_ref()))
             .collect();
         if incomplete {
             return TeamTargetPreview::UsageUnknown { users };
@@ -513,7 +513,7 @@ fn checked_git(
 /// A linked picker row names its source. Without one, prefer an exact
 /// attachment and otherwise require one unambiguous repository match.
 fn project_path<'a>(
-    project: &'a Workspace,
+    project: &'a Project,
     request: &TeamTargetRequest,
     at: &'a Selected,
     disk: &'a Observations,
@@ -582,18 +582,18 @@ fn checked_target(
     let previous = request.previous(state)?;
     let at = disk.selected.last().filter(|row| row.path == *path && row.resolved.as_str().starts_with('/'))
         .ok_or_else(|| unavailable(path))?;
-    let workspace = &state.world.workspaces[&request.workspace];
+    let project = &state.world.projects[&request.project];
     let attach = if let Some(pending) = request.addition(state)? {
         if at.linked {
             return Err(Refusal::LinkedFolder { path: path.as_str().to_owned() });
         }
-        let mut folder = project::validate(state, &request.workspace, &pending, disk, None)?
-            .pop().ok_or(Refusal::WorkspaceChanged)?;
+        let mut folder = project::validate(state, &request.project, &pending, disk, None)?
+            .pop().ok_or(Refusal::ProjectChanged)?;
         // Inspections mint fresh ids. Keep the one offered by the preview,
         // after checking the new observation against the current project.
         if !request.folder_id.is_empty() {
-            if workspace.folder(&request.folder_id).is_some() {
-                return Err(Refusal::WorkspaceChanged);
+            if project.folder(&request.folder_id).is_some() {
+                return Err(Refusal::ProjectChanged);
             }
             folder.id.clone_from(&request.folder_id);
         }
@@ -603,7 +603,7 @@ fn checked_target(
     };
     let (folder, row) = match attach.as_deref() {
         Some(folder) => (folder, at),
-        None => project_path(workspace, &request, at, disk)?,
+        None => project_path(project, &request, at, disk)?,
     };
     let git = if let Some(git) = &at.git {
         if at.linked && at.resolved == git.root && !disk.linked_ids.get(&git.root)
@@ -679,11 +679,11 @@ mod tests {
         ids::{AskId, PaneId},
         machine::{
             migration::{RecordedStart, SessionHistory},
-            start::{Slot, StartDirectory, StartFacts, StartFolder, StartPane, StartWorkspace},
+            start::{Slot, StartDirectory, StartFacts, StartFolder, StartPane, StartProject},
             update, Event, Load,
         },
         model::StartIdle,
-        world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts},
+        world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, ProjectFacts},
     };
     use std::collections::BTreeMap;
 
@@ -729,7 +729,7 @@ mod tests {
 
     #[test]
     fn a_saved_panel_disputes_the_older_owner_at_the_same_path() {
-        let workspace = WorkspaceId("mi-pad".into());
+        let project = ProjectId("mi-pad".into());
         let previous = TeamId("old".into());
         let current = TeamId("current".into());
         let pane = PaneId(1);
@@ -743,8 +743,8 @@ mod tests {
             session: "lead".into(),
         };
         let deck = DeckFacts {
-            workspaces: vec![WorkspaceFacts {
-                id: workspace.clone(),
+            projects: vec![ProjectFacts {
+                id: project.clone(),
                 name: "Mi Pad".into(),
                 folders: vec![folder.clone()],
                 worktree_base: None,
@@ -774,12 +774,12 @@ mod tests {
         let starts = StartFacts {
             seq: 1,
             deck_rev: Revision(0),
-            active: Some(workspace.clone()),
+            active: Some(project.clone()),
             catalog_ready: true,
             context_ready: true,
-            workspaces: BTreeMap::from([(
-                workspace.clone(),
-                StartWorkspace {
+            projects: BTreeMap::from([(
+                project.clone(),
+                StartProject {
                     archived: None,
                     folders: BTreeMap::from([(
                         folder.id.clone(),
@@ -800,7 +800,7 @@ mod tests {
             panes: BTreeMap::from([(
                 pane,
                 StartPane {
-                    workspace: workspace.clone(),
+                    project: project.clone(),
                     instance: "mi-pad#1".into(),
                     team: current.clone(),
                     assignment_uuid: None,
@@ -834,14 +834,14 @@ mod tests {
         let mut read = FolderUsageRead {
             page: 0,
             seq: 1,
-            workspace: workspace.clone(),
+            project: project.clone(),
             instance: "mi-pad#1".into(),
             folder_id: folder.id,
             journal_lines: Some(1),
             supports_resume: BTreeMap::new(),
             history: SessionHistory {
                 records: BTreeMap::from([(
-                    workspace.clone(),
+                    project.clone(),
                     vec![RecordedStart {
                         agent: key.agent.clone(),
                         session_id: key.session.clone(),
@@ -886,7 +886,7 @@ mod tests {
             uncertain,
             TeamTargetPreview::UsageUnknown {
                 users: vec![LocationUser {
-                    workspace: workspace.clone(),
+                    project: project.clone(),
                     team: None,
                     user: FolderUser::Session {
                         conversation: key,
@@ -896,7 +896,7 @@ mod tests {
             }
         );
 
-        read.history.records.get_mut(&workspace).unwrap()[0].team_id = Some(current.clone());
+        read.history.records.get_mut(&project).unwrap()[0].team_id = Some(current.clone());
         assert!(
             matches!(read.target_preview(&state, Some(previous), ExistingTeamTarget::Main, &disk),
                 TeamTargetPreview::Ready { users, requires_share: true, .. }

@@ -1,6 +1,6 @@
 import { PlusIcon } from "@keepdeck/ui-kit";
 import { StatusRing } from "@keepdeck/ui-kit/StatusRing";
-import { useWorkspacePalette, type PaletteProps } from "../../app/useWorkspacePalette";
+import { useProjectPalette, type PaletteProps } from "../../app/useProjectPalette";
 import type { Row } from "../../presentation/palette/rows";
 import { words } from "../../presentation/palette/view";
 import { CommandPalette } from "../../ui/CommandPalette";
@@ -30,7 +30,7 @@ function item(row: Row, highlight: ReturnType<typeof highlighter>) {
 
 /** Both windows mount the same session and hand it their navigation doors. */
 export function GoToWindow(props: PaletteProps) {
-  const palette = useWorkspacePalette(props, useWallClock(0, true));
+  const palette = useProjectPalette(props, useWallClock(0, true));
   const { frame, view, pending, choose, modes, onBack } = palette;
   const highlight = highlighter(frame.text);
   return (

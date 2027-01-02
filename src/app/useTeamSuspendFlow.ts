@@ -12,9 +12,9 @@
  * every member down — goes away instead of asking about nothing.
  */
 import { useLayoutEffect, useRef, useState } from "react";
-import { findTeam, findWorkspaceByRef, membersOf, stillTaken, type Workspace } from "../domain/deck";
+import { findTeam, findProjectByRef, membersOf, stillTaken, type Project } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { AgentInfo } from "../domain/agents";
 import { suspendResultText } from "../presentation/suspendWords";
 import { teamSuspendConfirmView, type TeamSuspendConfirmView } from "../presentation/teamSuspendView";
@@ -24,20 +24,20 @@ import { membersNotTakenText, paneLabelsIn } from "../presentation/memberAnswers
 export interface TeamSuspendFlow {
   /** The confirm standing, or null. */
   confirming: TeamSuspendConfirmView | null;
-  request(wsId: string, teamId: string): boolean;
+  request(projectId: string, teamId: string): boolean;
   confirm(): void;
   cancel(): void;
 }
 
 interface Asked {
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   teamId: string;
   /** Whom the Suspend would take when it was asked for. */
   named: readonly string[];
 }
 
 export function useTeamSuspendFlow(deps: {
-  workspaces: Workspace[];
+  projects: Project[];
   /** The installed agents — what a member is named by when one is not
    * stopped. */
   agents: AgentInfo[];
@@ -51,12 +51,12 @@ export function useTeamSuspendFlow(deps: {
   const [asked, setAsked] = useState<Asked | null>(null);
   // Reserve synchronously. Two commands may arrive before React commits the dialog.
   const pending = useRef<Asked | null>(null);
-  const ws = asked ? findWorkspaceByRef(deps.workspaces, asked.workspace) : undefined;
-  const team = ws && asked ? findTeam(ws, asked.teamId) : undefined;
-  const acts = ws && team ? deps.teamActs(ws.id, team.id) : null;
+  const project = asked ? findProjectByRef(deps.projects, asked.project) : undefined;
+  const team = project && asked ? findTeam(project, asked.teamId) : undefined;
+  const acts = project && team ? deps.teamActs(project.id, team.id) : null;
   const shown = acts && asked ? stillTaken(acts.suspend, asked.named) : [];
   const confirming =
-    ws && team ? teamSuspendConfirmView(team, ws.name, membersOf(ws, team.id).length, shown, deps.activities) : null;
+    project && team ? teamSuspendConfirmView(team, project.name, membersOf(project, team.id).length, shown, deps.activities) : null;
   // An empty dialog ends the request. A later wake must not resurrect it.
   useLayoutEffect(() => {
     if (asked && !confirming && pending.current === asked) {
@@ -73,12 +73,12 @@ export function useTeamSuspendFlow(deps: {
   }
   return {
     confirming,
-    request(wsId, teamId) {
+    request(projectId, teamId) {
       if (pending.current) return false;
-      const target = deps.workspaces.find((candidate) => candidate.id === wsId);
-      const named = target ? (deps.teamActs(wsId, teamId)?.suspend.take ?? []) : [];
+      const target = deps.projects.find((candidate) => candidate.id === projectId);
+      const named = target ? (deps.teamActs(projectId, teamId)?.suspend.take ?? []) : [];
       if (target && named.length > 0) {
-        const next = { workspace: { id: target.id, instance: target.instance }, teamId, named };
+        const next = { project: { id: target.id, instance: target.instance }, teamId, named };
         pending.current = next;
         setAsked(next);
         return true;
@@ -86,13 +86,13 @@ export function useTeamSuspendFlow(deps: {
       return false;
     },
     confirm() {
-      if (!ws || !team || !confirming || !dismiss()) return;
+      if (!project || !team || !confirming || !dismiss()) return;
       // What the person CONFIRMED is what the dialog showed: the door judges
       // that scope again, and never widens it — a member that became
       // stoppable after the last render was not on the dialog. A member the
       // machine did not stop is said by name, never dropped.
-      const labels = paneLabelsIn(deps.workspaces, deps.agents, ws.id);
-      void deps.suspendTeam(ws.id, team.id, confirming.shown).then((answers) => {
+      const labels = paneLabelsIn(deps.projects, deps.agents, project.id);
+      void deps.suspendTeam(project.id, team.id, confirming.shown).then((answers) => {
         const refused = membersNotTakenText(answers, labels, suspendResultText);
         if (refused !== null) deps.onRefused(refused);
       });

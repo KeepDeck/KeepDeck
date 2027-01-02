@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { overviewView } from "./overviewView";
-import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, workspaceGroup, workspaceOf } from "./usageReply.testSupport";
+import { agentGroup, groupOf, menuAnswer, modelGroup, overviewReply, replyOf, sumOf, projectGroup, projectOf } from "./usageReply.testSupport";
 
 const COLORS = new Map([["claude", "#111111"], ["codex", "#222222"]]);
 const DECK = [{ id: "A", name: "Now A", folders: [{ path: "/work/A" }] }];
@@ -89,9 +89,9 @@ describe("Overview's lists and legend", () => {
   const tokens = (input: number) => sumOf({ input });
   const listed = (said: Parameters<typeof overviewReply>[0], at: number) => present(view(said).lists[at], "the list");
 
-  it("names a workspace as the deck does now, and says that another is closed", () => {
-    const list = listed({ groups: { workspace: [workspaceGroup(workspaceOf("A", { name: "Before" }), tokens(5)), workspaceGroup(workspaceOf("B"), tokens(3))] } }, 0);
-    expect(list).toMatchObject({ title: "Projects", dimension: "workspace", link: "Breakdown →", empty: null });
+  it("names a project as the deck does now, and says that another is closed", () => {
+    const list = listed({ groups: { project: [projectGroup(projectOf("A", { name: "Before" }), tokens(5)), projectGroup(projectOf("B"), tokens(3))] } }, 0);
+    expect(list).toMatchObject({ title: "Projects", dimension: "project", link: "Breakdown →", empty: null });
     expect(list.rows.map((row) => [row.name, row.source, row.title, row.amount])).toEqual([["Now A", null, "Now A", "5"], ["B", "closed", "B · closed", "3"]]);
   });
 
@@ -116,9 +116,9 @@ describe("Overview's lists and legend", () => {
     expect(new Set(list.rows.map((row) => row.key)).size).toBe(4);
   });
 
-  it("lists a picked workspace's agents, short, while the legend names every one", () => {
+  it("lists a picked project's agents, short, while the legend names every one", () => {
     const agents = ["kimi", "claude", "codex", "zeta", "alpha"].map((agent, at) => agentGroup(agent, tokens(9 - at)));
-    const said = { workspace: workspaceOf("A").identity, groups: { agent: agents }, rest: { agent: { groups: 2, sum: tokens(11), share: null } } };
+    const said = { project: projectOf("A").identity, groups: { agent: agents }, rest: { agent: { groups: 2, sum: tokens(11), share: null } } };
     const list = listed(said, 0);
     expect(list).toMatchObject({ title: "Agents", dimension: "agent" });
     expect(list.rows.map((row) => row.name)).toEqual(["kimi", "claude", "codex", "2 more"]);

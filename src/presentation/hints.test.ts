@@ -3,7 +3,7 @@ import type { Refusal } from "../ipc/generated/arrangement/Refusal";
 import { frameFaultText, minimizeRefusalText, NO_ANSWER, SHAPE_WORDS, shapeRefusalText, type FrameFaultCode } from "./arrangementWords";
 import { hintOfShape, hintView, takenDownBy, takenDownByShape, type Hint, type PersonInput, type PlaqueDown } from "./hints";
 
-const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+const PLAQUE: Hint = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
 const STAGE_FAILED: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 const REFUSED: Hint = { kind: "shapeRefused", refusal: { kind: "nothingToUndo" } };
 const UNANSWERED: Hint = { kind: "shapeUnanswered" };
@@ -18,9 +18,9 @@ describe("a hint's words", () => {
   });
 
   it("say the plaque as the change its Undo takes back, naming no pane, with an Undo", () => {
-    const led: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
+    const led: Hint = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } };
     expect(hintView(led)).toEqual({ text: "Focus", undo: { label: "Undo", plaque: led } });
-    const minimized: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } };
+    const minimized: Hint = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } };
     expect(hintView(minimized)).toEqual({ text: "Minimized", undo: { label: "Undo", plaque: minimized } });
     expect(hintView(PLAQUE)).toEqual({ text: "Even grid", undo: { label: "Undo", plaque: PLAQUE } });
   });
@@ -50,14 +50,14 @@ describe("what the end of an item of a team's shape does to the hint", () => {
   it("shows the plaque of the team for a shape applied, with what its Undo takes back", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead: "pane-1" } } })).toEqual({
       kind: "show",
-      hint: { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } },
+      hint: { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } },
     });
   });
 
   it("shows none for a divider's resize or a tile's move applied — what it changed stands under the hand, its Undo in the team's ⋯ — and takes the team's plaque down: the team's one Undo is its own now", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "resized" } } })).toEqual({
       kind: "plaqueDown",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       team: "team-1",
     });
     // A tile moved by its header — beside another, or trading places — the same.
@@ -67,14 +67,14 @@ describe("what the end of an item of a team's shape does to the hint", () => {
     ] as const) {
       expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step } }), step.kind).toEqual({
         kind: "plaqueDown",
-        workspaceId: "ws-1",
+        projectId: "ws-1",
         team: "team-1",
       });
     }
     // A release past the minimum is the plaque still: a member left the grid.
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } } }, { minimized: ["pane-2"] })).toEqual({
       kind: "show",
-      hint: { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } },
+      hint: { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } },
     });
   });
 
@@ -112,23 +112,23 @@ describe("what the end of an item of a team's shape does to the hint", () => {
   it("takes the team's plaque down for a shape undone: its Undo is spent", () => {
     expect(hintOfShape("ws-1", "team-1", { kind: "done", outcome: { kind: "undone", unhide: ["pane-2"] } })).toEqual({
       kind: "plaqueDown",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       team: "team-1",
     });
   });
 });
 
 describe("what of a team's shape takes a hint down", () => {
-  const DOWN: PlaqueDown = { kind: "plaqueDown", workspaceId: "ws-1", team: "team-1" };
+  const DOWN: PlaqueDown = { kind: "plaqueDown", projectId: "ws-1", team: "team-1" };
 
   it("takes the team's plaque down, whatever step it names", () => {
     expect(takenDownByShape(PLAQUE, DOWN)).toBe(true);
-    expect(takenDownByShape({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } }, DOWN)).toBe(true);
+    expect(takenDownByShape({ kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } }, DOWN)).toBe(true);
   });
 
-  it("leaves another team's plaque — of another workspace too — and every other hint", () => {
+  it("leaves another team's plaque — of another project too — and every other hint", () => {
     expect(takenDownByShape({ ...PLAQUE, team: "team-2" }, DOWN)).toBe(false);
-    expect(takenDownByShape({ ...PLAQUE, workspaceId: "ws-2" }, DOWN)).toBe(false);
+    expect(takenDownByShape({ ...PLAQUE, projectId: "ws-2" }, DOWN)).toBe(false);
     for (const hint of [STAGE_FAILED, REFUSED, UNANSWERED, MINIMIZE_REFUSED, { kind: "shapeUnshown" } as const]) {
       expect(takenDownByShape(hint, DOWN), hint.kind).toBe(false);
     }

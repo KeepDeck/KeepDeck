@@ -1,6 +1,6 @@
 //! Single worker at a time, with admission before entering the blocking pool.
 //! Hold no lifecycle borrow while waiting for the worker or reading files.
-use crate::domain::project_access::{self, ProjectAccess, ProjectWorkspace};
+use crate::domain::project_access::{self, ProjectAccess, ProjectAccessEntry};
 use crate::domain::{
     self, Binding, Effect, Event, PreviewFailure as Error, PreviewKind, PreviewMode, PreviewOpen,
     PreviewRender, State, IMAGE_LIMIT, TEXT_LIMIT,
@@ -39,7 +39,7 @@ pub struct Previews {
 /// Resolve outside the lifecycle borrow. A root must survive both the
 /// filesystem lookup and the original operation, even on a late check.
 pub fn project_access(
-    page: &[ProjectWorkspace],
+    page: &[ProjectAccessEntry],
     original: Option<&ProjectAccess>,
     current: impl Fn() -> PluginRoots,
     resolve: impl FnOnce(&[String]) -> Option<(String, Vec<String>)>,

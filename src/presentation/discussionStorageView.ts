@@ -13,7 +13,7 @@ export const storageWords = {
   failed: "Could not confirm the change. Reload to check the saved limits.",
   conflict: "Limits changed elsewhere. Reload the current values before saving.",
   invalid: "Enter a positive whole number of MiB for each limit.",
-  workspace: "Per project (MiB)",
+  project: "Per project (MiB)",
   profile: "Entire profile (MiB)",
   usage: "Discussion storage by project",
   unknown: "Other project",
@@ -37,10 +37,10 @@ function warning(budget: Budget, name: string) {
 }
 
 export function discussionStorageView(report: DiscussionStorage, names: ReadonlyMap<string, string>) {
-  const rows = report.workspaces.map(({ workspace, budget }) => {
-    const name = names.get(workspace) || storageWords.unknown;
+  const rows = report.projects.map(({ project, budget }) => {
+    const name = names.get(project) || storageWords.unknown;
     return {
-      key: workspace, name, size: budgetText(budget, report.limits.workspaceMib),
+      key: project, name, size: budgetText(budget, report.limits.projectMib),
       warning: warning(budget, name),
     };
   });

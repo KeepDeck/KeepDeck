@@ -13,7 +13,7 @@ export interface StatsTabSpec {
   label: string;
   /** What a period-independent tab says its numbers cover instead. */
   note?: string;
-  /** The tab's numbers narrow to the workspace the reader picked. */
+  /** The tab's numbers narrow to the project the reader picked. */
   scoped?: true;
   /** The tab counts in the measure the reader picked: money, or tokens. */
   measured?: true;

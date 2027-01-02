@@ -8,7 +8,7 @@ import type { KimiConfig } from "./config";
  * loads beside whatever the project declares.
  *
  * The companion is installed once per kimi home and its list of servers is
- * fixed, while the library's differ by workspace. So it has two: KeepDeck's
+ * fixed, while the library's differ by project. So it has two: KeepDeck's
  * own, and the library's as ONE, which the deck joins (this plugin's manifest
  * asks for it: `integration.mcp` with `library: "joined"`). Two rather than
  * one, so a library that is slow to answer never holds up KeepDeck's tools.

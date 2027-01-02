@@ -25,7 +25,7 @@ interface SessionsBrowserProps {
   /** The journal records this list is scoped to, newest binding first —
    * its own lane's. */
   rows: SessionRecord[];
-  /** The rest of the workspace's journal — the other lane's, drawn with
+  /** The rest of the project's journal — the other lane's, drawn with
    * the index's other hits. */
   otherRecords: SessionRecord[];
   /** The agent plugins finished activating — before that a scan would see
@@ -39,7 +39,7 @@ interface SessionsBrowserProps {
 /** The component an empty team mounts: its engines scoped to the team's
  * directory, over the ONE shared seam (keyed enrichment, freshness,
  * transcript dispatch). */
-export function WorkspaceSessionsBrowser({
+export function ProjectSessionsBrowser({
   shared,
   dirs,
   agents,
@@ -74,7 +74,7 @@ export const hitRecord = handleFromHit;
 
 /**
  * An empty team's sessions surface ([F8]): ONE list with the search bar on
- * top. The workspace's own journal pins first, then the sessions recorded
+ * top. The project's own journal pins first, then the sessions recorded
  * in the scoped directories, followed by every other session from every
  * agent store. The two search engines provide that order, while the queue
  * renders one row component for every source. Search hits only the Rust
@@ -111,10 +111,10 @@ export function SessionsBrowser({
     () => [
       ...allRows.map((row) => row.cwd),
       ...(viewedCwd ? [viewedCwd] : []),
-      ...api.workspace.hits.map((hit) => hit.cwd),
+      ...api.project.hits.map((hit) => hit.cwd),
       ...api.other.hits.map((hit) => hit.cwd),
     ],
-    [allRows, api.workspace.hits, api.other.hits, viewedCwd],
+    [allRows, api.project.hits, api.other.hits, viewedCwd],
   );
   const presence = useDirPresence(presenceCwds);
   const now = useBrowserClock();
@@ -144,12 +144,12 @@ export function SessionsBrowser({
   // virtualizer and the thresholds live below the composed rows —
   // they read the stabilized queue.
   const listRef = useRef<HTMLUListElement | null>(null);
-  const { workspaceRows, otherRows, listCount, emptyList } =
+  const { projectRows, otherRows, listCount, emptyList } =
     useSessionListComposition({ api, agents, rows, otherRecords });
 
   const queue = useMemo(
-    () => [...workspaceRows, ...otherRows],
-    [workspaceRows, otherRows],
+    () => [...projectRows, ...otherRows],
+    [projectRows, otherRows],
   );
   const resumeFacts = useCallback((row: UnifiedSessionRow) => ({
     claimed: row.kind === "bound" && row.liveness === "live",
@@ -162,8 +162,8 @@ export function SessionsBrowser({
     useSessionListWindow({
       listRef,
       queue,
-      workspaceRowCount: workspaceRows.length,
-      workspace: api.workspace,
+      projectRowCount: projectRows.length,
+      project: api.project,
       other: api.other,
     });
 
@@ -187,7 +187,7 @@ export function SessionsBrowser({
           <BrowserSearchStatus
             firstPagePending={api.firstPagePending}
             scanning={api.scanning}
-            hasRows={api.workspace.hits.length > 0 || api.other.hits.length > 0}
+            hasRows={api.project.hits.length > 0 || api.other.hits.length > 0}
           />
           {listCount.total > 0 && (
             // The search field's counter — the count of THIS LIST (both
@@ -276,17 +276,17 @@ export function SessionsBrowser({
          * failed page zero cleared its rows on purpose — naming the
          * failure beats a truthless "No sessions match". NOT inside the
          * empty-state gate: that gate also requires the journal to be
-         * empty, and a workspace with journal rows would otherwise show
+         * empty, and a project with journal rows would otherwise show
          * a failed search as a quietly shorter list.
          *
-         * The KNOWN, CHOSEN cost: while the WORKSPACE lane loads more,
+         * The KNOWN, CHOSEN cost: while the PROJECT lane loads more,
          * the spinner sits BELOW the already-drawn other rows — far
          * from where the new rows will arrive, often outside the
          * viewport. That is deliberate: the list has ONE tail, like any
          * paged list; an insertion point in a flat list is not a
          * visible address, and we promise none. Do not "fix" this back
          * into a mid-list marker — the user chose the single tail. */}
-        {(api.workspace.loadingMore || api.other.loadingMore) && (
+        {(api.project.loadingMore || api.other.loadingMore) && (
           <li
             className="history__row browser__more"
             aria-label="Loading more sessions"
@@ -294,12 +294,12 @@ export function SessionsBrowser({
             <span className="browser__spinner" />
           </li>
         )}
-        {(api.workspace.error || api.other.error) && (
+        {(api.project.error || api.other.error) && (
           <li className="history__row browser__empty">
-            Search failed: {(api.workspace.error ?? api.other.error)}
+            Search failed: {(api.project.error ?? api.other.error)}
           </li>
         )}
-        {emptyList && !api.workspace.error && !api.other.error && (
+        {emptyList && !api.project.error && !api.other.error && (
           <li className="history__row browser__empty">
             {api.scanning
               ? "Indexing the stores…"

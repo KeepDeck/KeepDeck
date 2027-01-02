@@ -1,5 +1,5 @@
 //! The facts a board follows (§5 Facts, §6 point 4, §10): the store's state
-//! and generation from its housekeeping, the workspace's live teams and
+//! and generation from its housekeeping, the project's live teams and
 //! whether it is forgotten from the lifecycle — each the last value of its
 //! own stream.
 
@@ -57,10 +57,10 @@ fn replaced(state: &mut State, generation: u64) -> bool {
     true
 }
 
-/// The lifecycle said which of the workspace's teams live, and whether it
+/// The lifecycle said which of the project's teams live, and whether it
 /// is forgotten. A team gone releases its assignments; with no fact
 /// about the teams, none is touched.
-pub(super) fn workspace(state: &State, teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool) -> Next<State, Effect> {
+pub(super) fn project(state: &State, teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool) -> Next<State, Effect> {
     let mut next = State { facts: Facts { teams, leaving, observed_at, forgotten, ..state.facts.clone() }, ..state.clone() };
     if let (Some(live), Some(held)) = (&next.facts.teams, next.stage.held_mut()) {
         if held.data.reconcile_assignments(live, observed_at) {

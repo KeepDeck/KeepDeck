@@ -15,15 +15,15 @@ import type { StatsSessions } from "./useStatsView";
  */
 export function useStatsSessions(deps: {
   storeId?: (agent: string) => string;
-  workspaces: readonly { id: string; panes: Pane[] }[];
+  projects: readonly { id: string; panes: Pane[] }[];
   blocked: Readonly<Record<string, string>>;
   closeStats(): void;
-  showPane(wsId: string, paneId: string): void;
+  showPane(projectId: string, paneId: string): void;
 }): StatsSessions {
-  const { storeId, workspaces, blocked } = deps;
+  const { storeId, projects, blocked } = deps;
   const claimantOf = useCallback(
-    (session: SessionClaimKey) => sessionClaimant(workspaces, session, (paneId) => paneId in blocked, storeId),
-    [workspaces, blocked, storeId],
+    (session: SessionClaimKey) => sessionClaimant(projects, session, (paneId) => paneId in blocked, storeId),
+    [projects, blocked, storeId],
   );
   const held = useCallback((session: SessionClaimKey) => claimantOf(session) !== null, [claimantOf]);
   const latest = useRef({ claimantOf, closeStats: deps.closeStats, showPane: deps.showPane });
@@ -33,7 +33,7 @@ export function useStatsSessions(deps: {
     const claimant = claimantOf(session);
     if (claimant === null) return;
     closeStats();
-    showPane(claimant.wsId, claimant.pane.id);
+    showPane(claimant.projectId, claimant.pane.id);
   }, []);
   return { held, reveal };
 }

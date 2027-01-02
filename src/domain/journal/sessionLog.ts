@@ -2,7 +2,7 @@ import type { ModelChoice } from "@keepdeck/plugin-api";
 import { sameModelChoice, type AgentType } from "../agents";
 
 /**
- * The workspace session journal: which agent sessions ran in each workspace,
+ * The project session journal: which agent sessions ran in each project,
  * surviving pane close so they can be listed, resumed and forked later.
  *
  * The journal is bookkeeping over reporter-delivered identity — it records
@@ -20,7 +20,7 @@ export interface SessionRecordBase {
   cwd: string;
   /** The pane's owned worktree branch, when it ran in one. */
   branch?: string;
-  /** Team of the latest binding in this workspace. Older bindings may
+  /** Team of the latest binding in this project. Older bindings may
    * have only the display name, which can change or be reused. */
   teamId?: string;
   /** Name at binding time, for display only. */
@@ -47,7 +47,7 @@ export interface Ran {
   choice: ModelChoice;
   at: string;
   /** Said before the conversation was bound anew. It may have run on another
-   * in another workspace since, so its next word is news though it is the
+   * in another project since, so its next word is news though it is the
    * same. Of this run only: the file does not give it back. */
   before?: true;
 }
@@ -89,10 +89,10 @@ export function handleFromHit(hit: {
   };
 }
 
-/** A session id belongs to one agent's store within a workspace. */
+/** A session id belongs to one agent's store within a project. */
 export type JournalRecords = Record<string, SessionRecord[]>;
 
-type SessionChange = { v: 1; wsId: string; sessionId: string } & (
+type SessionChange = { v: 1; projectId: string; sessionId: string } & (
   | { e: "sealed"; title?: string; at: string }
   | { e: "deleted"; at: string }
   | ({ e: "ran" } & Ran)
@@ -106,16 +106,16 @@ export type JournalEvent =
   | {
       e: "bound";
       v: 1;
-      wsId: string;
+      projectId: string;
       record: SessionRecordBase & { paneId: string };
     }
   | (SessionChange & { agent: AgentType })
-  | { e: "wsDeleted"; v: 1; wsId: string; at: string }
-  | { e: "wsClosing"; v: 1; wsId: string; at: string }
+  | { e: "projectDeleted"; v: 1; projectId: string; at: string }
+  | { e: "projectClosing"; v: 1; projectId: string; at: string }
   /** A full record verbatim — written ONLY by compaction, which rewrites the
    * log as the folded state (a closed record can't be expressed as
    * bound+sealed: its `paneId` is gone). */
-  | { e: "record"; v: 1; wsId: string; record: SessionRecord };
+  | { e: "record"; v: 1; projectId: string; record: SessionRecord };
 
 /**
  * The journal slice of deck state: the folded records plus the outbox —
@@ -129,36 +129,36 @@ export interface JournalSlice {
 
 export const emptyJournal: JournalSlice = { records: {}, tail: [] };
 
-/** One fold step. Unknown workspaces/sessions no-op (events can outlive their
+/** One fold step. Unknown projects/sessions no-op (events can outlive their
  * subjects); an event that changes nothing returns the SAME records ref, so
  * reducer transitions stay no-op-transparent. */
 export function applyJournalEvent(
   records: JournalRecords,
   event: JournalEvent,
 ): JournalRecords {
-  const list = records[event.wsId] ?? [];
-  if (event.e === "wsDeleted" || event.e === "wsClosing") {
-    return event.wsId in records ? withoutWorkspace(records, event.wsId) : records;
+  const list = records[event.projectId] ?? [];
+  if (event.e === "projectDeleted" || event.e === "projectClosing") {
+    return event.projectId in records ? withoutProject(records, event.projectId) : records;
   }
   const key = "record" in event ? event.record : event;
   const idx = list.findIndex((r) => sameSession(r, key));
   const prior = idx >= 0 ? list[idx] : undefined;
   const next = recordAfter(prior, event);
   if (next === prior) return records;
-  if (next) return { ...records, [event.wsId]: idx >= 0 ? replaceAt(list, idx, next) : [...list, next] };
+  if (next) return { ...records, [event.projectId]: idx >= 0 ? replaceAt(list, idx, next) : [...list, next] };
   const rest = list.filter((_, i) => i !== idx);
-  return rest.length > 0 ? { ...records, [event.wsId]: rest } : withoutWorkspace(records, event.wsId);
+  return rest.length > 0 ? { ...records, [event.projectId]: rest } : withoutProject(records, event.projectId);
 }
 
 /** An event about one conversation. */
-type SessionEvent = Exclude<JournalLine, { e: "wsDeleted" | "wsClosing" }>;
+type SessionEvent = Exclude<JournalLine, { e: "projectDeleted" | "projectClosing" }>;
 
 export function sameSession(record: SessionRecord, key: Pick<SessionRecord, "agent" | "sessionId">): boolean {
   return record.agent === key.agent && record.sessionId === key.sessionId;
 }
 
-function withoutWorkspace(records: JournalRecords, wsId: string): JournalRecords {
-  const { [wsId]: _gone, ...rest } = records;
+function withoutProject(records: JournalRecords, projectId: string): JournalRecords {
+  const { [projectId]: _gone, ...rest } = records;
   return rest;
 }
 
@@ -227,7 +227,7 @@ function ranBefore(prior: SessionRecordBase | undefined): Pick<SessionRecordBase
  * another pane goes on with the conversation. */
 function isNoNews(records: JournalRecords, event: JournalEvent): boolean {
   if (event.e !== "ran") return false;
-  const ran = records[event.wsId]?.find((r) => sameSession(r, event))?.ran;
+  const ran = records[event.projectId]?.find((r) => sameSession(r, event))?.ran;
   return ran !== undefined && (event.at < ran.at || (!ran.before && sameModelChoice(ran.choice, event.choice)));
 }
 
@@ -258,11 +258,11 @@ export function withJournalEvent(
 ): JournalSlice {
   if (isNoNews(journal.records, event)) return journal;
   const records = applyJournalEvent(journal.records, event);
-  if (records === journal.records && event.e !== "wsClosing") return journal;
+  if (records === journal.records && event.e !== "projectClosing") return journal;
   return { records, tail: [...journal.tail, event] };
 }
 
-interface WorkspaceLog {
+interface ProjectLog {
   /** Order by first insertion, even when two agents' bindings interleave. */
   rows: Map<number, SessionRecord>;
   byId: Map<string, Map<AgentType, number>>;
@@ -271,39 +271,39 @@ interface WorkspaceLog {
 /** Index the file as it is read. An old change without an agent can name
  * only the sole owner of that id at that point in the log. */
 export function foldJournal(events: JournalLine[]) {
-  const folded = new Map<string, WorkspaceLog>();
-  const ambiguous: { wsId: string; sessionId: string }[] = [];
+  const folded = new Map<string, ProjectLog>();
+  const ambiguous: { projectId: string; sessionId: string }[] = [];
   for (const [line, event] of events.entries()) {
-    const { wsId } = event;
+    const { projectId } = event;
     // The marker is written before the deck save. It has no effect on a
     // cold read: any project still on disk must recover its whole history.
-    if (event.e === "wsClosing") continue;
-    if (event.e === "wsDeleted") {
-      folded.delete(wsId);
+    if (event.e === "projectClosing") continue;
+    if (event.e === "projectDeleted") {
+      folded.delete(projectId);
       continue;
     }
-    const ws: WorkspaceLog = folded.get(wsId) ?? { rows: new Map(), byId: new Map() };
+    const project: ProjectLog = folded.get(projectId) ?? { rows: new Map(), byId: new Map() };
     const key = "record" in event ? event.record : event;
     const { sessionId } = key;
-    const owners = ws.byId.get(sessionId) ?? new Map<AgentType, number>();
+    const owners = project.byId.get(sessionId) ?? new Map<AgentType, number>();
     const agent = key.agent ?? (owners.size === 1 ? owners.keys().next().value : undefined);
     if (agent === undefined) {
-      ambiguous.push({ wsId, sessionId });
+      ambiguous.push({ projectId, sessionId });
       continue;
     }
     const index = owners.get(agent) ?? line;
-    const next = recordAfter(ws.rows.get(index), event);
+    const next = recordAfter(project.rows.get(index), event);
     if (next) {
-      ws.rows.set(index, next);
-      ws.byId.set(sessionId, owners.set(agent, index));
-      folded.set(wsId, ws);
-    } else if (ws.rows.delete(index)) {
+      project.rows.set(index, next);
+      project.byId.set(sessionId, owners.set(agent, index));
+      folded.set(projectId, project);
+    } else if (project.rows.delete(index)) {
       owners.delete(agent);
-      if (!owners.size) ws.byId.delete(sessionId);
-      if (!ws.rows.size) folded.delete(wsId);
+      if (!owners.size) project.byId.delete(sessionId);
+      if (!project.rows.size) folded.delete(projectId);
     }
   }
-  const records = Object.fromEntries([...folded].map(([id, ws]) => [id, [...ws.rows.values()]]));
+  const records = Object.fromEntries([...folded].map(([id, project]) => [id, [...project.rows.values()]]));
   return { records, ambiguous };
 }
 
@@ -318,8 +318,8 @@ export function flushJournalTail(
 
 /**
  * Fold the loaded journal into the slice at boot. Runs AFTER the deck itself
- * hydrated, so `liveWsIds` is authoritative:
- * - only workspaces in the restored deck appear in its history index;
+ * hydrated, so `liveProjectIds` is authoritative:
+ * - only projects in the restored deck appear in its history index;
  * - loaded `live` records demote to `closed` (their processes died with the
  *   previous app run; a revived pane re-binding the same session flips its
  *   record back to live) — each demotion queues its `sealed` event so the
@@ -330,7 +330,7 @@ export function flushJournalTail(
 export function hydrateJournalSlice(
   current: JournalSlice,
   loaded: JournalRecords,
-  liveWsIds: ReadonlySet<string>,
+  liveProjectIds: ReadonlySet<string>,
   at: string,
   complete = true,
   recovered: JournalEvent[] = [],
@@ -339,11 +339,11 @@ export function hydrateJournalSlice(
   // boot seal and before any events that arrived during this read.
   const events = [...recovered];
   const records: JournalRecords = {};
-  for (const [wsId, list] of Object.entries(loaded)) {
-    if (!liveWsIds.has(wsId)) continue;
-    records[wsId] = list.map((r) => {
+  for (const [projectId, list] of Object.entries(loaded)) {
+    if (!liveProjectIds.has(projectId)) continue;
+    records[projectId] = list.map((r) => {
       if (r.state !== "live") return r;
-      events.push({ e: "sealed", v: 1, wsId, agent: r.agent, sessionId: r.sessionId, at });
+      events.push({ e: "sealed", v: 1, projectId, agent: r.agent, sessionId: r.sessionId, at });
       const { paneId: _pane, ...base } = r;
       return { ...base, state: "closed", endedAt: at };
     });
@@ -361,12 +361,12 @@ export function hydrateJournalSlice(
 /** The folded state re-expressed as events — what compaction writes so the
  * rewritten log folds back to exactly these records. */
 export function snapshotJournal(records: JournalRecords): JournalEvent[] {
-  return Object.entries(records).flatMap(([wsId, list]) =>
-    list.map((record): JournalEvent => ({ e: "record", v: 1, wsId, record })),
+  return Object.entries(records).flatMap(([projectId, list]) =>
+    list.map((record): JournalEvent => ({ e: "record", v: 1, projectId, record })),
   );
 }
 
-/** The model and the effort a conversation last ran on, over every workspace
+/** The model and the effort a conversation last ran on, over every project
  * that has a record of it, in any of `journals`: the newest word counts. */
 export function lastRan(
   journals: readonly JournalRecords[],
@@ -381,13 +381,13 @@ export function lastRan(
   return last?.choice;
 }
 
-/** A workspace's records, newest binding first — the history list's order.
+/** A project's records, newest binding first — the history list's order.
  * "Newest" is when each session was FIRST bound (see `boundAt`), not when it
  * was last heard from: a long-lived session sorts by where it started. */
 export function journalRows(
   records: JournalRecords,
-  wsId: string,
+  projectId: string,
 ): SessionRecord[] {
-  const list = records[wsId] ?? [];
+  const list = records[projectId] ?? [];
   return [...list].sort((a, b) => (a.boundAt < b.boundAt ? 1 : -1));
 }

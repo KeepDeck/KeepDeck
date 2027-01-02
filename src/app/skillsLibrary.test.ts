@@ -20,10 +20,10 @@ import { stringOf } from "../testing/values.test-support";
 
 
 const GLOBAL: SkillScope = { kind: "global" };
-const WS: SkillScope = { kind: "workspace", wsId: "ws-1" };
+const PROJECT: SkillScope = { kind: "project", projectId: "ws-1" };
 /** The person at the UI writes as nobody; an agent as its pane. */
 const PERSON = null;
-const AGENT = { workspace: "ws-1", team: "team-1", pane: "pane-1" };
+const AGENT = { project: "ws-1", team: "team-1", pane: "pane-1" };
 
 /** One stored row, as the library's own port hands it over — a scope, not the
  * wire's scope-plus-nullable-id columns. */
@@ -43,7 +43,7 @@ const draft = (over: Partial<SkillDraft> = {}): SkillDraft => ({
   ...over,
 });
 
-/** The library as the backend sees it: one global and one workspace skill, both
+/** The library as the backend sees it: one global and one project skill, both
  * named `review`, so a scope mix-up cannot pass unnoticed. */
 const STORED: LibrarySkill[] = [
   row(
@@ -51,7 +51,7 @@ const STORED: LibrarySkill[] = [
     "review",
     "---\nname: review\ndescription: Global one\nlicense: MIT\n---\nGlobal body\n",
   ),
-  row(WS, "review", "---\nname: review\ndescription: Workspace one\n---\nWs body\n"),
+  row(PROJECT, "review", "---\nname: review\ndescription: Project one\n---\nProject body\n"),
 ];
 
 function libraryOver(over: Partial<SkillStorageFakes> = {}) {
@@ -97,13 +97,13 @@ describe("a write reports the library as changed", () => {
 
   it("invalidates after an update, a rename and a remove", async () => {
     const { library, invalidateSkills } = libraryOver();
-    await library.update(WS, draft(), PERSON);
+    await library.update(PROJECT, draft(), PERSON);
     expect(invalidateSkills).toHaveBeenCalledTimes(1);
-    await library.rename(WS, "review", "deep-review", PERSON);
+    await library.rename(PROJECT, "review", "deep-review", PERSON);
     // ONE invalidation for a rename, even though it writes twice (rewrite the
     // frontmatter name, then move) — a rename is one mutation.
     expect(invalidateSkills).toHaveBeenCalledTimes(2);
-    await library.remove(WS, "review", PERSON);
+    await library.remove(PROJECT, "review", PERSON);
     expect(invalidateSkills).toHaveBeenCalledTimes(3);
   });
 
@@ -139,10 +139,10 @@ describe("a write reports the library as changed", () => {
     const { library } = libraryOver();
     const seen: number[] = [];
     const off = library.subscribe(() => seen.push(1));
-    await library.remove(WS, "review", PERSON);
+    await library.remove(PROJECT, "review", PERSON);
     expect(seen).toHaveLength(1);
     off();
-    await library.remove(WS, "review", PERSON);
+    await library.remove(PROJECT, "review", PERSON);
     expect(seen).toHaveLength(1);
   });
 
@@ -155,7 +155,7 @@ describe("a write reports the library as changed", () => {
     library.subscribe(() => {
       reached = true;
     });
-    await library.remove(WS, "review", PERSON);
+    await library.remove(PROJECT, "review", PERSON);
     expect(reached).toBe(true);
   });
 
@@ -181,8 +181,8 @@ describe("create and update differ only in what they refuse", () => {
 
   it("update overwrites in place", async () => {
     const { library, storage } = libraryOver();
-    await library.update(WS, draft(), PERSON);
-    expect(storage.save).toHaveBeenCalledWith(WS, "review", expect.any(String), false, PERSON);
+    await library.update(PROJECT, draft(), PERSON);
+    expect(storage.save).toHaveBeenCalledWith(PROJECT, "review", expect.any(String), false, PERSON);
   });
 
   it("composes the stored file through the domain", async () => {
@@ -255,15 +255,15 @@ describe("the library owns every precondition, not the door", () => {
   });
 
   it("checks existence in the scope asked for, not any scope", async () => {
-    // Both scopes hold a `review`; a workspace-scoped update must not be
+    // Both scopes hold a `review`; a project-scoped update must not be
     // satisfied by the global one.
     const { library } = libraryOver();
     await expect(
-      library.update({ kind: "workspace", wsId: "ws-9" }, draft(), PERSON),
+      library.update({ kind: "project", projectId: "ws-9" }, draft(), PERSON),
     ).rejects.toThrow(/No skill "review" in this project's library/);
   });
 
-  // The workspace wording of that refusal is pinned once, by the scope case
+  // The project wording of that refusal is pinned once, by the scope case
   // above — a third assertion of `describeScope` differing only in the verb said
   // nothing the second did not.
 });
@@ -483,7 +483,7 @@ describe("reading one skill", () => {
 
   it("does not confuse one scope's skill with another's of the same name", async () => {
     const { library } = libraryOver();
-    expect((await library.read(WS, "review")).description).toBe("Workspace one");
+    expect((await library.read(PROJECT, "review")).description).toBe("Project one");
   });
 
   it("refuses a skill that scope does not hold, in the words every operation uses", async () => {
@@ -494,7 +494,7 @@ describe("reading one skill", () => {
       'No skill "deploy" in the global library',
     );
     await expect(
-      library.read({ kind: "workspace", wsId: "ws-9" }, "review"),
+      library.read({ kind: "project", projectId: "ws-9" }, "review"),
     ).rejects.toThrow("No skill \"review\" in this project's library");
   });
 

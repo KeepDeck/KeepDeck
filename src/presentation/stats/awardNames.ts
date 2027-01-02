@@ -73,7 +73,7 @@ export const AWARD_NAMES: Record<UsageMetric, Readonly<Record<number, Name>>> = 
   },
   providers: { 2: ["Two-Timer", "🎭"], 3: ["Polyglot", "🌐"], 4: ["Collector", "🧩"] },
   models: { 3: ["Curious", "🔍"], 10: ["Explorer", "🧭"], 25: ["Cartographer", "🗺️"] },
-  workspaces: { 2: ["Side Project", "🗂️"], 5: ["Portfolio", "🏗️"], 10: ["Empire Builder", "🌆"] },
+  projects: { 2: ["Side Project", "🗂️"], 5: ["Portfolio", "🏗️"], 10: ["Empire Builder", "🌆"] },
 };
 
 export function awardIcon({ metric, threshold }: UsageAward): string {

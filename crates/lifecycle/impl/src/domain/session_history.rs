@@ -1,6 +1,6 @@
 //! Physical retention of the session history when a project closes.
 
-use super::ids::WorkspaceId;
+use super::ids::ProjectId;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -9,16 +9,16 @@ use ts_rs::TS;
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum JournalCleanupLine {
-    History { workspace: WorkspaceId },
-    Close { workspace: WorkspaceId },
-    Protected { workspace: Option<WorkspaceId> },
+    History { project: ProjectId },
+    Close { project: ProjectId },
+    Protected { project: Option<ProjectId> },
 }
 
 impl JournalCleanupLine {
-    pub fn workspace(&self) -> Option<&WorkspaceId> {
+    pub fn project(&self) -> Option<&ProjectId> {
         match self {
-            Self::History { workspace } | Self::Close { workspace } => Some(workspace),
-            Self::Protected { workspace } => workspace.as_ref(),
+            Self::History { project } | Self::Close { project } => Some(project),
+            Self::Protected { project } => project.as_ref(),
         }
     }
 }
@@ -27,14 +27,14 @@ impl JournalCleanupLine {
 /// line must confirm the close. An uninterpreted row protects the whole
 /// stream because earlier context could still matter.
 #[derive(Default)]
-pub enum WorkspaceHistory {
+pub enum ProjectHistory {
     #[default]
     Open,
     Closed,
     Protected,
 }
 
-impl WorkspaceHistory {
+impl ProjectHistory {
     pub fn observe(&mut self, line: &JournalCleanupLine) {
         *self = match (&*self, line) {
             (Self::Protected, _) | (_, JournalCleanupLine::Protected { .. }) => Self::Protected,

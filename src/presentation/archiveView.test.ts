@@ -1,20 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { seatOnRoot, type SeatedPane } from "../domain/deck/teams/testSupport";
 import type { IntentOutcome } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { archiveConfirmView, archiveRefusalText } from "./archiveView";
 import { intentOutcomeText } from "./lifecycleWords";
 
 const AT = "2026-11-16T00:00:00.000Z";
-const ws = (panes: SeatedPane[]): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "Web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes });
+const project = (panes: SeatedPane[]): Project =>
+  seatOnRoot({ id: "ws-1", instance: createProjectInstance(), name: "Web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes });
 const first = (view: { message: string }) => view.message.split("\n\n")[0];
 
 describe("archiveConfirmView", () => {
   it("says how many agents stop, as the machine counts them, apart from those already suspended", () => {
     const view = archiveConfirmView(
-      ws([
+      project([
         { id: "running", agentType: "claude" },
         { id: "parked", agentType: "claude", idle: { reason: "parked" } },
         { id: "mine", agentType: "claude", idle: { reason: "suspended", at: AT } },
@@ -27,19 +27,19 @@ describe("archiveConfirmView", () => {
   });
 
   it("says what becomes of a remote agent: it keeps running on its server", () => {
-    const view = archiveConfirmView(ws([{ id: "far", agentType: "codex", location: { kind: "remote", endpoint: "ws://vps" } }]), 0);
+    const view = archiveConfirmView(project([{ id: "far", agentType: "codex", location: { kind: "remote", endpoint: "ws://vps" } }]), 0);
     expect(first(view)).toMatch(/^1 remote agent keeps running on its server; only the connection here closes\./);
   });
 
-  it("speaks of a workspace whose agents are all suspended, and of one with none", () => {
-    expect(first(archiveConfirmView(ws([{ id: "mine", agentType: "claude", idle: { reason: "suspended", at: AT } }]), 0))).toMatch(
+  it("speaks of a project whose agents are all suspended, and of one with none", () => {
+    expect(first(archiveConfirmView(project([{ id: "mine", agentType: "claude", idle: { reason: "suspended", at: AT } }]), 0))).toMatch(
       /^Its agents are already suspended\./,
     );
-    expect(first(archiveConfirmView(ws([]), 0))).toMatch(/^It has no agents\./);
+    expect(first(archiveConfirmView(project([]), 0))).toMatch(/^It has no agents\./);
   });
 
   it("promises what is true: nothing deleted, nobody woken by Restore, where to find it", () => {
-    const { message } = archiveConfirmView(ws([{ id: "running", agentType: "claude" }]), 1);
+    const { message } = archiveConfirmView(project([{ id: "running", agentType: "claude" }]), 1);
     expect(message).toContain("Restore brings the project back with its agents still stopped");
     expect(message).toContain("resumes where it stopped when you resume it, if its agent can");
     expect(message).toContain("nothing of the project is deleted");
@@ -59,7 +59,7 @@ describe("archiveRefusalText", () => {
     expect(archiveRefusalText(refused("notFound"), "Web")).toBe("“Web” is no longer open.");
     // Archived already, elsewhere: nothing to say.
     expect(archiveRefusalText(refused("archived"), "Web")).toBeNull();
-    expect(archiveRefusalText({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }, "Web")).toBeNull();
+    expect(archiveRefusalText({ kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } }, "Web")).toBeNull();
     expect(archiveRefusalText(refused("barrierUp"), "Web")).toBe(intentOutcomeText(refused("barrierUp")));
   });
 });

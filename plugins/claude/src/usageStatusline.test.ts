@@ -395,7 +395,7 @@ describe("kd-usage-statusline.sh provenance", () => {
     JSON.stringify({
       ...STATUSLINE,
       cwd: project,
-      workspace: { current_dir: project, project_dir: project },
+      project: { current_dir: project, project_dir: project },
     });
 
   it("never delegates to a statusLine committed in the project", async () => {

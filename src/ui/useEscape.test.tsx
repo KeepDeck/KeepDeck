@@ -68,7 +68,7 @@ describe("useEscape", () => {
     expect(handler).not.toHaveBeenCalled();
     // The point is the second assertion. Guarding inside the closure still
     // cancelled the press, so a form with no cancel to run — the first-run
-    // workspace screen — swallowed Escape window-wide and dismissed nothing.
+    // project screen — swallowed Escape window-wide and dismissed nothing.
     expect(event.defaultPrevented).toBe(false);
   });
 

@@ -112,7 +112,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
             "Tasks can nest to any depth. A task with subtasks is an epic and can itself be a subtask. Close subtasks before closing their parent.",
           "Use blockedBy or blocks when one task must wait for another. Check issuable in task.list before handing out work. If an ancestor prevents a start, task.get identifies it in waitingParent.",
           "When teamId is null and the task is open, you can edit its title, brief, priority, labels, blockers and artifacts, comment, and add or move subtasks from your team or without a team. You can move it between backlog and todo or cancel it. Other status changes require a transfer first.",
-          "Use task.transfer to=<teamId> or to=project for an open task on your team. Use exact team IDs from workspace.list. The receiving team assigns a role with task.update. Copy or reopen only tasks on your team. Notify people by mail. The board sends no messages.",
+          "Use task.transfer to=<teamId> or to=project for an open task on your team. Use exact team IDs from project.list. The receiving team assigns a role with task.update. Copy or reopen only tasks on your team. Notify people by mail. The board sends no messages.",
         ],
       };
     case "assignWork":
@@ -134,7 +134,7 @@ function sectionWords(section: Section, own: Charter): SectionWords {
     case "manageRoster":
       return {
         core: ["Keep teammates in their roles. Do not switch roles to cover a task. A different role requires a new conversation."],
-        details: ["Use workspace.list to see the team. A busy agent cannot switch roles. Stopped agents stay stopped. Changing only the address number with team.role keeps the conversation."],
+        details: ["Use project.list to see the team. A busy agent cannot switch roles. Stopped agents stay stopped. Changing only the address number with team.role keeps the conversation."],
       };
     case "createRoles":
       return {
@@ -147,8 +147,8 @@ function sectionWords(section: Section, own: Charter): SectionWords {
       return {
         core: ["Check availability. Queue work when possible. If a needed role is missing, add a new agent in that role when allowed. Close agents you no longer need."],
         details: [
-          "Use workspace.list to check availability. If the work cannot wait for a busy teammate, consider adding another agent. Use team.add for your own team. Check that the team accepts the role and that its powers fit yours. Explain any gap you cannot cover.",
-          "You control the agents of your own team only. Use agent.close, agent.stop, agent.suspend, agent.resume, agent.restart and pane.write with the pane id from workspace.list. Use team.suspend, team.resume, team.retry and team.disband for the whole team. They act at once and nobody asks your user.",
+          "Use project.list to check availability. If the work cannot wait for a busy teammate, consider adding another agent. Use team.add for your own team. Check that the team accepts the role and that its powers fit yours. Explain any gap you cannot cover.",
+          "You control the agents of your own team only. Use agent.close, agent.stop, agent.suspend, agent.resume, agent.restart and pane.write with the pane id from project.list. Use team.suspend, team.resume, team.retry and team.disband for the whole team. They act at once and nobody asks your user.",
           "Closing an agent keeps the team and its folder. team.disband ends every agent of the team, you included. With deleteWorktree it also discards uncommitted changes in the team's folder and deletes the branches made there, commits that were never pushed included. Save the work first.",
         ],
       };

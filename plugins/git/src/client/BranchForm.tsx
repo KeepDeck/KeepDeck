@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitBranchPlan, GitOperations, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitBranchPlan, GitOperations, GitRemote, GitSnapshot, GitWorktree, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { Button, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { reasons } from "./GitActivity";
@@ -37,7 +37,7 @@ export function BranchForm({ git, worktrees, snapshot, target, busy, leaving, wo
   target: BranchTarget;
   busy: boolean;
   leaving: boolean;
-  workspace: WorkspaceSnapshot;
+  workspace: ProjectSnapshot;
   teamId?: string;
   selectedPath?: string;
   visit(teamId?: string): void;

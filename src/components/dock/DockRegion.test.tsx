@@ -29,7 +29,7 @@ const display = vi.fn();
 let focus: ReturnType<typeof createPaneInputFocusController>;
 let registry: ContributionRegistry<ViewContribution>;
 let owner: PluginViews;
-let workspaces: Set<string>;
+let projects: Set<string>;
 const onOpenPreview = vi.fn();
 const update = vi.fn();
 const dispose = vi.fn();
@@ -37,7 +37,7 @@ const renderBody = vi.fn(() => <input />);
 const create = vi.fn((_initial: VisibleView) => ({ Component: renderBody, update, dispose }));
 const tool = { id: "one", label: "One", detachable: true, create };
 const snapshot = vi.fn((instance: string, cwd: string) => ({
-  id: "workspace", instance, cwd, name: "One", panes: [], teams: [],
+  id: "project", instance, cwd, name: "One", panes: [], teams: [],
 }));
 
 function Tools({ instance = "a", pinned = false, blocked = false, cwd = "/", pane = null, openTeamId = null, request }: {
@@ -83,8 +83,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers();
   registry = createContributionRegistry();
-  workspaces = new Set(["a", "b"]);
-  owner = createPluginViews(registry, (instance) => workspaces.has(instance), vi.fn(), () => undefined);
+  projects = new Set(["a", "b"]);
+  owner = createPluginViews(registry, (instance) => projects.has(instance), vi.fn(), () => undefined);
   registry.add("p", tool);
   document.body.innerHTML = "<textarea></textarea><main></main>";
   root = createRoot(present(document.querySelector("main"), "app"));
@@ -125,19 +125,19 @@ it("uncovers even one pixel of a chosen pane, only on navigation and without for
   act(() => root.render(<Tools pane="chosen" />));
   click(".dock-trigger");
   const main = get("main");
-  main.insertAdjacentHTML("beforeend", '<div class="deck__workspace"><section class="pane" data-pane-id="chosen"></section></div>');
+  main.insertAdjacentHTML("beforeend", '<div class="deck__project"><section class="pane" data-pane-id="chosen"></section></div>');
   main.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 500);
   // Mid-slide: use the resting edge at 600, excluding the handle and shadow.
   get(".dock").getBoundingClientRect = () => new DOMRect(900, 0, 400, 500);
   const pane = get(".pane");
   pane.getBoundingClientRect = () => new DOMRect(100, 0, 500, 300);
-  const navigate = () => act(() => focus.requestFocus("chosen", { workspaceId: "a" }));
+  const navigate = () => act(() => focus.requestFocus("chosen", { projectId: "a" }));
   navigate();
   expect(display).toHaveBeenLastCalledWith("panel");
   pane.getBoundingClientRect = () => new DOMRect(100, 0, 501, 300);
   act(() => focus.requestFocus("chosen"));
-  act(() => focus.requestFocus("chosen", { workspaceId: "b" }));
-  act(() => focus.requestFocus("another", { workspaceId: "a" }));
+  act(() => focus.requestFocus("chosen", { projectId: "b" }));
+  act(() => focus.requestFocus("another", { projectId: "a" }));
   expect(display).toHaveBeenLastCalledWith("panel");
   navigate();
   expect(display).toHaveBeenLastCalledWith("hidden");
@@ -156,10 +156,10 @@ it("uncovers even one pixel of a chosen pane, only on navigation and without for
   expect(get(".dock__pin").getAttribute("aria-pressed")).toBe("false");
 });
 
-it("measures the arriving workspace once and never replays navigation on a later visit", () => {
+it("measures the arriving project once and never replays navigation on a later visit", () => {
   click(".dock-trigger");
   const main = get("main");
-  main.insertAdjacentHTML("beforeend", '<div class="deck__workspace"><section class="pane" data-pane-id="other"></section></div>');
+  main.insertAdjacentHTML("beforeend", '<div class="deck__project"><section class="pane" data-pane-id="other"></section></div>');
   const boxes = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.matches(".dock")) return new DOMRect(600, 0, 400, 500);
     if (this.matches(".pane")) return new DOMRect(500, 0, 500, 500);
@@ -168,7 +168,7 @@ it("measures the arriving workspace once and never replays navigation on a later
   try {
     act(() => {
       root.render(<Tools instance="b" pane="other" />);
-      focus.requestFocus("other", { workspaceId: "b" });
+      focus.requestFocus("other", { projectId: "b" });
     });
     expect(display).toHaveBeenLastCalledWith("hidden");
     act(() => root.render(<Tools />));
@@ -307,11 +307,11 @@ it("creates only the assigned tool after dwell and keeps hidden renderers quiet"
   click("[role=tab]:first-child");
   expect(create).toHaveBeenCalledTimes(1);
   expect(update).toHaveBeenLastCalledWith(expect.objectContaining({
-    place: "panel", openTeamId: "second", selectedPaneId: "next", workspace: expect.objectContaining({ cwd: "/next" }),
+    place: "panel", openTeamId: "second", selectedPaneId: "next", project: expect.objectContaining({ cwd: "/next" }),
   }));
 });
 
-it("retains instances across StrictMode replay and workspace switches until each owner ends", () => {
+it("retains instances across StrictMode replay and project switches until each owner ends", () => {
   const show = (instance: string, blocked = false) => act(() => {
     root.render(<StrictMode><Tools pinned blocked={blocked} instance={instance} /></StrictMode>);
   });
@@ -323,11 +323,11 @@ it("retains instances across StrictMode replay and workspace switches until each
   show("a");
   show("b");
   show("a");
-  expect(create.mock.calls.map(([initial]) => initial.workspace.instance)).toEqual(["a", "b"]);
+  expect(create.mock.calls.map(([initial]) => initial.project.instance)).toEqual(["a", "b"]);
   expect(update.mock.calls.map(([facts]) => facts.place)).toEqual(["panel", "hidden", "hidden", "panel"]);
   expect(dispose).not.toHaveBeenCalled();
   act(() => {
-    workspaces.delete("b");
+    projects.delete("b");
     owner.removeStale();
   });
   expect(dispose).toHaveBeenCalledTimes(1);
@@ -392,7 +392,7 @@ it("does no projection while hidden and keeps an explicit reveal unpinned until 
   expect(display).toHaveBeenLastCalledWith("panel");
 });
 
-it("does not reattach another tool's document after a workspace round trip", () => {
+it("does not reattach another tool's document after a project round trip", () => {
   const frame = vi.fn(() => <iframe title="Two" />);
   const other = vi.fn(() => ({ Component: frame, update: vi.fn(), dispose: vi.fn() }));
   act(() => { registry.add("p", { id: "two", label: "Two", create: other }); });
@@ -421,7 +421,7 @@ it("validates the new address both before hiding and after the hidden callback",
   act(() => { handle = registry.add("p", two); });
   const request = {
     registration: registry.list()[1],
-    facts: { place: "panel" as const, interactive: true, workspace: snapshot("a", "/"), selectedPaneId: null },
+    facts: { place: "panel" as const, interactive: true, project: snapshot("a", "/"), selectedPaneId: null },
     onOpenPreview,
   };
   act(() => { handle.dispose(); owner.present(request); });

@@ -3,7 +3,7 @@ import type { HeldBoard } from "../../presentation/tasks/boardView";
 import { OPENED_AFTER_MS, recentAfter } from "../../presentation/tasks/recentTasks";
 import type { Deck } from "../useDeck";
 
-/** The tasks opened last on a workspace's board (its view's, kept by the
+/** The tasks opened last on a project's board (its view's, kept by the
  * deck), and the write of a new list. */
 export interface RecentTasks {
   uids: readonly string[];
@@ -12,13 +12,13 @@ export interface RecentTasks {
 
 const NONE: readonly string[] = [];
 
-/** Workspace `wsId`'s, in the deck; with no workspace there are none, and
+/** Project `projectId`'s, in the deck; with no project there are none, and
  * nothing is written. */
-export function useRecentTasks(deck: Pick<Deck, "viewByWs" | "setRecentTasks">, wsId: string | null): RecentTasks {
+export function useRecentTasks(deck: Pick<Deck, "viewByProject" | "setRecentTasks">, projectId: string | null): RecentTasks {
   return {
-    uids: (wsId === null ? undefined : deck.viewByWs[wsId]?.recentTasks) ?? NONE,
+    uids: (projectId === null ? undefined : deck.viewByProject[projectId]?.recentTasks) ?? NONE,
     onChange: (uids) => {
-      if (wsId !== null) deck.setRecentTasks(wsId, uids);
+      if (projectId !== null) deck.setRecentTasks(projectId, uids);
     },
   };
 }

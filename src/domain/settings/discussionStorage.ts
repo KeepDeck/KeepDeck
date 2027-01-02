@@ -1,5 +1,5 @@
 export interface StorageLimits {
-  workspaceMib: number;
+  projectMib: number;
   profileMib: number;
 }
 
@@ -14,7 +14,7 @@ export interface DiscussionStorage {
   warningPercent: number;
   reservePercent: number;
   profile: Budget;
-  workspaces: { workspace: string; budget: Budget }[];
+  projects: { project: string; budget: Budget }[];
   databaseBytes: number;
   freePages: number;
   pageBytes: number;

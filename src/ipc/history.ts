@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { SqlAnswer } from "@keepdeck/plugin-api";
-import type { RecentProjects } from "../domain/recentProject";
+import type { RecentFolders } from "../domain/recentFolder";
 
 /**
  * The session-search index ([F8] global browser) — a disposable SQLite+FTS5
@@ -96,9 +96,9 @@ export interface SearchPage {
   total: number;
 }
 
-/** Directory membership carried IN a search: the workspace block asks
+/** Directory membership carried IN a search: the project block asks
  * `only`, the global block `except`. Exact cwd paths both ways — the
- * workspace-directory rule lives in the webview's domain. */
+ * project-directory rule lives in the webview's domain. */
 export type IndexFolderScope =
   | { mode: "only"; dirs: string[] }
   | { mode: "except"; dirs: string[] };
@@ -180,9 +180,9 @@ export function pluginsSqliteQuery(
   return invoke("plugins_sqlite_query", { pluginId, dbPath, sql, params });
 }
 
-/** Every project agents have worked in, newest first — the welcome
+/** Every folder agents have worked in, newest first — the welcome
  * screen's list. As fresh as the index: declare a need through the
  * session index's owner, and ask again on its next revision. */
-export function recentProjects(): Promise<RecentProjects> {
-  return invoke<RecentProjects>("recent_projects");
+export function recentFolders(): Promise<RecentFolders> {
+  return invoke<RecentFolders>("recent_folders");
 }

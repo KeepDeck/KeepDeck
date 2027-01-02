@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceView } from "../../domain/deck";
+import type { ProjectView } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { Pressed } from "../../ipc/generated/arrangement/Pressed";
 import type { Track } from "../../ipc/generated/arrangement/Track";
@@ -93,14 +93,14 @@ describe("afterSides", () => {
 /** Steps over ws-1's deck as `view` leaves it (deckWith: pane-1..3 on
  * team-1, open), and the panes a minimize step was asked for, in order — a
  * spotlight or a selection is asked of none of these. */
-function minimizing(view: WorkspaceView = {}, apart = false): { steps: MinimizeSteps; asked: string[] } {
+function minimizing(view: ProjectView = {}, apart = false): { steps: MinimizeSteps; asked: string[] } {
   const deck = deckWith(view, apart);
   const asked: string[] = [];
   const unasked = (step: string) => () => {
     throw new Error(`no ${step} is asked`);
   };
   return {
-    steps: { getSnapshot: deck.getSnapshot, minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`), spotlight: unasked("spotlight"), selectPane: unasked("selection") },
+    steps: { getSnapshot: deck.getSnapshot, minimize: (projectId, paneId) => asked.push(`${projectId}/${paneId}`), spotlight: unasked("spotlight"), selectPane: unasked("selection") },
     asked,
   };
 }
@@ -135,7 +135,7 @@ describe("minimizeOn", () => {
     expect(asked).toEqual([]);
   });
 
-  it.each<[string, WorkspaceView]>([
+  it.each<[string, ProjectView]>([
     ["minimized", { minimized: ["pane-2"] }],
     ["asleep in the tray", { suspendedTray: ["pane-2"] }],
   ])("asks for nothing of a member off the grid already (%s), and refuses nothing", (_, view) => {
@@ -145,7 +145,7 @@ describe("minimizeOn", () => {
     expect(asked).toEqual([]);
   });
 
-  it("asks for nothing of a pane or a workspace the deck does not have", () => {
+  it("asks for nothing of a pane or a project the deck does not have", () => {
     const { steps, asked } = minimizing();
 
     expect(minimizeOn(steps, "ws-1", "pane-9")).toBeNull();

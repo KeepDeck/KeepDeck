@@ -51,9 +51,9 @@ const PICKERS: Record<TaskPick, PickerAsk> = {
 
 export interface OpenTaskDeps {
   feed: Pick<BoardFeed, "view" | "listen">;
-  /** What the page reads of the task `id` on the board of `ws`; refused
+  /** What the page reads of the task `id` on the board of `project`; refused
    * with a `NotRead`. */
-  task(ws: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
+  task(project: string, id: string, read: PageRead): Promise<Answered<PageAnswer>>;
   /** What a door threw that is no code: for the log, never for the person. */
   warn(message: string): void;
 }
@@ -105,11 +105,11 @@ function spliced<T>(list: T[], tail: Tail<T> | null | undefined): T[] {
 }
 
 /** `known`: where the task was mentioned when that was last read, if it was. */
-export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: MentionsAnswer | null = null): OpenTask {
+export function openTask(deps: OpenTaskDeps, project: string, id: string, known: MentionsAnswer | null = null): OpenTask {
   let key = id;
   /** The task followed: the one the view holds under `id` when it is
    * opened, else the one the first answer names. */
-  let uid: string | null = Object.values(heldBoard(deps.feed.view(ws))?.tasks ?? {}).find((task) => task.head.id === id)?.head.uid ?? null;
+  let uid: string | null = Object.values(heldBoard(deps.feed.view(project))?.tasks ?? {}).find((task) => task.head.id === id)?.head.uid ?? null;
   /** The details, and the state they stand at: no version while they are
    * voided and asked again. */
   let details: { life: number; at: number | null; task: TaskDetails } | null = null;
@@ -145,27 +145,27 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
 
   /** The key the task has now on the view, by its uid. */
   function keyNow(): string {
-    const task = uid === null ? undefined : heldBoard(deps.feed.view(ws))?.tasks[uid];
+    const task = uid === null ? undefined : heldBoard(deps.feed.view(project))?.tasks[uid];
     if (task) key = task.head.id;
     return key;
   }
 
   /** What a door threw that is no code, for the log. */
   function warned(error: unknown, what: string): void {
-    deps.warn(`tasks: the ${what} of ${key} on ${ws} were not read — ${errorMessage(error)}`);
+    deps.warn(`tasks: the ${what} of ${key} on ${project} were not read — ${errorMessage(error)}`);
   }
 
   function askDetails(): void {
     asking = true;
     const asked = keyNow();
-    deps.task(ws, asked, { kind: "details" }).then(
+    deps.task(project, asked, { kind: "details" }).then(
       (answered) => {
         if (closed) return;
         asking = false;
         if (answered.answer.kind !== "details") return;
         // Whatever state it was read at, it names the task followed.
         uid = answered.answer.task.uid;
-        const view = deps.feed.view(ws);
+        const view = deps.feed.view(project);
         if (view && before(answered.life, answered.version, view.life, view.version)) {
           askDetails();
           return;
@@ -199,7 +199,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
     for (const name of picks) {
       const opening = wanted.get(name);
       if (!opening) continue;
-      deps.task(ws, asked, { kind: "candidates", pick: PICKERS[name] }).then(
+      deps.task(project, asked, { kind: "candidates", pick: PICKERS[name] }).then(
         (answered) => {
           if (closed || wanted.get(name) !== opening || answered.answer.kind !== "candidates") return;
           const was = opening.latest;
@@ -223,7 +223,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
    * refusal says nothing of its own, as a picker's. */
   function askPlan(asked: string): void {
     if (planned === null) return;
-    deps.task(ws, asked, { kind: "plan", act: planned }).then(
+    deps.task(project, asked, { kind: "plan", act: planned }).then(
       (answered) => {
         // Of an act no longer asked about, the plan is not wanted.
         if (closed || answered.answer.kind !== "plan" || answered.answer.plan.act !== planned) return;
@@ -242,7 +242,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
     const asked = keyNow();
     askCandidates(asked, wanted.keys());
     askPlan(asked);
-    deps.task(ws, asked, { kind: "links" }).then(
+    deps.task(project, asked, { kind: "links" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "links") return;
         if (links && !before(links.life, links.version, answered.life, answered.version)) return;
@@ -268,7 +268,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   function readMentions(): void {
     const ask = ++mentionAsks;
     const asked = keyNow();
-    deps.task(ws, asked, { kind: "mentions" }).then(
+    deps.task(project, asked, { kind: "mentions" }).then(
       (answered) => {
         if (closed || answered.answer.kind !== "mentions" || ask < mentionsOf) return;
         mentionsOf = ask;
@@ -297,7 +297,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
 
   /** The details carried on by `delta`, from the version they stand at. */
   function carryOn(delta: Delta, task: TaskDetails): TaskDetails {
-    const head = uid === null ? undefined : heldBoard(deps.feed.view(ws))?.tasks[uid]?.head;
+    const head = uid === null ? undefined : heldBoard(deps.feed.view(project))?.tasks[uid]?.head;
     const mine = delta.details.find((changes) => changes.task === uid);
     return {
       ...task,
@@ -313,7 +313,7 @@ export function openTask(deps: OpenTaskDeps, ws: string, id: string, known: Ment
   }
 
   function heard(landed: Landed): void {
-    if (landed.ws !== ws) return;
+    if (landed.project !== project) return;
     switch (landed.kind) {
       case "delta": {
         const delta = landed.delta;

@@ -35,14 +35,14 @@ pub(super) fn unrecorded(source: &str) -> Key {
 
 pub(super) fn of_pair(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     pair: &Key,
 ) -> Result<DiscussionTotals> {
     let totals = tx
         .query_row(
             "SELECT open,revision FROM review_pairs WHERE workspace=?1 AND pair=?2 AND source=?3",
-            params![workspace, pair, source],
+            params![project, pair, source],
             totals,
         )
         .optional()?;
@@ -51,7 +51,7 @@ pub(super) fn of_pair(
 
 /// Where a public review and its threads are listed.
 pub(super) struct Home {
-    pub workspace: String,
+    pub project: String,
     pub pair: Key,
     /// Its number below zero, so that the newest comes first.
     pub rank: i64,
@@ -60,7 +60,7 @@ pub(super) struct Home {
 /// None for a review that is not public in this work.
 pub(super) fn of_review(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     review: &str,
 ) -> Result<Option<(Home, DiscussionTotals)>> {
@@ -70,10 +70,10 @@ pub(super) fn of_review(
            JOIN discussion_reviews k ON k.workspace=n.workspace AND k.pair=n.pair
                 AND k.done IN (0,1) AND k.rank=-n.number
           WHERE n.review=?3 AND n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2",
-        params![workspace, source, review],
+        params![project, source, review],
         |row| {
             let home = Home {
-                workspace: workspace.into(),
+                project: project.into(),
                 pair: row.get(2)?,
                 rank: row.get(3)?,
             };
@@ -110,7 +110,7 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
 
 /// Its latest round says which pair lists the review from now on.
 fn list(tx: &Transaction<'_>, review: &str, opened: i64, revision: i64) -> Result<Home> {
-    let (workspace, source, old, rank, provenance) = tx.query_row(
+    let (project, source, old, rank, provenance) = tx.query_row(
         "SELECT n.workspace,r.source,n.pair,-n.number,c.provenance
            FROM public_reviews n JOIN reviews r ON r.uid=n.review
            JOIN rounds c ON c.review=n.review
@@ -135,7 +135,7 @@ fn list(tx: &Transaction<'_>, review: &str, opened: i64, revision: i64) -> Resul
         None => unrecorded(&source),
     };
     let home = Home {
-        workspace,
+        project,
         pair,
         rank,
     };
@@ -143,14 +143,14 @@ fn list(tx: &Transaction<'_>, review: &str, opened: i64, revision: i64) -> Resul
     let mut entered = true;
     if let Some(old) = old {
         let old = Home {
-            workspace: home.workspace.clone(),
+            project: home.project.clone(),
             pair: old,
             rank,
         };
         before = tx.query_row(
             "DELETE FROM discussion_reviews
               WHERE workspace=?1 AND pair=?2 AND done IN (0,1) AND rank=?3 RETURNING open,revision",
-            params![old.workspace, old.pair, rank],
+            params![old.project, old.pair, rank],
             totals,
         )?;
         entered = old.pair != pair;
@@ -172,7 +172,7 @@ fn list(tx: &Transaction<'_>, review: &str, opened: i64, revision: i64) -> Resul
           WHERE c.review=?1 ORDER BY c.number DESC LIMIT 1",
         params![
             review,
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             open,
@@ -195,12 +195,12 @@ fn shift(
 ) -> Result<()> {
     let known = tx.execute(
         "UPDATE review_pairs SET open=open+?3,revision=?4 WHERE workspace=?1 AND pair=?2",
-        params![home.workspace, home.pair, opened, revision],
+        params![home.project, home.pair, opened, revision],
     )?;
     if known == 0 {
         tx.execute(
             "INSERT INTO review_pairs(workspace,pair,source,open,revision) VALUES(?1,?2,?3,?4,?5)",
-            params![home.workspace, home.pair, source, opened, revision],
+            params![home.project, home.pair, source, opened, revision],
         )?;
     }
     Ok(())
@@ -213,7 +213,7 @@ pub(super) fn decided(tx: &Transaction<'_>, last: &Decision) -> Result<()> {
         [review],
         |row| {
             Ok(Home {
-                workspace: row.get(0)?,
+                project: row.get(0)?,
                 pair: row.get(1)?,
                 rank: row.get(2)?,
             })

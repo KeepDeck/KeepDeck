@@ -35,7 +35,7 @@ fn change_for(state: &State, pane: PaneId, run: RunId, ask: Option<AskId>) -> Re
         return Err(Refusal::AgentUnavailable);
     }
     if fact.bound && fact.conversation.is_none()
-        || fact.conversation.as_ref().is_some_and(|key| state.usage.uncertain(&fact.workspace, &key.session))
+        || fact.conversation.as_ref().is_some_and(|key| state.usage.uncertain(&fact.project, &key.session))
     {
         return Err(Refusal::JournalUnavailable);
     }
@@ -78,7 +78,7 @@ fn probe(state: &mut State, ask: Option<AskId>, change: FreshStart) {
     let cmd = Cmd::ProbeDir { target: change.target.clone(), dir: change.cwd.clone() };
     let id = state.mint_op();
     state.ops.insert(id, Op {
-        workspace: change.target.workspace.clone(), ask, book: None, owed: false,
+        project: change.target.project.clone(), ask, book: None, owed: false,
         kind: Kind::Fresh(Box::new(change)), sent: vec![super::Sent::new(cmd)],
     });
 }
@@ -113,7 +113,7 @@ pub(in crate::domain::machine) fn advance_fresh(state: &mut State, id: OpId, fx:
                 return;
             }
             let fact = facts.panes.get(&pane).filter(|fact| {
-                fact.workspace == change.target.workspace
+                fact.project == change.target.project
                     && fact.instance == change.target.instance
                     && fact.team == change.team
                     && fact.assignment_uuid == change.assignment_uuid

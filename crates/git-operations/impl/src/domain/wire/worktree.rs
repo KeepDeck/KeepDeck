@@ -47,7 +47,7 @@ pub struct GitProjectWorktree {
     pub main: bool,
     pub locked: bool,
     pub available: bool,
-    pub workspace: bool,
+    pub project_folder: bool,
     pub teams: Vec<keepdeck_lifecycle_api::TeamId>,
     /// Identifies a verified linked checkout whatever its HEAD. Grants nothing.
     #[serde(skip_serializing_if = "Option::is_none")]

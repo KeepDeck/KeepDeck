@@ -12,7 +12,7 @@ import { fetchSkills, stageSkills, type ExcludedSkill } from "../../ipc/skills";
 import { log } from "../../ipc/log";
 import { errorMessage } from "@keepdeck/plugin-api";
 import { skillsUnfitForAgents } from "../../domain/skills";
-import type { WorkspaceRef } from "@keepdeck/plugin-api";
+import type { ProjectRef } from "@keepdeck/plugin-api";
 import type { StagingTrimStore } from "../stagingTrims";
 import type { WorktreeDeckView, WorktreeSkillViews, WorktreeSkillsPlanting } from "../worktrees";
 
@@ -21,7 +21,7 @@ import type { WorktreeDeckView, WorktreeSkillViews, WorktreeSkillsPlanting } fro
  * staging rows nobody judged. */
 async function unfitSkills(): Promise<ExcludedSkill[] | null> {
   try {
-    return skillsUnfitForAgents(await fetchSkills()).map(({ scope, wsId, name }) => ({ scope, wsId, name }));
+    return skillsUnfitForAgents(await fetchSkills()).map(({ scope, projectId, name }) => ({ scope, projectId, name }));
   } catch (e) {
     log.warn("web:skills", `skills_list failed; spawning without skills: ${errorMessage(e)}`);
     return null;
@@ -29,13 +29,13 @@ async function unfitSkills(): Promise<ExcludedSkill[] | null> {
 }
 
 /**
- * `deck` names the workspace a stage reports under; `trims` is where it
+ * `deck` names the project a stage reports under; `trims` is where it
  * reports what it could not hand out whole.
  *
  * Every ask stages afresh: a launch is handed what the library holds at that
  * moment, never an earlier answer. A stage that came out short — the library
  * could not be read whole that once — used to be remembered and re-served to
- * every later launch in the workspace until the user happened to edit a
+ * every later launch in the project until the user happened to edit a
  * skill; rebuilding per launch makes such a stage cost one launch, not the
  * rest of the session.
  */
@@ -47,23 +47,23 @@ export function createSkillsStaging(
    * library that is gone, and its report must not land over the clear. */
   let generation = 0;
 
-  /** Report a stage's trims under its workspace — unless the library moved
-   * since it was asked for, or the lifetime it staged is gone (a workspace
+  /** Report a stage's trims under its project — unless the library moved
+   * since it was asked for, or the lifetime it staged is gone (a project
    * now holding the same id has not staged yet). */
-  function report(workspace: WorkspaceRef, asked: number, said: Parameters<StagingTrimStore["record"]>[1]): void {
-    const name = deck.nameOf(workspace);
+  function report(project: ProjectRef, asked: number, said: Parameters<StagingTrimStore["record"]>[1]): void {
+    const name = deck.nameOf(project);
     if (asked !== generation || name === null) return;
-    trims.record({ id: workspace.id, instance: workspace.instance, name }, said);
+    trims.record({ id: project.id, instance: project.instance, name }, said);
   }
 
   /** The views a launch is handed: null when nothing stages, and null when
    * staging failed — then the pane spawns without skills. */
-  async function stage(workspace: WorkspaceRef, asked: number): Promise<WorktreeSkillViews | null> {
+  async function stage(project: ProjectRef, asked: number): Promise<WorktreeSkillViews | null> {
     const excluded = await unfitSkills();
     if (excluded === null) return null;
     try {
-      const answer = await stageSkills(workspace.id, excluded);
-      report(workspace, asked, answer.trims);
+      const answer = await stageSkills(project.id, excluded);
+      report(project, asked, answer.trims);
       return answer.view;
     } catch (e) {
       log.warn("web:skills", `skills_stage failed; spawning without skills: ${errorMessage(e)}`);
@@ -72,8 +72,8 @@ export function createSkillsStaging(
   }
 
   return {
-    skillsFor(workspace) {
-      return stage(workspace, generation);
+    skillsFor(project) {
+      return stage(project, generation);
     },
 
     invalidateSkills() {

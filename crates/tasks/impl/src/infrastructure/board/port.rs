@@ -13,7 +13,7 @@ use crate::infrastructure::store::{Applied, StoreError};
 pub struct StorePort {
     base: Base,
     /// The store held open for the board's life; none for a board started
-    /// before the boards opened, to forget its workspace: it is asked for
+    /// before the boards opened, to forget its project: it is asked for
     /// nothing but its delete.
     lease: Option<Lease>,
     fence: Arc<dyn Fence>,
@@ -22,7 +22,7 @@ pub struct StorePort {
 impl StorePort {
     /// The port of a board started with `lease`, held for as long as it
     /// lives — none for one started before the boards opened, to forget its
-    /// workspace. Whether a board may start without one is its starter's to
+    /// project. Whether a board may start without one is its starter's to
     /// say, from the base's own answer.
     pub fn new(base: &Base, lease: Option<Lease>, fence: Arc<dyn Fence>) -> StorePort {
         StorePort { base: base.clone(), lease, fence }
@@ -34,8 +34,8 @@ impl StorePort {
 }
 
 impl BoardStore for StorePort {
-    fn load(&self, ws: &str, generation: u64) -> Read {
-        match self.lease().and_then(|lease| lease.load(ws, generation)) {
+    fn load(&self, project: &str, generation: u64) -> Read {
+        match self.lease().and_then(|lease| lease.load(project, generation)) {
             Ok(None) => Read::Nothing,
             Ok(Some(stored)) => match wire::loaded(stored) {
                 Ok(board) => Read::Board(Box::new(board)),
@@ -45,19 +45,19 @@ impl BoardStore for StorePort {
         }
     }
 
-    fn write(&self, ws: &str, write: &BoardWrite) -> WriteOutcome {
-        match self.lease().and_then(|lease| lease.write(self.fence.as_ref(), &wire::change_set(ws, write), write.generation, &write.writers)) {
+    fn write(&self, project: &str, write: &BoardWrite) -> WriteOutcome {
+        match self.lease().and_then(|lease| lease.write(self.fence.as_ref(), &wire::change_set(project, write), write.generation, &write.writers)) {
             Ok(Applied::Applied { rev } | Applied::AlreadyApplied { rev }) => WriteOutcome::Applied { store_rev: rev },
             Err(error) => write_refused(error),
         }
     }
 
-    fn delete(&self, ws: &str, generation: u64) -> Result<Deleted, DropFault> {
-        self.base.delete(ws, generation).map_err(|fault| match fault {
+    fn delete(&self, project: &str, generation: u64) -> Result<Deleted, DropFault> {
+        self.base.delete(project, generation).map_err(|fault| match fault {
             DeleteFault::Stale { generation } => DropFault::Stale { generation },
             // The machine tells no reason apart: the fault is the log's.
             fault @ (DeleteFault::Claim(_) | DeleteFault::Store(_)) => {
-                log::warn!("tasks: the rows of the board of {ws} were kept: {fault:?}");
+                log::warn!("tasks: the rows of the board of {project} were kept: {fault:?}");
                 DropFault::Failed
             }
         })

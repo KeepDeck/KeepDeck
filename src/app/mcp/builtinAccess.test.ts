@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentLifecycle } from "../../domain/deck";
 import { seatOnRoot } from "../../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import type { McpCaller } from "../../domain/mcp";
 import type { McpRequest } from "../../ipc/mcpBridge";
 import { commandFailed, CommandRefusal, toolAccessDenied } from "../../presentation/commandFailure";
@@ -20,7 +20,7 @@ vi.mock("./builtinTools", async () => {
   const { defineBuiltinTools } = await import("./builtinToolCatalog");
   return { builtinTools: defineBuiltinTools([{
     id: "files.preview", owner: "keepdeck.files", title: "Preview",
-    args: [{ name: "target", type: "string", required: true, description: "Workspace" }],
+    args: [{ name: "target", type: "string", required: true, description: "Project" }],
     visible,
     authorize: permission,
     run,
@@ -31,26 +31,26 @@ const local = { pane: "p", session: 11, viaService: false };
 const name = "files_preview";
 
 function harness() {
-  const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
+  const project = seatOnRoot({
+    id: "ws", instance: createProjectInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "opencode" }, { id: "q", agentType: "opencode" }],
   });
-  const [pane] = workspace.panes;
+  const [pane] = project.panes;
   pane.team.roleId = "reviewer";
   const state: { activation?: symbol; session: number | null; shared: boolean; reach: AgentLifecycle } = {
     activation: Symbol(), session: 11, shared: false, reach: { kind: "running" },
   };
   const registry = createCommandRegistry();
   registry.register({ id: "deck.base", title: "Base", args: [], run: () => 1 });
-  const workspaces = () => [workspace];
+  const projects = () => [project];
   const pending = new Map<number, (line: string) => void>();
   let deliver!: (request: McpRequest) => void;
   let next = 0;
   const service = createMcpService({
     registry,
-    identify: createPaneIdentity({ workspaces, agents: () => [] }),
+    identify: createPaneIdentity({ projects, agents: () => [] }),
     builtinAccess: {
-      workspaces,
+      projects,
       activation: (id) => id === "keepdeck.files" ? state.activation : undefined,
       liveSession: (id) => id === "p" ? state.session : 12,
       reachOf: () => state.reach,
@@ -72,7 +72,7 @@ function harness() {
     return JSON.parse(await answer);
   };
   return {
-    registry, state, pane, workspace, service,
+    registry, state, pane, project, service,
     inbox: (caller: McpCaller) => request(caller, "tools/call", { name: "mail_inbox" }),
     base: () => request(local, "tools/call", { name: "deck_base" }),
     list: async (caller: McpCaller = local) =>
@@ -85,7 +85,7 @@ function harness() {
 beforeEach(() => {
   visible.mockReset().mockImplementation((caller) => caller.roleId === "reviewer");
   run.mockReset().mockReturnValue("ok");
-  permission.mockReset().mockImplementation((caller, args) => caller.workspaceId === args.target);
+  permission.mockReset().mockImplementation((caller, args) => caller.projectId === args.target);
 });
 
 describe("agent tools over the host request pump", () => {
@@ -118,8 +118,8 @@ describe("agent tools over the host request pump", () => {
     expect(await h.list()).toEqual(["deck_base", name]);
     expect((await h.call()).result.isError).toBe(false);
     expect(run).toHaveBeenCalledWith({ target: "ws" }, expect.objectContaining({
-      paneId: "p", session: 11, workspaceId: "ws", workspaceInstance: h.workspace.instance,
-      teamId: "root-ws", role: "p", roleId: "reviewer",
+      paneId: "p", session: 11, projectId: "ws", projectInstance: h.project.instance,
+      teamId: "root-project", role: "p", roleId: "reviewer",
     }), expect.any(Function));
     expect(ui).not.toHaveBeenCalled();
     expect(h.registry.journal()).toEqual([]);
@@ -194,7 +194,7 @@ describe("agent tools over the host request pump", () => {
     h.service.dispose();
   });
 
-  it.each(["session", "team", "role", "workspace", "resource", "disable", "restart", "stop"])(
+  it.each(["session", "team", "role", "project", "resource", "disable", "restart", "stop"])(
     "revokes a suspended effect when %s changes",
     async (change) => {
       const h = harness();
@@ -211,11 +211,11 @@ describe("agent tools over the host request pump", () => {
       switch (change) {
         case "session": h.state.session = 12; break;
         case "team":
-          h.workspace.teams = [...(h.workspace.teams ?? []), { id: "new", name: "new", location: { kind: "attached", cwd: "/repo" } }];
+          h.project.teams = [...(h.project.teams ?? []), { id: "new", name: "new", location: { kind: "attached", cwd: "/repo" } }];
           h.pane.team = { ...h.pane.team, teamId: "new" };
           break;
         case "role": h.pane.team.role = "other"; break;
-        case "workspace": h.workspace.archived = { at: "now", phase: "archived" }; break;
+        case "project": h.project.archived = { at: "now", phase: "archived" }; break;
         case "resource": permission.mockReturnValue(false); break;
         case "disable": delete h.state.activation; break;
         case "restart": h.state.activation = Symbol(); break;

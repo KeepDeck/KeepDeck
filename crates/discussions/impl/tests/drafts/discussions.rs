@@ -582,8 +582,8 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
     assert_eq!(left.threads.len(), 1);
     assert_eq!(id(&left.threads[0]), draft_id(&one));
 
-    let forget = Operation::ForgetWorkspace {
-        workspace: git().resource.workspace,
+    let forget = Operation::ForgetProject {
+        project: git().resource.project,
     };
     owner.run(&mut store, Subject::Lifecycle, forget).unwrap();
     assert_eq!(totals(&mut store, next()), DiscussionTotals::default());

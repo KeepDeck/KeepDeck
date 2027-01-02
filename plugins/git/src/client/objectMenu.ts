@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, ProjectSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import { canOpenWorktree, type NavigationItem, type ReferenceGroups } from "./navigationModel";
 import { gitName } from "./names";
@@ -50,7 +50,7 @@ export type WorktreeTarget = { kind: "create"; commit: string; branch: string | 
   | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
 export const openWorktreeLabel = "Open in Git";
 
-export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect: (row: GitGraphRow) => void,
+export function actionsFor(item: GitItem, workspace: ProjectSnapshot, inspect: (row: GitGraphRow) => void,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
   branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void;

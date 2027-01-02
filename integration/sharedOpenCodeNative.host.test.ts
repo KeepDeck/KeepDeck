@@ -84,7 +84,7 @@ function registerClient(d: Deck, id: string) {
 
 async function open(d: Deck, team: string, role: string, agentType: string) {
   const added = await d.runtime.orchestrator.createPane({
-    workspace: await d.workspaceUp(), team, role, asker: "user", pane: { agentType },
+    project: await d.projectUp(), team, role, asker: "user", pane: { agentType },
   });
   if (added.kind !== "accepted") throw new Error(JSON.stringify(added));
   return added.minted.panes[0];

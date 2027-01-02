@@ -229,7 +229,7 @@ describe("agent registration payload", () => {
       hook: "bare.plan",
       input: {
         paneId: "pane-1",
-        workspace: { id: "ws-1", instance: "i-1" },
+        project: { id: "ws-1", instance: "i-1" },
         cwd: "/repo",
         cliVersion: "0.164.0",
       },

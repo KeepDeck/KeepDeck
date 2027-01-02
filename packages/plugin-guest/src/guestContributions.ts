@@ -5,7 +5,7 @@ import type {
   Disposable,
   FileOpenRequest,
   PluginContext,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import type { GuestCaller } from "./rpc";
 import { isJsonRecord } from "@keepdeck/plugin-api";
@@ -188,14 +188,14 @@ export function createGuestContributions({
   };
 }
 
-/** Whether `value` is what a pane action runs on: a workspace ref and the
+/** Whether `value` is what a pane action runs on: a project ref and the
  * pane's id. */
-export function isPaneActionTarget(value: unknown): value is { workspace: WorkspaceRef; paneId: string } {
+export function isPaneActionTarget(value: unknown): value is { project: ProjectRef; paneId: string } {
   return (
     isJsonRecord(value) &&
     typeof value.paneId === "string" &&
-    isJsonRecord(value.workspace) &&
-    typeof value.workspace.id === "string" &&
-    typeof value.workspace.instance === "string"
+    isJsonRecord(value.project) &&
+    typeof value.project.id === "string" &&
+    typeof value.project.instance === "string"
   );
 }

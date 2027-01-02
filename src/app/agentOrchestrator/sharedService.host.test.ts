@@ -119,13 +119,13 @@ describe("shared services through the host", () => {
     expect(d.pane(a).session?.id).not.toBe(d.pane(b).session?.id);
     await host().until("the tool socket is available", () => !!d.runtime.mcp.status().socket);
     const socket = d.runtime.mcp.status().socket;
-    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_list", arguments: {} } });
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project_list", arguments: {} } });
     async function ask(pane: string, key: string) {
       await d.type(pane, `mcp ${socket} ${file(key)} ${call}`);
       await host().until("the client received its answer", () => !!read(key));
       expect(JSON.parse(read(key))).toMatchObject({ id: 1, result: { isError: false } });
       expect(d.journal()).toContainEqual(expect.objectContaining({
-        commandId: "workspace.list",
+        commandId: "project.list",
         source: expect.objectContaining({ pane: expect.objectContaining({ id: pane }) }),
       }));
     }

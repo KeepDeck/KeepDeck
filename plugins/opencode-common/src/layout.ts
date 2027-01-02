@@ -1,6 +1,6 @@
 /**
  * opencode 1.x's skills config directory, built by this plugin in its own
- * workspace directory (`ctx.workspaces`) — `<dir>/config/`, the directory a
+ * project directory (`ctx.projects`) — `<dir>/config/`, the directory a
  * 1.x pane gets as `OPENCODE_CONFIG_DIR`.
  *
  * Each skill is carried twice: `skills/<name>/`, a copy of its staged
@@ -25,16 +25,16 @@ import {
   oneAtATime,
   publishCopy,
   publishFiles,
-  type PluginWorkspaces,
+  type PluginProjects,
   type PublishingFsWrite,
   type PublishingRead,
   type SpawnSkillsInput,
-  type WorkspaceRef,
+  type ProjectRef,
 } from "@keepdeck/plugin-api";
 
 /** What building the directory needs from the host. */
 export interface LayoutPorts {
-  workspaces: PluginWorkspaces;
+  projects: PluginProjects;
   services: { fsWrite: PublishingFsWrite; fs: PublishingRead };
 }
 
@@ -50,19 +50,19 @@ export function paletteCommand(name: string, content: string, stagedSkill: strin
 }
 
 export interface SkillsConfigDirs {
-  /** The workspace's config directory, holding exactly the staged `skills` —
-   * rebuilt, one build at a time per workspace. */
-  build(workspace: WorkspaceRef, skills: SpawnSkillsInput): Promise<string>;
+  /** The project's config directory, holding exactly the staged `skills` —
+   * rebuilt, one build at a time per project. */
+  build(project: ProjectRef, skills: SpawnSkillsInput): Promise<string>;
 }
 
 export function skillsConfigDirs(ctx: LayoutPorts): SkillsConfigDirs {
-  /** One build at a time per workspace: two panes starting together share
+  /** One build at a time per project: two panes starting together share
    * the build-aside directories. */
   const serial = oneAtATime();
 
-  async function build(workspace: WorkspaceRef, { dir, skills }: SpawnSkillsInput): Promise<string> {
+  async function build(project: ProjectRef, { dir, skills }: SpawnSkillsInput): Promise<string> {
     const { fsWrite, fs } = ctx.services;
-    const config = `${await ctx.workspaces.dir(workspace)}/config`;
+    const config = `${await ctx.projects.dir(project)}/config`;
     await publishCopy(fsWrite, `${config}/skills`, dir, fs);
     await publishFiles(
       fsWrite,
@@ -76,5 +76,5 @@ export function skillsConfigDirs(ctx: LayoutPorts): SkillsConfigDirs {
     return config;
   }
 
-  return { build: (workspace, skills) => serial(workspace.id, () => build(workspace, skills)) };
+  return { build: (project, skills) => serial(project.id, () => build(project, skills)) };
 }

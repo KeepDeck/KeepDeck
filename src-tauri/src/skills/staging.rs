@@ -1,12 +1,12 @@
-//! Per-workspace staging: the skills a spawning agent is handed.
+//! Per-project staging: the skills a spawning agent is handed.
 //!
-//! A staging is global + workspace skills merged (a workspace skill wins a
+//! A staging is global + project skills merged (a project skill wins a
 //! name clash) and rebuilt from scratch on every request, so it can never
-//! serve a deleted or stale skill. It is one view, `staging/<wsId>/skills/`
+//! serve a deleted or stale skill. It is one view, `staging/<projectId>/skills/`
 //! — the bare standard layout (`<skill>/SKILL.md` at top level) — and each
 //! staged SKILL.md as text beside it. A CLI that takes a skills directory is
 //! pointed at the view; any other layout a CLI reads is its plugin's to
-//! build in its own workspace directory, from the text or from a copy of the
+//! build in its own project directory, from the text or from a copy of the
 //! view (`fsWrite.copyDir`, which reads it while no stage can swap it and no
 //! prune remove it).
 //!
@@ -35,9 +35,9 @@ use super::library::{sorted_dirs, SKILL_FILE};
 use super::tree::{self, Allowance, LeftOut, TreeCopy, Why};
 use keepdeck_fs::write_atomic;
 
-/// Per-workspace locks that serialize `stage()`. Tauri managed state, the
-/// `RepoLocks` idiom: overlapping stagings for the SAME workspace share the
-/// `.tmp-<ws>` build dir and a multi-step swap — without serialization the
+/// Per-project locks that serialize `stage()`. Tauri managed state, the
+/// `RepoLocks` idiom: overlapping stagings for the SAME project share the
+/// `.tmp-<project>` build dir and a multi-step swap — without serialization the
 /// loser can delete the winner's published staging and leave a link into it
 /// dangling. App-scoped (not a process static) so tests get isolated
 /// instances. A poisoned lock (a panicked stage) is recovered — the next
@@ -59,33 +59,33 @@ impl Default for SkillsLocks {
 }
 
 impl SkillsLocks {
-    fn for_ws(&self, ws_id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
-        self.inner.for_key(ws_id.to_string())
+    fn for_project(&self, project_id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+        self.inner.for_key(project_id.to_string())
     }
 
-    /// Take a workspace's lock under this map's poison policy.
+    /// Take a project's lock under this map's poison policy.
     fn acquire<'a>(&self, lock: &'a std::sync::Mutex<()>) -> std::sync::MutexGuard<'a, ()> {
         self.inner.acquire(lock)
     }
 
-    /// Run `read` while no staging of `ws_id` runs: its view stays whole and
+    /// Run `read` while no staging of `project_id` runs: its view stays whole and
     /// in place until `read` is done.
-    pub(crate) fn holding<T>(&self, ws_id: &str, read: impl FnOnce() -> T) -> T {
-        let lock = self.for_ws(ws_id);
+    pub(crate) fn holding<T>(&self, project_id: &str, read: impl FnOnce() -> T) -> T {
+        let lock = self.for_project(project_id);
         let _held = self.acquire(&lock);
         read()
     }
 }
 
-/// The workspace whose published view, `<staging>/<ws>/skills`, holds `path`
-/// (both real paths). A build-aside (`.tmp-<ws>`, `.old-<ws>`) is no view.
-pub(super) fn view_workspace(staging: &Path, path: &Path) -> Option<String> {
+/// The project whose published view, `<staging>/<project>/skills`, holds `path`
+/// (both real paths). A build-aside (`.tmp-<project>`, `.old-<project>`) is no view.
+pub(super) fn view_project(staging: &Path, path: &Path) -> Option<String> {
     let mut parts = path.strip_prefix(staging).ok()?.components();
-    let ws_id = parts.next()?.as_os_str().to_str()?;
-    (parts.next()?.as_os_str() == VIEW && !ws_id.starts_with('.')).then(|| ws_id.to_string())
+    let project_id = parts.next()?.as_os_str().to_str()?;
+    (parts.next()?.as_os_str() == VIEW && !project_id.starts_with('.')).then(|| project_id.to_string())
 }
 
-/// The folder every workspace's staging lives in, under the skills `root`.
+/// The folder every project's staging lives in, under the skills `root`.
 pub(super) fn staging_dir(root: &Path) -> PathBuf {
     root.join("staging")
 }
@@ -97,7 +97,7 @@ pub(super) fn view_of(staging: &Path) -> PathBuf {
 
 const VIEW: &str = "skills";
 
-/// A workspace's staging (mirrors the TS `SkillsStagingViews`, camelCase):
+/// A project's staging (mirrors the TS `SkillsStagingViews`, camelCase):
 /// the bare view's absolute path, and each staged skill's SKILL.md as text,
 /// by name.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -129,7 +129,7 @@ pub struct StagingAnswer {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagingTrim {
-    /// `global` | `workspace` | `bundled`, the skill's `StoredSkill` scope.
+    /// `global` | `project` | `bundled`, the skill's `StoredSkill` scope.
     pub scope: &'static str,
     pub skill: String,
     pub kind: TrimKind,
@@ -218,50 +218,50 @@ fn left_out_trims(scope: &'static str, skill: &str, left_out: &[LeftOut]) -> Vec
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExcludedSource {
-    /// `global` | `workspace` | `bundled`, the row's `StoredSkill` scope.
+    /// `global` | `project` | `bundled`, the row's `StoredSkill` scope.
     pub scope: String,
-    pub ws_id: Option<String>,
+    pub project_id: Option<String>,
     pub name: String,
 }
 
 impl ExcludedSource {
-    fn names(&self, scope: &str, ws_id: Option<&str>, name: &str) -> bool {
-        self.scope == scope && self.ws_id.as_deref() == ws_id && self.name == name
+    fn names(&self, scope: &str, project_id: Option<&str>, name: &str) -> bool {
+        self.scope == scope && self.project_id.as_deref() == project_id && self.name == name
     }
 }
 
-/// What a stage is asked for: the workspace whose view it builds, the
+/// What a stage is asked for: the project whose view it builds, the
 /// bundled skills beside its library's, whether their features are on, and
 /// the rows not to hand out.
 pub(super) struct Asked<'a> {
-    pub ws_id: &'a str,
+    pub project_id: &'a str,
     pub tier: &'a [BundledSkill],
     pub claimed: bool,
     pub excluded: &'a [ExcludedSource],
 }
 
-/// Build the workspace's view, no larger than `most`.
+/// Build the project's view, no larger than `most`.
 pub(super) fn stage(
     locks: &SkillsLocks,
     gate: &Gate,
     root: &Path,
     most: Allowance,
-    &Asked { ws_id, tier, claimed, excluded }: &Asked,
+    &Asked { project_id, tier, claimed, excluded }: &Asked,
 ) -> io::Result<StagingAnswer> {
     let library = root.join("library");
-    let final_dir = staging_dir(root).join(ws_id);
+    let final_dir = staging_dir(root).join(project_id);
 
-    // Overlapping same-ws stagings share the tmp dir and the swap — serialize.
-    let lock = locks.for_ws(ws_id);
+    // Overlapping same-project stagings share the tmp dir and the swap — serialize.
+    let lock = locks.for_project(project_id);
     let _staging = locks.acquire(&lock);
-    // Under the workspace's lock, the one its forgetting removes the views
-    // under: a forgotten workspace gets no staging built back.
-    gate.admit(&crate::forgotten::Source::from(ws_id)).map_err(io::Error::other)?;
+    // Under the project's lock, the one its forgetting removes the views
+    // under: a forgotten project gets no staging built back.
+    gate.admit(&crate::forgotten::Source::from(project_id)).map_err(io::Error::other)?;
 
     // The registry result arrives as a plain bool from the tauri glue —
     // staging logic stays feature-free (the one-directional boundary).
     let mut trims = Vec::new();
-    let mut sources = collect_sources(&library, ws_id, tier, claimed, excluded, &mut trims);
+    let mut sources = collect_sources(&library, project_id, tier, claimed, excluded, &mut trims);
     // Room is handed out in name order: the same library gets the same view
     // on every stage, whatever order its folders were made in.
     sources.sort_by(|a, b| a.0.cmp(&b.0));
@@ -270,7 +270,7 @@ pub(super) fn stage(
     // Build aside, then swap: the view is never seen half-copied — only, for
     // the moment between the swap's two renames, absent (see below for why an
     // unchanged view is not swapped at all).
-    let tmp = staging_dir(root).join(format!(".tmp-{ws_id}"));
+    let tmp = staging_dir(root).join(format!(".tmp-{project_id}"));
     match fs::remove_dir_all(&tmp) {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         other => other?,
@@ -351,7 +351,7 @@ pub(super) fn stage(
         }
         fs::create_dir_all(final_dir.parent().unwrap_or(root))?;
         // An emptied library swaps in nothing, so yesterday's view goes with it.
-        swap_dir(&tmp, &final_dir, &staging_dir(root).join(format!(".old-{ws_id}")))?;
+        swap_dir(&tmp, &final_dir, &staging_dir(root).join(format!(".old-{project_id}")))?;
     }
     let view = (!staged.is_empty()).then(|| SkillStagingDto {
         dir: published.to_string_lossy().into_owned(),
@@ -421,26 +421,26 @@ impl Source {
     }
 }
 
-/// The workspace's effective skills — global first, workspace overrides by
+/// The project's effective skills — global first, project overrides by
 /// name — with each SKILL.md's content read up front. A skill whose file
 /// cannot be read (a link, no file, too large, non-UTF-8, permissions) is
 /// SKIPPED, the same treatment `list()` gives it, and said in `trims`: one
-/// broken skill must not take the whole workspace's staging down.
+/// broken skill must not take the whole project's staging down.
 fn collect_sources(
     library: &Path,
-    ws_id: &str,
+    project_id: &str,
     tier: &[BundledSkill],
     claimed: bool,
     excluded: &[ExcludedSource],
     trims: &mut Vec<StagingTrim>,
 ) -> Vec<(String, Source)> {
-    let skip = |scope: &str, ws: Option<&str>, name: &str| {
-        excluded.iter().any(|row| row.names(scope, ws, name))
+    let skip = |scope: &str, project: Option<&str>, name: &str| {
+        excluded.iter().any(|row| row.names(scope, project, name))
     };
     let mut sources: Vec<(String, Source)> = Vec::new();
     // THE MERGE ORDER (the shadow rule as code): retain-then-push means
     // the LAST source WINS, so the tier enters FIRST — each library
-    // scope then shadows it naturally; a ws skill outranks a global one
+    // scope then shadows it naturally; a project skill outranks a global one
     // exactly as before. Appending the tier last would INVERT the
     // doctrine. The gate applies per skill: ungated always, gated only
     // while the resolved gate is true (content must obey the same gate as
@@ -462,10 +462,10 @@ fn collect_sources(
         }
         sources.push((skill.name.to_string(), Source::Bundled(skill.content)));
     }
-    for (scope, scope_ws) in [("global", None), ("workspace", Some(ws_id))] {
-        let dir = match scope_ws {
+    for (scope, scope_project) in [("global", None), ("project", Some(project_id))] {
+        let dir = match scope_project {
             None => library.join("global"),
-            Some(ws) => library.join("ws").join(ws),
+            Some(project) => library.join("ws").join(project),
         };
         let Ok(dirs) = sorted_dirs(&dir) else { continue };
         for skill in dirs {
@@ -476,7 +476,7 @@ fn collect_sources(
             // shape). Skipping here never gathers the garbage, so the tier's
             // skill stages under the name: the shadow-FALLBACK semantics the
             // merge order exists for.
-            if skip(scope, scope_ws, &name) {
+            if skip(scope, scope_project, &name) {
                 log::warn!(
                     "skills: {} has a SKILL.md with no usable description — not staged (edit or delete it in the library)",
                     skill.display(),
@@ -530,31 +530,31 @@ fn swap_dir(tmp: &Path, final_dir: &Path, trash: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Drop the stagings of workspaces that no longer exist. `.tmp-<id>` /
+/// Drop the stagings of projects that no longer exist. `.tmp-<id>` /
 /// `.old-<id>` build leftovers follow the same liveness rule as the dirs
-/// themselves, so an in-flight stage of a LIVE workspace can never lose its
+/// themselves, so an in-flight stage of a LIVE project can never lose its
 /// build-aside dir to a concurrent prune. A view is removed under its
-/// workspace's lock, like a stage swaps it, so a reader holding the view
+/// project's lock, like a stage swaps it, so a reader holding the view
 /// ([`SkillsLocks::holding`]) finishes first. The library is user content and
 /// is never touched.
 pub(super) fn prune_views(locks: &SkillsLocks, root: &Path, live: &[String]) -> io::Result<()> {
     drop_views(locks, root, |id| !live.iter().any(|l| l == id))
 }
 
-/// One closed workspace's staging goes, its build-asides too.
-pub(super) fn forget_views(locks: &SkillsLocks, root: &Path, ws_id: &str) -> io::Result<()> {
-    drop_views(locks, root, |id| id == ws_id)
+/// One closed project's staging goes, its build-asides too.
+pub(super) fn forget_views(locks: &SkillsLocks, root: &Path, project_id: &str) -> io::Result<()> {
+    drop_views(locks, root, |id| id == project_id)
 }
 
-/// The stagings of every workspace that is `gone`, each under its
-/// workspace's lock — the one a stage builds under. One that will not go
+/// The stagings of every project that is `gone`, each under its
+/// project's lock — the one a stage builds under. One that will not go
 /// keeps none of the rest, and is said.
 fn drop_views(locks: &SkillsLocks, root: &Path, gone: impl Fn(&str) -> bool) -> io::Result<()> {
     let leaving = sorted_dirs(&staging_dir(root))?.into_iter().filter(|dir| gone(&view_owner(dir)));
     keepdeck_fs::remove_each(leaving, |dir| locks.holding(&view_owner(dir), || fs::remove_dir_all(dir)))
 }
 
-/// The workspace a staging directory is of — its build-asides included.
+/// The project a staging directory is of — its build-asides included.
 fn view_owner(dir: &Path) -> String {
     let name = dir.file_name().unwrap_or_default().to_string_lossy();
     name.strip_prefix(".tmp-").or_else(|| name.strip_prefix(".old-")).unwrap_or(&name).to_owned()
@@ -566,7 +566,7 @@ mod tests {
     use crate::skills::tree::VIEW_MAX;
     use crate::skills::GateKey;
     use crate::skills::library::{delete, list, save};
-    use crate::skills::test_support::{global, root, ws};
+    use crate::skills::test_support::{global, root, project};
 
     /// Library/tier content as an agent needs it: a frontmatter description.
     /// The host excludes anything without one before staging; the skip
@@ -575,17 +575,17 @@ mod tests {
         format!("---\ndescription: {desc}\n---\n{desc}\n")
     }
 
-    /// Workspace `ws-1`'s view of its library alone.
-    const NOTHING_BUT_THE_LIBRARY: Asked<'static> = Asked { ws_id: "ws-1", tier: &[], claimed: false, excluded: &[] };
+    /// Project `ws-1`'s view of its library alone.
+    const NOTHING_BUT_THE_LIBRARY: Asked<'static> = Asked { project_id: "ws-1", tier: &[], claimed: false, excluded: &[] };
 
     fn staged(
         root: &Path,
-        ws_id: &str,
+        project_id: &str,
         tier: &[BundledSkill],
         claimed: bool,
         excluded: &[ExcludedSource],
     ) -> Option<SkillStagingDto> {
-        stage(&SkillsLocks::default(), &open(), root, VIEW_MAX, &Asked { ws_id, tier, claimed, excluded }).unwrap().view
+        stage(&SkillsLocks::default(), &open(), root, VIEW_MAX, &Asked { project_id, tier, claimed, excluded }).unwrap().view
     }
 
     /// A commit gate with nothing forgotten.
@@ -594,7 +594,7 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_workspace_gets_no_staging_built_back() {
+    fn a_forgotten_project_gets_no_staging_built_back() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("r")).unwrap();
         let forget = crate::forgotten::testing::Forget::default();
@@ -602,15 +602,15 @@ mod tests {
         let refused = stage(&SkillsLocks::default(), &forget.gate(), &root, VIEW_MAX, &NOTHING_BUT_THE_LIBRARY).unwrap_err();
         assert!(refused.to_string().contains("closed"), "{refused}");
         assert!(!staging_dir(&root).exists(), "nothing staged");
-        assert!(staged(&root, "ws-2", &[], false, &[]).is_some(), "another workspace stages on");
+        assert!(staged(&root, "ws-2", &[], false, &[]).is_some(), "another project stages on");
     }
 
     #[test]
-    fn stage_builds_the_bare_view_with_workspace_override_and_assets() {
+    fn stage_builds_the_bare_view_with_project_override_and_assets() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("global review")).unwrap();
         save(&global(&root), "deploy", &fm("deploy body")).unwrap();
-        save(&ws(&root, "ws-1"), "review", &fm("ws review")).unwrap();
+        save(&project(&root, "ws-1"), "review", &fm("project review")).unwrap();
         // An asset rides along with its skill.
         fs::write(global(&root).join("deploy").join("notes.txt"), "asset").unwrap();
 
@@ -618,7 +618,7 @@ mod tests {
         let skills = PathBuf::from(&views.dir);
         assert_eq!(skills, root.join("staging").join("ws-1").join("skills"));
         let review = fs::read_to_string(skills.join("review").join(SKILL_FILE)).unwrap();
-        assert_eq!(review, fm("ws review")); // workspace wins the clash
+        assert_eq!(review, fm("project review")); // project wins the clash
         assert_eq!(fs::read_to_string(skills.join("deploy").join("notes.txt")).unwrap(), "asset");
     }
 
@@ -641,17 +641,17 @@ mod tests {
         let (_tmp, root) = root();
         assert_eq!(staged(&root, "ws-1", &[], false, &[]), None);
 
-        save(&ws(&root, "ws-1"), "review", &fm("x")).unwrap();
+        save(&project(&root, "ws-1"), "review", &fm("x")).unwrap();
         staged(&root, "ws-1", &[], false, &[]).unwrap();
-        delete(&ws(&root, "ws-1"), "review").unwrap();
+        delete(&project(&root, "ws-1"), "review").unwrap();
         assert_eq!(staged(&root, "ws-1", &[], false, &[]), None);
         assert!(!root.join("staging").join("ws-1").exists());
     }
 
     /// The published view's folder, by identity: a swap puts another there.
-    fn view_inode(root: &Path, ws_id: &str) -> u64 {
+    fn view_inode(root: &Path, project_id: &str) -> u64 {
         use std::os::unix::fs::MetadataExt;
-        fs::metadata(root.join("staging").join(ws_id).join("skills")).unwrap().ino()
+        fs::metadata(root.join("staging").join(project_id).join("skills")).unwrap().ino()
     }
 
     #[test]
@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_same_ws_stagings_serialize_and_end_complete() {
+    fn concurrent_same_project_stagings_serialize_and_end_complete() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("x")).unwrap();
         let root = std::sync::Arc::new(root);
@@ -773,8 +773,8 @@ mod tests {
     #[test]
     fn only_a_published_view_is_a_view() {
         let staging = Path::new("/home/skills/staging");
-        assert_eq!(view_workspace(staging, &staging.join("ws-1/skills")), Some("ws-1".into()));
-        assert_eq!(view_workspace(staging, &staging.join("ws-1/skills/review/scripts")), Some("ws-1".into()));
+        assert_eq!(view_project(staging, &staging.join("ws-1/skills")), Some("ws-1".into()));
+        assert_eq!(view_project(staging, &staging.join("ws-1/skills/review/scripts")), Some("ws-1".into()));
         for path in [
             staging.join(".tmp-ws-1/skills"),
             staging.join(".old-ws-1/skills/review"),
@@ -783,7 +783,7 @@ mod tests {
             staging.to_path_buf(),
             PathBuf::from("/elsewhere/ws-1/skills"),
         ] {
-            assert_eq!(view_workspace(staging, &path), None, "{}", path.display());
+            assert_eq!(view_project(staging, &path), None, "{}", path.display());
         }
     }
 
@@ -817,10 +817,10 @@ mod tests {
     }
 
     #[test]
-    fn other_workspaces_skills_stay_out_of_a_staging() {
+    fn other_projects_skills_stay_out_of_a_staging() {
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-1"), "mine", &fm("x")).unwrap();
-        save(&ws(&root, "ws-2"), "theirs", &fm("x")).unwrap();
+        save(&project(&root, "ws-1"), "mine", &fm("x")).unwrap();
+        save(&project(&root, "ws-2"), "theirs", &fm("x")).unwrap();
 
         let views = staged(&root, "ws-1", &[], false, &[]).unwrap();
         let skills = PathBuf::from(&views.dir);
@@ -829,13 +829,13 @@ mod tests {
     }
 
     #[test]
-    fn pruning_views_drops_dead_workspaces_and_spares_live_ones_and_the_library() {
+    fn pruning_views_drops_dead_projects_and_spares_live_ones_and_the_library() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("x")).unwrap();
-        save(&ws(&root, "ws-dead"), "gone", &fm("x")).unwrap();
+        save(&project(&root, "ws-dead"), "gone", &fm("x")).unwrap();
         staged(&root, "ws-live", &[], false, &[]).unwrap();
         staged(&root, "ws-dead", &[], false, &[]).unwrap();
-        // A crash leftover of a dead workspace's build.
+        // A crash leftover of a dead project's build.
         fs::create_dir_all(root.join("staging").join(".tmp-ws-dead")).unwrap();
 
         prune_views(&SkillsLocks::default(), &root, &["ws-live".into()]).unwrap();
@@ -843,15 +843,15 @@ mod tests {
         assert!(root.join("staging").join("ws-live").exists());
         assert!(!root.join("staging").join("ws-dead").exists());
         assert!(!root.join("staging").join(".tmp-ws-dead").exists());
-        // The library — user content, dead workspace or not — is untouched.
-        assert!(ws(&root, "ws-dead").join("gone").join(SKILL_FILE).exists());
+        // The library — user content, dead project or not — is untouched.
+        assert!(project(&root, "ws-dead").join("gone").join(SKILL_FILE).exists());
     }
 
     #[test]
-    fn forgetting_a_workspace_drops_its_staging_and_its_build_asides_and_no_other() {
+    fn forgetting_a_project_drops_its_staging_and_its_build_asides_and_no_other() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("x")).unwrap();
-        save(&ws(&root, "ws-closed"), "kept", &fm("x")).unwrap();
+        save(&project(&root, "ws-closed"), "kept", &fm("x")).unwrap();
         staged(&root, "ws-closed", &[], false, &[]).unwrap();
         staged(&root, "ws-other", &[], false, &[]).unwrap();
         fs::create_dir_all(root.join("staging").join(".old-ws-closed")).unwrap();
@@ -861,7 +861,7 @@ mod tests {
         assert!(!root.join("staging").join("ws-closed").exists());
         assert!(!root.join("staging").join(".old-ws-closed").exists());
         assert!(root.join("staging").join("ws-other").exists());
-        assert!(ws(&root, "ws-closed").join("kept").join(SKILL_FILE).exists(), "the views alone: the library has its own step");
+        assert!(project(&root, "ws-closed").join("kept").join(SKILL_FILE).exists(), "the views alone: the library has its own step");
     }
 
     // ---- the bundled tier's integration gates ----
@@ -936,10 +936,10 @@ mod tests {
     // judgement, handed over as `excluded`; what this side owns is
     // skipping them before the merge.
 
-    fn excluded(scope: &str, ws_id: Option<&str>, name: &str) -> ExcludedSource {
+    fn excluded(scope: &str, project_id: Option<&str>, name: &str) -> ExcludedSource {
         ExcludedSource {
             scope: scope.to_string(),
-            ws_id: ws_id.map(str::to_string),
+            project_id: project_id.map(str::to_string),
             name: name.to_string(),
         }
     }
@@ -984,16 +984,16 @@ mod tests {
     }
 
     #[test]
-    fn an_excluded_workspace_row_falls_back_to_the_global_one_and_names_only_its_scope() {
+    fn an_excluded_project_row_falls_back_to_the_global_one_and_names_only_its_scope() {
         let (_tmp, root) = root();
         save(&global(&root), "review", &fm("global review")).unwrap();
-        save(&ws(&root, "ws-1"), "review", &fm("ws review")).unwrap();
+        save(&project(&root, "ws-1"), "review", &fm("project review")).unwrap();
         save(&global(&root), "other", &fm("other")).unwrap();
         let excluded_rows = [
-            excluded("workspace", Some("ws-1"), "review"),
-            // Another workspace's row of the same name says nothing here,
+            excluded("project", Some("ws-1"), "review"),
+            // Another project's row of the same name says nothing here,
             // and a global exclusion of a different name touches nothing.
-            excluded("workspace", Some("ws-2"), "other"),
+            excluded("project", Some("ws-2"), "other"),
         ];
         let views = staged(&root, "ws-1", &[], false, &excluded_rows).unwrap();
         let review = fs::read_to_string(Path::new(&views.dir).join("review").join(SKILL_FILE)).unwrap();
@@ -1137,10 +1137,10 @@ mod tests {
     fn room_for_files_goes_in_name_order_and_the_ones_it_runs_out_on_go_bare_said_once() {
         // Every skill's place is reserved first, so the late `z-small` still
         // gets its file; the full skills past the room in NAME order — not in
-        // the order the scopes were read, workspace after global — go bare,
+        // the order the scopes were read, project after global — go bare,
         // and are one line: the first of them, and how many.
         let (_tmp, root) = root();
-        full_skill(&ws(&root, "ws-1"), "a-workspace");
+        full_skill(&project(&root, "ws-1"), "a-project");
         for n in 1..=9 {
             full_skill(&global(&root), &format!("g-{n}"));
         }
@@ -1151,7 +1151,7 @@ mod tests {
 
         assert_eq!(staged.trims, vec![StagingTrim { count: 3, ..trim("global", "g-7", TrimKind::NoRoom) }]);
         let view = PathBuf::from(staged.view.unwrap().dir);
-        assert!(view.join("a-workspace").join("files").is_dir(), "the first in name order keeps its files");
+        assert!(view.join("a-project").join("files").is_dir(), "the first in name order keeps its files");
         assert!(view.join("g-6").join("files").is_dir());
         for bare in ["g-7", "g-8", "g-9"] {
             assert!(!view.join(bare).join("files").exists(), "{bare}: the room ran out, it goes bare");
@@ -1241,12 +1241,12 @@ mod tests {
 
     #[test]
     fn a_skill_whose_name_the_view_holds_already_is_said_and_the_view_still_stages() {
-        // A global skill and a workspace one differing in case alone are two
+        // A global skill and a project one differing in case alone are two
         // skills to the library and one folder to a volume that folds case:
         // the first by name keeps it, the other is said.
         let (_tmp, root) = root();
         save(&global(&root), "Review", &fm("upper")).unwrap();
-        save(&ws(&root, "ws-1"), "review", &fm("lower")).unwrap();
+        save(&project(&root, "ws-1"), "review", &fm("lower")).unwrap();
         save(&global(&root), "other", &fm("other")).unwrap();
         fs::write(root.join("probe"), "").unwrap();
         let folds_case = root.join("PROBE").exists();
@@ -1260,7 +1260,7 @@ mod tests {
             assert_eq!(names, ["Review", "other", "review"]);
             return;
         }
-        assert_eq!(staged.trims, vec![trim("workspace", "review", TrimKind::SkillNameTaken)]);
+        assert_eq!(staged.trims, vec![trim("project", "review", TrimKind::SkillNameTaken)]);
         assert_eq!(names, ["Review", "other"]);
         assert_eq!(fs::read_to_string(Path::new(&view.dir).join("Review").join(SKILL_FILE)).unwrap(), fm("upper"));
     }
@@ -1270,11 +1270,11 @@ mod tests {
         let answer = StagingAnswer {
             view: Some(SkillStagingDto { dir: "/v".into(), skills: vec![StagedSkill { name: "a".into(), content: "c".into() }] }),
             trims: vec![
-                StagingTrim { path: Some("lib/x".into()), count: 2, ..trim("workspace", "a", TrimKind::LinkOut) },
+                StagingTrim { path: Some("lib/x".into()), count: 2, ..trim("project", "a", TrimKind::LinkOut) },
                 trim("global", "b", TrimKind::SkillFileUnreadable),
                 trim("global", "c", TrimKind::TooLarge),
                 trim("global", "d", TrimKind::NoRoom),
-                trim("workspace", "e", TrimKind::SkillNameTaken),
+                trim("project", "e", TrimKind::SkillNameTaken),
                 StagingTrim { path: Some("F.md".into()), ..trim("global", "f", TrimKind::NameTaken) },
                 StagingTrim { path: Some("g/h".into()), ..trim("global", "g", TrimKind::PathTooLong) },
             ],
@@ -1284,11 +1284,11 @@ mod tests {
             serde_json::json!({
                 "view": { "dir": "/v", "skills": [{ "name": "a", "content": "c" }] },
                 "trims": [
-                    { "scope": "workspace", "skill": "a", "kind": "link-out", "path": "lib/x", "count": 2 },
+                    { "scope": "project", "skill": "a", "kind": "link-out", "path": "lib/x", "count": 2 },
                     { "scope": "global", "skill": "b", "kind": "skill-file-unreadable", "path": null, "count": 1 },
                     { "scope": "global", "skill": "c", "kind": "too-large", "path": null, "count": 1 },
                     { "scope": "global", "skill": "d", "kind": "no-room", "path": null, "count": 1 },
-                    { "scope": "workspace", "skill": "e", "kind": "skill-name-taken", "path": null, "count": 1 },
+                    { "scope": "project", "skill": "e", "kind": "skill-name-taken", "path": null, "count": 1 },
                     { "scope": "global", "skill": "f", "kind": "name-taken", "path": "F.md", "count": 1 },
                     { "scope": "global", "skill": "g", "kind": "path-too-long", "path": "g/h", "count": 1 },
                 ],
@@ -1299,16 +1299,16 @@ mod tests {
     }
 
     #[test]
-    fn a_ws_library_skill_shadows_the_tier_in_its_workspace() {
-        // The full precedence: library-ws > library-global > bundled. Here
-        // the ws row must beat the bundled one (the tier enters first, ws
+    fn a_project_library_skill_shadows_the_tier_in_its_project() {
+        // The full precedence: library-project > library-global > bundled. Here
+        // the project row must beat the bundled one (the tier enters first, project
         // retains last).
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-1"), "only-tier", &fm("ws wins")).unwrap();
+        save(&project(&root, "ws-1"), "only-tier", &fm("project wins")).unwrap();
         let tier = [tier_skill("only-tier", true)];
         let views = staged(&root, "ws-1", &tier, true, &[]).unwrap();
         let staged_text =
             fs::read_to_string(Path::new(&views.dir).join("only-tier").join(SKILL_FILE)).unwrap();
-        assert!(staged_text.contains("ws wins"), "the ws library row wins: {staged_text}");
+        assert!(staged_text.contains("project wins"), "the project library row wins: {staged_text}");
     }
 }

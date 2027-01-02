@@ -2,7 +2,7 @@ import { paneAddress } from "../paneAddress";
 import { sameCommand } from "../lifecycleSnapshot";
 import { seatOf } from "../../domain/mail";
 import { matchesPlannedRole } from "../spawnSpecs/role";
-import { findTeam, findWorkspace, type AgentLifecycle, type Pane, type PaneSuspendRefusal, type TeamActs, type Workspace } from "../../domain/deck";
+import { findTeam, findProject, type AgentLifecycle, type Pane, type PaneSuspendRefusal, type TeamActs, type Project } from "../../domain/deck";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { ModelChoice } from "../../ipc/generated/lifecycle/ModelChoice";
@@ -68,7 +68,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   // Skills are resolved at plan mint: the staged view is frozen into the
   // hook's output for that spawn, so a later gate flip affects only the next
   // plan.
-  const skillsAsk: StagedSkillsAsk = (workspace) => () => deps.skills.skillsFor(workspace);
+  const skillsAsk: StagedSkillsAsk = (project) => () => deps.skills.skillsFor(project);
 
   /** Whether the pane's agent would read something sent to it now — the
    * machine's word on it, or null for a pane it does not show. */
@@ -81,16 +81,16 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     return view ? view.actions.suspendBlock : "busy";
   }
 
-  function teamActs(wsId: string, teamId: string): TeamActs | null {
-    const workspace = findWorkspace(deck.getSnapshot().workspaces, wsId);
-    if (!workspace || !findTeam(workspace, teamId)) return null;
+  function teamActs(projectId: string, teamId: string): TeamActs | null {
+    const project = findProject(deck.getSnapshot().projects, projectId);
+    if (!project || !findTeam(project, teamId)) return null;
     const snapshot = machine.snapshot();
     const controls = snapshot?.starts?.teams[teamId];
     if (!controls) return null;
     // The machine keeps members by id, which says nothing of their order.
     const inOrder = <Cohort extends { take: string[] }>(cohort: Cohort): Cohort => ({
       ...cohort,
-      take: workspace.panes.flatMap(({ id }) => (cohort.take.includes(id) ? [id] : [])),
+      take: project.panes.flatMap(({ id }) => (cohort.take.includes(id) ? [id] : [])),
     });
     return { suspend: inOrder(controls.suspend), resume: inOrder(controls.resume), gates: snapshot?.gates[teamId] ?? null };
   }
@@ -103,22 +103,22 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
    * the restart happened. The one tail of every way a process ends for good:
    * the machine's stop and its release of a launch it replaces.
    */
-  async function letGo({ workspace, pane, replacedInPlace }: { workspace: string; pane: string; replacedInPlace: boolean }): Promise<void> {
+  async function letGo({ project, pane, replacedInPlace }: { project: string; pane: string; replacedInPlace: boolean }): Promise<void> {
     await sessions.close(pane);
-    if (replacedInPlace && paneAt(workspace, pane)) runView.bumpEpoch(pane);
+    if (replacedInPlace && paneAt(project, pane)) runView.bumpEpoch(pane);
   }
 
   const continuations = createContinuationPlans({ plugins, spawnContext, skillsAsk, mcpAccess, armCwd });
-  function paneAt(workspace: string, pane: string) {
-    const at = paneAddress(deck.getSnapshot().workspaces, pane);
-    return at?.ws.id === workspace ? at : null;
+  function paneAt(project: string, pane: string) {
+    const at = paneAddress(deck.getSnapshot().projects, pane);
+    return at?.project.id === project ? at : null;
   }
-  /** The workspace that holds `paneId`, as the deck stands. */
-  const workspaceOf = (paneId: string) => paneAddress(deck.getSnapshot().workspaces, paneId)?.ws ?? null;
+  /** The project that holds `paneId`, as the deck stands. */
+  const projectOf = (paneId: string) => paneAddress(deck.getSnapshot().projects, paneId)?.project ?? null;
 
   /** The facts a plan for `pane` is built from. */
-  function factsOf(ws: Workspace, pane: Pane, cwd: string) {
-    return paneSpawnFacts(ws, pane, cwd, { stagedSkills: skillsAsk({ id: ws.id, instance: ws.instance }), mcpAccess, armCwd });
+  function factsOf(project: Project, pane: Pane, cwd: string) {
+    return paneSpawnFacts(project, pane, cwd, { stagedSkills: skillsAsk({ id: project.id, instance: project.instance }), mcpAccess, armCwd });
   }
 
   /** Open `pane`'s process with `plan`, in `cwd`, at `size`, under `launch`
@@ -161,7 +161,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     agents: agents.entries,
     contextReady: () => spawnContext.get() !== null,
     planInputs: (agent) => deps.planInputs.of(agent),
-    sizeKey: (ws, pane) => firstSize.key(ws, pane),
+    sizeKey: (project, pane) => firstSize.key(project, pane),
     planOf: (pane) => askedPlanOf(pane)?.command ?? null,
     slot: (pane) => sessions.state(pane),
     opened: (pane) => sessions.opened(pane),
@@ -187,13 +187,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     due: (id) => machine.due(id),
     permitOf: (pane) => startView(pane)?.permit ?? null,
     probe,
-    async build({ workspace, pane, run, cwd, resume, choice, plan, stands }) {
-      const at = paneAt(workspace, pane);
+    async build({ project, pane, run, cwd, resume, choice, plan, stands }) {
+      const at = paneAt(project, pane);
       if (!at) return "superseded";
       const ctx = spawnContext.get();
       if (!ctx) return { failed: null };
       const resumed = resume && { sessionId: resume.source.session, origin: resume.origin, retry: resume.retry };
-      const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.ws, at.pane, cwd), ctx, resumed, choice, plan, stands);
+      const built = await buildStartPlan(plugins, at.pane.agentType, factsOf(at.project, at.pane, cwd), ctx, resumed, choice, plan, stands);
       // What the card of this attempt says, should the machine hold its
       // wake as failed: this build's why — none for one that gave none —
       // and only while its command stands, never over a newer one's.
@@ -203,13 +203,13 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     planOf: askedPlanOf,
     deliverContinuation,
     claimed: () => firstSize.claimed(),
-    measure(workspace, pane) {
-      const at = paneAt(workspace, pane);
-      return at ? firstSize.ask(at.ws, at.pane) : Promise.reject(new Error("the pane is not on the deck"));
+    measure(project, pane) {
+      const at = paneAt(project, pane);
+      return at ? firstSize.ask(at.project, at.pane) : Promise.reject(new Error("the pane is not on the deck"));
     },
     slotFree: (pane) => sessions.state(pane).kind === "none",
-    launch({ workspace, pane, cwd, cols, rows, permit, owner, open, afterTerminal, origin, choice }) {
-      const at = paneAt(workspace, pane);
+    launch({ project, pane, cwd, cols, rows, permit, owner, open, afterTerminal, origin, choice }) {
+      const at = paneAt(project, pane);
       const plan = peekPaneSpawnSpec(pane);
       if (!at || !plan) return null;
       if (!matchesPlannedRole(plan.roleId, seatOf(at.pane))) {
@@ -265,7 +265,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   const doors = createLifecycleDoors({
     deck,
     send: machine.send,
-    watchWorkspaceCreation: machine.watchWorkspaceCreation,
+    watchProjectCreation: machine.watchProjectCreation,
     restartTarget: (pane) => startView(pane)?.actions.restart ?? null,
     startRun: (pane) => startView(pane)?.run ?? null,
     startPane: startFacts.pane,
@@ -291,10 +291,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
 
   /** Ask the machine, about a pane the deck holds, `intent` — said in the
    * log when it is not taken. What it changes, the machine's snapshot says. */
-  function askAbout(paneId: string, intent: (workspace: string) => Intent): void {
-    const ws = workspaceOf(paneId);
-    if (!ws) return;
-    const ask = intent(ws.id);
+  function askAbout(paneId: string, intent: (project: string) => Intent): void {
+    const project = projectOf(paneId);
+    if (!project) return;
+    const ask = intent(project.id);
     void machine.send(ask).then(
       (reply) => {
         const outcome = intentOutcomeOf(reply);
@@ -307,18 +307,18 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
   }
 
   /** The panes the view was last published for. */
-  let roster: readonly Workspace[] = [];
+  let roster: readonly Project[] = [];
   let shown = new Set<string>();
   /** Drop notes about panes that are gone: ids are never reused, so the maps
    * would only ever grow. A pane that came — the deck loaded after the
    * first publish, an agent added — is published at once: its card offers
    * no wake before the machine says it would take one. */
   function reap(): void {
-    const next = deck.getSnapshot().workspaces;
+    const next = deck.getSnapshot().projects;
     if (next === roster) return;
     const teamsChanged = next.length !== roster.length ||
-      next.some((ws, i) => ws.id !== roster[i].id || ws.teams !== roster[i].teams);
-    const panesChanged = teamsChanged || next.some((ws, i) => ws.panes !== roster[i].panes);
+      next.some((project, i) => project.id !== roster[i].id || project.teams !== roster[i].teams);
+    const panesChanged = teamsChanged || next.some((project, i) => project.panes !== roster[i].panes);
     roster = next;
     if (!panesChanged) return;
     const live = new Set(next.flatMap((w) => w.panes.map((p) => p.id)));
@@ -351,7 +351,7 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     reachOf,
     canSuspend: (paneId) => suspendBlock(paneId) === null,
     ...doors,
-    exitObserved(_wsId, paneId, code) {
+    exitObserved(_projectId, paneId, code) {
       // Read as it ends: by the time the ends before it are decided, its
       // slot may hold another launch.
       const report = startSteps.exitReport(paneId, code);
@@ -369,10 +369,10 @@ export function createAgentOrchestratorRuntime(deps: AgentOrchestratorDeps): Age
     // is the machine's to ask for — nothing of the page's own is undone
     // when the answer comes.
     retryPlanBuild(paneId, failed) {
-      askAbout(paneId, (workspace) => ({ kind: "retryPlan", workspace, pane: paneId, run: failed.run, failedBuild: failed.build }));
+      askAbout(paneId, (project) => ({ kind: "retryPlan", project, pane: paneId, run: failed.run, failedBuild: failed.build }));
     },
     dismissOccupied(paneId, run) {
-      askAbout(paneId, (workspace) => ({ kind: "dismissOccupied", workspace, pane: paneId, run }));
+      askAbout(paneId, (project) => ({ kind: "dismissOccupied", project, pane: paneId, run }));
     },
     teamActs,
     runState,

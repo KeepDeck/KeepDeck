@@ -54,7 +54,7 @@ impl WhisperEngine {
 
     /// Transcribe one 16 kHz mono utterance. `language` is a whisper code
     /// ("en", "ru") or None for auto-detect; `prompt` biases recognition
-    /// toward known vocabulary (workspace and branch names, command words) —
+    /// toward known vocabulary (project and branch names, command words) —
     /// the standard fix for technical terms.
     pub fn transcribe(
         &self,

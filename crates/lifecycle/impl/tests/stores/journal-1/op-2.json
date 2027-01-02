@@ -1,0 +1,49 @@
+{
+  "format": 1,
+  "op": 2,
+  "workspace": "ws-a1b2c3d4",
+  "work": {
+    "kind": "close",
+    "progress": {
+      "name": null,
+      "attempt": 0,
+      "failures": [],
+      "disarm": [],
+      "keep": false
+    },
+    "target": {
+      "kind": "team",
+      "team": "team-b2"
+    },
+    "teams": [
+      "team-b2"
+    ],
+    "panes": [
+      "pane-3"
+    ],
+    "consent": {
+      "stops": [],
+      "folders": [],
+      "tickets": []
+    },
+    "removals": []
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 2,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "removeTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

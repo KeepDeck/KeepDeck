@@ -9,7 +9,7 @@
 //! user's is written over, moved or removed.
 //!
 //! - What is ours is read from the disk, every time ([`proof`]): a link by
-//!   where it points — into the plugin's own directories of its workspace —
+//!   where it points — into the plugin's own directories of its project —
 //!   and a file by being exactly the file KeepDeck landed, entry and bytes.
 //!   A record ([`registry`]) only says where to look. Anything not provably
 //!   ours is left as it is, and said: a file an older build recorded without
@@ -30,10 +30,10 @@
 //!   that stands is changed.
 //! - A path still declared keeps what stood there until its new planting
 //!   takes its place; only what is no longer declared is taken back.
-//! - While any workspace's record will not read, nothing that stands is
+//! - While any project's record will not read, nothing that stands is
 //!   changed or taken back: that record could be the claim on it.
 //! - One path in one directory belongs to one plugin; a path is the entry it
-//!   names, not its spelling ([`registry::slot`]). Two workspaces sharing a directory plant there
+//!   names, not its spelling ([`registry::slot`]). Two projects sharing a directory plant there
 //!   side by side, so an agent started in it sees both sets.
 //!
 //! Not covered, by design: someone editing the very entry, or a folder on
@@ -64,7 +64,7 @@ use std::sync::{LazyLock, Mutex};
 use crate::lifecycle::Lifecycle;
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{CommandId, PermitId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{CommandId, PermitId, ProjectId};
 use keepdeck_lifecycle::domain::machine::Event;
 use keepdeck_lifecycle::domain::model::Answer;
 use keepdeck_lifecycle::infrastructure::requester::Writing;
@@ -133,13 +133,13 @@ pub struct CwdArmReport {
 #[serde(rename_all = "camelCase")]
 pub struct CwdArmRequest {
     plugin_id: String,
-    workspace_id: String,
+    project_id: String,
     cwd: String,
     arms: Vec<CwdArm>,
     skills_dir: Option<String>,
 }
 
-/// A link may point into the plugin's own workspace directory or the plan's
+/// A link may point into the plugin's own project directory or the plan's
 /// `skills_dir`. The lifecycle grants admission separately for each command.
 #[tauri::command]
 pub async fn cwd_arm(
@@ -148,64 +148,64 @@ pub async fn cwd_arm(
     command: CommandId,
     request: CwdArmRequest,
 ) -> Result<CwdArmReport, String> {
-    let CwdArmRequest { plugin_id, workspace_id: ws_id, cwd, arms, skills_dir } = request;
-    if !crate::plugin_workspaces::is_plugin_id(&plugin_id) {
+    let CwdArmRequest { plugin_id, project_id, cwd, arms, skills_dir } = request;
+    if !crate::plugin_projects::is_plugin_id(&plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }
-    if !keepdeck_fs::is_safe_segment(&ws_id) {
-        return Err(format!("unsafe workspace id: {ws_id:?}"));
+    if !keepdeck_fs::is_safe_segment(&project_id) {
+        return Err(format!("unsafe project id: {project_id:?}"));
     }
     let home = home()?;
     let machine = lifecycle.requester();
     let dir = Dir::new(&cwd);
-    let workspace = WorkspaceId(ws_id.clone());
+    let project = ProjectId(project_id.clone());
     // The blocking task owns admission through completion, even if the
     // window vanishes. Check after any wait for another writer or disarm.
     tokio::task::spawn_blocking(move || {
         let _guard = lock();
-        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginArm { ask, permit, command, workspace, dir: dir.clone() }));
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginArm { ask, permit, command, project, dir: dir.clone() }));
         if !matches!(reply, Response::Replied(Answer::Leased { permit: held }) if held == permit) {
             return Err("planting permit refused".to_owned());
         }
         let _writing = Writing { machine: &machine, permit };
-        Ok(arm_locked(&home, &plugin_id, &ws_id, dir.as_str(), &arms, skills_dir.map(PathBuf::from)))
+        Ok(arm_locked(&home, &plugin_id, &project_id, dir.as_str(), &arms, skills_dir.map(PathBuf::from)))
     }).await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
-pub(crate) fn arm_in(home: &Path, plugin_id: &str, ws_id: &str, cwd: &str, arms: &[CwdArm], skills_dir: Option<PathBuf>) -> CwdArmReport {
+pub(crate) fn arm_in(home: &Path, plugin_id: &str, project_id: &str, cwd: &str, arms: &[CwdArm], skills_dir: Option<PathBuf>) -> CwdArmReport {
     let _guard = lock();
-    arm_locked(home, plugin_id, ws_id, cwd, arms, skills_dir)
+    arm_locked(home, plugin_id, project_id, cwd, arms, skills_dir)
 }
 
 /// One arming pass, against the records of `home`.
 fn arm_locked(
     home: &Path,
     plugin_id: &str,
-    ws_id: &str,
+    project_id: &str,
     cwd: &str,
     arms: &[CwdArm],
     skills_dir: Option<PathBuf>,
 ) -> CwdArmReport {
-    let mut allowed = vec![crate::plugin_workspaces::path_in(home, plugin_id, ws_id)];
+    let mut allowed = vec![crate::plugin_projects::path_in(home, plugin_id, project_id)];
     allowed.extend(skills_dir);
-    let (report, stats) = lifecycle::arm(&records_root(home), home, plugin_id, ws_id, cwd, arms, &allowed);
-    log::debug!("cwd arming: {plugin_id} in {cwd} for {ws_id}: {} armed, {} refused, {stats:?}", report.armed.len(), report.refused.len());
+    let (report, stats) = lifecycle::arm(&records_root(home), home, plugin_id, project_id, cwd, arms, &allowed);
+    log::debug!("cwd arming: {plugin_id} in {cwd} for {project_id}: {} armed, {} refused, {stats:?}", report.armed.len(), report.refused.len());
     report
 }
 
-/// Keep only the `live` workspaces' plantings — boot's reconciliation.
+/// Keep only the `live` projects' plantings — boot's reconciliation.
 pub(crate) fn retain(live: &[String]) -> Result<(), String> {
     let home = home()?;
     let _guard = lock();
     prune(&records_root(&home), &home, live).map_err(|e| e.to_string())
 }
 
-/// One closed workspace's plantings go, wherever they are.
-pub(crate) fn forget(ws_id: &str) -> Result<(), String> {
+/// One closed project's plantings go, wherever they are.
+pub(crate) fn forget(project_id: &str) -> Result<(), String> {
     let home = home()?;
     let _guard = lock();
-    drop_workspaces(&records_root(&home), &home, |ws| ws == ws_id).map_err(|e| e.to_string())
+    drop_projects(&records_root(&home), &home, |project| project == project_id).map_err(|e| e.to_string())
 }
 
 /// Everything planted in one folder goes — a folder a close takes back.
@@ -225,7 +225,7 @@ fn home() -> Result<PathBuf, String> {
     Ok(std::fs::canonicalize(&home).unwrap_or(home))
 }
 
-/// Where the per-workspace records live under KeepDeck's home.
+/// Where the per-project records live under KeepDeck's home.
 pub(crate) fn records_root(home: &Path) -> PathBuf {
     home.join("cwd-arms")
 }
@@ -243,7 +243,7 @@ pub(crate) fn retire_historical_link(home: &Path, cwd: &Path) -> io::Result<()> 
     lifecycle::retire_historical_link(&home, &ledger, &cwd.to_string_lossy())
 }
 
-/// Take back everything `plugin` planted, in every folder of every workspace
+/// Take back everything `plugin` planted, in every folder of every project
 /// — for one that plants nothing any more, so no pass of its own ever will.
 /// An error names what stays recorded, for the next call to try again.
 pub(crate) fn retire_plugin(home: &Path, plugin: &str) -> io::Result<()> {
@@ -255,7 +255,7 @@ pub(crate) fn retire_plugin(home: &Path, plugin: &str) -> io::Result<()> {
 /// An error naming the record that will not read, when one will not.
 fn whole(ledger: &Ledger) -> io::Result<()> {
     match ledger.unreadable.first() {
-        Some(ws) => Err(io::Error::other(format!("the record of {ws} is unreadable — nothing was taken back"))),
+        Some(project) => Err(io::Error::other(format!("the record of {project} is unreadable — nothing was taken back"))),
         None => Ok(()),
     }
 }
@@ -270,7 +270,7 @@ fn disarm(root: &Path, home: &Path, dir: &str) -> io::Result<()> {
     take_back(root, home, |place| place.cwd == gone)
 }
 
-/// Take back every place `gone` picks, whichever workspace recorded it.
+/// Take back every place `gone` picks, whichever project recorded it.
 fn take_back(root: &Path, home: &Path, gone: impl Fn(&Place) -> bool) -> io::Result<()> {
     let mut ledger = Ledger::read(root)?;
     whole(&ledger)?;
@@ -282,33 +282,33 @@ fn take_back(root: &Path, home: &Path, gone: impl Fn(&Place) -> bool) -> io::Res
     }
 }
 
-/// Dead workspaces' plantings go: every workspace not `live`.
+/// Dead projects' plantings go: every project not `live`.
 fn prune(root: &Path, home: &Path, live: &[String]) -> io::Result<()> {
-    drop_workspaces(root, home, |ws| !live.iter().any(|id| id == ws))
+    drop_projects(root, home, |project| !live.iter().any(|id| id == project))
 }
 
-/// The plantings of every workspace that is `gone` go. A gone workspace's
+/// The plantings of every project that is `gone` go. A gone project's
 /// unreadable record is set aside (its plantings stay where they are,
 /// unclaimed); while a kept one's will not read, nothing goes, and a
 /// planting that would not go stays recorded: either is an error, so the
 /// sweep is asked again. A folder made for a planting that another
-/// workspace's still sits in is no failure — its record stays, and it goes
+/// project's still sits in is no failure — its record stays, and it goes
 /// with the last of them.
-fn drop_workspaces(root: &Path, home: &Path, gone: impl Fn(&str) -> bool) -> io::Result<()> {
+fn drop_projects(root: &Path, home: &Path, gone: impl Fn(&str) -> bool) -> io::Result<()> {
     let mut ledger = Ledger::read(root)?;
     let mut unreadable = Vec::new();
-    for ws in std::mem::take(&mut ledger.unreadable) {
-        if !gone(&ws) {
-            unreadable.push(ws);
-        } else if let Err(e) = ledger.set_aside(&ws) {
-            log::warn!("cwd arming: setting the unreadable record of {ws} aside failed: {e}");
-            unreadable.push(ws);
+    for project in std::mem::take(&mut ledger.unreadable) {
+        if !gone(&project) {
+            unreadable.push(project);
+        } else if let Err(e) = ledger.set_aside(&project) {
+            log::warn!("cwd arming: setting the unreadable record of {project} aside failed: {e}");
+            unreadable.push(project);
         }
     }
-    if let Some(ws) = unreadable.first() {
-        return Err(io::Error::other(format!("the record of {ws} is unreadable — nothing swept")));
+    if let Some(project) = unreadable.first() {
+        return Err(io::Error::other(format!("the record of {project} is unreadable — nothing swept")));
     }
-    let mut failed = sweep(&mut ledger, home, |ws, _| gone(ws))?;
+    let mut failed = sweep(&mut ledger, home, |project, _| gone(project))?;
     failed.retain(|place| !matches!(place.what, What::Dir { .. }));
     if failed.is_empty() {
         Ok(())
@@ -317,20 +317,20 @@ fn drop_workspaces(root: &Path, home: &Path, gone: impl Fn(&str) -> bool) -> io:
     }
 }
 
-/// Retire every place `gone` picks, across workspaces, through the one
+/// Retire every place `gone` picks, across projects, through the one
 /// lifecycle: plantings and reserved names first, then the folders made for
 /// them, then the lines nothing needs any more. Before any link is taken
 /// back, each record of one says only the line it owes, so a crash between
 /// the two leaves no record claiming the slot; if that record will not go,
-/// nothing is taken back. Each workspace's record then keeps what would not
+/// nothing is taken back. Each project's record then keeps what would not
 /// go, and every line still owed; only a planting that would not go is a
 /// failure.
 fn sweep(ledger: &mut Ledger, home: &Path, gone: impl Fn(&str, &Place) -> bool) -> io::Result<Vec<Place>> {
     let mut leaving: Vec<Held> = Vec::new();
     let mut staying: Vec<Held> = Vec::new();
-    for (ws, place) in ledger.all() {
-        let entry = (ws.to_string(), place.clone());
-        if gone(ws, place) {
+    for (project, place) in ledger.all() {
+        let entry = (project.to_string(), place.clone());
+        if gone(project, place) {
             leaving.push(entry);
         } else {
             staying.push(entry);
@@ -341,7 +341,7 @@ fn sweep(ledger: &mut Ledger, home: &Path, gone: impl Fn(&str, &Place) -> bool) 
     }
     let mut lines = lines::Lines::default();
     // Every record of a leaving link is lowered with it — another folder's
-    // record of the very same link too, whichever workspace holds it.
+    // record of the very same link too, whichever project holds it.
     let links: BTreeSet<String> =
         leaving.iter().filter(|(_, p)| matches!(p.what, What::Symlink { .. })).filter_map(|(_, p)| p.leaf()).collect();
     let names_a_leaving_link =
@@ -389,13 +389,13 @@ fn sweep(ledger: &mut Ledger, home: &Path, gone: impl Fn(&str, &Place) -> bool) 
     Ok(failed)
 }
 
-/// Write every workspace's record as `places` hold it — a workspace none of
+/// Write every project's record as `places` hold it — a project none of
 /// them names is left with an empty one.
 fn record<'a>(ledger: &mut Ledger, places: impl Iterator<Item = &'a Held> + Clone) -> io::Result<()> {
-    let workspaces: BTreeSet<String> = ledger.places.iter().map(|(ws, _)| ws.clone()).collect();
-    for ws in workspaces {
-        let own: Vec<Place> = places.clone().filter(|(id, _)| *id == ws).map(|(_, p)| p.clone()).collect();
-        ledger.write(&ws, own)?;
+    let projects: BTreeSet<String> = ledger.places.iter().map(|(project, _)| project.clone()).collect();
+    for project in projects {
+        let own: Vec<Place> = places.clone().filter(|(id, _)| *id == project).map(|(_, p)| p.clone()).collect();
+        ledger.write(&project, own)?;
     }
     Ok(())
 }

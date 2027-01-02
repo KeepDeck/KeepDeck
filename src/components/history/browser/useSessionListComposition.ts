@@ -42,12 +42,12 @@ export function useSessionListComposition({
       const key = rowKeyOf({ agent: storeId(agent), sessionId });
       if (!bindings.has(key)) bindings.set(key, agent);
     }
-    const project = (hit: SessionsBrowserApi["workspace"]["hits"][number]) => {
+    const project = (hit: SessionsBrowserApi["project"]["hits"][number]) => {
       const agent = bindings.get(rowKeyOf(hit)) ?? readers.get(hit.agent) ?? hit.agent;
       return agent === hit.agent ? hit : { ...hit, agent };
     };
-    return { workspace: api.workspace.hits.map(project), other: api.other.hits.map(project) };
-  }, [agents, rows, otherRecords, api.storeId, api.workspace.hits, api.other.hits]);
+    return { project: api.project.hits.map(project), other: api.other.hits.map(project) };
+  }, [agents, rows, otherRecords, api.storeId, api.project.hits, api.other.hits]);
 
   // The list's composition lives in the domain (`composeSessionList`)
   // — one entry point owning the query predicate, the union, the dedup,
@@ -69,9 +69,9 @@ export function useSessionListComposition({
         entries: api.enrichment.entries,
         agentLabel: (agentId) => agents.find((a) => a.id === agentId)?.label,
         answerMayChange: api.scanning || api.enrichment.pending,
-        workspaceHits: hits.workspace.map(rowOfHit),
+        projectHits: hits.project.map(rowOfHit),
         otherHits: hits.other.map(rowOfHit),
-        workspaceTotal: api.workspace.total,
+        projectTotal: api.project.total,
         otherTotal: api.other.total,
       }),
     // The hits arrays ride by LENGTH + first/last identity is not
@@ -86,12 +86,12 @@ export function useSessionListComposition({
       api.scanning,
       hits,
       api.storeId,
-      api.workspace.total,
+      api.project.total,
       api.other.total,
       agents,
     ],
   );
-  const workspaceRowsAll = composed.workspaceLane.rows;
+  const projectRowsAll = composed.projectLane.rows;
   const otherRowsAll = composed.otherLane.rows;
 
   // ROW-OBJECT STABILITY: the composition rebuilds every row object on
@@ -126,7 +126,7 @@ export function useSessionListComposition({
   const answerMutable = api.scanning || api.enrichment.pending;
   const sources = useMemo(() => {
     const hitByKey = new Map<string, unknown>();
-    for (const h of hits.workspace) hitByKey.set(rowKeyOf(h), h);
+    for (const h of hits.project) hitByKey.set(rowKeyOf(h), h);
     for (const h of hits.other) hitByKey.set(rowKeyOf(h), h);
     const recordByKey = new Map([...rows, ...otherRecords].map((r) => [rowKeyOf(r), r]));
     const entries = api.enrichment.entries;
@@ -141,9 +141,9 @@ export function useSessionListComposition({
     // a new page or a landed answer is a new reference — exactly when
     // the source map SHOULD rebuild.
   }, [rows, otherRecords, hits, api.enrichment.entries, answerMutable]);
-  const workspaceRows = useMemo(
-    () => workspaceRowsAll.map((row) => stabilize(row, sources.sourceOfKey(rowKeyOf(row)))),
-    [workspaceRowsAll, sources],
+  const projectRows = useMemo(
+    () => projectRowsAll.map((row) => stabilize(row, sources.sourceOfKey(rowKeyOf(row)))),
+    [projectRowsAll, sources],
   );
   const otherRows = useMemo(
     () => otherRowsAll.map((row) => stabilize(row, sources.sourceOfKey(rowKeyOf(row)))),
@@ -151,9 +151,9 @@ export function useSessionListComposition({
   );
 
   return {
-    workspaceRows,
+    projectRows,
     otherRows,
     listCount: composed.listCount,
-    emptyList: workspaceRows.length === 0 && otherRows.length === 0,
+    emptyList: projectRows.length === 0 && otherRows.length === 0,
   };
 }

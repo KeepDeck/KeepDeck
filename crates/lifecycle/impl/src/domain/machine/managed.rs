@@ -75,17 +75,17 @@ pub(super) fn writing(state: &State, source: Option<&ProjectFolder>) -> bool {
 }
 
 fn current<'a>(state: &'a State, request: &Request) -> Option<&'a ProjectFolder> {
-    let ws = state.live_roots().0.get(&request.workspace)?;
-    let root = ws.git_directory(request.team.as_ref(), request.folder_id.as_deref())?;
+    let project_record = state.live_roots().0.get(&request.project)?;
+    let root = project_record.git_directory(request.team.as_ref(), request.folder_id.as_deref())?;
     if root.generation != request.generation || !state.boot.cleans() || state.usage.unknown()
-        || state.sessions_down || capture::workspace_refusal(&Reading::live(state), &request.workspace).is_some()
+        || state.sessions_down || capture::project_refusal(&Reading::live(state), &request.project).is_some()
     {
         return None;
     }
-    create::write_source(state, &request.workspace, request.team.as_ref(), &Dir::new(&root.cwd), request.ticket.repo_link.as_ref()).ok()?
+    create::write_source(state, &request.project, request.team.as_ref(), &Dir::new(&root.cwd), request.ticket.repo_link.as_ref()).ok()?
 }
 
-// Includes other workspaces and work in flight. The native door checks
+// Includes other projects and work in flight. The native door checks
 // the same set after resolving filesystem aliases outside the pure machine.
 pub(super) fn protected(state: &State, except: Option<OpId>) -> BTreeSet<Dir> {
     holding(state, except, &BTreeSet::new(), &BTreeSet::new())
@@ -144,22 +144,22 @@ pub(super) fn protection(
 }
 
 pub(super) fn projects(state: &State, paths: Vec<Dir>) -> crate::domain::doors::Protection {
-    let roots = &state.world.workspaces;
+    let roots = &state.world.projects;
     crate::domain::doors::Protection {
         paths,
-        bases: roots.values().filter_map(|ws| ws.base.clone()).collect(),
+        bases: roots.values().filter_map(|project_record| project_record.base.clone()).collect(),
         repositories: state.world.folders().filter(|folder| folder.common.is_some()).map(|folder| folder.path.clone()).collect(),
     }
 }
 
 pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: &mut Fx) {
-    if super::project::detaching(state, &request.workspace) {
+    if super::project::detaching(state, &request.project) {
         return fx.answer(ask, Answer::refused(Refusal::Busy));
     }
     let Some(source) = current(state, &request) else {
         return fx.answer(ask, Answer::refused(Refusal::TargetLeaving));
     };
-    let workspace = request.workspace.clone();
+    let project = request.project.clone();
     let held = create::held_except(state, Some(source), None);
     if held.reading && request.ticket.branch.is_some() {
         return fx.answer(ask, Answer::refused(Refusal::Busy));
@@ -185,7 +185,7 @@ pub(super) fn capture(state: &mut State, ask: AskId, request: Box<Request>, fx: 
     let id = state.mint_op();
     state.ops.insert(
         id,
-        Op::new(workspace, ask, true, Kind::ManageWorktree(managed)),
+        Op::new(project, ask, true, Kind::ManageWorktree(managed)),
     );
 }
 
@@ -240,7 +240,7 @@ pub(super) fn done(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx)
         let path = Dir::new(&job.request.ticket.path);
         fx.warn(Warning::WorktreeRecovery { op: id, path: path.clone(), result });
         op.send(Cmd::WorktreeRecovery {
-            workspace: op.workspace.clone(),
+            project: op.project.clone(),
             path,
             partial: result == Ok(Status::Partial),
         });

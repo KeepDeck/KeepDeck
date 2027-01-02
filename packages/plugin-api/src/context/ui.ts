@@ -1,13 +1,13 @@
 import type { ComponentType } from "react";
 import type { Disposable } from "./disposable.ts";
-import type { WorkspaceRef, WorkspaceSnapshot } from "./snapshots.ts";
+import type { ProjectRef, ProjectSnapshot } from "./snapshots.ts";
 
 /**
  * UI contributions. This is the one module of the contract that knows React:
  * a plugin without UI never imports it.
  */
 export interface PluginUi {
-  /** Publish metadata. The host calls create on first display per workspace. */
+  /** Publish metadata. The host calls create on first display per project. */
   registerView(view: ViewContribution): Disposable;
   /** Contribute a RESIDENT overlay: the host keeps it mounted for the whole
    * time the plugin is active, independent of any dock or panel state —
@@ -79,7 +79,7 @@ export interface ProjectPlace {
 export interface VisibleView {
   place: "panel" | "window";
   interactive: boolean;
-  workspace: WorkspaceSnapshot;
+  project: ProjectSnapshot;
   selectedPaneId: string | null;
   /** The team open on the stage, or null at the team cards. Older hosts
    * omit this fact. Service access is determined by the host. */
@@ -148,5 +148,5 @@ export interface PaneActionContribution {
   id: string;
   title: string;
   Icon?: ComponentType;
-  run(target: { workspace: WorkspaceRef; paneId: string }): void;
+  run(target: { project: ProjectRef; paneId: string }): void;
 }

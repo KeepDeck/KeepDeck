@@ -3,7 +3,7 @@ import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentStatusEvent } from "@keepdeck/plugin-api";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { refusalText } from "../presentation/lifecycleWords";
 import { TEAM_CARD_WORDS } from "../presentation/teamCardView";
 import {
@@ -137,7 +137,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { DOUBLE_CLICK_WINDOW_MS } from "../ui/useSingleClick";
 import { statusEdge } from "../testing/values.test-support";
 import type { SessionHandle } from "../domain/journal";
-import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Project, ProjectView } from "../domain/deck";
 import type { Frame } from "../ipc/generated/arrangement/Frame";
 import { askOf } from "../presentation/stage/frameKey";
 import { paintsNothing } from "../styles/testSupport";
@@ -153,7 +153,7 @@ import { LAST_LIFE, shownAt } from "../presentation/tasks/published.test-support
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 
-/** A team on the workspace root: what every fixture pane is on, since the
+/** A team on the project root: what every fixture pane is on, since the
  * stage lays out the OPEN team's members and nothing else. */
 const team = (id: string, cwd: string) => ({
   id,
@@ -162,11 +162,11 @@ const team = (id: string, cwd: string) => ({
 });
 const on = (teamId: string, role: string) => ({ team: { roleId: null, teamId, role } });
 
-const workspaces = [
+const projects = [
   {
     id: "ws-1",
-    instance: createWorkspaceInstance(),
-    name: "Workspace",
+    instance: createProjectInstance(),
+    name: "Project",
     folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [team("team-1", "/repo")],
@@ -182,12 +182,12 @@ const workspaces = [
   },
 ];
 
-const twoWorkspaces = [
-  ...workspaces,
+const twoProjects = [
+  ...projects,
   {
     id: "ws-2",
-    instance: createWorkspaceInstance(),
-    name: "Second workspace",
+    instance: createProjectInstance(),
+    name: "Second project",
     folders: [{ id: "root", path: "/repo-2" }],
     worktreeBaseDir: null,
     teams: [team("team-2", "/repo-2")],
@@ -198,7 +198,7 @@ const twoWorkspaces = [
   },
 ];
 
-/** Each fixture workspace with its one team open — the level every case
+/** Each fixture project with its one team open — the level every case
  * below plays on unless it says otherwise (`teamOpen: undefined` for the
  * cards). Merged UNDER a case's own view, so a case that sets a minimize
  * or a spotlight still has the team open. */
@@ -206,11 +206,11 @@ const OPEN: Record<string, { teamOpen: string }> = {
   "ws-1": { teamOpen: "team-1" },
   "ws-2": { teamOpen: "team-2" },
 };
-const openView = (viewByWs: Record<string, Record<string, unknown>> = {}) =>
+const openView = (viewByProject: Record<string, Record<string, unknown>> = {}) =>
   Object.fromEntries(
-    [...new Set([...Object.keys(OPEN), ...Object.keys(viewByWs)])].map((wsId) => [
-      wsId,
-      { ...OPEN[wsId], ...viewByWs[wsId] },
+    [...new Set([...Object.keys(OPEN), ...Object.keys(viewByProject)])].map((projectId) => [
+      projectId,
+      { ...OPEN[projectId], ...viewByProject[projectId] },
     ]),
   );
 
@@ -218,13 +218,13 @@ const callbacks = deckStageCallbacks();
 
 const props = (overrides: DeckStageOverrides = {}) =>
   deckStageProps(callbacks, {
-    workspaces,
+    projects,
     specByPane: {
       "pane-1": { command: "codex", args: [], env: [] },
       "pane-2": { command: "codex", args: [], env: [] },
     },
     ...overrides,
-    viewByWs: openView(overrides.viewByWs),
+    viewByProject: openView(overrides.viewByProject),
   });
 
 function terminalProps(paneId: string) {
@@ -276,12 +276,12 @@ describe("DeckStage — exited agents across layouts", () => {
   const render = (overrides: Record<string, unknown> = {}) =>
     act(() => root.render(stageElement(props(overrides), statusTracker)));
 
-  it("names each agent's task from the board of the workspace on screen, and opens no other's", () => {
+  it("names each agent's task from the board of the project on screen, and opens no other's", () => {
     const { access, feed, publish } = boardRig();
     const watch = vi.spyOn(feed, "watch");
     feed.opened();
     const stage = (over: DeckStageOverrides) =>
-      act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...over }), statusTracker, undefined, access)));
+      act(() => root.render(stageElement(props({ projects: twoProjects, ...over }), statusTracker, undefined, access)));
     stage({});
     // team-1's impl-1 is held up on task-4.
     act(() => publish(shownAt(LAST_LIFE.life, LAST_LIFE.version)));
@@ -290,7 +290,7 @@ describe("DeckStage — exited agents across layouts", () => {
     expect(watch.mock.calls).toEqual([["ws-1"]]);
     paneProps("pane-2").onOpenTask?.("task-4");
     expect(callbacks.onOpenTask).toHaveBeenCalledExactlyOnceWith("ws-1", "task-4");
-    // Another workspace on screen: its board, and no longer the first's.
+    // Another project on screen: its board, and no longer the first's.
     stage({ activeId: "ws-2" });
     expect(paneProps("pane-2").task).toBeNull();
     expect(watch.mock.calls).toEqual([["ws-1"], ["ws-2"]]);
@@ -378,7 +378,7 @@ describe("DeckStage — exited agents across layouts", () => {
   });
 
   it("keeps an exit while minimized, resumes it when revealed, then remounts by epoch", async () => {
-    render({ viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-1"] } } });
     const hidden = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(hidden.classList.contains("pane--hidden")).toBe(true);
 
@@ -386,7 +386,7 @@ describe("DeckStage — exited agents across layouts", () => {
       sessions.exit("pane-1", 0);
       terminalProps("pane-1").onExit?.(0, false);
     });
-    render({ viewByWs: { "ws-1": {} } });
+    render({ viewByProject: { "ws-1": {} } });
     const revealed = present(document.querySelector<HTMLElement>("[data-pane-id='pane-1']"), "the [data-pane-id='pane-1'] element");
     expect(revealed.classList.contains("pane--hidden")).toBe(false);
     expect(revealed.textContent).toContain("Agent exited");
@@ -403,7 +403,7 @@ describe("DeckStage — exited agents across layouts", () => {
     // card cannot come back over the terminal the restart just started.
     act(() => sessions.reset());
     render({
-      viewByWs: { "ws-1": {} },
+      viewByProject: { "ws-1": {} },
       restartEpochs: { "pane-1": 1 },
     });
     expect(
@@ -411,38 +411,38 @@ describe("DeckStage — exited agents across layouts", () => {
     ).toBeNull();
   });
 
-  it("does not put an archived workspace on the stage at all — not even hidden", () => {
-    const [first, second] = twoWorkspaces;
+  it("does not put an archived project on the stage at all — not even hidden", () => {
+    const [first, second] = twoProjects;
     render({
-      workspaces: [first, { ...second, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }],
+      projects: [first, { ...second, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } }],
     });
-    expect(document.querySelectorAll(".deck__workspace")).toHaveLength(1);
+    expect(document.querySelectorAll(".deck__project")).toHaveLength(1);
     expect(document.querySelector("[data-pane-id='pane-3']")).toBeNull();
     expect(document.querySelector("[data-pane-id='pane-1']")).not.toBeNull();
   });
 
-  it("removes a tray popover when a programmatic workspace switch hides its source", () => {
-    const viewByWs = { "ws-1": { minimized: ["pane-1"] } };
-    render({ workspaces: twoWorkspaces, viewByWs });
+  it("removes a tray popover when a programmatic project switch hides its source", () => {
+    const viewByProject = { "ws-1": { minimized: ["pane-1"] } };
+    render({ projects: twoProjects, viewByProject });
     const trigger = present(document.querySelector<HTMLButtonElement>(
-      ".deck__workspace:not(.deck__workspace--hidden) .minimized-overflow__trigger",
-    ), "the .deck__workspace:not(.deck__workspace--hidden) .minimized-overflow__trigger element");
+      ".deck__project:not(.deck__project--hidden) .minimized-overflow__trigger",
+    ), "the .deck__project:not(.deck__project--hidden) .minimized-overflow__trigger element");
     act(() => trigger.click());
     expect(document.querySelector("[role='dialog']")).not.toBeNull();
 
-    render({ workspaces: twoWorkspaces, viewByWs, activeId: "ws-2" });
+    render({ projects: twoProjects, viewByProject, activeId: "ws-2" });
     expect(document.querySelector("[role='dialog']")).toBeNull();
   });
 
-  it("removes a tray tooltip when a programmatic workspace switch hides its source", () => {
-    const viewByWs = { "ws-1": { minimized: ["pane-1"] } };
-    render({ workspaces: twoWorkspaces, viewByWs });
+  it("removes a tray tooltip when a programmatic project switch hides its source", () => {
+    const viewByProject = { "ws-1": { minimized: ["pane-1"] } };
+    render({ projects: twoProjects, viewByProject });
     // happy-dom reports zero widths, so the chip lives in the +N popover.
     act(() =>
       present(document
         .querySelector<HTMLButtonElement>(
-          ".deck__workspace:not(.deck__workspace--hidden) .minimized-overflow__trigger",
-        ), "the .deck__workspace:not(.deck__workspace--hidden) .minimized-overflow__trigger element")
+          ".deck__project:not(.deck__project--hidden) .minimized-overflow__trigger",
+        ), "the .deck__project:not(.deck__project--hidden) .minimized-overflow__trigger element")
         .click(),
     );
     const item = present(document.querySelector<HTMLButtonElement>(
@@ -451,7 +451,7 @@ describe("DeckStage — exited agents across layouts", () => {
     act(() => item.focus());
     expect(document.querySelector("[role='tooltip']")).not.toBeNull();
 
-    render({ workspaces: twoWorkspaces, viewByWs, activeId: "ws-2" });
+    render({ projects: twoProjects, viewByProject, activeId: "ws-2" });
     expect(document.querySelector("[role='tooltip']")).toBeNull();
   });
 });
@@ -478,7 +478,7 @@ describe("DeckStage — the open team's slice", () => {
   /** pane-1 on team-1; pane-2 and pane-3 on team-2. */
   const twoTeams = [
     {
-      ...workspaces[0],
+      ...projects[0],
       teams: [team("team-1", "/repo"), team("team-2", "/repo/wt")],
       panes: [
         { id: "pane-1", agentType: "codex", ...on("team-1", "lead") },
@@ -499,9 +499,9 @@ describe("DeckStage — the open team's slice", () => {
     // closed team back would restore it into a grid it is not part of —
     // while its terminal stays mounted through the level change.
     render({
-      workspaces: twoTeams,
+      projects: twoTeams,
       specByPane: specs,
-      viewByWs: { "ws-1": { teamOpen: "team-2", minimized: ["pane-1"] } },
+      viewByProject: { "ws-1": { teamOpen: "team-2", minimized: ["pane-1"] } },
     });
     expect(paneEl("pane-1").classList.contains("pane--hidden")).toBe(true);
     expect(paneEl("pane-2").classList.contains("pane--hidden")).toBe(false);
@@ -514,9 +514,9 @@ describe("DeckStage — the open team's slice", () => {
     // pane-1, the closed team's, is on no hidden list — and still does not
     // count as "on the grid": the word is about team-2, all of it minimized.
     render({
-      workspaces: twoTeams,
+      projects: twoTeams,
       specByPane: specs,
-      viewByWs: { "ws-1": { teamOpen: "team-2", minimized: ["pane-2", "pane-3"] } },
+      viewByProject: { "ws-1": { teamOpen: "team-2", minimized: ["pane-2", "pane-3"] } },
     });
     expect(present(document.querySelector(".deck__grid-empty-title"), "the .deck__grid-empty-title element").textContent).toBe(
       "Every agent on this team is minimized",
@@ -526,9 +526,9 @@ describe("DeckStage — the open team's slice", () => {
 
   it("lays out nothing at the cards level, and says nothing about an empty grid", () => {
     render({
-      workspaces: twoTeams,
+      projects: twoTeams,
       specByPane: specs,
-      viewByWs: { "ws-1": { teamOpen: undefined } },
+      viewByProject: { "ws-1": { teamOpen: undefined } },
     });
     for (const paneId of ["pane-1", "pane-2", "pane-3"]) {
       expect(paneEl(paneId).classList.contains("pane--hidden")).toBe(true);
@@ -542,11 +542,11 @@ describe("DeckStage — the open team's slice", () => {
     // level. The node is the proof — a layer that unmounted the closed
     // teams' panes, or keyed its container on the team's name, hands back
     // a different element here.
-    render({ workspaces: twoTeams, specByPane: specs, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: twoTeams, specByPane: specs, viewByProject: { "ws-1": { teamOpen: undefined } } });
     const node = paneEl("pane-2");
     expect(node.classList.contains("pane--hidden")).toBe(true);
 
-    render({ workspaces: twoTeams, specByPane: specs, viewByWs: { "ws-1": { teamOpen: "team-2" } } });
+    render({ projects: twoTeams, specByPane: specs, viewByProject: { "ws-1": { teamOpen: "team-2" } } });
     expect(paneEl("pane-2")).toBe(node);
     expect(node.classList.contains("pane--hidden")).toBe(false);
 
@@ -556,10 +556,10 @@ describe("DeckStage — the open team's slice", () => {
         teams: [team("team-1", "/repo"), { ...team("team-2", "/repo/wt"), name: "platform" }],
       },
     ];
-    render({ workspaces: renamed, specByPane: specs, viewByWs: { "ws-1": { teamOpen: "team-2" } } });
+    render({ projects: renamed, specByPane: specs, viewByProject: { "ws-1": { teamOpen: "team-2" } } });
     expect(paneEl("pane-2")).toBe(node);
 
-    render({ workspaces: renamed, specByPane: specs, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: renamed, specByPane: specs, viewByProject: { "ws-1": { teamOpen: undefined } } });
     expect(paneEl("pane-2")).toBe(node);
     expect(node.classList.contains("pane--hidden")).toBe(true);
   });
@@ -590,7 +590,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
   /** pane-1, pane-2 and pane-3 on team-1. */
   const three = [
     {
-      ...workspaces[0],
+      ...projects[0],
       panes: [
         { id: "pane-1", agentType: "codex", ...on("team-1", "lead") },
         { id: "pane-2", agentType: "codex", ...on("team-1", "impl-1") },
@@ -641,9 +641,9 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     tray,
   });
   /** The stage over the frame `frame` gives each open team. */
-  const framedBy = (frame: (ws: Workspace) => Frame) => (ws: Workspace, view: WorkspaceView | undefined) => {
-    const ask = askOf(ws, view);
-    return ask === null ? null : { ask, frame: frame(ws) };
+  const framedBy = (frame: (project: Project) => Frame) => (project: Project, view: ProjectView | undefined) => {
+    const ask = askOf(project, view);
+    return ask === null ? null : { ask, frame: frame(project) };
   };
 
   /** A tile's side: a line of the frame, its px past it, and for a span
@@ -654,9 +654,9 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
 
   it("stands each member the frame shows on its tile, and hides the rest, still mounted", () => {
     render({
-      workspaces: three,
+      projects: three,
       specByPane: specs,
-      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      viewByProject: { "ws-1": { minimized: ["pane-2"] } },
       frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)),
     });
     expect(grid().style.getPropertyValue("--kd-x2")).toBe("calc(0.5 * 100% + -3px)");
@@ -675,9 +675,9 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
   it("hands each member on a tile its tile's hole's form, the frame's own, down to its terminal, and one off the grid none", () => {
     const frame = sideBySide("pane-1", "pane-3", true);
     render({
-      workspaces: three,
+      projects: three,
       specByPane: specs,
-      viewByWs: { "ws-1": { minimized: ["pane-2"] } },
+      viewByProject: { "ws-1": { minimized: ["pane-2"] } },
       frameOf: framedBy(() => frame),
     });
     for (const tile of frame.tiles) {
@@ -692,14 +692,14 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     // pane-2 minimized has its entry; whether a shelf stands under the
     // grid is the frame's word all the same — the row its holes gave up.
     const minimized = { "ws-1": { minimized: ["pane-2"] } };
-    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", false)) });
+    render({ projects: three, specByPane: specs, viewByProject: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", false)) });
     expect(document.querySelector(".deck__tray")).toBeNull();
-    render({ workspaces: three, specByPane: specs, viewByWs: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)) });
+    render({ projects: three, specByPane: specs, viewByProject: minimized, frameOf: framedBy(() => sideBySide("pane-1", "pane-3", true)) });
     expect(shelfRows()).toEqual(["Minimized:", "Codex 2"]);
   });
 
   it("orders the shelf by the team's places as the arrangement's snapshot says them, not by the deck", () => {
-    const viewByWs = { "ws-1": { minimized: ["pane-2", "pane-3"] } };
+    const viewByProject = { "ws-1": { minimized: ["pane-2", "pane-3"] } };
     const shaped = (places: string[]): Snapshot => ({
       seen: 1,
       read: true,
@@ -714,14 +714,14 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
         },
       ],
     });
-    render({ workspaces: three, specByPane: specs, viewByWs });
+    render({ projects: three, specByPane: specs, viewByProject });
     expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Codex 3"]);
-    render({ workspaces: three, specByPane: specs, viewByWs, arrangement: shaped(["pane-3", "pane-1", "pane-2"]) });
+    render({ projects: three, specByPane: specs, viewByProject, arrangement: shaped(["pane-3", "pane-1", "pane-2"]) });
     expect(shelfRows()).toEqual(["Minimized:", "Codex 3", "Codex 2"]);
   });
 
   it("offers Keep on the stage on the header of a member on loan to the maximize, and of no other", () => {
-    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-3"] } } });
+    render({ projects: three, specByPane: specs, viewByProject: { "ws-1": { focus: ["pane-3"], minimized: ["pane-3"] } } });
     expect(paneProps("pane-3").keep).toBe(true);
     expect(paneProps("pane-1").keep).toBe(false);
     paneProps("pane-3").onKeep();
@@ -729,12 +729,12 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
   });
 
   it("offers no Keep on the stage to a member on loan standing alone — its maximize masked, a plain tile with no maximize to end", () => {
-    render({ workspaces: three, specByPane: specs, viewByWs: { "ws-1": { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] } } });
+    render({ projects: three, specByPane: specs, viewByProject: { "ws-1": { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] } } });
     expect(paneProps("pane-3").keep).toBe(false);
   });
 
   it("styles a tile only by the frame's lines, and the lines only by the box's share and px", () => {
-    render({ workspaces: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
+    render({ projects: three, specByPane: specs, frameOf: framedBy(() => sideBySide("pane-1", "pane-2", false)) });
     const lines = grid().style;
     const names = Array.from({ length: lines.length }, (_, at) => lines.item(at));
     expect(names.sort()).toEqual(["--kd-x0", "--kd-x1", "--kd-x2", "--kd-y0", "--kd-y1"]);
@@ -755,14 +755,14 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
 
     // One tile, two on the grid: still minimizable, and not solo — the
     // way back out of the spotlight stays on its header.
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     expect(paneProps("pane-1").minimize).toBeNull();
     expect(paneProps("pane-1").solo).toBe(false);
     expect(paneEl("pane-1").querySelector("[aria-label='Restore Codex 1']")).not.toBeNull();
 
     // The last on the grid: no control, the rule's refusal handed down for
     // its menu to say — and its menu's door still wired.
-    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-2"] } } });
     expect(paneEl("pane-1").querySelector(".pane__action--minimize")).toBeNull();
     expect(paneProps("pane-1").minimize).toEqual({ kind: "lastVisible" });
     callbacks.onMinimize.mockClear();
@@ -779,13 +779,13 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     expect(title("pane-1")).toBe("pane__title pane__title--here");
     expect(title("pane-2")).toBe("pane__title pane__title--dim");
 
-    render({ selectedPaneId: "pane-1", viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    render({ selectedPaneId: "pane-1", viewByProject: { "ws-1": { minimized: ["pane-2"] } } });
     expect(paneProps("pane-1").alone).toBe(true);
     expect(title("pane-1")).toBe("pane__title");
   });
 
   it("greys its header menu's Minimize on the last on the grid, saying why — the same rule the control shows by", () => {
-    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-2"] } } });
     act(() =>
       present(paneEl("pane-1").querySelector(".pane__bar"), "pane-1's bar").dispatchEvent(
         new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
@@ -800,7 +800,7 @@ describe("DeckStage — the tiles stand where the frame puts them", () => {
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })));
   });
 
-  it("hides every tile of a workspace whose frame is not in — an empty grid, never a hole", () => {
+  it("hides every tile of a project whose frame is not in — an empty grid, never a hole", () => {
     render({ frameOf: () => null });
     for (const pane of ["pane-1", "pane-2"]) expect(paneEl(pane).classList.contains("pane--hidden")).toBe(true);
     expect(grid().getAttribute("style")).toBeNull();
@@ -857,15 +857,15 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
       dividers: panes.slice(1).map((after, at) => between(panes[at], after)),
     };
   };
-  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
-    const ask = askOf(ws, view);
+  const frameOf = (project: Project, view: ProjectView | undefined) => {
+    const ask = askOf(project, view);
     return ask === null ? null : { ask, frame: divided(ask) };
   };
 
   const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[2]) =>
-    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, frameOf, ...overrides }), statusTracker, gesture)));
+    act(() => root.render(stageElement(props({ projects: twoProjects, frameOf, ...overrides }), statusTracker, gesture)));
 
-  const handles = (wsId: string) => [...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > .deck__divider`)];
+  const handles = (projectId: string) => [...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${projectId === "ws-1" ? 1 : 2}) .deck__grid > .deck__divider`)];
   /** The props of each handle the last render drew. */
   const drawn = () => vi.mocked(Divider).mock.calls.slice(-handles("ws-1").length).map(([handle]) => handle);
 
@@ -878,7 +878,7 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
     ]);
   });
 
-  it("draws none on a workspace behind the one in front", () => {
+  it("draws none on a project behind the one in front", () => {
     render();
     expect(handles("ws-2")).toEqual([]);
     render({ activeId: "ws-2" });
@@ -887,12 +887,12 @@ describe("DeckStage — a divider's handles on the open team's stage", () => {
   });
 
   it("draws none under a maximize: its frame is one tile", () => {
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     expect(handles("ws-1")).toEqual([]);
   });
 
   it("draws none at the cards level: there is no frame", () => {
-    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ viewByProject: { "ws-1": { teamOpen: undefined } } });
     expect(document.querySelector(".team-card")).not.toBeNull();
     expect(handles("ws-1")).toEqual([]);
   });
@@ -983,8 +983,8 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
 
   /** ws-1 with a third member on its team, and ws-2 behind it. */
   const threeAndTwo = [
-    { ...workspaces[0], panes: [...workspaces[0].panes, { id: "pane-5", agentType: "codex", ...on("team-1", "impl-2") }] },
-    twoWorkspaces[1],
+    { ...projects[0], panes: [...projects[0].panes, { id: "pane-5", agentType: "codex", ...on("team-1", "impl-2") }] },
+    twoProjects[1],
   ];
   /** The frame of `ask` as the arrangement lays a team of three: the first
    * member beside the stack of the other two, their boundary ending on the
@@ -1004,20 +1004,20 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
       corners: [{ across: [across.between], down: [down.between] }],
     };
   };
-  const frameOf = (ws: Workspace, view: WorkspaceView | undefined) => {
-    const ask = askOf(ws, view);
+  const frameOf = (project: Project, view: ProjectView | undefined) => {
+    const ask = askOf(project, view);
     return ask === null ? null : { ask, frame: cornered(ask) };
   };
 
   const render = (overrides: DeckStageOverrides = {}, gesture?: Parameters<typeof stageElement>[2]) =>
-    act(() => root.render(stageElement(props({ workspaces: threeAndTwo, frameOf, ...overrides }), statusTracker, gesture)));
+    act(() => root.render(stageElement(props({ projects: threeAndTwo, frameOf, ...overrides }), statusTracker, gesture)));
 
-  /** `wsId`'s grid's handles, the dividers' and the corners', in the
+  /** `projectId`'s grid's handles, the dividers' and the corners', in the
    * document's order. */
-  const handlesOf = (wsId: string) => [
-    ...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${wsId === "ws-1" ? 1 : 2}) .deck__grid > :is(.deck__divider, .deck__corner)`),
+  const handlesOf = (projectId: string) => [
+    ...document.querySelectorAll<HTMLElement>(`main:nth-of-type(${projectId === "ws-1" ? 1 : 2}) .deck__grid > :is(.deck__divider, .deck__corner)`),
   ];
-  const corners = (wsId: string) => handlesOf(wsId).filter((handle) => handle.classList.contains("deck__corner"));
+  const corners = (projectId: string) => handlesOf(projectId).filter((handle) => handle.classList.contains("deck__corner"));
 
   it("draws a handle at each corner of the open team's frame, after the dividers' handles, where the frame puts it, with the corner's hint", () => {
     render();
@@ -1028,7 +1028,7 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
     ]);
   });
 
-  it("draws none on a workspace behind the one in front", () => {
+  it("draws none on a project behind the one in front", () => {
     render();
     expect(corners("ws-2")).toEqual([]);
     render({ activeId: "ws-2" });
@@ -1036,12 +1036,12 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
   });
 
   it("draws none under a maximize: its frame is one tile", () => {
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     expect(corners("ws-1")).toEqual([]);
   });
 
   it("draws none at the cards level: there is no frame", () => {
-    render({ viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ viewByProject: { "ws-1": { teamOpen: undefined } } });
     expect(document.querySelector(".team-card")).not.toBeNull();
     expect(corners("ws-1")).toEqual([]);
   });
@@ -1060,7 +1060,7 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
       frame: frameDoor().door,
       zones: zonesDoor().door,
       stage: {
-        shape: (_ws, _team, ask) => {
+        shape: (_project, _team, ask) => {
           shapes.push(ask);
           return Promise.resolve({ kind: "unanswered" });
         },
@@ -1109,8 +1109,8 @@ describe("DeckStage — a corner's handles on the open team's stage", () => {
       };
     };
     const { gesture, doors, shapes } = cornerGesture();
-    const twoCorneredOf = (ws: Workspace, view: WorkspaceView | undefined) => {
-      const asked = askOf(ws, view);
+    const twoCorneredOf = (project: Project, view: ProjectView | undefined) => {
+      const asked = askOf(project, view);
       return asked === null ? null : { ask: asked, frame: twoCornered(asked) };
     };
     render({ frameOf: twoCorneredOf }, gesture);
@@ -1155,8 +1155,8 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
       frame: frameDoor().door,
       zones: zones.door,
       stage: {
-        shape: (workspaceId, teamId, ask) => {
-          shapes.push([workspaceId, teamId, ask]);
+        shape: (projectId, teamId, ask) => {
+          shapes.push([projectId, teamId, ask]);
           return Promise.resolve({ kind: "unanswered" });
         },
       },
@@ -1173,7 +1173,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
   });
 
   const render = (overrides: DeckStageOverrides = {}) =>
-    act(() => root.render(stageElement(props({ workspaces: twoWorkspaces, ...overrides }), statusTracker, gesture)));
+    act(() => root.render(stageElement(props({ projects: twoProjects, ...overrides }), statusTracker, gesture)));
   const title = (pane: string) => present(document.querySelector<HTMLElement>(`[data-pane-id='${pane}'] .pane__title`), `${pane}'s title`);
   /** `pane`'s header pressed, and the pointer moved past the start of a
    * drag to `to`, the zones in. */
@@ -1191,7 +1191,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
     // On pane-1's strip on its right (ZONES), the grid's box at the
     // viewport's corner: a release there lays three tiles anew.
     await grabbed("pane-2", { clientX: 480, clientY: 300 });
-    const ask = askOf(twoWorkspaces[0], openView()["ws-1"]);
+    const ask = askOf(twoProjects[0], openView()["ws-1"]);
     expect(zones.asked).toEqual([{ frame: ask, area: { width: 1440, height: 860 }, source: "pane-2" }]);
     expect(document.querySelector("main:nth-of-type(1) .deck__gridwrap > .deck__drop")).not.toBeNull();
     expect(document.querySelector("main:nth-of-type(2) .deck__drop")).toBeNull();
@@ -1217,7 +1217,7 @@ describe("DeckStage — a tile moved by its header on the open team's stage", ()
   });
 
   it("grabs nothing under a maximize: its frame is one tile", async () => {
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     await grabbed("pane-1", { clientX: 480, clientY: 300 });
     expect(zones.asked).toEqual([]);
     expect(gesture.held()).toBe(false);
@@ -1252,7 +1252,7 @@ describe("DeckStage — the teams level", () => {
   /** api on its worktree (two agents), and docs whose worktree create failed. */
   const cards = [
     {
-      ...workspaces[0],
+      ...projects[0],
       teams: [
         { id: "team-1", name: "api", location: { kind: "attached" as const, cwd: "/repo/.wt/api", branch: "kd/api" } },
         {
@@ -1273,7 +1273,7 @@ describe("DeckStage — the teams level", () => {
   ];
 
   it("draws one card per team with its six things, and the whole card is the way in", () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     const api = card("team-1");
     expect(present(api.querySelector(".team-card__name"), "the .team-card__name element").textContent).toBe("api");
     expect(present(api.querySelector(".team-card__dot"), "the .team-card__dot element").classList.contains("team-dot--idle")).toBe(true);
@@ -1298,7 +1298,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("offers one menu on every card, with Retry only where the create failed, and performs each pick", () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     const menuOf = (label: string) =>
       act(() => present(card(label).querySelector<HTMLButtonElement>(`button[aria-label='Team ${label === "team-1" ? "api" : "docs"} actions']`), "the element matching `button[aria-label='Team ${label === \"team-1\" ? \"api\" : \"docs\"} actions']`").click());
     menuOf("team-1");
@@ -1364,7 +1364,7 @@ describe("DeckStage — the teams level", () => {
         },
       ],
     };
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, arrangement });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } }, arrangement });
     const open = () => act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
     open();
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
@@ -1382,7 +1382,7 @@ describe("DeckStage — the teams level", () => {
 
   it("asks a team's stopped agents back, and its running ones to stop, by the team", () => {
     const parked = [{ ...cards[0], panes: [cards[0].panes[0], { ...cards[0].panes[1], idle: { reason: "parked" as const } }] }];
-    render({ workspaces: parked, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: parked, viewByProject: { "ws-1": { teamOpen: undefined } } });
     const pick = (label: string) => {
       act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
       const line = [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")].find((item) => item.textContent === label);
@@ -1396,8 +1396,8 @@ describe("DeckStage — the teams level", () => {
     expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
   });
 
-  it("tells the workspace's stage of a rename started on a card, from its menu and from its name", async () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+  it("tells the project's stage of a rename started on a card, from its menu and from its name", async () => {
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the api menu").click());
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
     expect(callbacks.onRenameTeamStart).toHaveBeenCalledWith("ws-1");
@@ -1423,7 +1423,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("opens a team by its name on a click that stood alone, once no second click came", async () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     vi.useFakeTimers();
     try {
       const name = present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
@@ -1438,7 +1438,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("opens nothing for a click on the name still waiting once a rename begins, or once the layer may no longer hold the keyboard", async () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     vi.useFakeTimers();
     try {
       const name = () => present(card("team-1").querySelector<HTMLButtonElement>(".team-card__open"), "the team's name");
@@ -1451,10 +1451,10 @@ describe("DeckStage — the teams level", () => {
       const field = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the rename field");
       act(() => field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
 
-      // A dialog over the stage — or its workspace off screen — inside the
+      // A dialog over the stage — or its project off screen — inside the
       // window.
       act(() => void name().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 })));
-      render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } }, keyboardFocusEnabled: false });
+      render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } }, keyboardFocusEnabled: false });
       await act(() => vi.advanceTimersByTimeAsync(DOUBLE_CLICK_WINDOW_MS));
       expect(callbacks.onEnterTeam).not.toHaveBeenCalled();
     } finally {
@@ -1463,7 +1463,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("renames inline from the menu: Enter commits the trimmed draft to the team by id", () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: undefined } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: undefined } } });
     act(() => present(card("team-1").querySelector<HTMLButtonElement>("button[aria-label='Team api actions']"), "the button[aria-label='Team api actions'] element").click());
     act(() => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")][1].click());
     const input = present(card("team-1").querySelector<HTMLInputElement>(".team-card__rename"), "the .team-card__rename element");
@@ -1481,37 +1481,37 @@ describe("DeckStage — the teams level", () => {
     expect(callbacks.onRenameTeam).toHaveBeenCalledWith("ws-1", "team-1", "platform");
   });
 
-  it("shows a workspace with an empty team as its card, not as the sessions screen", () => {
+  it("shows a project with an empty team as its card, not as the sessions screen", () => {
     render({
-      workspaces: [{ ...workspaces[0], panes: [] }],
+      projects: [{ ...projects[0], panes: [] }],
       specByPane: {},
-      viewByWs: { "ws-1": { teamOpen: undefined } },
+      viewByProject: { "ws-1": { teamOpen: undefined } },
     });
     expect(present(card("team-1").querySelector(".team-card__count"), "the .team-card__count element").textContent).toBe("No agents");
     expect(document.querySelector(".deck__setup")).toBeNull();
   });
 
-  it("shows the project setup for a workspace without teams", () => {
+  it("shows the project setup for a project without teams", () => {
     teamSessions.props = null;
-    render({ workspaces: [{ ...workspaces[0], teams: [], panes: [] }], specByPane: {} });
+    render({ projects: [{ ...projects[0], teams: [], panes: [] }], specByPane: {} });
     expect(document.querySelector(".deck__setup")).not.toBeNull();
     expect(teamSessions.props).toBeNull();
   });
 
-  it("hides a background workspace with no team the way it hides every background workspace", () => {
+  it("hides a background project with no team the way it hides every background project", () => {
     render({
-      workspaces: [workspaces[0], { ...workspaces[0], id: "ws-2", teams: [], panes: [] }],
+      projects: [projects[0], { ...projects[0], id: "ws-2", teams: [], panes: [] }],
       specByPane: {},
       activeId: "ws-1",
     });
     const setup = present(document.querySelector<HTMLElement>(".deck__setup"), "the no-team layer");
-    expect(setup.classList.contains("deck__workspace--hidden")).toBe(true);
+    expect(setup.classList.contains("deck__project--hidden")).toBe(true);
     expect(setup.style.visibility).toBe("");
   });
 
   it("lists an open empty team's sessions in its directory, and continues them onto THAT team", () => {
     teamSessions.props = null;
-    render({ workspaces: [{ ...workspaces[0], panes: [] }], specByPane: {} });
+    render({ projects: [{ ...projects[0], panes: [] }], specByPane: {} });
     expect(teamSessions.props).toMatchObject({ cwd: "/repo" });
     expect(document.querySelector(".deck__grid-empty")).toBeNull();
     const props: unknown = teamSessions.props;
@@ -1524,10 +1524,10 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("starts a fresh list — no role carried over — when another empty team is opened", () => {
-    const two = [{ ...workspaces[0], teams: [team("team-1", "/repo"), team("team-2", "/repo/b")], panes: [] }];
+    const two = [{ ...projects[0], teams: [team("team-1", "/repo"), team("team-2", "/repo/b")], panes: [] }];
     teamSessions.mounts = 0;
-    render({ workspaces: two, specByPane: {} });
-    render({ workspaces: two, specByPane: {}, viewByWs: { "ws-1": { teamOpen: "team-2" } } });
+    render({ projects: two, specByPane: {} });
+    render({ projects: two, specByPane: {}, viewByProject: { "ws-1": { teamOpen: "team-2" } } });
     expect(teamSessions.props).toMatchObject({ cwd: "/repo/b" });
     expect(teamSessions.mounts).toBe(2);
   });
@@ -1535,9 +1535,9 @@ describe("DeckStage — the teams level", () => {
   it("keeps the word, not the list, for an open team whose directory is being made", () => {
     teamSessions.props = null;
     render({
-      workspaces: [
+      projects: [
         {
-          ...workspaces[0],
+          ...projects[0],
           teams: [{ id: "team-1", name: "team-1", location: { kind: "provisioning", intent: { repo: "/repo", path: "/wt/a", index: 1 } } }],
           panes: [],
         },
@@ -1550,10 +1550,10 @@ describe("DeckStage — the teams level", () => {
 
   it("can start fresh with the current team when the old folder is gone", () => {
     const lost = {
-      ...workspaces[0],
-      teams: [...workspaces[0].teams, team("team-lost", "/repo/gone")],
+      ...projects[0],
+      teams: [...projects[0].teams, team("team-lost", "/repo/gone")],
       panes: [
-        ...workspaces[0].panes,
+        ...projects[0].panes,
         {
           id: "pane-3",
           agentType: "codex",
@@ -1563,9 +1563,9 @@ describe("DeckStage — the teams level", () => {
       ],
     };
     render({
-      workspaces: [lost],
+      projects: [lost],
       idleBlocked: { "pane-3": "/repo/gone" },
-      viewByWs: { "ws-1": { teamOpen: "team-lost" } },
+      viewByProject: { "ws-1": { teamOpen: "team-lost" } },
     });
     const startFresh = present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find((b) =>
       b.textContent?.startsWith("Start fresh"),
@@ -1575,7 +1575,7 @@ describe("DeckStage — the teams level", () => {
   });
 
   it("hides the cards while a team is open", () => {
-    render({ workspaces: cards, viewByWs: { "ws-1": { teamOpen: "team-1" } } });
+    render({ projects: cards, viewByProject: { "ws-1": { teamOpen: "team-1" } } });
     expect(document.querySelector(".deck__teams")).toBeNull();
   });
 });
@@ -1630,9 +1630,9 @@ describe("DeckStage — agent identity on the pane header", () => {
 
   it("a pane launched in YOLO wears the standing warning chip; one asked for it but launched without, and a plain one, don't", () => {
     render({
-      workspaces: [
+      projects: [
         {
-          ...workspaces[0],
+          ...projects[0],
           panes: [
             { id: "pane-1", agentType: "codex", yolo: true, ...on("team-1", "lead") },
             { id: "pane-2", agentType: "codex", ...on("team-1", "impl-1") },
@@ -1672,9 +1672,9 @@ describe("DeckStage — agent identity on the pane header", () => {
     // an identity inside ONE team, so the deck — the only level that can
     // see the other team — is what settles this.
     render({
-      workspaces: [
+      projects: [
         {
-          ...workspaces[0],
+          ...projects[0],
           panes: [
             { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "lead" } },
             { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-2", role: "lead" } },
@@ -1695,9 +1695,9 @@ describe("DeckStage — agent identity on the pane header", () => {
     // word under every badge — width spent on a word that distinguishes
     // nothing, in a header that sheds whole chips when it runs out.
     render({
-      workspaces: [
+      projects: [
         {
-          ...workspaces[0],
+          ...projects[0],
           panes: [
             { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "lead" } },
             { id: "pane-2", agentType: "codex", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
@@ -1718,7 +1718,7 @@ describe("DeckStage — agent identity on the pane header", () => {
   it("a minimized pane's stand-in names its team and role in the hover details", () => {
     // The chip is a compact locator with no room for the team badge — the
     // hover details (and the accessible label) are where membership is read.
-    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-2"] } } });
     // happy-dom reports zero widths, so the chip sits in the +N popover.
     act(() =>
       present(document
@@ -1769,7 +1769,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     );
 
   it("lists the panes a maximize hides in the tray, and empties when un-maximized", () => {
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     expect(
       present(document
         .querySelector<HTMLElement>("[data-pane-id='pane-2']"), "the [data-pane-id='pane-2'] element")
@@ -1778,7 +1778,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
     // Behind the one shown alone, by the name its header gives it.
     expect(shelfRows()).toEqual(["Behind Codex 1:", "Codex 2"]);
 
-    render({ viewByWs: { "ws-1": {} } });
+    render({ viewByProject: { "ws-1": {} } });
     expect(document.querySelector(".deck__tray")).toBeNull();
   });
 
@@ -1792,7 +1792,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
   };
 
   it("asks for a maximize-hidden entry shown (tray), and nothing else", () => {
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     openOverflow();
     expect(overflowItems()).toHaveLength(1);
     expect(overflowItems()[0].textContent).toContain("Codex 2");
@@ -1803,9 +1803,9 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
 
   it("mixes explicit minimizes and maximize-hidden panes in the places' order, each chip asking for its own pane shown", () => {
     render({
-      workspaces: [
+      projects: [
         {
-          ...workspaces[0],
+          ...projects[0],
           panes: [
             { id: "pane-1", agentType: "codex", ...on("team-1", "lead") },
             { id: "pane-2", agentType: "codex", ...on("team-1", "impl-1") },
@@ -1818,7 +1818,7 @@ describe("DeckStage — a maximized pane minimizes the rest", () => {
         "pane-2": { command: "codex", args: [], env: [] },
         "pane-3": { command: "codex", args: [], env: [] },
       },
-      viewByWs: { "ws-1": { focus: ["pane-1"], minimized: ["pane-2"] } },
+      viewByProject: { "ws-1": { focus: ["pane-1"], minimized: ["pane-2"] } },
     });
     // Each says why it is there, its run's words once.
     expect(shelfRows()).toEqual(["Minimized:", "Codex 2", "Behind Codex 1:", "Codex 3"]);
@@ -1872,7 +1872,7 @@ describe("DeckStage — status frames across layouts", () => {
 
   it("keeps a stage-filling grid pane's rim for attention alone", () => {
     // Maximized by hand.
-    render({ viewByWs: { "ws-1": { focus: ["pane-1"] } } });
+    render({ viewByProject: { "ws-1": { focus: ["pane-1"] } } });
     reportEdge("pane-1", { kind: "turn-start", at: 1 });
     expect(paneEl("pane-1").classList.contains("pane--frame-working")).toBe(
       false,
@@ -1883,7 +1883,7 @@ describe("DeckStage — status frames across layouts", () => {
     );
 
     // The lone pane left on the grid reads the same.
-    render({ viewByWs: { "ws-1": { minimized: ["pane-2"] } } });
+    render({ viewByProject: { "ws-1": { minimized: ["pane-2"] } } });
     reportEdge("pane-1", { kind: "turn-start", at: 3 });
     expect(paneEl("pane-1").classList.contains("pane--frame-working")).toBe(
       false,
@@ -1922,6 +1922,6 @@ describe("DeckStage — the page over the terminals", () => {
       expect(painted).toEqual([]);
     }
     // And the walk reached the root through the stage's own boxes.
-    expect(bodies[0].closest(".deck__workspace")?.parentElement).toBe(document.querySelector(".deck__stage"));
+    expect(bodies[0].closest(".deck__project")?.parentElement).toBe(document.querySelector(".deck__stage"));
   });
 });

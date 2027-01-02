@@ -19,7 +19,7 @@ interface DockRegionProps {
   onSelectTab(id: string): void;
 }
 
-/** One visit to a workspace. The deck retains its pin and selected view. */
+/** One visit to a project. The deck retains its pin and selected view. */
 export function DockRegion({
   control, tools, blocked, popup, request, onDisplay, tabs, activeTab, onSelectTab,
 }: DockRegionProps) {
@@ -135,7 +135,7 @@ export function DockRegion({
     const body = edge.current?.parentElement;
     const panel = edge.current?.querySelector(FLOATING);
     if (!body || !panel) return;
-    const panes = body.querySelectorAll<HTMLElement>(".deck__workspace:not(.deck__workspace--hidden) .pane[data-pane-id]:not(.pane--hidden)");
+    const panes = body.querySelectorAll<HTMLElement>(".deck__project:not(.deck__project--hidden) .pane[data-pane-id]:not(.pane--hidden)");
     const pane = Array.from(panes).find((element) => element.dataset.paneId === paneId);
     if (!pane) return;
     // The animation translates the border box. Test its final position,

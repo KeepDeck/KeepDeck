@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { arrangementFrame, arrangementTile } from "../../ipc/arrangement";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
@@ -63,10 +63,10 @@ describe("a tile's size, on the host", () => {
   /** The grid the tile door gives `paneId`'s tile now, as the page asks it:
    *  in its team's frame, at the stage as last measured. */
   async function doorGrid(d: Deck, paneId: string): Promise<Grid> {
-    const { workspaces, viewByWs } = d.runtime.deckStore.getSnapshot();
-    const ws = workspaces.find((candidate) => candidate.panes.some((pane) => pane.id === paneId));
-    if (!ws) throw new Error(`no workspace holds ${paneId}`);
-    const answer = await arrangementTile(tileAskOf(ws, viewByWs[ws.id], d.pane(paneId), d.runtime.stageMeasure.current()));
+    const { projects, viewByProject } = d.runtime.deckStore.getSnapshot();
+    const project = projects.find((candidate) => candidate.panes.some((pane) => pane.id === paneId));
+    if (!project) throw new Error(`no project holds ${paneId}`);
+    const answer = await arrangementTile(tileAskOf(project, viewByProject[project.id], d.pane(paneId), d.runtime.stageMeasure.current()));
     if (answer.kind !== "answered" || answer.size.kind !== "ready") throw new Error(`the tile door gave no size: ${JSON.stringify(answer)}`);
     return answer.size.grid;
   }
@@ -133,19 +133,19 @@ describe("a tile's size, on the host", () => {
   const MEMBERS = [1, 2, 3, 4].flatMap((k) => ["impl", "reviewer", "tester", "analyst"].map((role) => `${role}-${k}`));
 
   /** A team of `count` stub agents — its lead first, then its members — in
-   *  the deck's first workspace, or in `workspace`; each asked for, not yet
+   *  the deck's first project, or in `project`; each asked for, not yet
    *  up. */
-  async function teamOf(d: Deck, count: number, workspace?: WorkspaceRef): Promise<string[]> {
-    const lead = await d.addAgent({ role: "lead", workspace });
+  async function teamOf(d: Deck, count: number, project?: ProjectRef): Promise<string[]> {
+    const lead = await d.addAgent({ role: "lead", project });
     const team = d.pane(lead).team.teamId;
     const members = [lead];
-    for (const role of MEMBERS.slice(0, count - 1)) members.push(await d.addAgent({ role, team, workspace }));
+    for (const role of MEMBERS.slice(0, count - 1)) members.push(await d.addAgent({ role, team, project }));
     return members;
   }
 
-  /** The team `paneId` is on, opened on the stage of its workspace `ws`. */
-  async function enterTeamOf(d: Deck, ws: WorkspaceRef, paneId: string): Promise<void> {
-    expect(await d.runtime.stageActions.enterTeam(ws.id, d.pane(paneId).team.teamId)).toEqual({ kind: "done" });
+  /** The team `paneId` is on, opened on the stage of its project `project`. */
+  async function enterTeamOf(d: Deck, project: ProjectRef, paneId: string): Promise<void> {
+    expect(await d.runtime.stageActions.enterTeam(project.id, d.pane(paneId).team.teamId)).toEqual({ kind: "done" });
   }
 
   /** The stage measured at `area`, as `measured` measures it. */
@@ -170,14 +170,14 @@ describe("a tile's size, on the host", () => {
     expect(d.runtime.stageMeasure.current()).toEqual({ area: STAGE, n: phase?.n });
 
     const mark = host().tape.length;
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await d.upAndBound(lead);
     // The stage at its cards: the lead is on no tile, and nothing is laid out.
     expect(laid(host(), mark)).toEqual([]);
 
-    expect(await d.runtime.stageActions.enterTeam(ws.id, d.pane(lead).team.teamId)).toEqual({ kind: "done" });
-    const shown = d.runtime.stageFrames.of(d.workspace(), d.runtime.deckStore.getSnapshot().viewByWs[ws.id]);
+    expect(await d.runtime.stageActions.enterTeam(project.id, d.pane(lead).team.teamId)).toEqual({ kind: "done" });
+    const shown = d.runtime.stageFrames.of(d.project(), d.runtime.deckStore.getSnapshot().viewByProject[project.id]);
     const tile = shown?.frame.tiles.find(({ pane }) => pane === lead);
     if (!shown || !tile) throw new Error("the lead's team is open on no tile");
     await host().until("the lead's terminal is laid out on its tile", () => laid(host(), mark).length > 0);
@@ -198,7 +198,7 @@ describe("a tile's size, on the host", () => {
   it("asks no lease for a pane while the stage is not measured, asks its size again only when a fact it waits on moved, and starts it in its tile's size once measured", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
     const mark = host().tape.length;
-    await d.workspaceUp();
+    await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await host().until("the tile door answered for the lead", () => tileAsks(mark, true).includes(lead), 15_000);
     // A member joins: the lead's tile in its team's frame moves, and the
@@ -252,7 +252,7 @@ describe("a tile's size, on the host", () => {
     d.runtime.stageMeasure.set(measured(d));
     const mark = host().tape.length;
     const measuring = secondMeasure();
-    await d.workspaceUp();
+    await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await measuring.caught;
     const after = secondMeasureId(mark);
@@ -286,7 +286,7 @@ describe("a tile's size, on the host", () => {
     d.runtime.stageMeasure.set(measured(d));
     const mark = host().tape.length;
     const measuring = secondMeasure();
-    await d.workspaceUp();
+    await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await measuring.caught;
     const before = await doorGrid(d, lead);
@@ -313,9 +313,9 @@ describe("a tile's size, on the host", () => {
 
   it("starts an agent resumed before the display said its cell in its tile's size once it has, and its program hears no other size", async () => {
     const before = (deck = await startDeck(host(), {}, { stage: STAGE, lay: "tiles" }));
-    const ws = await before.workspaceUp();
+    const project = await before.projectUp();
     const lead = await before.addAgent({ role: "lead" });
-    await enterTeamOf(before, ws, lead);
+    await enterTeamOf(before, project, lead);
     await before.upAndBound(lead);
     // The launches the home keeps, its first life's.
     const launched = before.launches(lead).length;
@@ -340,9 +340,9 @@ describe("a tile's size, on the host", () => {
 
   it("starts an agent resumed while the window still moves in its tile's size once it is settled, and not before", async () => {
     const before = (deck = await startDeck(host(), {}, { stage: STAGE, lay: "tiles" }));
-    const ws = await before.workspaceUp();
+    const project = await before.projectUp();
     const lead = await before.addAgent({ role: "lead" });
-    await enterTeamOf(before, ws, lead);
+    await enterTeamOf(before, project, lead);
     await quitWhenSaved(before, [lead]);
 
     // As in the app, whose page is up before its window is settled: the
@@ -367,7 +367,7 @@ describe("a tile's size, on the host", () => {
     { what: "three columns, each a third of the stage", stage: { width: 1000, height: 640 }, count: 9 },
   ])("starts each new agent in its tile's size — $what — and its program hears no other size once its tile is laid", async ({ stage, count }) => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     // Asked for before the stage is measured: each starts once it is, its
     // team on no tile yet.
     const panes = await teamOf(d, count);
@@ -377,7 +377,7 @@ describe("a tile's size, on the host", () => {
 
     // Its tile laid: the first layout gives each terminal the size it
     // started in.
-    await enterTeamOf(d, ws, panes[0]);
+    await enterTeamOf(d, project, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
   });
 
@@ -385,9 +385,9 @@ describe("a tile's size, on the host", () => {
     // Three columns, the last row's one tile across the stage.
     const stage = { width: 1000, height: 640 };
     const before = (deck = await startDeck(host(), {}, { stage, lay: "tiles" }));
-    const ws = await before.workspaceUp();
+    const project = await before.projectUp();
     const panes = await teamOf(before, 7);
-    await enterTeamOf(before, ws, panes[0]);
+    await enterTeamOf(before, project, panes[0]);
     await quitWhenSaved(before, panes);
 
     const d = (deck = await startDeck(host(), { sizes: true }, { stage, lay: "tiles" }));
@@ -398,7 +398,7 @@ describe("a tile's size, on the host", () => {
 
   it("starts sixteen agents on an 800 × 500 stage, none waiting for ever, each in its tile's size", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const panes = await teamOf(d, 16);
     const mark = host().tape.length;
     measure(d, STAGE);
@@ -425,7 +425,7 @@ describe("a tile's size, on the host", () => {
     // pass, nor does one that answers a save with another change: its deck
     // hardly ever stands saved. A set said again by a timer is
     // startFacts.test.ts's.
-    const asked = { kind: "closeWorkspace" as const, workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } };
+    const asked = { kind: "closeProject" as const, project: project.id, consent: { stops: [], folders: [], tickets: [] } };
     let published = 0;
     const stop = d.runtime.orchestrator.subscribe(() => (published += 1));
     await host().until("a tenth of a second of round trips passes with nothing said", async () => {
@@ -441,13 +441,13 @@ describe("a tile's size, on the host", () => {
     });
     stop();
 
-    await enterTeamOf(d, ws, panes[0]);
+    await enterTeamOf(d, project, panes[0]);
     for (const paneId of panes) await shownInItsTile(d, paneId);
 
     // Closed, each lets go of its plan with its process.
-    const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
-    expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
-    await host().until("the workspace closed, the machine settled", () => d.runtime.deckStore.getSnapshot().workspaces.length === 0 && d.settled(), 30_000);
+    const consent = await d.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } });
+    expect((await d.runtime.orchestrator.close({ kind: "project", project, consent })).kind).toBe("accepted");
+    await host().until("the project closed, the machine settled", () => d.runtime.deckStore.getSnapshot().projects.length === 0 && d.settled(), 30_000);
     expect(panes.filter((paneId) => d.holdsPlan(paneId))).toEqual([]);
   });
 
@@ -456,7 +456,7 @@ describe("a tile's size, on the host", () => {
     // and no whole row.
     const tiny = { width: 400, height: 160 };
     const d = (deck = await startDeck(host(), { sizes: true }, { measured: false, lay: "tiles" }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const panes = await teamOf(d, 16);
     measure(d, tiny);
     for (const paneId of panes) await startedInItsTile(d, paneId);
@@ -467,7 +467,7 @@ describe("a tile's size, on the host", () => {
     // shown — first at its tile's grid — and its terminal takes that grid:
     // the one resize its program hears.
     const mark = host().tape.length;
-    await enterTeamOf(d, ws, panes[0]);
+    await enterTeamOf(d, project, panes[0]);
     await host().until("their tiles are laid", () => laid(host(), mark).some(({ terminals }) => terminals.length === panes.length), 15_000);
     const views = panes.map((paneId) => viewOf(d, paneId));
     measure(d, STAGE);
@@ -488,12 +488,12 @@ describe("a tile's size, on the host", () => {
 
   it("starts a member the person adds while another is maximized in the maximize, at the stage's size, and its program hears no other size", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const [lead, impl] = await teamOf(d, 2);
     await d.upAndBound(lead);
     await d.upAndBound(impl);
-    await enterTeamOf(d, ws, lead);
-    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
+    await enterTeamOf(d, project, lead);
+    expect(await d.runtime.stageActions.flipMaximized(project.id, lead)).toEqual({ kind: "done" });
     // The size of the stage, as the maximize gives it.
     const stageGrid = await doorGrid(d, lead);
 
@@ -502,7 +502,7 @@ describe("a tile's size, on the host", () => {
     // maximize — written with it in one step: the stage's.
     await startedInItsTile(d, member);
     expect(d.ptySize(member)?.grid).toEqual(stageGrid);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]).toMatchObject({ focus: [member], select: member });
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]).toMatchObject({ focus: [member], select: member });
     // Laid in the maximize, its view is drawn at that size: its program
     // hears no other.
     await shownInItsTile(d, member);
@@ -510,24 +510,24 @@ describe("a tile's size, on the host", () => {
 
   it("shows a member minimized under a maximize in the maximize when the person asks for it, and its program hears one resize, to the stage's size", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: STAGE, lay: "tiles" }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const [lead, impl, other] = await teamOf(d, 3);
     for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
-    await enterTeamOf(d, ws, lead);
+    await enterTeamOf(d, project, lead);
     await startedInItsTile(d, impl);
     // The impl minimized, the lead maximized over the other.
-    expect(await d.runtime.stageActions.minimize(ws.id, impl)).toEqual({ kind: "done" });
-    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.minimize(project.id, impl)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.flipMaximized(project.id, lead)).toEqual({ kind: "done" });
     const stageGrid = await doorGrid(d, lead);
 
     // The tray chip's one action: the person's "show".
-    d.runtime.application.showPane(ws.id, impl);
+    d.runtime.application.showPane(project.id, impl);
     await host().until("the impl is shown, in the maximize", () => {
-      const view = d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+      const view = d.runtime.deckStore.getSnapshot().viewByProject[project.id];
       return view?.select === impl && view.focus?.includes(impl) === true;
     });
     // On loan to the maximize: it keeps the reason it was hidden by.
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws.id]?.minimized).toEqual([impl]);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project.id]?.minimized).toEqual([impl]);
     // Its first layout there gives its terminal the stage's size: the one
     // resize its program hears.
     await host().until("the impl's program heard the stage's size", () => d.ptySize(impl)?.grid.cols === stageGrid.cols && d.ptySize(impl)?.grid.rows === stageGrid.rows, 15_000);
@@ -537,34 +537,34 @@ describe("a tile's size, on the host", () => {
 
   it("puts a member shown into a maximize back on the shelf when the maximize ends — unless the person kept it on the stage", async () => {
     const d = (deck = await startDeck(host()));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const [lead, impl, other] = await teamOf(d, 3);
     for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
-    await enterTeamOf(d, ws, lead);
+    await enterTeamOf(d, project, lead);
     const stage = d.runtime.stageActions;
-    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const view = () => d.runtime.deckStore.getSnapshot().viewByProject[project.id];
     const done = { kind: "done" } as const;
     /** The impl minimized, the lead maximized over the other, and the
      *  impl's chip shown: on loan to the maximize, selected. */
     const onLoan = async () => {
-      expect(await stage.flipMaximized(ws.id, lead)).toEqual(done);
-      expect(await stage.show(ws.id, impl)).toEqual(done);
+      expect(await stage.flipMaximized(project.id, lead)).toEqual(done);
+      expect(await stage.show(project.id, impl)).toEqual(done);
       expect(view()).toMatchObject({ focus: [impl], minimized: [impl], select: impl });
     };
-    expect(await stage.minimize(ws.id, impl)).toEqual(done);
+    expect(await stage.minimize(project.id, impl)).toEqual(done);
 
     // The maximize ended: back on the shelf for its reason, the selection
     // on the first member on the grid.
     await onLoan();
-    expect(await stage.flipMaximized(ws.id, impl)).toEqual(done);
+    expect(await stage.flipMaximized(project.id, impl)).toEqual(done);
     expect(view()?.focus).toBeUndefined();
     expect(view()).toMatchObject({ minimized: [impl], select: lead });
 
     // Kept: its reason off, so the maximize's end leaves it on the grid.
     await onLoan();
-    expect(await stage.keep(ws.id, impl)).toEqual(done);
+    expect(await stage.keep(project.id, impl)).toEqual(done);
     expect(view()?.minimized).toBeUndefined();
-    expect(await stage.flipMaximized(ws.id, impl)).toEqual(done);
+    expect(await stage.flipMaximized(project.id, impl)).toEqual(done);
     expect(view()?.focus).toBeUndefined();
     expect(view()?.minimized).toBeUndefined();
     expect(view()?.select).toBe(impl);
@@ -572,30 +572,30 @@ describe("a tile's size, on the host", () => {
 
   it("keeps a member on loan standing alone on its grid on the stage when another comes beside it — shown by the person, added by an agent or by the person — in no maximize", async () => {
     const d = (deck = await startDeck(host()));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const [lead, impl, other] = await teamOf(d, 3);
     for (const paneId of [lead, impl, other]) await d.upAndBound(paneId);
-    await enterTeamOf(d, ws, lead);
+    await enterTeamOf(d, project, lead);
     const team = d.pane(lead).team.teamId;
     const stage = d.runtime.stageActions;
-    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const view = () => d.runtime.deckStore.getSnapshot().viewByProject[project.id];
     const done = { kind: "done" } as const;
     /** `holder`, minimized, shown into `by`'s maximize, then `others`
      *  minimized: on loan, alone on its grid — a plain tile, its maximize
      *  masked. */
     const aloneOnLoan = async (holder: string, by: string, others: readonly string[]) => {
-      expect(await stage.flipMaximized(ws.id, by)).toEqual(done);
-      expect(await stage.show(ws.id, holder)).toEqual(done);
-      for (const paneId of others) expect(await stage.minimize(ws.id, paneId)).toEqual(done);
+      expect(await stage.flipMaximized(project.id, by)).toEqual(done);
+      expect(await stage.show(project.id, holder)).toEqual(done);
+      for (const paneId of others) expect(await stage.minimize(project.id, paneId)).toEqual(done);
       expect(view()?.focus).toEqual([holder]);
       expect(view()?.minimized).toContain(holder);
-      expect(maximizedOn(d.runtime.deckStore.getSnapshot(), ws.id, team)).toBeNull();
+      expect(maximizedOn(d.runtime.deckStore.getSnapshot(), project.id, team)).toBeNull();
     };
 
     // The person shows another: both on the grid, the one shown selected.
-    expect(await stage.minimize(ws.id, impl)).toEqual(done);
+    expect(await stage.minimize(project.id, impl)).toEqual(done);
     await aloneOnLoan(impl, lead, [lead, other]);
-    expect(await stage.show(ws.id, other)).toEqual(done);
+    expect(await stage.show(project.id, other)).toEqual(done);
     expect(view()?.focus).toBeUndefined();
     expect(view()).toMatchObject({ minimized: [lead], select: other });
 
@@ -616,13 +616,13 @@ describe("a tile's size, on the host", () => {
     expect(view()).toMatchObject({ minimized: [other, lead, byAgent], select: byPerson });
   });
 
-  it("resumes a hidden workspace's agent at the full stage size even with its dock open", async () => {
+  it("resumes a hidden project's agent at the full stage size even with its dock open", async () => {
     const d = (deck = await startDeck(host(), { sizes: true, dockView: true }, { stage: STAGE, lay: "tiles" }));
-    const one = await d.workspaceUp();
-    const two = await d.anotherWorkspace("two", host().otherWork);
-    const onScreen = async (ws: WorkspaceRef) => {
-      d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: ws.id });
-      await host().until(`${ws.id} is on screen`, () => d.runtime.deckStore.getSnapshot().activeId === ws.id);
+    const one = await d.projectUp();
+    const two = await d.anotherProject("two", host().otherWork);
+    const onScreen = async (project: ProjectRef) => {
+      d.runtime.deckStore.dispatch({ type: "selectProject", id: project.id });
+      await host().until(`${project.id} is on screen`, () => d.runtime.deckStore.getSnapshot().activeId === project.id);
     };
     await onScreen(two);
     const [lead] = await teamOf(d, 1, two);
@@ -631,8 +631,8 @@ describe("a tile's size, on the host", () => {
     const first = d.session(lead);
     expect(await d.runtime.orchestrator.suspend(two.id, lead)).toMatchObject({ kind: "suspending" });
     await host().until("the lead is suspended", () => d.phase(lead) === "suspended" && d.settled(), 15_000);
-    d.runtime.deckStore.dispatch({ type: "toggleDock", wsId: two.id });
-    await host().until("the second workspace's dock is open", () => d.runtime.deckStore.getSnapshot().viewByWs[two.id]?.dock === true);
+    d.runtime.deckStore.dispatch({ type: "toggleDock", projectId: two.id });
+    await host().until("the second project's dock is open", () => d.runtime.deckStore.getSnapshot().viewByProject[two.id]?.dock === true);
     expect(d.runtime.stageMeasure.current()?.area).toEqual(STAGE);
 
     await onScreen(one);
@@ -640,7 +640,7 @@ describe("a tile's size, on the host", () => {
     await host().until("the lead runs again", () => d.session(lead) !== null && d.session(lead) !== first, 15_000);
     await startedInItsTile(d, lead);
 
-    // Its workspace shown: the first layout gives its terminal the size it
+    // Its project shown: the first layout gives its terminal the size it
     // started in.
     await onScreen(two);
     await shownInItsTile(d, lead);
@@ -735,7 +735,7 @@ describe("a team's shape, on the host", () => {
     const { team, lead, top, bottom } = await quitAfter(
       host(),
       async (d) => {
-        await d.workspaceUp();
+        await d.projectUp();
         const lead = await d.addAgent({ role: "lead" });
         const teamId = d.pane(lead).team.teamId;
         const top = await d.addAgent({ role: "impl-1", team: teamId });
@@ -763,7 +763,7 @@ describe("a team's shape, on the host", () => {
     const rosters = host().hold({ request: "arrangement_feed", carrying: '"kind":"roster"' });
     let rosterHeld = false;
     void rosters.caught.then(() => (rosterHeld = true));
-    const asked = await d.runtime.orchestrator.forkSession(d.workspace().id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-3", team, asker: "agent" });
+    const asked = await d.runtime.orchestrator.forkSession(d.project().id, { agent: STUB_AGENT, sessionId, cwd: host().work }, { role: "impl-3", team, asker: "agent" });
     if (asked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(asked)}`);
     const fork = asked.minted.panes[0];
     if (!fork) throw new Error("the fork minted no pane");
@@ -780,11 +780,11 @@ describe("a team's shape, on the host", () => {
     return fork;
   }
 
-  /** The frame the stage shows of the open team of `d`'s workspace, as the
+  /** The frame the stage shows of the open team of `d`'s project, as the
    *  page holds it now — with the ask it answers: the key it is held by. */
   function shownNow(d: Deck): StageFrame | null {
-    const ws = d.workspace();
-    return d.runtime.stageFrames.of(ws, d.runtime.deckStore.getSnapshot().viewByWs[ws.id]);
+    const project = d.project();
+    return d.runtime.stageFrames.of(project, d.runtime.deckStore.getSnapshot().viewByProject[project.id]);
   }
 
   /** The frame the frame door lays `ask` in now. */
@@ -807,7 +807,7 @@ describe("a team's shape, on the host", () => {
 
   it("lays a team as lead + others from the crumb's ⋯ with the frame of the new shape in by the item's end, though the view stays as it was; takes it back with Undo — the maximize ended, the even grid again — and then has nothing to undo, writing nothing", async () => {
     const d = (deck = await startDeck(host(), {}, { stage: STAGE }));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     const team = d.pane(lead).team.teamId;
     const top = await d.addAgent({ role: "impl-1", team });
@@ -816,7 +816,7 @@ describe("a team's shape, on the host", () => {
     // Nothing of the team owed: no command of it lands on the deck while
     // the scenario reads it.
     await host().until("the team is up, nothing of it owed", () => d.settled(), 15_000);
-    expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
+    expect(await d.runtime.stageActions.enterTeam(project.id, team)).toEqual(DONE);
     await host().until("the frame of the open team is in", () => shownNow(d) !== null, 15_000);
 
     // The team in the even grid, shown with no maximize, and the frame the
@@ -837,7 +837,7 @@ describe("a team's shape, on the host", () => {
 
     // Lead + others from the crumb's ⋯. The view stays as it was — the
     // same key — and the frame of the new shape is in by the item's end.
-    const leadOthers = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" });
+    const leadOthers = await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" });
     const laidOut = shownNow(d);
     expect(leadOthers).toEqual({ kind: "done", outcome: { kind: "applied", step: { kind: "leadOthers", lead } } });
     expect(laidOut?.ask).toEqual(evenFrame.ask);
@@ -851,9 +851,9 @@ describe("a team's shape, on the host", () => {
 
     // Undo from the crumb's ⋯, the lead maximized: the maximize ended, and
     // the even grid again, in the frame the team was shown in at first.
-    expect(await d.runtime.stageActions.flipMaximized(ws.id, lead)).toEqual(DONE);
+    expect(await d.runtime.stageActions.flipMaximized(project.id, lead)).toEqual(DONE);
     expect(shownNow(d)?.ask.view.maximized).toBe(lead);
-    const undone = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" });
+    const undone = await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "undo" }, asker: "crumb" });
     const takenBack = shownNow(d);
     expect(undone).toEqual({ kind: "done", outcome: { kind: "undone", unhide: [] } });
     expect(takenBack?.ask.view.maximized).toBeNull();
@@ -865,7 +865,7 @@ describe("a team's shape, on the host", () => {
     // later is a revision of its own, not the item's.
     await host().until("the deck's journal is flushed", () => d.runtime.deckStore.getSnapshot().journal.tail.length === 0, 15_000);
     const revision = d.runtime.deckStore.revision();
-    const again = await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" });
+    const again = await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "undo" }, asker: "crumb" });
     expect(again).toEqual({ kind: "refused", refusal: { kind: "nothingToUndo" } });
     expect(d.runtime.deckStore.revision()).toBe(revision);
     expect(shownNow(d)).toBe(takenBack);
@@ -874,15 +874,15 @@ describe("a team's shape, on the host", () => {
   it("Focus gives the selected agent the wide tile and the keyboard, preserving the team lead and the previous layout for Undo", async () => {
     const { d, team: { team, lead, top, bottom } } = await arrangedTeam();
     await host().until("the restored team has settled", () => d.settled(), 15_000);
-    const ws = d.workspace().id;
+    const project = d.project().id;
     const before = await shapeOf(d, team);
-    expect(await d.runtime.stageActions.show(ws, bottom)).toEqual(DONE);
+    expect(await d.runtime.stageActions.show(project, bottom)).toEqual(DONE);
     const original = shownNow(d);
 
-    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "leadOthers" } });
+    await d.runtime.paneViewActions.shapeTeam(project, team, { asker: "crumb", intent: { kind: "leadOthers" } });
 
     expect(d.runtime.paneInputFocus.getSnapshot().paneId).toBe(bottom);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws]?.select).toBe(bottom);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project]?.select).toBe(bottom);
     expect(await shapeMovedFrom(d, team, before)).toMatchObject({
       lead,
       places: [bottom, lead, top],
@@ -893,15 +893,15 @@ describe("a team's shape, on the host", () => {
 
     // Show the minimized pane inside a maximize, then repeat Focus. Its
     // tile is already wide, but it must stay visible as the maximize ends.
-    expect(await d.runtime.stageActions.minimize(ws, bottom)).toEqual(DONE);
-    expect(await d.runtime.stageActions.flipMaximized(ws, lead)).toEqual(DONE);
-    expect(await d.runtime.stageActions.show(ws, bottom)).toEqual(DONE);
+    expect(await d.runtime.stageActions.minimize(project, bottom)).toEqual(DONE);
+    expect(await d.runtime.stageActions.flipMaximized(project, lead)).toEqual(DONE);
+    expect(await d.runtime.stageActions.show(project, bottom)).toEqual(DONE);
     expect(shownNow(d)?.ask.view.maximized).toBe(bottom);
-    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "leadOthers" } });
+    await d.runtime.paneViewActions.shapeTeam(project, team, { asker: "crumb", intent: { kind: "leadOthers" } });
     expect(shownNow(d)?.ask.view).toEqual({ hidden: [], maximized: null });
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[ws]?.select).toBe(bottom);
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[project]?.select).toBe(bottom);
 
-    await d.runtime.paneViewActions.shapeTeam(ws, team, { asker: "crumb", intent: { kind: "undo" } });
+    await d.runtime.paneViewActions.shapeTeam(project, team, { asker: "crumb", intent: { kind: "undo" } });
     expect(shownNow(d)).toEqual(original);
   });
 

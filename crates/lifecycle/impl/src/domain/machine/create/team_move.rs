@@ -6,12 +6,12 @@ use super::{create_mut, durable, made_source, place, Create, CreateStage};
 use crate::domain::command::{Cmd, Outcome, TeamDestination};
 use crate::domain::dir::Dir;
 use crate::domain::doors::{CreateError, Created};
-use crate::domain::ids::{AskId, OpId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, OpId, TeamId, ProjectId};
 use crate::domain::journal::{Entry, MoveStop, Ticket, Work};
 use crate::domain::machine::queries::PreviousTeamTarget;
 use crate::domain::machine::{answer_op, boot, finish, managed, queries, Effect, Event, Fx, Kind, Op, State, Warning};
 use crate::domain::model::{Answer, Draft, Minted, Refusal, Site};
-use crate::domain::world::{TeamAt, Workspace};
+use crate::domain::world::{TeamAt, Project};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
 
@@ -33,11 +33,11 @@ enum Saved {
     At(TeamDestination),
 }
 
-fn saved_target(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Saved {
-    let Some(row) = state.world.teams.get(team).filter(|row| &row.workspace == workspace) else { return Saved::Gone };
+fn saved_target(state: &State, project: &ProjectId, team: &TeamId) -> Saved {
+    let Some(row) = state.world.teams.get(team).filter(|row| &row.project == project) else { return Saved::Gone };
     let TeamAt::Attached { cwd, branch } = &row.at else { return Saved::Gone };
     let fact = state.starts.facts.as_ref()
-        .and_then(|facts| facts.workspaces.get(workspace)?.teams.get(team))
+        .and_then(|facts| facts.projects.get(project)?.teams.get(team))
         .filter(|fact| &Dir::new(&fact.cwd) == cwd);
     match fact {
         Some(fact) => Saved::At(TeamDestination { cwd: cwd.clone(), branch: branch.clone(), source: fact.source.clone() }),
@@ -45,8 +45,8 @@ fn saved_target(state: &State, workspace: &WorkspaceId, team: &TeamId) -> Saved 
     }
 }
 
-fn destination(ws: &Workspace, ticket: &Ticket) -> Option<TeamDestination> {
-    let source = Some(made_source(ws, ticket)?);
+fn destination(project_record: &Project, ticket: &Ticket) -> Option<TeamDestination> {
+    let source = Some(made_source(project_record, ticket)?);
     Some(TeamDestination { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()), source })
 }
 
@@ -57,16 +57,16 @@ fn not_moved(path: &Dir) -> Answer {
 impl TeamMove {
     /// `shown`: the target the person saw before choosing the new one.
     pub(in crate::domain::machine) fn plan(
-        state: &State, ask: AskId, workspace: WorkspaceId, team: TeamId, site: Site, shown: Option<Box<PreviousTeamTarget>>,
+        state: &State, ask: AskId, project: ProjectId, team: TeamId, site: Site, shown: Option<Box<PreviousTeamTarget>>,
     ) -> Result<Op, Refusal> {
-        let current = queries::previous_target(state, &workspace, &team)?;
-        let Saved::At(from) = saved_target(state, &workspace, &team) else { return Err(Refusal::WorkspaceChanged) };
+        let current = queries::previous_target(state, &project, &team)?;
+        let Saved::At(from) = saved_target(state, &project, &team) else { return Err(Refusal::ProjectChanged) };
         if shown.as_deref() != Some(&current) || !matches!(site, Site::New { .. }) {
-            return Err(Refusal::WorkspaceChanged);
+            return Err(Refusal::ProjectChanged);
         }
         let create = Create::new(team, Draft(serde_json::Value::Null), site, Vec::new(), false);
-        create.check_source(state, &workspace)?;
-        Ok(Op::new(workspace, ask, true, Kind::MoveTeam(Box::new(Self { create, from, stop: None, done: false }))))
+        create.check_source(state, &project)?;
+        Ok(Op::new(project, ask, true, Kind::MoveTeam(Box::new(Self { create, from, stop: None, done: false }))))
     }
 
     /// The operation from its entry, and whether it waits for a later launch.
@@ -81,9 +81,9 @@ impl TeamMove {
             return (change, true);
         }
         let proven = boot::receipt_of(state, entry, team, ticket);
-        let made = state.world.workspaces.get(&entry.workspace)
-            .and_then(|ws| destination(ws, proven.as_ref().unwrap_or(ticket)));
-        match saved_target(state, &entry.workspace, team) {
+        let made = state.world.projects.get(&entry.project)
+            .and_then(|project_record| destination(project_record, proven.as_ref().unwrap_or(ticket)));
+        match saved_target(state, &entry.project, team) {
             Saved::Unknown => return (change, true),
             Saved::At(at) if Some(&at) == made.as_ref() => change.done = true,
             _ if state.usage.unknown() => return (change, true),
@@ -157,7 +157,7 @@ pub(in crate::domain::machine) fn moving_team(state: &State, team: &TeamId) -> b
 /// Git answered, or an earlier answer was confirmed on disk.
 pub(super) fn made(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Kind::MoveTeam(change) = &mut op.kind else { return };
     let ticket = change.create.ticket.as_mut().expect("a ticket");
     let path = ticket.path.clone();
@@ -173,10 +173,10 @@ pub(super) fn made(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
             Answer::refused(Refusal::WorktreeNotCreated { path: path.as_str().to_owned(), reason })
         }
         Ok(_) => {
-            let to = state.world.workspaces.get(&workspace).and_then(|ws| destination(ws, ticket));
+            let to = state.world.projects.get(&project).and_then(|project_record| destination(project_record, ticket));
             change.create.stage = CreateStage::Settling;
             if let Some(to) = to {
-                let cmd = Cmd::MoveTeam { workspace, team: change.team().clone(), from: Box::new(change.from.clone()), to: Box::new(to) };
+                let cmd = Cmd::MoveTeam { project, team: change.team().clone(), from: Box::new(change.from.clone()), to: Box::new(to) };
                 op.send(cmd);
                 return;
             }

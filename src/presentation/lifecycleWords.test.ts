@@ -72,7 +72,7 @@ describe("the lifecycle's words", () => {
 
   it("say an owner's refusal by its kind, and one this build does not know without guessing", () => {
     const owners: OwnerRefusal[] = [
-      { kind: "gone", what: "workspace" },
+      { kind: "gone", what: "project" },
       { kind: "gone", what: "team" },
       { kind: "gone", what: "agent" },
       { kind: "unreadable", what: "agent" },
@@ -108,7 +108,7 @@ describe("the lifecycle's words", () => {
   });
 
   it("word an intent's outcome by what ended it, and say nothing for one taken on", () => {
-    expect(intentOutcomeText({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } })).toBeNull();
+    expect(intentOutcomeText({ kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } })).toBeNull();
     expect(intentOutcomeText({ kind: "refused", refusal: { kind: "archived" } })).toBe(refusalText({ kind: "archived" }));
     expect(intentOutcomeText({ kind: "unanswered", reply: { kind: "unknown" } })).toBe(noAnswerText({ kind: "unknown" }));
   });

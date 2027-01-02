@@ -16,11 +16,11 @@ import type { WritePause } from "../ipc/generated/terminal/WritePause";
 import type { Usage } from "../ipc/generated/terminal/Usage";
 
 /** Who a session's terminal is the page's: an agent's pane by its
- * positional title, or a plugin's terminal started in a workspace — or
+ * positional title, or a plugin's terminal started in a project — or
  * unknown. */
 export type SessionOwner =
-  | { kind: "pane"; title: string; workspace: string }
-  | { kind: "plugin"; plugin: string; workspace: string | null }
+  | { kind: "pane"; title: string; project: string }
+  | { kind: "plugin"; plugin: string; project: string | null }
   | null;
 
 /** What the latest ask of the core came to. */
@@ -103,8 +103,8 @@ const PAUSE_REASON: Record<WritePause, string> = {
 
 function ownerLabel(owner: SessionOwner): string | null {
   if (owner === null) return null;
-  if (owner.kind === "pane") return `${owner.title} · ${owner.workspace}`;
-  return owner.workspace === null ? owner.plugin : `${owner.plugin} · ${owner.workspace}`;
+  if (owner.kind === "pane") return `${owner.title} · ${owner.project}`;
+  return owner.project === null ? owner.plugin : `${owner.plugin} · ${owner.project}`;
 }
 
 const UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
@@ -128,28 +128,28 @@ export interface OwnerSources {
   /** Each session the panes hold, by pane id. */
   paneSessions: ReadonlyMap<SessionId, string>;
   /** Whose terminal a session is: a keyed lookup. */
-  pluginOf(session: SessionId): { pluginId: string; workspace: string } | null;
-  workspaces: readonly { id: string; name: string; panes: readonly Pane[] }[];
+  pluginOf(session: SessionId): { pluginId: string; project: string } | null;
+  projects: readonly { id: string; name: string; panes: readonly Pane[] }[];
   agents: readonly TitleAgent[];
   plugins: readonly { id: string; name: string }[];
 }
 
 /** The owners of sessions as the page knows them now: a pane by "<Agent> N",
- * a plugin's terminal by the plugin's and its workspace's names — or
+ * a plugin's terminal by the plugin's and its project's names — or
  * unknown, which alone says nothing of whether it closed. Each source is
  * read once into an index here; every session after is a keyed lookup. */
 export function sessionOwners(sources: OwnerSources): (session: SessionId) => SessionOwner {
   const labels = new Map(sources.agents.map((agent) => [agent.id, agent.label]));
   const pluginNames = new Map(sources.plugins.map((plugin) => [plugin.id, plugin.name]));
-  const workspaceNames = new Map<string, string>();
+  const projectNames = new Map<string, string>();
   const panes = new Map<string, SessionOwner>();
-  for (const workspace of sources.workspaces) {
-    workspaceNames.set(workspace.id, workspace.name);
-    workspace.panes.forEach((pane, index) =>
+  for (const project of sources.projects) {
+    projectNames.set(project.id, project.name);
+    project.panes.forEach((pane, index) =>
       panes.set(pane.id, {
         kind: "pane",
         title: panePositionalTitle(pane, index, labels.get(pane.agentType)),
-        workspace: workspace.name,
+        project: project.name,
       }),
     );
   }
@@ -161,7 +161,7 @@ export function sessionOwners(sources: OwnerSources): (session: SessionId) => Se
     return {
       kind: "plugin",
       plugin: pluginNames.get(plugin.pluginId) ?? plugin.pluginId,
-      workspace: workspaceNames.get(plugin.workspace) ?? null,
+      project: projectNames.get(plugin.project) ?? null,
     };
   };
 }

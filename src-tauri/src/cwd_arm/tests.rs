@@ -7,7 +7,7 @@ use std::process::Command;
 
 use super::lifecycle;
 use super::registry::{manifest, Hidden, Landing, Ledger, Place, Receipt, What};
-use super::{disarm, drop_workspaces, prune, retire_historical_link, ArmRefusal, CwdArm, CwdArmReport, CAPS};
+use super::{disarm, drop_projects, prune, retire_historical_link, ArmRefusal, CwdArm, CwdArmReport, CAPS};
 use crate::fs_beneath as fsb;
 
 struct Scratch {
@@ -28,39 +28,39 @@ fn scratch() -> Scratch {
 }
 
 impl Scratch {
-    /// The workspace's skills staging the plan hands out, made.
-    fn skills(&self, ws: &str) -> PathBuf {
-        let skills = self.home.join("skills/staging").join(ws).join("skills");
+    /// The project's skills staging the plan hands out, made.
+    fn skills(&self, project: &str) -> PathBuf {
+        let skills = self.home.join("skills/staging").join(project).join("skills");
         fs::create_dir_all(&skills).unwrap();
         skills
     }
     /// One skill in it, made.
-    fn skill(&self, ws: &str, name: &str) -> PathBuf {
-        let skill = self.skills(ws).join(name);
+    fn skill(&self, project: &str, name: &str) -> PathBuf {
+        let skill = self.skills(project).join(name);
         fs::create_dir_all(&skill).unwrap();
         skill
     }
-    fn arm_in(&self, cwd: &Path, plugin: &str, ws: &str, arms: &[CwdArm]) -> CwdArmReport {
-        self.pass(cwd, plugin, ws, arms).0
+    fn arm_in(&self, cwd: &Path, plugin: &str, project: &str, arms: &[CwdArm]) -> CwdArmReport {
+        self.pass(cwd, plugin, project, arms).0
     }
     /// One pass, with what it cost.
-    fn pass(&self, cwd: &Path, plugin: &str, ws: &str, arms: &[CwdArm]) -> (CwdArmReport, lifecycle::Stats) {
-        let own = self.home.join("plugin-workspaces").join(plugin).join(ws);
+    fn pass(&self, cwd: &Path, plugin: &str, project: &str, arms: &[CwdArm]) -> (CwdArmReport, lifecycle::Stats) {
+        let own = self.home.join("plugin-workspaces").join(plugin).join(project);
         fs::create_dir_all(&own).unwrap();
-        let allowed = vec![own, self.skills(ws)];
-        lifecycle::arm(&self.root, &self.home, plugin, ws, &cwd.to_string_lossy(), arms, &allowed)
+        let allowed = vec![own, self.skills(project)];
+        lifecycle::arm(&self.root, &self.home, plugin, project, &cwd.to_string_lossy(), arms, &allowed)
     }
-    fn arm(&self, plugin: &str, ws: &str, arms: &[CwdArm]) -> CwdArmReport {
-        self.arm_in(&self.cwd, plugin, ws, arms)
+    fn arm(&self, plugin: &str, project: &str, arms: &[CwdArm]) -> CwdArmReport {
+        self.arm_in(&self.cwd, plugin, project, arms)
     }
     fn disarm(&self, cwd: &Path) -> std::io::Result<()> {
         disarm(&self.root, &self.home, &cwd.to_string_lossy())
     }
-    fn places(&self, ws: &str) -> Vec<Place> {
-        Ledger::read(&self.root).unwrap().of(ws)
+    fn places(&self, project: &str) -> Vec<Place> {
+        Ledger::read(&self.root).unwrap().of(project)
     }
-    fn paths(&self, ws: &str) -> Vec<String> {
-        self.places(ws).into_iter().filter(|p| !matches!(p.what, What::Dir { .. })).map(|p| p.path).collect()
+    fn paths(&self, project: &str) -> Vec<String> {
+        self.places(project).into_iter().filter(|p| !matches!(p.what, What::Dir { .. })).map(|p| p.path).collect()
     }
 }
 
@@ -271,7 +271,7 @@ fn a_link_points_only_into_the_plugins_own_directory_or_this_plans_skills() {
 
 #[test]
 fn a_link_is_planted_only_where_it_would_later_be_recognized_as_ours() {
-    // A plan's skills folder outside this workspace's own directories: a link
+    // A plan's skills folder outside this project's own directories: a link
     // there could be planted, but never told apart from the user's after.
     let s = scratch();
     let outside = s.base.join("outside-skills");
@@ -312,7 +312,7 @@ fn a_link_is_made_to_the_real_location_of_its_target() {
 #[test]
 fn a_link_not_into_our_directories_is_the_users_and_stays() {
     // The user's skill from their dotfiles, one dangling into nothing, a
-    // repointed one of ours, another workspace's, another KeepDeck home's.
+    // repointed one of ours, another project's, another KeepDeck home's.
     let s = scratch();
     let review = s.skill("ws-1", "review");
     s.arm("p.linker", "ws-1", &[link(".agents/skills/review", &review)]);
@@ -392,35 +392,35 @@ fn a_directory_of_the_users_stays_as_it_is() {
     assert!(s.cwd.join(".agents/skills/theirs").is_dir());
 }
 
-// ---- the older whole-folder link, and other workspaces ----
+// ---- the older whole-folder link, and other projects ----
 
-/// What older builds left: codex's link to the whole skills folder of `ws`,
+/// What older builds left: codex's link to the whole skills folder of `project`,
 /// recorded without a way of hiding, the whole first segment hidden.
-fn older_folder_link(s: &Scratch, ws: &str, cwd: &Path) {
+fn older_folder_link(s: &Scratch, project: &str, cwd: &Path) {
     fs::create_dir_all(cwd.join(".agents")).unwrap();
-    symlink(s.skills(ws), cwd.join(".agents/skills")).unwrap();
+    symlink(s.skills(project), cwd.join(".agents/skills")).unwrap();
     let mut ledger = Ledger::read(&s.root).unwrap();
-    let mut places = ledger.of(ws);
+    let mut places = ledger.of(project);
     places.push(Place {
         cwd: fs::canonicalize(cwd).unwrap().to_string_lossy().into_owned(),
         plugin: "keepdeck.codex".into(),
         path: ".agents/skills".into(),
-        what: What::Symlink { target: Some(s.skills(ws).to_string_lossy().into_owned()) },
+        what: What::Symlink { target: Some(s.skills(project).to_string_lossy().into_owned()) },
         hidden: Hidden::FirstSegment,
         owed: None,
     });
-    ledger.write(ws, places).unwrap();
+    ledger.write(project, places).unwrap();
     if let Ok(Some(repo)) = keepdeck_git::exclude::owning_repo(cwd) {
         keepdeck_git::exclude::ensure_line(&repo.common_dir, "/.agents/").unwrap();
     }
 }
 
 #[test]
-fn an_older_folder_link_becomes_a_link_per_skill_in_one_launch_for_every_workspace() {
+fn an_older_folder_link_becomes_a_link_per_skill_in_one_launch_for_every_project() {
     let s = scratch();
     let main = repo(&s);
     let (one, two) = (s.skill("ws-1", "one"), s.skill("ws-1", "two"));
-    // The old link stands for ws-2, the workspace that launched first.
+    // The old link stands for ws-2, the project that launched first.
     older_folder_link(&s, "ws-2", &main);
     let set = [link(".agents/skills/one", &one), link(".agents/skills/two", &two)];
     let report = s.arm_in(&main, "keepdeck.codex", "ws-1", &set);
@@ -454,7 +454,7 @@ fn another_homes_folder_link_is_not_this_homes_to_clear() {
 }
 
 #[test]
-fn two_workspaces_in_one_folder_each_plant_and_take_back_their_own() {
+fn two_projects_in_one_folder_each_plant_and_take_back_their_own() {
     let s = scratch();
     let a = s.skill("ws-1", "a");
     let b = s.skill("ws-2", "b");
@@ -472,7 +472,7 @@ fn two_workspaces_in_one_folder_each_plant_and_take_back_their_own() {
 }
 
 #[test]
-fn forgetting_one_workspace_takes_its_plantings_and_no_one_elses() {
+fn forgetting_one_project_takes_its_plantings_and_no_one_elses() {
     let s = scratch();
     let a = s.skill("ws-1", "a");
     let b = s.skill("ws-2", "b");
@@ -480,11 +480,11 @@ fn forgetting_one_workspace_takes_its_plantings_and_no_one_elses() {
     s.arm("p.linker", "ws-1", &[link(".agents/skills/a", &a)]);
     s.arm("p.linker", "ws-2", &[link(".agents/skills/b", &b)]);
     s.arm("p.linker", "ws-3", &[link(".agents/skills/c", &c)]);
-    drop_workspaces(&s.root, &s.home, |ws| ws == "ws-1").unwrap();
-    assert!(fs::symlink_metadata(s.cwd.join(".agents/skills/a")).is_err(), "the closed workspace's went");
+    drop_projects(&s.root, &s.home, |project| project == "ws-1").unwrap();
+    assert!(fs::symlink_metadata(s.cwd.join(".agents/skills/a")).is_err(), "the closed project's went");
     assert_eq!(fs::read_link(s.cwd.join(".agents/skills/b")).unwrap(), b);
     assert_eq!(fs::read_link(s.cwd.join(".agents/skills/c")).unwrap(), c, "no one else's, live or not");
-    drop_workspaces(&s.root, &s.home, |ws| ws == "ws-1").expect("a repeat finds nothing");
+    drop_projects(&s.root, &s.home, |project| project == "ws-1").expect("a repeat finds nothing");
 }
 
 // ---- one path, one plugin; what a set may declare ----
@@ -902,7 +902,7 @@ fn a_planting_that_cannot_be_read_now_stays_recorded_for_a_later_pass() {
 }
 
 #[test]
-fn a_dead_workspaces_record_that_cannot_be_set_aside_stops_the_sweep() {
+fn a_dead_projects_record_that_cannot_be_set_aside_stops_the_sweep() {
     let s = scratch();
     s.arm("p.filer", "ws-1", &[file(".k/conf", "a")]);
     fs::write(manifest(&s.root, "ws-9"), "not json").unwrap();
@@ -914,10 +914,10 @@ fn a_dead_workspaces_record_that_cannot_be_set_aside_stops_the_sweep() {
     assert!(!s.cwd.join(".k").exists());
 }
 
-/// Older records of `ws`, each hidden by its whole first segment.
-fn older_places(s: &Scratch, ws: &str, cwd: &Path, places: Vec<Place>) {
+/// Older records of `project`, each hidden by its whole first segment.
+fn older_places(s: &Scratch, project: &str, cwd: &Path, places: Vec<Place>) {
     let places = places.into_iter().map(|p| Place { hidden: Hidden::FirstSegment, ..p }).collect();
-    Ledger::read(&s.root).unwrap().write(ws, places).unwrap();
+    Ledger::read(&s.root).unwrap().write(project, places).unwrap();
     keepdeck_git::exclude::ensure_line(&cwd.join(".git"), "/.cfg/").unwrap();
 }
 
@@ -1095,7 +1095,7 @@ fn a_reserved_names_leftover_goes_only_from_behind_the_fence() {
 fn a_reserved_name_proves_nothing_about_what_stands_at_it() {
     // A file that was already there when the name was tried (the exclusive
     // make failed), or a crash before the make was recorded; a link, even
-    // one into this workspace's own skills: none of it is shown to be ours.
+    // one into this project's own skills: none of it is shown to be ours.
     let s = scratch();
     let skills = s.skills("ws-1");
     s.arm("p.filer", "ws-1", &[file(".conf/other", "x")]);
@@ -1242,7 +1242,7 @@ fn what_stands_as_declared_is_recorded_as_the_kind_it_is() {
 #[test]
 fn a_cwd_renamed_since_its_line_was_stamped_covers_only_what_that_line_hides() {
     // A link stamped as /before/.cfg/l; `before` became `after`, left behind
-    // as a link to it. An older record of another workspace owes the broad
+    // as a link to it. An older record of another project owes the broad
     // /after/.cfg/: the stale exact line hides nothing there, so the broad
     // one stays.
     let s = scratch();

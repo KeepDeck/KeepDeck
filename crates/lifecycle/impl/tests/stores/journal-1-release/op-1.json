@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "op": 1,
+  "workspace": "ws-a1b2c3d4",
+  "work": {
+    "kind": "close",
+    "target": {
+      "kind": "workspace"
+    },
+    "teams": [
+      "team-b2"
+    ],
+    "panes": [
+      "pane-3",
+      "pane-4"
+    ],
+    "consent": {
+      "stops": [
+        "pane-3",
+        "pane-4"
+      ],
+      "folders": [
+        {
+          "repo": "/repo",
+          "path": "/workspace/wt",
+          "branch": "kd/workspace/1"
+        },
+        {
+          "repo": "/repo",
+          "path": "/repo",
+          "branch": null,
+          "stays": true
+        }
+      ],
+      "tickets": [
+        4
+      ]
+    },
+    "removals": [
+      {
+        "repo": "/repo",
+        "path": "/workspace/wt",
+        "branches": [
+          "kd/workspace/1"
+        ],
+        "observations": {
+          "kd/workspace/1": "seen"
+        }
+      },
+      {
+        "repo": "/repo",
+        "path": "/wt-2",
+        "branches": []
+      }
+    ],
+    "space": "/repo/.git"
+  },
+  "joined": [
+    2,
+    4
+  ],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "retire",
+          "workspace": "ws-a1b2c3d4",
+          "pane": "pane-3"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "removeWorkspace",
+          "workspace": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 2
+        },
+        "cmd": {
+          "kind": "release",
+          "workspace": "ws-a1b2c3d4",
+          "pane": "pane-3",
+          "inPlace": false
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 3
+        },
+        "cmd": {
+          "kind": "releasePlugins",
+          "workspace": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 4
+        },
+        "cmd": {
+          "kind": "forgetBoards",
+          "workspace": "ws-a1b2c3d4"
+        }
+      },
+      "settled": true,
+      "rejected": {
+        "kind": "gone",
+        "what": "workspace"
+      }
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 5
+        },
+        "cmd": {
+          "kind": "forgetPaneMail",
+          "workspace": "ws-a1b2c3d4",
+          "pane": "pane-3"
+        }
+      },
+      "settled": false
+    },
+    {
+      "command": {
+        "id": {
+          "op": 1,
+          "index": 6
+        },
+        "cmd": {
+          "kind": "worktreeNotDeleted",
+          "workspace": "ws-a1b2c3d4",
+          "path": "/wt-2",
+          "reason": "workspace busy"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": [
+    {
+      "kind": "disarm",
+      "dir": "/workspace/wt"
+    },
+    {
+      "kind": "stores"
+    },
+    {
+      "kind": "checkout",
+      "path": "/workspace/wt"
+    },
+    {
+      "kind": "branch",
+      "repo": "/repo",
+      "name": "kd/workspace/1"
+    }
+  ]
+}

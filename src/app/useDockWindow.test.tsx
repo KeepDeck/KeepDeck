@@ -8,7 +8,7 @@ import { createPluginViews } from "./pluginViews";
 import { DockRegion } from "../components/dock/DockRegion";
 import { DockPanel } from "../components/dock/DockPanel";
 import { commands } from "./commandRegistry";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { DownloadManager, tauriDownloadBackend } from "./downloadManager";
 import { followPluginNotification } from "./notificationNavigation";
 import { createPluginManager } from "./pluginManager";
@@ -43,8 +43,8 @@ function Tool() {
   return <button data-tool onClick={() => set(count + 1)}>{count}</button>;
 }
 
-function Tools({ workspace, preview = false }: { workspace?: string; preview?: boolean }) {
-  popup = useDockWindow(workspace, preview, refused);
+function Tools({ project, preview = false }: { project?: string; preview?: boolean }) {
+  popup = useDockWindow(project, preview, refused);
   return <DockPanel
     activeTab="files"
     tabs={[{ id: "files", label: "Files", detachable: true, element: <><Tool /><button data-preview onClick={popup.requestPreview} /></> }]}
@@ -74,7 +74,7 @@ beforeEach(async () => {
     return child;
   });
   root = createRoot(present(document.querySelector("main"), "app"));
-  await act(async () => root.render(<Tools workspace="one" />));
+  await act(async () => root.render(<Tools project="one" />));
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -112,7 +112,7 @@ it("keeps the panel when native closure arrives before the proxy", async () => {
   expect(child.document.querySelector("[data-tool]")).toBeNull();
 });
 
-it("returns the tool on native close and closes the popup on workspace change", async () => {
+it("returns the tool on native close and closes the popup on project change", async () => {
   await open();
   act(() => receive("closed", current));
   expect(tool(document).textContent).toBe("0");
@@ -122,7 +122,7 @@ it("returns the tool on native close and closes the popup on workspace change", 
   expect(old).not.toBe(current);
   act(() => receive("closed", old));
   expect(tool(child.document).textContent).toBe("0");
-  await act(async () => root.render(<Tools workspace="two" />));
+  await act(async () => root.render(<Tools project="two" />));
   expect(closeDockWindow).toHaveBeenCalledWith(current);
   expect(tool(document).textContent).toBe("0");
 });
@@ -134,13 +134,13 @@ const previewFile = () => act(async () => {
 it("brings resident file previews forward and returns to the originating window", async () => {
   await open();
   await previewFile();
-  await act(async () => root.render(<Tools workspace="one" preview />));
+  await act(async () => root.render(<Tools project="one" preview />));
   expect(focusDockPreview).toHaveBeenLastCalledWith(current, true);
   // Another file while the preview is still open.
   await previewFile();
   expect(focusDockPreview).toHaveBeenCalledTimes(2);
   expect(focusDockPreview).toHaveBeenLastCalledWith(current, true);
-  await act(async () => root.render(<Tools workspace="one" />));
+  await act(async () => root.render(<Tools project="one" />));
   expect(focusDockPreview).toHaveBeenLastCalledWith(current, false);
   await act(async () => root.render(<Tools />));
   expect(closeDockWindow).toHaveBeenCalledWith(current);
@@ -150,8 +150,8 @@ it("leaves focus with the main window for previews opened there", async () => {
   vi.mocked(focusDockPreview).mockResolvedValueOnce(false);
   await open();
   await previewFile();
-  await act(async () => root.render(<Tools workspace="one" preview />));
-  await act(async () => root.render(<Tools workspace="one" />));
+  await act(async () => root.render(<Tools project="one" preview />));
+  await act(async () => root.render(<Tools project="one" />));
   expect(focusDockPreview).toHaveBeenCalledTimes(1);
 });
 
@@ -203,7 +203,7 @@ it.each(["pending", "open", "select"])("keeps a temporary tool when the remember
   expect(selected()).toBe("Git");
 });
 
-it("never delivers the previous window to a closed dock in the next workspace", async () => {
+it("never delivers the previous window to a closed dock in the next project", async () => {
   const { views } = createContributionRegistries();
   const update = vi.fn();
   const create = vi.fn(() => ({ Component: Tool, update, dispose: vi.fn() }));
@@ -298,15 +298,15 @@ it("keeps the tool on refusal and honors only the latest destination on retry", 
 });
 
 it("moves Files and Git by notification only after confirmed close, keeping one instance of each", async () => {
-  const ref = { id: "ws", instance: createWorkspaceInstance() };
+  const ref = { id: "ws", instance: createProjectInstance() };
   const state = {
-    activeId: ref.id, workspaces: [{ ...ref, folders: [], name: "Workspace", worktreeBaseDir: null, panes: [] }],
+    activeId: ref.id, projects: [{ ...ref, folders: [], name: "Project", worktreeBaseDir: null, panes: [] }],
   };
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands, async () => [],
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands, async () => [],
   );
-  manager.wireDeckAccess({ workspaces: () => state.workspaces, roots: () => new Map(), setPluginSlot: vi.fn() });
+  manager.wireDeckAccess({ projects: () => state.projects, roots: () => new Map(), setPluginSlot: vi.fn() });
   const { views } = manager.pluginRegistries;
   const toolOf = (label: string) => {
     const update = vi.fn();
@@ -329,7 +329,7 @@ it("moves Files and Git by notification only after confirmed close, keeping one 
         tabs={{
           owner: manager.pluginViews, contributions: views.list(), crashes: [],
           instance: ref.instance, selectedPaneId: null, openTeamId: null,
-          snapshot: () => ({ ...ref, name: "Workspace", cwd: "/", panes: [], teams: [] }),
+          snapshot: () => ({ ...ref, name: "Project", cwd: "/", panes: [], teams: [] }),
           onOpenPreview: window.requestPreview,
         }}
         activeTab={active} control={{ pinned: false, togglePin: pin }}
@@ -340,7 +340,7 @@ it("moves Files and Git by notification only after confirmed close, keeping one 
   await act(async () => root.render(<Region />));
   const notify = (pluginId: string, accepted = true) => act(() => {
     expect(followPluginNotification(
-      { type: "plugin", pluginId, viewId: "main", workspace: ref },
+      { type: "plugin", pluginId, viewId: "main", project: ref },
       state, manager.revealPluginView, select,
     )).toBe(accepted);
   });
@@ -389,10 +389,10 @@ it.each(["null", "throw"])("allows a retry after window.open %s and rejected can
   expect(tool(child.document) === original).toBe(true);
 });
 
-it("allows retrying close of a refused empty child without revisiting its old workspace", async () => {
+it("allows retrying close of a refused empty child without revisiting its old project", async () => {
   await open();
   const old = current;
-  await act(async () => root.render(<Tools workspace="two" />));
+  await act(async () => root.render(<Tools project="two" />));
   act(() => receive("refused", old));
   expect(refused).toHaveBeenCalledWith(true);
   expect(popup.target).toBeNull();
@@ -404,7 +404,7 @@ it("allows retrying close of a refused empty child without revisiting its old wo
   expect(popup.open).toBeNull();
   act(() => receive("closed", old));
   await open();
-  expect(popup.target?.workspace).toBe("two");
+  expect(popup.target?.project).toBe("two");
   expect(current).not.toBe(old);
 });
 

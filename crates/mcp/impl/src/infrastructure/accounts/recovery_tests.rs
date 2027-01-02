@@ -8,17 +8,17 @@ use tokio::time::timeout;
 
 // Drop the process-local registry at the publication boundary. Reopen
 // through the public entry point so no in-memory state can help recovery.
-fn interrupt(root: &Path, ws: Option<&str>, publish: bool) -> (PathBuf, String) {
+fn interrupt(root: &Path, project: Option<&str>, publish: bool) -> (PathBuf, String) {
     let accounts = Accounts::new(Some(root.into()));
-    let dir = directory(root, ws).unwrap();
+    let dir = directory(root, project).unwrap();
     let row = dir.join("s.json");
     let existing = entry(&dir, "s").unwrap().and_then(|row| row.oauth);
     let original = accounts
-        .original(ws, existing.as_ref().map(|_| "s"))
+        .original(project, existing.as_ref().map(|_| "s"))
         .unwrap();
     let id = accounts
         .stage_from(
-            ws,
+            project,
             tests::URL.into(),
             existing,
             tests::credentials(),
@@ -162,17 +162,17 @@ async fn only_an_explicit_last_detach_revokes_at_the_provider() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let accounts = Accounts::new(Some(root.into()));
-    let sign_in = |ws: Option<&str>| {
-        let dir = directory(root, ws).unwrap();
+    let sign_in = |project: Option<&str>| {
+        let dir = directory(root, project).unwrap();
         let credentials = serde_json::from_value(json!({
             "server":server.url, "resource":server.url,
             "metadata":{"issuer":server.issuer, "authorization_endpoint":format!("{}/auth", server.issuer),
                 "token_endpoint":format!("{}/token", server.issuer), "revocation_endpoint":format!("{}/revoke", server.issuer)},
             "stored":{"issuer":server.issuer, "client_id":"test",
-                "token_response":{"access_token":ws.unwrap_or("global"), "token_type":"Bearer"}}
+                "token_response":{"access_token":project.unwrap_or("global"), "token_type":"Bearer"}}
         })).unwrap();
         let id = accounts
-            .stage_from(ws, server.url.clone(), None, credentials, Original::New)
+            .stage_from(project, server.url.clone(), None, credentials, Original::New)
             .unwrap();
         let row = json!({"transport":"http","url":server.url,"oauth":id}).to_string();
         accounts
@@ -181,7 +181,7 @@ async fn only_an_explicit_last_detach_revokes_at_the_provider() {
             })
             .unwrap();
         let access = accounts
-            .access(ws, "s", &server.url, &id, &BTreeMap::new())
+            .access(project, "s", &server.url, &id, &BTreeMap::new())
             .unwrap();
         (dir, access)
     };

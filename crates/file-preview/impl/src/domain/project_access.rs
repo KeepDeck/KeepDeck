@@ -2,15 +2,15 @@
 //! owner present at admission can finish a read or keep a subscription.
 use super::{Binding, PreviewFailure};
 use keepdeck_fsm::{stay, to, Next};
-use keepdeck_lifecycle_api::{PluginRoots, WorkspaceId};
+use keepdeck_lifecycle_api::{PluginRoots, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use ts_rs::TS;
 
 #[derive(Deserialize, TS)]
 #[ts(export, export_to = "filePreview/")]
-pub struct ProjectWorkspace {
-    pub id: WorkspaceId,
+pub struct ProjectAccessEntry {
+    pub id: ProjectId,
     pub instance: String,
     /// The folders attached to it on the page, in no order of meaning.
     pub folders: Vec<String>,
@@ -21,7 +21,7 @@ pub struct ProjectWorkspace {
 enum Owner {
     Folder(Binding),
     Pane {
-        workspace: WorkspaceId,
+        project: ProjectId,
         instance: String,
         pane: String,
     },
@@ -39,26 +39,26 @@ pub struct ProjectAccess {
     grants: Grants,
 }
 
-fn confirmed(page: &[ProjectWorkspace], live: &PluginRoots) -> Grants {
+fn confirmed(page: &[ProjectAccessEntry], live: &PluginRoots) -> Grants {
     let mut grants = Grants::new();
-    for ws in page {
-        if ws.instance.is_empty() {
+    for project in page {
+        if project.instance.is_empty() {
             continue;
         }
-        let attached = live.0.get(&ws.id).filter(|live| live.instance == ws.instance);
+        let attached = live.0.get(&project.id).filter(|live| live.instance == project.instance);
         for directory in attached.iter().flat_map(|live| live.folders.values()) {
-            if ws.folders.contains(&directory.cwd) {
-                let owner = Owner::Folder(Binding::new(&ws.id, &ws.instance, None, directory));
+            if project.folders.contains(&directory.cwd) {
+                let owner = Owner::Folder(Binding::new(&project.id, &project.instance, None, directory));
                 grants.entry(directory.cwd.clone()).or_default().push(owner);
             }
         }
         // A fixed pane start can outlive a change of team or of the folders.
         // Neither the team's current target nor another folder grants it.
-        for (pane, cwd) in &ws.panes {
+        for (pane, cwd) in &project.panes {
             if let Some(cwd) = cwd.as_ref().filter(|cwd| !cwd.is_empty()) {
                 grants.entry(cwd.clone()).or_default().push(Owner::Pane {
-                    workspace: ws.id.clone(),
-                    instance: ws.instance.clone(),
+                    project: project.id.clone(),
+                    instance: project.instance.clone(),
                     pane: pane.clone(),
                 });
             }
@@ -72,7 +72,7 @@ pub(crate) struct Check {
 }
 
 impl Check {
-    pub(crate) fn begin(page: &[ProjectWorkspace], live: &PluginRoots) -> Self {
+    pub(crate) fn begin(page: &[ProjectAccessEntry], live: &PluginRoots) -> Self {
         Self {
             grants: confirmed(page, live),
         }
@@ -86,7 +86,7 @@ impl Check {
 pub(crate) struct Resolved<'a> {
     pub path: String,
     pub roots: Vec<String>,
-    pub page: &'a [ProjectWorkspace],
+    pub page: &'a [ProjectAccessEntry],
     pub live: &'a PluginRoots,
 }
 
@@ -124,27 +124,27 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use keepdeck_lifecycle_api::{LiveDirectory, PluginWorkspace};
+    use keepdeck_lifecycle_api::{LiveDirectory, PluginProject};
     use std::sync::Arc;
 
-    fn workspace(path: &str) -> ProjectWorkspace {
-        ProjectWorkspace {
-            id: WorkspaceId(path.into()),
+    fn project(path: &str) -> ProjectAccessEntry {
+        ProjectAccessEntry {
+            id: ProjectId(path.into()),
             instance: format!("instance-{path}"),
             folders: vec![path.into()],
             panes: BTreeMap::new(),
         }
     }
 
-    fn live(page: &[ProjectWorkspace]) -> PluginRoots {
+    fn live(page: &[ProjectAccessEntry]) -> PluginRoots {
         let mut live = PluginRoots::default();
-        for ws in page {
+        for project in page {
             let attached = |cwd: &String| (cwd.clone(), LiveDirectory { cwd: cwd.clone(), assigned_at: 1, generation: 1 });
-            let row = PluginWorkspace {
-                instance: ws.instance.clone(),
-                folders: ws.folders.iter().map(attached).collect(),
+            let row = PluginProject {
+                instance: project.instance.clone(),
+                folders: project.folders.iter().map(attached).collect(),
             };
-            Arc::make_mut(&mut live.0).insert(ws.id.clone(), row);
+            Arc::make_mut(&mut live.0).insert(project.id.clone(), row);
         }
         live
     }
@@ -152,7 +152,7 @@ mod tests {
     // One resolved directory shared by a watch and its delayed replies.
     fn check(
         path: &str,
-        page: &[ProjectWorkspace],
+        page: &[ProjectAccessEntry],
         live: &PluginRoots,
         original: Option<&ProjectAccess>,
     ) -> Option<ProjectAccess> {
@@ -167,7 +167,7 @@ mod tests {
 
     #[test]
     fn only_a_continuous_grant_can_finish_a_request() {
-        let mut page = [workspace("/a"), workspace("/neighbor")];
+        let mut page = [project("/a"), project("/neighbor")];
         let mut roots = live(&page);
         let a = check("/a", &page, &roots, None).unwrap();
         let other = check("/neighbor", &page, &roots, None).unwrap();
@@ -187,10 +187,10 @@ mod tests {
 
     #[test]
     fn only_folders_both_sides_hold_grant_access_whatever_their_order() {
-        let mut page = [workspace("/a")];
+        let mut page = [project("/a")];
         page[0].folders.push("/b".into());
         let roots = live(&page);
-        let granted = |page: &[ProjectWorkspace]| ["/a", "/b"].map(|path| check(path, page, &roots, None));
+        let granted = |page: &[ProjectAccessEntry]| ["/a", "/b"].map(|path| check(path, page, &roots, None));
         let [a, b] = granted(&page).map(Option::unwrap);
         page[0].folders.reverse();
         for (path, grant) in [("/a", &a), ("/b", &b)] {
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn a_pane_must_already_have_granted_the_path_to_keep_a_read_alive() {
-        let mut page = [workspace("/a")];
+        let mut page = [project("/a")];
         let roots = live(&page);
         let before = check("/a", &page, &roots, None).unwrap();
         page[0].panes.insert("old".into(), Some("/a".into()));

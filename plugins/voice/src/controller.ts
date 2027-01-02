@@ -68,7 +68,7 @@ export interface VoiceSnapshot {
 
 const HISTORY_CAP = 100;
 
-interface WorkspaceRow {
+interface ProjectRow {
   id: string;
   name: string;
   active: boolean;
@@ -76,7 +76,7 @@ interface WorkspaceRow {
   panes: { id: string; title: string }[];
 }
 
-function isWorkspaceRow(value: unknown): value is WorkspaceRow {
+function isProjectRow(value: unknown): value is ProjectRow {
   return (
     isJsonRecord(value) &&
     typeof value.id === "string" &&
@@ -96,13 +96,13 @@ function folderName(path: string): string {
 
 /** The project's folders called exactly what was heard. Never a near match:
  * the folder decides where the agent works. */
-function foldersCalled(ws: WorkspaceRow, spoken: string): WorkspaceRow["folders"] {
+function foldersCalled(project: ProjectRow, spoken: string): ProjectRow["folders"] {
   const heard = normalize(spoken).normalize("NFC");
-  return ws.folders.filter((f) => normalize(folderName(f.path)).normalize("NFC") === heard);
+  return project.folders.filter((f) => normalize(folderName(f.path)).normalize("NFC") === heard);
 }
 
 interface PaneTarget {
-  workspaceId: string;
+  projectId: string;
   paneId: string;
 }
 
@@ -228,12 +228,12 @@ export function createVoiceController(
     alerts.update([problem], new Map([[problem, problemWords(problem, { message })]]));
   }
 
-  async function workspaces(): Promise<WorkspaceRow[]> {
-    const result = await ctx.commands.execute("workspace.list", {});
+  async function projects(): Promise<ProjectRow[]> {
+    const result = await ctx.commands.execute("project.list", {});
     if (!result.ok) throw new Error(result.error.message);
     const rows = result.value;
-    if (!Array.isArray(rows) || !rows.every(isWorkspaceRow)) {
-      throw new Error("workspace.list answered in a shape voice does not read");
+    if (!Array.isArray(rows) || !rows.every(isProjectRow)) {
+      throw new Error("project.list answered in a shape voice does not read");
     }
     return rows;
   }
@@ -244,16 +244,16 @@ export function createVoiceController(
     const result = await ctx.commands.execute("pane.target", {});
     if (!result.ok) throw new Error(result.error.message);
     const value = result.value;
-    if (!isJsonRecord(value) || typeof value.workspaceId !== "string" || typeof value.paneId !== "string") {
+    if (!isJsonRecord(value) || typeof value.projectId !== "string" || typeof value.paneId !== "string") {
       throw new Error("pane.target answered in a shape voice does not read");
     }
-    return { workspaceId: value.workspaceId, paneId: value.paneId };
+    return { projectId: value.projectId, paneId: value.paneId };
   }
 
   /** Vocabulary bias for whisper: the names it should spell correctly plus
    * the command words of every grammar pack (read from the packs, never
    * copied). */
-  function buildPrompt(rows: WorkspaceRow[]): string {
+  function buildPrompt(rows: ProjectRow[]): string {
     const names = rows.flatMap((w) => [
       w.name,
       ...w.folders.map((f) => folderName(f.path)),
@@ -279,7 +279,7 @@ export function createVoiceController(
   /** A pane by spoken reference: positional ("latest") or fuzzy by title —
    * refusing, never guessing, on unknowns. */
   function resolvePane(
-    active: WorkspaceRow,
+    active: ProjectRow,
     spoken: string,
   ): { id: string } | null {
     if (LATEST_REF.test(normalize(spoken))) {
@@ -294,60 +294,60 @@ export function createVoiceController(
   /** `stillWanted` is re-asked after every await: a hold cancelled (Escape)
    * while the deck is being read must not go on to run its command. */
   async function runIntent(intent: Intent, stillWanted: () => boolean): Promise<void> {
-    const rows = await workspaces();
+    const rows = await projects();
     if (!stillWanted()) return;
-    const wsNames = rows.map((w) => w.name);
-    const resolveWs = (spoken: string): WorkspaceRow | null => {
-      const name = bestMatch(wsNames, spoken);
+    const projectNames = rows.map((w) => w.name);
+    const resolveProject = (spoken: string): ProjectRow | null => {
+      const name = bestMatch(projectNames, spoken);
       return rows.find((w) => w.name === name) ?? null;
     };
-    const activeWs = () => rows.find((w) => w.active) ?? null;
+    const activeProject = () => rows.find((w) => w.active) ?? null;
     // "project" may be the noun before a name or the first word of one. An
     // exact name decides, with the word first; failing that, a name the whole
     // phrase says or begins keeps the word.
     const nameSaid = (name: string, withNoun?: string): string => {
       if (!withNoun) return name;
-      if (wsNames.some((known) => isName(known, withNoun))) return withNoun;
-      if (wsNames.some((known) => isName(known, name))) return name;
+      if (projectNames.some((known) => isName(known, withNoun))) return withNoun;
+      if (projectNames.some((known) => isName(known, name))) return name;
       const ofName = (known: string) =>
         saysNameAlone(known, withNoun) || normalize(known).startsWith(`${withNoun} `);
-      return wsNames.some(ofName) ? withNoun : name;
+      return projectNames.some(ofName) ? withNoun : name;
     };
 
     switch (intent.kind) {
       case "switch": {
-        const said = nameSaid(intent.workspace, intent.withNoun);
-        const ws = resolveWs(said);
-        if (!ws) return push("error", `no project sounds like "${said}"`);
-        return execute("workspace.switch", { workspace: ws.id });
+        const said = nameSaid(intent.project, intent.withNoun);
+        const project = resolveProject(said);
+        if (!project) return push("error", `no project sounds like "${said}"`);
+        return execute("project.switch", { project: project.id });
       }
       case "spawn": {
         if (!intent.role || !intent.agentType || !intent.folder) return push("error", SPAWN_HINT);
-        const said = intent.workspace && nameSaid(intent.workspace, intent.withNoun);
-        const named = said ? resolveWs(said) : activeWs();
+        const said = intent.project && nameSaid(intent.project, intent.withNoun);
+        const named = said ? resolveProject(said) : activeProject();
         // The grammar reads task words it does not know as part of the
         // project's name, and any folder named among them as the folder: a
         // name with words trailing it starts nothing. Checked after the match,
         // so a name two projects answer to stays refused.
-        const ws = named && said && !saysNameAlone(named.name, said) ? null : named;
-        if (!ws)
+        const project = named && said && !saysNameAlone(named.name, said) ? null : named;
+        if (!project)
           return push(
             "error",
             said ? `no project sounds like "${said}"` : "no active project",
           );
-        const [folder, ...namesakes] = foldersCalled(ws, intent.folder);
+        const [folder, ...namesakes] = foldersCalled(project, intent.folder);
         if (!folder) {
-          return push("error", `no folder in ${ws.name} is called "${intent.folder}"`);
+          return push("error", `no folder in ${project.name} is called "${intent.folder}"`);
         }
         if (namesakes.length > 0) {
           return push(
             "error",
-            `several folders in ${ws.name} are called "${intent.folder}" — use + Team to pick one`,
+            `several folders in ${project.name} are called "${intent.folder}" — use + Team to pick one`,
           );
         }
         // A new team with the agent as its first, in the folder named.
         return execute("team.create", {
-          workspace: ws.id,
+          project: project.id,
           directory: folder.path,
           // The ROLE, not an address: which address it takes, and whether
           // the team it lands on can take it at all, are the host's.
@@ -357,7 +357,7 @@ export function createVoiceController(
         });
       }
       case "focus": {
-        const active = activeWs();
+        const active = activeProject();
         if (!active) return push("error", "no active project");
         const pane = resolvePane(active, intent.agent);
         if (!pane) return push("error", `no agent sounds like "${intent.agent}"`);
@@ -368,9 +368,9 @@ export function createVoiceController(
         if (!intent.agent) {
           const target = await selectedTarget();
           if (!stillWanted()) return;
-          return execute("agent.close", { workspace: target.workspaceId, agent: target.paneId });
+          return execute("agent.close", { project: target.projectId, agent: target.paneId });
         }
-        const active = activeWs();
+        const active = activeProject();
         if (!active) return push("error", "no active project");
         const pane = resolvePane(active, intent.agent);
         if (!pane) return push("error", `no agent sounds like "${intent.agent}"`);
@@ -455,7 +455,7 @@ export function createVoiceController(
       try {
         const [target, rows, values, models] = await Promise.all([
           finished === "dictation" ? selectedTarget().catch(() => null) : Promise.resolve(null),
-          workspaces().catch(() => [] as WorkspaceRow[]),
+          projects().catch(() => [] as ProjectRow[]),
           ctx.settings.read(),
           currentModels(),
         ]);
@@ -496,7 +496,7 @@ export function createVoiceController(
           // landed before now has already returned above; once sent, the
           // keystrokes are the host's.
           await execute("pane.write", {
-            workspace: target.workspaceId,
+            project: target.projectId,
             agent: target.paneId,
             text: transcript.text,
             mode: "type",
@@ -570,7 +570,7 @@ export function createVoiceController(
 
 function describeDone(id: string, args: CommandArgs): string {
   switch (id) {
-    case "workspace.switch":
+    case "project.switch":
       return "switched project";
     case "team.create":
       return args.task ? `agent spawned, task queued` : "agent spawned";

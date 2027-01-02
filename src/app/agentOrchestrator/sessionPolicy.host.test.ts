@@ -32,10 +32,10 @@ describe("how an agent comes up, on the host", () => {
   async function inFolder(d: Deck) {
     const folder = join(host().work, "api");
     mkdirSync(folder);
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const team = await d.teamUp("api", { kind: "existing", cwd: folder });
     const paneId = await d.addAgent({ role: "lead", team });
-    return { ws, team, paneId, folder, session: await d.upAndBound(paneId) };
+    return { project, team, paneId, folder, session: await d.upAndBound(paneId) };
   }
 
   it("plants the plugin's requested file in the team's folder under the arm lease", async () => {
@@ -73,7 +73,7 @@ describe("how an agent comes up, on the host", () => {
     await booting.caught;
     // The machine is up, and says its barrier is: it answers, and still
     // commands nothing.
-    expect(await d.preview({ kind: "closeWorkspace", workspace: d.workspace().id, consent: { stops: [], folders: [], tickets: [] } })).toMatchObject({ refusal: { kind: "barrierUp" } });
+    expect(await d.preview({ kind: "closeProject", project: d.project().id, consent: { stops: [], folders: [], tickets: [] } })).toMatchObject({ refusal: { kind: "barrierUp" } });
     expect(commandsHeard(host(), "openPane", mark)).toEqual([]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([]);
     expect(d.launches(paneId)).toHaveLength(1);
@@ -85,12 +85,12 @@ describe("how an agent comes up, on the host", () => {
   });
 
   it("resumes a restored agent into the conversation it recorded, in its team's folder, opened there as its own — and shows its plan", async () => {
-    const { ws, paneId, folder, session } = await quitAfter(
+    const { project, paneId, folder, session } = await quitAfter(
       host(),
       async (d) => {
         const made = await inFolder(d);
-        // A skill of this workspace's own, staged for its agents' plans.
-        await d.runtime.skills.create({ kind: "workspace", wsId: made.ws.id }, { name: "deploy", description: "Ship the build.", body: "Ship it.", extraFrontmatter: [] }, null);
+        // A skill of this project's own, staged for its agents' plans.
+        await d.runtime.skills.create({ kind: "project", projectId: made.project.id }, { name: "deploy", description: "Ship the build.", body: "Ship it.", extraFrontmatter: [] }, null);
         return made;
       },
       (onDisk, made) => onDisk.includes(made.session),
@@ -103,19 +103,19 @@ describe("how an agent comes up, on the host", () => {
     // conversation chosen.
     expect(d.launches(paneId)).toHaveLength(2);
     expect(d.launches(paneId)[1]).toMatchObject({ args: expect.arrayContaining(["--resume", session]), cwd: folder });
-    // Planned from its own facts: its folder, its workspace, and the skills
-    // staged for that workspace.
+    // Planned from its own facts: its folder, its project, and the skills
+    // staged for that project.
     expect(d.stub.plans.filter((plan) => plan.hook === "resume").map((plan) => plan.input)).toEqual([
       expect.objectContaining({
         paneId,
         sessionId: session,
         cwd: folder,
-        workspace: { id: ws.id, instance: d.workspace().instance },
-        skills: expect.objectContaining({ dir: expect.stringContaining(ws.id), skills: expect.arrayContaining([expect.objectContaining({ name: "deploy" })]) }),
+        project: { id: project.id, instance: d.project().instance },
+        skills: expect.objectContaining({ dir: expect.stringContaining(project.id), skills: expect.arrayContaining([expect.objectContaining({ name: "deploy" })]) }),
       }),
     ]);
     const owner = { kind: "pane", pane: paneId };
-    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ workspace: ws.id, pane: paneId }), owner, dir: folder })]);
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ project: project.id, pane: paneId }), owner, dir: folder })]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([expect.objectContaining({ owner, spec: expect.objectContaining({ cwd: folder }) })]);
     // Its plan is published: the deck mounts a terminal for it.
     expect(view(d).specs[paneId]).toMatchObject({ resumeOf: session });
@@ -146,7 +146,7 @@ describe("how an agent comes up, on the host", () => {
     const { paneId } = await quitAfter(
       host(),
       async (d) => {
-        await d.workspaceUp();
+        await d.projectUp();
         const paneId = await d.addAgent({ role: "lead", endpoint: "ws://vps:4500" });
         await host().until("its thin client is up", () => d.slot(paneId) === "live", 15_000);
         return { paneId };
@@ -168,14 +168,14 @@ describe("how an agent comes up, on the host", () => {
     expect(d.pane(paneId).session).toBeUndefined();
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
     const owner = { kind: "remote", pane: paneId };
-    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ workspace: d.workspace().id, pane: paneId }), owner, dir: null })]);
+    expect(commandsHeard(host(), "openPane", mark)).toEqual([expect.objectContaining({ target: expect.objectContaining({ project: d.project().id, pane: paneId }), owner, dir: null })]);
     expect(callsOf(host(), "pty_open", mark)).toEqual([expect.objectContaining({ owner })]);
   });
 
   it("waits for worktree recovery and an explicit request before starting the agent there", async () => {
     const first = await open();
     first.gitRepo();
-    await first.workspaceUp();
+    await first.projectUp();
     const settling = host().hold({ heard: '"kind":"settleTeam"' });
     const paneId = await first.addAgent({ role: "lead", site: { kind: "new", place: null, base: null } });
     await settling.caught;
@@ -259,38 +259,38 @@ describe("how an agent comes up, on the host", () => {
     await host().until("its card is gone with it", () => view(d).blocked[paneId] === undefined, 15_000);
   });
 
-  it("starts nothing fresh in an archived workspace: the agent keeps its team and its conversation", async () => {
-    const { ws, team, paneId, folder, session } = await goneWhileDown();
+  it("starts nothing fresh in an archived project: the agent keeps its team and its conversation", async () => {
+    const { project, team, paneId, folder, session } = await goneWhileDown();
     const d = await open();
     await tryMissingFolder(d, paneId, folder);
-    expect((await d.runtime.orchestrator.archive({ id: ws.id, instance: d.workspace().instance })).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.archive({ id: project.id, instance: d.project().instance })).kind).toBe("accepted");
     // Put away, as the deck and the machine both say: the archive is over.
-    await host().until("put away", () => d.workspace().archived?.phase === "archived" && d.workspacePhase() === "archived", 15_000);
-    const teams = d.workspace().teams?.map((row) => row.id);
-    expect(await d.runtime.orchestrator.startFresh(ws.id, paneId)).toMatchObject({ kind: "refused", refusal: { kind: "archived" } });
+    await host().until("put away", () => d.project().archived?.phase === "archived" && d.projectPhase() === "archived", 15_000);
+    const teams = d.project().teams?.map((row) => row.id);
+    expect(await d.runtime.orchestrator.startFresh(project.id, paneId)).toMatchObject({ kind: "refused", refusal: { kind: "archived" } });
     await d.decidedAnew();
     expect(d.cause(paneId)).toBe("archived");
     expect(d.pane(paneId).team.teamId).toBe(team);
     expect(d.pane(paneId).session?.id).toBe(session);
-    expect(d.workspace().teams?.map((row) => row.id)).toEqual(teams);
+    expect(d.project().teams?.map((row) => row.id)).toEqual(teams);
     expect(d.pane(paneId).idle).not.toMatchObject({ reason: "waking", origin: "manual" });
     expect(d.launches(paneId)).toHaveLength(1);
   });
 
   it("relocates explicitly with a free address, refusing a taken role until another is picked", async () => {
     const folder = join(host().work, "service");
-    const { ws, root, lead, impl, leadId, implId } = await quitAfter(
+    const { project, root, lead, impl, leadId, implId } = await quitAfter(
       host(),
       async (d) => {
-        const { ws } = await d.agentUp();
-        const root = d.workspace().teams?.[0]?.id ?? "";
+        const { project } = await d.agentUp();
+        const root = d.project().teams?.[0]?.id ?? "";
         await d.memberUp(root, "impl-1");
         mkdirSync(folder);
         const service = await d.teamUp("service", { kind: "existing", cwd: folder });
         const lead = await d.addAgent({ role: "lead", team: service });
         await d.upAndBound(lead);
         const impl = await d.memberUp(service, "impl-1");
-        return { ws, root, lead, impl, leadId: assignmentOf(d, lead), implId: assignmentOf(d, impl) };
+        return { project, root, lead, impl, leadId: assignmentOf(d, lead), implId: assignmentOf(d, impl) };
       },
       (onDisk, made) => onDisk.includes(`"id":"${made.impl}"`),
       () => rmSync(folder, { recursive: true, force: true }),
@@ -301,7 +301,7 @@ describe("how an agent comes up, on the host", () => {
     expect(d.pane(lead).team.assignmentUuid).toBe(leadId);
     expect(d.pane(impl).team.assignmentUuid).toBe(implId);
     const relocate = (pane: string, role: string | null = null) =>
-      sendIntent({ kind: "relocate", workspace: ws.id, pane, to: root, role });
+      sendIntent({ kind: "relocate", project: project.id, pane, to: root, role });
     const expectMove = (pane: string, requestedRole: string | null, landedRole: string, mark: number) => {
       const assignmentUuid = expectAssignment(d, pane, root, landedRole);
       expect([leadId, implId]).not.toContain(assignmentUuid);
@@ -350,7 +350,7 @@ describe("how an agent comes up, on the host", () => {
       async (d) => {
         const up = await d.agentUp();
         await d.deckSaved();
-        expect(await d.runtime.orchestrator.suspend(up.ws.id, up.paneId)).toEqual({ kind: "suspending" });
+        expect(await d.runtime.orchestrator.suspend(up.project.id, up.paneId)).toEqual({ kind: "suspending" });
         await host().until("suspended", () => d.phase(up.paneId) === "suspended" && d.settled() && d.slot(up.paneId) === "none", 15_000);
         return up;
       },
@@ -363,7 +363,7 @@ describe("how an agent comes up, on the host", () => {
     expect(d.pane(paneId).idle).toEqual(parked);
     expect(d.launches(paneId)).toHaveLength(1);
     expect(callsOf(host(), "worktree_probe", mark)).toEqual([]);
-    expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "resuming" });
+    expect(await d.runtime.orchestrator.resume(d.project().id, paneId)).toEqual({ kind: "resuming" });
     expect(await d.upAndBound(paneId)).toBe(session);
     expect(d.launches(paneId)[1]?.args).toEqual(expect.arrayContaining(["--resume", session]));
   });

@@ -33,7 +33,7 @@
  * chips and the notification bell take their own data, per the convention the
  * settings sections state outright ("sections talk to the settings store
  * themselves"). The line the app draws is by KIND of data, not by taste — the
- * app's model (deck, workspaces, agents, plugins) arrives through the
+ * app's model (deck, projects, agents, plugins) arrives through the
  * controller as ports, and local stores are consumed where they are used. A
  * bar that had to be handed four usage hooks would put them back in App.tsx,
  * which is where they came from.
@@ -62,8 +62,8 @@ import {
 } from "../AppIcons";
 import { NotificationBell } from "../notifications/NotificationBell";
 import { TeamCrumb } from "./TeamCrumb";
-import { WorkspaceCrumb } from "./WorkspaceCrumb";
-import type { WorkspaceCrumbView } from "../../presentation/workspaceCrumbView";
+import { ProjectCrumb } from "./ProjectCrumb";
+import type { ProjectCrumbView } from "../../presentation/projectCrumbView";
 import type { BellPlaces } from "../../presentation/bellView";
 import { BAR_WORDS, type BarLevel } from "../../presentation/barView";
 import { GO_TO_WORDS } from "../../presentation/goTo/goToView";
@@ -71,8 +71,8 @@ import type { NeedsYouRow } from "../../presentation/needsYouView";
 import { UsageChips } from "../usage/UsageChips";
 
 export interface DeckBarProps {
-  /** The workspace on screen and its menu, or null with none. */
-  workspace: WorkspaceCrumbView | null;
+  /** The project on screen and its menu, or null with none. */
+  project: ProjectCrumbView | null;
 
   agents: AgentInfo[];
   /** Agent ids with a pane in the deck — the roster the usage chips stand for. */
@@ -106,7 +106,7 @@ export interface DeckBarProps {
   onOpenTasks(): void;
   onOpenSettings(): void;
 
-  /** The agents blocked on the person, across every workspace, and how to
+  /** The agents blocked on the person, across every project, and how to
    *  bring one forward. Always handed in: who needs you is live state, not
    *  a notification preference. */
   needsYou: {
@@ -124,7 +124,7 @@ export interface DeckBarProps {
 }
 
 export function DeckBar({
-  workspace,
+  project,
   agents,
   usageLiveAgents,
   updateAction,
@@ -152,16 +152,16 @@ export function DeckBar({
   return (
     <header className="deck__bar">
       <div className="deck__bar-left">
-        {/* Where you are, as a breadcrumb: the workspace (the strip's marks
+        {/* Where you are, as a breadcrumb: the project (the strip's marks
             say only its initials) with its menu, and inside a team the
-            team with the branch it works on. The workspace's name is the
+            team with the branch it works on. The project's name is the
             way back up to its team cards. */}
-        {(workspace || level.kind === "team") && (
+        {(project || level.kind === "team") && (
           <nav className="bar__group deck__crumbs" aria-label="Location">
-            {workspace && (
-              // Keyed by workspace: a rename left open on one must not
+            {project && (
+              // Keyed by project: a rename left open on one must not
               // survive a switch and reappear, draft and all, on the next.
-              <WorkspaceCrumb key={workspace.view.id} {...workspace} />
+              <ProjectCrumb key={project.view.id} {...project} />
             )}
             {level.kind === "team" && (
               <>

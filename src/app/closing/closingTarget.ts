@@ -11,10 +11,10 @@ import {
   paneWakesAutomatically,
   teamOfPane,
   type Pane,
-  type Workspace,
+  type Project,
 } from "../../domain/deck";
 import type { Consent } from "../../domain/lifecycle";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 
 /** What a team's close may delete, as the lifecycle machine offered it when
  * the dialog opened: the folders it names, and the creations still out
@@ -23,13 +23,13 @@ import type { WorkspaceRef } from "../../domain/workspaceInstance";
 export type TeamTeardownOffer = Consent;
 
 /** A pending close awaiting confirmation ([U6]) — an agent, a team, or a
- * whole workspace. Closing tears down live PTY session(s) immediately, so
+ * whole project. Closing tears down live PTY session(s) immediately, so
  * all three are confirmed before they run. The modal blocks all mutation,
  * so what it snapshotted can't go stale. */
 export type ClosingTarget =
   | {
       kind: "agent";
-      workspace: WorkspaceRef;
+      project: ProjectRef;
       paneId: string;
       label: string;
       /** Everything the dialog says or offers about the pane, read at the
@@ -55,14 +55,14 @@ export type ClosingTarget =
     }
   | ({
       kind: "team";
-      workspace: WorkspaceRef;
+      project: ProjectRef;
       teamId: string;
       name: string;
       count: number;
     } & TeamTeardownOffer)
   | ({
-      kind: "workspace";
-      workspace: WorkspaceRef;
+      kind: "project";
+      project: ProjectRef;
       name: string;
       count: number;
     } & TeamTeardownOffer);
@@ -81,14 +81,14 @@ export interface ClosingPaneFacts {
 
 /** Read the pane's facts as one set, so no caller can take half of them. */
 export function paneFactsOf(
-  ws: Workspace | undefined,
+  project: Project | undefined,
   pane: Pane | undefined,
   blocked: boolean,
   canSuspend: boolean,
 ): ClosingPaneFacts {
-  const placed = ws && pane;
+  const placed = project && pane;
   return {
-    provisioning: !!placed && teamOfPane(ws, pane).location.kind === "provisioning",
+    provisioning: !!placed && teamOfPane(project, pane).location.kind === "provisioning",
     rising: !!pane && paneWakesAutomatically(pane),
     stopped: !!pane && idleReadsAsStopped(pane.idle, blocked),
     canSuspend: !!placed && canSuspend,

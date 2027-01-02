@@ -370,8 +370,8 @@ function readCapabilities(value: unknown, errors: string[]): Capability[] {
         }
         return;
       case "fs":
-        if (cap.scope !== "workspace" && cap.scope !== "everywhere")
-          errors.push(`${at}: fs "scope" must be "workspace" or "everywhere"`);
+        if (cap.scope !== "project" && cap.scope !== "everywhere")
+          errors.push(`${at}: fs "scope" must be "project" or "everywhere"`);
         else out.push({ kind: "fs", scope: cap.scope });
         return;
       case "fsWrite":
@@ -410,8 +410,8 @@ function readCapabilities(value: unknown, errors: string[]): Capability[] {
         else out.push({ kind: "sqliteReadonly", paths: cap.paths });
         break;
       case "git":
-        if (cap.scope !== "workspace" && cap.scope !== "everywhere")
-          errors.push(`${at}: git "scope" must be "workspace" or "everywhere"`);
+        if (cap.scope !== "project" && cap.scope !== "everywhere")
+          errors.push(`${at}: git "scope" must be "project" or "everywhere"`);
         else out.push({ kind: "git", scope: cap.scope });
         return;
       case "net": {

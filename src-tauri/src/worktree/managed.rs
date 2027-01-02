@@ -142,7 +142,7 @@ pub(crate) fn manage_worktree(
         return Err(GitFailure::Revoked);
     }
     let request = Box::new(Request {
-        workspace: target.workspace.clone(),
+        project: target.project.clone(),
         team: target.team.as_ref().map(|team| team.id.clone()),
         folder_id: target.folder_id.clone(),
         generation,

@@ -60,7 +60,7 @@ describe("resolveFocus", () => {
     expect(resolveFocus(seed(3), undefined)).toBeNull();
   });
 
-  it("returns null for an empty workspace", () => {
+  it("returns null for an empty project", () => {
     expect(resolveFocus([], ["pane-1"])).toBeNull();
   });
 });

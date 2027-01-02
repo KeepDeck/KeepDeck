@@ -1,6 +1,6 @@
 import type { ShapeAsk } from "./stage/afterShape";
 import type { TeamMenuItem } from "./teamMenuView";
-import type { LayoutMark } from "./workspaceCrumbView";
+import type { LayoutMark } from "./projectCrumbView";
 
 /**
  * What the deck bar says about the stage's level, decided apart from the
@@ -12,7 +12,7 @@ import type { LayoutMark } from "./workspaceCrumbView";
  * Where the stage is, as the bar says it. At the teams level the one door is
  * a new team (null while none can be started). Inside a team: what the team
  * is and where it works, and the door to another member, with the refusal's
- * words when the team is full. The way back up is the workspace crumb's.
+ * words when the team is full. The way back up is the project crumb's.
  */
 export type BarLevel =
   | { kind: "teams"; onAddTeam: (() => void) | null }

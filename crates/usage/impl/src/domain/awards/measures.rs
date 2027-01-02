@@ -3,8 +3,8 @@
 //! - DAYS ARE THE READER'S. What the day ladders earn by days of UTC is told
 //!   beside it: older builds counted in those.
 //! - ALL ROWS COUNT, also one dated ahead of now.
-//! - A WORKSPACE IS ITS STORED ID, not the identity the figures tell
-//!   workspaces apart by: so it was when the awards were won.
+//! - A PROJECT IS ITS STORED ID, not the identity the figures tell
+//!   projects apart by: so it was when the awards were won.
 //! - TOKENS HAVE THE CACHE READS IN, and it is said how many those are.
 //! - A LEDGER WITH GAPS only earns less.
 
@@ -66,7 +66,7 @@ struct Row<'a> {
     session: &'a Arc<Session>,
     /// None when nobody said on which.
     model: Option<&'a Arc<models::Key>>,
-    workspace: &'a str,
+    project: &'a str,
     tokens: Tokens,
     output: f64,
     calls: i64,
@@ -113,7 +113,7 @@ struct SoFar {
     sessions: Map<Arc<Session>, OneSession>,
     agents: Set<String>,
     models: Set<Arc<models::Key>>,
-    workspaces: Set<String>,
+    projects: Set<String>,
     largest: Tokens,
     most_turns: i64,
     longest_ms: f64,
@@ -144,8 +144,8 @@ impl SoFar {
                 self.models.insert_mut(model.clone());
             }
         }
-        if !self.workspaces.contains(row.workspace) {
-            self.workspaces.insert_mut(row.workspace.to_owned());
+        if !self.projects.contains(row.project) {
+            self.projects.insert_mut(row.project.to_owned());
         }
 
         if !self.sessions.contains_key(row.session) {
@@ -211,7 +211,7 @@ impl SoFar {
             Metric::StreakDays => (f64::from(self.streak.longest), None),
             Metric::Providers => count(self.agents.size()),
             Metric::Models => count(self.models.size()),
-            Metric::Workspaces => count(self.workspaces.size()),
+            Metric::Projects => count(self.projects.size()),
         }
     }
 }
@@ -331,8 +331,8 @@ mod tests {
     struct Usage<'a> {
         agent: &'a str,
         session: &'a str,
-        workspace: &'a str,
-        workspace_name: &'a str,
+        project: &'a str,
+        project_name: &'a str,
         model: &'a str,
         first_at: f64,
         at: f64,
@@ -344,7 +344,7 @@ mod tests {
 
     /// A thousand fresh tokens of one session at `at`.
     fn used(session: &str, at: f64) -> Usage<'_> {
-        Usage { agent: "claude", session, workspace: "ws", workspace_name: "W", model: OPUS, first_at: at, at, input: 1_000.0, output: 0.0, reads: 0.0, calls: 1 }
+        Usage { agent: "claude", session, project: "ws", project_name: "W", model: OPUS, first_at: at, at, input: 1_000.0, output: 0.0, reads: 0.0, calls: 1 }
     }
 
     fn measured(usage: &[Usage<'_>], zone_name: &str) -> Measured {
@@ -359,7 +359,7 @@ mod tests {
                 total: Some(used.input + used.output + used.reads),
                 ..TokenCounts::default()
             };
-            let place = Place { workspace_id: used.workspace.into(), workspace_name: used.workspace_name.into(), ..place() };
+            let place = Place { project_id: used.project.into(), project_name: used.project_name.into(), ..place() };
             let bucket = Bucket { tokens, count: used.calls, calls: used.calls, first_at: used.first_at, last_at: used.at, place };
             disk.seen.entry(session.clone()).or_insert(used.first_at);
             assert!(disk.buckets.insert((session, slot), bucket).is_none(), "two rows in one place");
@@ -390,7 +390,7 @@ mod tests {
             measured(
                 &[
                     Usage { input: 3e6, output: 1e6, reads: 6e6, calls: 5, ..used(long, utc(4, 9, 0)) },
-                    Usage { input: 1e6, reads: 9e6, calls: 7, workspace: "ws-b", ..used(long, utc(4, 11, 30)) },
+                    Usage { input: 1e6, reads: 9e6, calls: 7, project: "ws-b", ..used(long, utc(4, 11, 30)) },
                     Usage { input: 2e6, agent: "codex", ..used(short, utc(4, 12, 0)) },
                     Usage { input: 1e6, output: 1e6, agent: "codex", model: "openai/gpt", ..used(other, utc(5, 8, 0)) },
                 ],
@@ -415,7 +415,7 @@ mod tests {
             (Metric::StreakDays, 2.0),
             (Metric::Providers, 2.0),
             (Metric::Models, 2.0),
-            (Metric::Workspaces, 2.0),
+            (Metric::Projects, 2.0),
         ];
         assert_eq!(values, expected);
         assert_eq!(ledger(["c", "b", "a"]), told);
@@ -434,14 +434,14 @@ mod tests {
         assert_eq!(measured(&[], "UTC").earned(), BTreeSet::new());
     }
 
-    /// The figures take an old number under two names for two workspaces.
+    /// The figures take an old number under two names for two projects.
     #[test]
-    fn a_workspace_is_its_id_whatever_the_figures_make_of_it() {
-        let numbered = |workspace_name, at| Usage { workspace: "ws-3", workspace_name, ..used("s", at) };
+    fn a_project_is_its_id_whatever_the_figures_make_of_it() {
+        let numbered = |project_name, at| Usage { project: "ws-3", project_name, ..used("s", at) };
         let renamed = [numbered("Old", utc(4, 9, 0)), numbered("New", utc(5, 9, 0))];
-        assert_eq!(value(&measured(&renamed, "UTC"), Metric::Workspaces), 1.0);
-        let two = [used("s", utc(4, 9, 0)), Usage { workspace: "ws-b", ..used("s", utc(4, 10, 0)) }];
-        assert_eq!(value(&measured(&two, "UTC"), Metric::Workspaces), 2.0);
+        assert_eq!(value(&measured(&renamed, "UTC"), Metric::Projects), 1.0);
+        let two = [used("s", utc(4, 9, 0)), Usage { project: "ws-b", ..used("s", utc(4, 10, 0)) }];
+        assert_eq!(value(&measured(&two, "UTC"), Metric::Projects), 2.0);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 /**
  * What the deck tells the lifecycle machine at the boot handshake: every
- * workspace, team and pane as the deck holds them, so the machine reconciles
+ * project, team and pane as the deck holds them, so the machine reconciles
  * its journal against the person's deck and nothing else. The deck's own
  * spelling of each row stays the deck's; this is the one projection the
  * machine reads.
@@ -9,7 +9,7 @@ import type { Pane } from "../deck/panes/model";
 import { remoteEndpointOf } from "../deck/panes/model";
 import { normalizePath } from "../deck/teams/claims";
 import type { Team } from "../deck/teams/model";
-import type { ProjectFolder, Workspace } from "../deck/workspaces";
+import type { ProjectFolder, Project } from "../deck/projects";
 
 /** Where the deck says a team runs — every team runs somewhere. */
 export type TeamAtFacts =
@@ -31,7 +31,7 @@ export interface PaneFacts {
   suspended: boolean;
 }
 
-export interface WorkspaceFacts {
+export interface ProjectFacts {
   id: string;
   name: string;
   folders: ProjectFolder[];
@@ -47,7 +47,7 @@ export interface WorkspaceFacts {
 }
 
 export interface DeckFacts {
-  workspaces: WorkspaceFacts[];
+  projects: ProjectFacts[];
 }
 
 function teamAt(team: Team): TeamAtFacts {
@@ -85,18 +85,18 @@ export function folderFactsOf(folders: readonly ProjectFolder[]): ProjectFolder[
 }
 
 /** The deck as the handshake hands it over. */
-export function deckFactsOf(workspaces: readonly Workspace[]): DeckFacts {
+export function deckFactsOf(projects: readonly Project[]): DeckFacts {
   return {
-    workspaces: workspaces.map((ws) => ({
-      id: ws.id,
-      name: ws.name,
-      folders: folderFactsOf(ws.folders),
-      mark: ws.mark ?? null,
-      worktreeBase: ws.worktreeBaseDir,
-      archived: ws.archived?.phase === "archived",
-      archiving: ws.archived?.phase === "archiving",
-      teams: (ws.teams ?? []).map((team) => ({ id: team.id, at: teamAt(team) })),
-      panes: ws.panes.map(paneFacts),
+    projects: projects.map((project) => ({
+      id: project.id,
+      name: project.name,
+      folders: folderFactsOf(project.folders),
+      mark: project.mark ?? null,
+      worktreeBase: project.worktreeBaseDir,
+      archived: project.archived?.phase === "archived",
+      archiving: project.archived?.phase === "archiving",
+      teams: (project.teams ?? []).map((team) => ({ id: team.id, at: teamAt(team) })),
+      panes: project.panes.map(paneFacts),
     })),
   };
 }

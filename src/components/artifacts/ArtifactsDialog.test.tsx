@@ -44,7 +44,7 @@ const row = (id: string, over: Partial<ArtifactMetaRow> = {}): ArtifactMetaRow =
   ...over,
 });
 
-/** The workspace's boards, and the way from here to one of their tasks. */
+/** The project's boards, and the way from here to one of their tasks. */
 let boards: ReturnType<typeof boardRig>;
 const onOpenTask = vi.fn();
 
@@ -67,10 +67,10 @@ const rowsOnScreen = () =>
  * queue, which is where the list promise settles — its setState would
  * then land outside any act and warn. `settle` is the one await. */
 const render = (
-  activeWs: { id: string; name: string } | null = { id: "ws-1", name: "KeepDeck" },
+  activeProject: { id: string; name: string } | null = { id: "ws-1", name: "KeepDeck" },
 ) => {
   act(() =>
-    root.render(createElement(AppRuntimeProvider, { runtime: { tasks: boards.access } }, createElement(ArtifactsDialog, { activeWs, reads, onOpenTask, onClose: () => {} }))),
+    root.render(createElement(AppRuntimeProvider, { runtime: { tasks: boards.access } }, createElement(ArtifactsDialog, { activeProject, reads, onOpenTask, onClose: () => {} }))),
   );
 };
 const settle = () => act(async () => {});
@@ -151,7 +151,7 @@ describe("ArtifactsDialog", () => {
     );
     await settle();
 
-    expect(resolved).toHaveBeenCalledWith({ workspaceId: "ws-1" }, "auth-flow");
+    expect(resolved).toHaveBeenCalledWith({ projectId: "ws-1" }, "auth-flow");
     expect(opened).toHaveBeenCalledWith("http://127.0.0.1:56513/a/tok/auth-flow");
   });
 
@@ -190,7 +190,7 @@ describe("ArtifactsDialog", () => {
     // The answer names the incarnation it was asked about, so the store
     // refuses if the id came to mean something else in between.
     expect(removed).toHaveBeenCalledWith({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       slug: "auth-flow",
       expectedGeneration: "gen-auth-flow",
     });
@@ -218,7 +218,7 @@ describe("ArtifactsDialog", () => {
   });
 
   it("draws a window of a long list, not the whole of it", async () => {
-    // A workspace has no artifact ceiling — an agent publishes as many
+    // A project has no artifact ceiling — an agent publishes as many
     // as the work needs, and nothing prunes them.
     listed.mockResolvedValueOnce(
       Array.from({ length: 500 }, (_, i) => row(`a${i}`)),
@@ -259,7 +259,7 @@ describe("ArtifactsDialog", () => {
     type("deck");
     expect(rowsOnScreen()).toHaveLength(1);
     expect(rowsOnScreen()[0]?.textContent).toContain("deck-layout");
-    // No re-read: the rows in hand are the whole workspace, so a query
+    // No re-read: the rows in hand are the whole project, so a query
     // is a filter, not a question for the store.
     expect(listed).toHaveBeenCalledTimes(1);
 
@@ -289,7 +289,7 @@ describe("ArtifactsDialog", () => {
     expect(document.body.textContent).not.toContain("Nothing published yet");
   });
 
-  it("reads no store at all without a workspace", async () => {
+  it("reads no store at all without a project", async () => {
     render(null);
     await settle();
     expect(listed).not.toHaveBeenCalled();

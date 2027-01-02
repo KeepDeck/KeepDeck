@@ -31,19 +31,19 @@ export interface CommandOwner {
   carry(due: Due): Promise<Outcome>;
 }
 
-export interface WorkspaceCreationReceipt {
+export interface ProjectCreationReceipt {
   page: number;
-  workspace: string;
+  project: string;
   command: Readonly<CommandId>;
   kind: "applied" | "unchanged";
   revision: number;
 }
 
-export interface WorkspaceCreationObserver {
+export interface ProjectCreationObserver {
   /** Ends observation when the caller lets this attempt go. The sent
    * intent keeps its usual outcome. */
   signal: AbortSignal;
-  applied(receipt: WorkspaceCreationReceipt): void;
+  applied(receipt: ProjectCreationReceipt): void;
 }
 
 /** The owners the page carries the commands of: every owner but those the
@@ -81,8 +81,8 @@ export interface LifecycleSnapshot {
   forgotten(source: WriteSource): boolean;
   /** Whether this page may still carry `id`. False until connected. */
   due(id: CommandId): boolean;
-  /** Watch the local answer to this attempt's AddWorkspace on this page. */
-  watchWorkspaceCreation(workspace: string, observer: WorkspaceCreationObserver): () => void;
+  /** Watch the local answer to this attempt's AddProject on this page. */
+  watchProjectCreation(project: string, observer: ProjectCreationObserver): () => void;
   /** A snapshot off the channel; an older one than held is let go. */
   receive(versioned: Versioned): void;
   /** The deck is restored and connected. Deliver the latest snapshot's
@@ -127,7 +127,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
    * shows the command — its repeat gets the same answer — and no longer. */
   const answered = new Map<string, Outcome>();
   const carrying = new Set<string>();
-  const workspaceCreations = new Map<string, (receipt?: WorkspaceCreationReceipt) => void>();
+  const projectCreations = new Map<string, (receipt?: ProjectCreationReceipt) => void>();
   /** The answers being sent, by command name: the next send's timer. */
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
@@ -181,12 +181,12 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       .then((outcome) => {
         carrying.delete(name);
         const page = held?.snapshot.page;
-        if (!answer(command.id, outcome) || command.cmd.kind !== "addWorkspace" || page === undefined) return;
-        const workspace = command.cmd.workspace;
-        const observer = workspaceCreations.get(workspace);
+        if (!answer(command.id, outcome) || command.cmd.kind !== "addProject" || page === undefined) return;
+        const project = command.cmd.project;
+        const observer = projectCreations.get(project);
         if (!observer) return;
         if ((outcome.kind === "applied" || outcome.kind === "unchanged") && outcome.revision !== null) {
-          observer({ page, workspace, command: { ...command.id }, kind: outcome.kind, revision: outcome.revision });
+          observer({ page, project, command: { ...command.id }, kind: outcome.kind, revision: outcome.revision });
         } else {
           observer();
         }
@@ -220,22 +220,22 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     },
     forgotten: (source) => (held ? isForgotten(held.snapshot.forgotten, source) : false),
     due: (id) => due(nameOf(id)),
-    watchWorkspaceCreation(workspace, observer) {
+    watchProjectCreation(project, observer) {
       const { signal } = observer;
       if (disposed || signal.aborted) return () => {};
-      function finish(receipt?: WorkspaceCreationReceipt): void {
-        if (workspaceCreations.get(workspace) !== finish) return;
-        workspaceCreations.delete(workspace);
+      function finish(receipt?: ProjectCreationReceipt): void {
+        if (projectCreations.get(project) !== finish) return;
+        projectCreations.delete(project);
         signal.removeEventListener("abort", stop);
         if (receipt === undefined || signal.aborted) return;
         try {
           observer.applied(receipt);
         } catch (error) {
-          deps.warn(`lifecycle: workspace creation observer failed — ${String(error)}`);
+          deps.warn(`lifecycle: project creation observer failed — ${String(error)}`);
         }
       }
       const stop = () => finish();
-      workspaceCreations.set(workspace, finish);
+      projectCreations.set(project, finish);
       signal.addEventListener("abort", stop, { once: true });
       return stop;
     },
@@ -256,7 +256,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     },
     dispose() {
       disposed = true;
-      for (const finish of workspaceCreations.values()) finish();
+      for (const finish of projectCreations.values()) finish();
       for (const timer of sending.values()) clearTimeout(timer);
       sending.clear();
       pending.clear();

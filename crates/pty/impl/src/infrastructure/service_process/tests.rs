@@ -163,7 +163,7 @@ fn accept_soon(listener: &socket2::Socket) -> socket2::Socket {
     }
 }
 
-fn ws_probe() -> WebSocketProbe {
+fn project_probe() -> WebSocketProbe {
     WebSocketProbe {
         method: "hello".into(),
         params: r#"{"version":2}"#.into(),
@@ -197,25 +197,25 @@ fn socket_probe_only_acknowledges_a_matching_successful_reply() {
         server
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let worker = thread::spawn(move || websocket_probe(&client, &ws_probe()));
-        let mut ws = tungstenite::accept(server).unwrap();
-        let request = ws.read().unwrap().into_text().unwrap();
+        let worker = thread::spawn(move || websocket_probe(&client, &project_probe()));
+        let mut project = tungstenite::accept(server).unwrap();
+        let request = project.read().unwrap().into_text().unwrap();
         assert_eq!(
             serde_json::from_str::<Value>(&request).unwrap(),
             json!({"id":1,"method":"hello","params":{"version":2}})
         );
         // An oversized frame can be rejected as soon as its header arrives.
         let oversized = reply.len() > LINE_LIMIT;
-        if let Err(error) = ws.send(reply) {
+        if let Err(error) = project.send(reply) {
             assert!(oversized, "{error}");
         }
         let outcome = worker.join().unwrap();
         if success {
             outcome.unwrap();
-            assert_eq!(ws.read().unwrap(), Message::text(r#"{"method":"ack"}"#));
+            assert_eq!(project.read().unwrap(), Message::text(r#"{"method":"ack"}"#));
         } else {
             assert!(!outcome.unwrap_err().contains("private"));
-            assert!(ws.read().is_err());
+            assert!(project.read().is_err());
         }
     }
 }
@@ -233,7 +233,7 @@ fn malformed_or_oversized_probe_settings_fail_before_upgrade() {
     ] {
         let probe = WebSocketProbe {
             params,
-            ..ws_probe()
+            ..project_probe()
         };
         let error = websocket_probe(&client, &probe).unwrap_err();
         assert!(!error.contains("private"));
@@ -246,7 +246,7 @@ fn malformed_or_oversized_probe_settings_fail_before_upgrade() {
 fn stalled_upgrade_obeys_deadline_and_cancellation_and_removes_socket() {
     let ready = Readiness::UnixSocket {
         prefix: "unix://".into(),
-        probe: Some(ws_probe()),
+        probe: Some(project_probe()),
     };
     for cancel in [true, false] {
         let dir = tempfile::tempdir().unwrap();

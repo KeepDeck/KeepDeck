@@ -58,12 +58,12 @@ describe("capabilityFingerprint", () => {
       ),
     );
     expect(
-      fingerprint(manifest([{ kind: "fs", scope: "workspace" }])),
+      fingerprint(manifest([{ kind: "fs", scope: "project" }])),
     ).not.toBe(
       fingerprint(manifest([{ kind: "fs", scope: "everywhere" }])),
     );
     expect(
-      fingerprint(manifest([{ kind: "git", scope: "workspace" }])),
+      fingerprint(manifest([{ kind: "git", scope: "project" }])),
     ).not.toBe(
       fingerprint(manifest([{ kind: "git", scope: "everywhere" }])),
     );
@@ -107,9 +107,9 @@ describe("capabilityFingerprint", () => {
 
   it("fs and git scopes fingerprint apart — one cannot pass as consent for the other", () => {
     expect(
-      fingerprint(manifest([{ kind: "fs", scope: "workspace" }])),
+      fingerprint(manifest([{ kind: "fs", scope: "project" }])),
     ).not.toBe(
-      fingerprint(manifest([{ kind: "git", scope: "workspace" }])),
+      fingerprint(manifest([{ kind: "git", scope: "project" }])),
     );
   });
 

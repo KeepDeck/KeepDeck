@@ -16,7 +16,7 @@ const open = (
   versions: readonly ArtifactVersionRow[] | null,
   ref: Partial<OpenHistory> = {},
 ): OpenHistory => ({
-  workspaceId: "ws-1",
+  projectId: "ws-1",
   id: row.id,
   generation: row.generation,
   versions,

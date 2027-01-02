@@ -225,7 +225,7 @@ impl Memberships {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ids::{PaneId, TeamId, WorkspaceId};
+    use crate::domain::ids::{PaneId, TeamId, ProjectId};
     use serde_json::json;
     use std::collections::BTreeSet;
 
@@ -236,17 +236,17 @@ mod tests {
     fn seat(n: u64, uuid: &str) -> SavedSeat {
         SavedSeat {
             pane: PaneId(n),
-            workspace: WorkspaceId("ws-a".into()),
+            project: ProjectId("ws-a".into()),
             team: TeamId("team-1".into()),
             uuid: Some(uuid.into()),
         }
     }
 
-    /// A seat of a page that started empty: its workspace is a new one, so its
-    /// pane number may repeat a seat saved in another workspace. Pane numbers
+    /// A seat of a page that started empty: its project is a new one, so its
+    /// pane number may repeat a seat saved in another project. Pane numbers
     /// are drawn at random now, where earlier builds numbered them in sequence.
     fn seat_elsewhere(n: u64, uuid: &str) -> SavedSeat {
-        SavedSeat { workspace: WorkspaceId("ws-b".into()), team: TeamId("team-2".into()), ..seat(n, uuid) }
+        SavedSeat { project: ProjectId("ws-b".into()), team: TeamId("team-2".into()), ..seat(n, uuid) }
     }
 
     fn open(file: &mut Memberships, home: &Path, seats: &[SavedSeat]) -> Roster {
@@ -255,25 +255,25 @@ mod tests {
     }
 
     fn booted(seats: &[SavedSeat]) -> (DeckFacts, StartFacts) {
-        let mut workspaces = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let mut projects = std::collections::BTreeMap::<_, Vec<_>>::new();
         let mut facts = json!({
             "seq": 1, "deckRev": 0, "catalogReady": true, "contextReady": true, "panes": {}
         });
         for seat in seats {
-            workspaces.entry(&seat.workspace).or_default().push(json!({
+            projects.entry(&seat.project).or_default().push(json!({
                 "id": seat.pane, "team": seat.team, "remote": false, "suspended": false
             }));
             facts["panes"][seat.pane.to_string()] = json!({
-                "assignmentUuid": seat.uuid, "workspace": seat.workspace, "instance": "ws-a#1",
+                "assignmentUuid": seat.uuid, "project": seat.project, "instance": "ws-a#1",
                 "team": seat.team, "agent": "cli-a", "available": true, "supportsResume": true,
                 "remote": false, "idle": {"kind":"ready"}, "input": 1, "sizeEpoch": 1,
                 "slot": {"kind":"empty"}
             });
         }
-        let workspaces: Vec<_> = workspaces.into_iter().map(|(id, panes)| json!({
+        let projects: Vec<_> = projects.into_iter().map(|(id, panes)| json!({
             "id": id, "name": "a", "folders": [], "archived": false, "teams": [], "panes": panes
         })).collect();
-        let deck = serde_json::from_value(json!({ "workspaces": workspaces })).unwrap();
+        let deck = serde_json::from_value(json!({ "projects": projects })).unwrap();
         (deck, serde_json::from_value(facts).unwrap())
     }
 

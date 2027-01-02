@@ -3,7 +3,7 @@
  * what a click on a row does to the selection, what the team control
  * is, and the dialog's words.
  */
-import { visibleWorkspaces, type Workspace } from "../../domain/deck";
+import { visibleProjects, type Project } from "../../domain/deck";
 import type { TaskQuery } from "./queryView";
 import { EVERY_TEAM, EVERY_TEAM_LABEL, NO_TEAM, choiceKey, choiceOf, type ShownTeam, type TeamChoice } from "./teamOnScreen";
 import { NEW_TASK_LABEL } from "./words";
@@ -37,55 +37,55 @@ export function selectionAfterClick(open: string | null, clicked: string): strin
   return open === clicked ? null : clicked;
 }
 
-/** The task the dialog is on, with the workspace whose board holds it: a
- * task's id is a number on ITS board, and every workspace has a board of
+/** The task the dialog is on, with the project whose board holds it: a
+ * task's id is a number on ITS board, and every project has a board of
  * its own. */
 export interface TaskFocus {
-  workspaceId: string;
+  projectId: string;
   taskId: string;
   /** Its door asks for the task expanded, not for the list with it beside:
    * until the board has it on screen so (`named`), and of that opening alone. */
   expanded?: true;
 }
 
-/** The task open on the board of `workspaceId`: the focus, when it is of
- * this workspace. One of another workspace opens nothing here — the task
+/** The task open on the board of `projectId`: the focus, when it is of
+ * this project. One of another project opens nothing here — the task
  * of the same number is not the one meant. */
-export function focusOn(focus: TaskFocus | null, workspaceId: string | null): string | null {
-  return focus !== null && focus.workspaceId === workspaceId ? focus.taskId : null;
+export function focusOn(focus: TaskFocus | null, projectId: string | null): string | null {
+  return focus !== null && focus.projectId === projectId ? focus.taskId : null;
 }
 
-/** The focus once the board of `workspaceId` opens `taskId`, or puts its
+/** The focus once the board of `projectId` opens `taskId`, or puts its
  * open task away (null). A board puts away its own task only: one open in
- * another workspace is there when the person comes back to it. */
-export function focusAfter(focus: TaskFocus | null, workspaceId: string, taskId: string | null): TaskFocus | null {
-  if (taskId !== null) return { workspaceId, taskId };
-  return focusOn(focus, workspaceId) === null ? focus : null;
+ * another project is there when the person comes back to it. */
+export function focusAfter(focus: TaskFocus | null, projectId: string, taskId: string | null): TaskFocus | null {
+  if (taskId !== null) return { projectId, taskId };
+  return focusOn(focus, projectId) === null ? focus : null;
 }
 
 /** A team's board a door opens, with no task on it. It carries its
- * workspace, as the focus does: the dialog outlives a switch of workspaces,
+ * project, as the focus does: the dialog outlives a switch of projects,
  * and the team is of this one alone. */
 export interface BoardTarget {
-  workspaceId: string;
+  projectId: string;
   teamId: string;
 }
 
-/** What the board of `workspaceId` starts on: the team its door named, when
- * it is of this workspace, else the one the stage has open, else what was
+/** What the board of `projectId` starts on: the team its door named, when
+ * it is of this project, else the one the stage has open, else what was
  * shown last — a team, or all of them — else the project. One no longer among
  * `teamIds` is passed over. */
 export function startingTeam(
   { target, stageTeam, last }: { target: BoardTarget | null; stageTeam: string | null; last: TeamChoice | null },
-  workspaceId: string | null,
+  projectId: string | null,
   teamIds: readonly string[],
 ): TeamChoice | null {
-  const named = target?.workspaceId === workspaceId ? target.teamId : null;
+  const named = target?.projectId === projectId ? target.teamId : null;
   for (const key of [named, stageTeam, choiceKey(last)]) {
     const choice = key === null ? null : choiceOf(key, teamIds);
     if (choice !== null) return choice;
   }
-  return workspaceId === null ? null : EVERY_TEAM;
+  return projectId === null ? null : EVERY_TEAM;
 }
 
 /** Where the person was on a board when they left it for an agent's pane:
@@ -100,32 +100,32 @@ export interface BoardPlace {
   query: TaskQuery;
 }
 
-/** The place the board of `workspaceId` opens at again: the one left, when
+/** The place the board of `projectId` opens at again: the one left, when
  * it opens by a door that names nothing — no team, no task — and starts on
  * the team they went to, or on the very list they left. */
 export function placeToOpen(
   left: BoardPlace | null,
   { target, focus }: { target: BoardTarget | null; focus: TaskFocus | null },
-  workspaceId: string | null,
+  projectId: string | null,
   starts: TeamChoice | null,
 ): BoardPlace | null {
-  const named = target?.workspaceId === workspaceId || focusOn(focus, workspaceId) !== null;
+  const named = target?.projectId === projectId || focusOn(focus, projectId) !== null;
   const there = left !== null && starts !== null && [left.teamId, choiceKey(left.shown)].includes(choiceKey(starts));
   return !named && there ? left : null;
 }
 
-/** The workspace a door took the person from, once one took them to `target`
+/** The project a door took the person from, once one took them to `target`
  * from `activeId`. The first is kept while the dialog is open (`kept`): it is
  * where the person was, whatever they were shown since. */
 export function cameFromAfter(kept: string | null, activeId: string | null, target: string): string | null {
   return kept ?? (activeId === target ? null : activeId);
 }
 
-/** Where the dialog leads back to: the workspace the person came from, while
+/** Where the dialog leads back to: the project the person came from, while
  * it is there to go to and is not the one on screen. */
-export function backTo<T extends Pick<Workspace, "id" | "name" | "archived">>(cameFrom: string | null, workspaces: readonly T[], activeId: string | null): T | null {
+export function backTo<T extends Pick<Project, "id" | "name" | "archived">>(cameFrom: string | null, projects: readonly T[], activeId: string | null): T | null {
   if (cameFrom === null || cameFrom === activeId) return null;
-  return visibleWorkspaces(workspaces).find((one) => one.id === cameFrom) ?? null;
+  return visibleProjects(projects).find((one) => one.id === cameFrom) ?? null;
 }
 
 /** The project and No team filters are available even without a team. */
@@ -143,8 +143,8 @@ const WALK_HINT = "J / K: next and previous task";
  * and the panel head's Expand/Collapse by state. */
 export const DIALOG_WORDS = {
   title: "Tasks",
-  place: (workspace: string) => `· ${workspace}`,
-  back: (workspace: string) => `Back to ${workspace}`,
+  place: (project: string) => `· ${project}`,
+  back: (project: string) => `Back to ${project}`,
   /** The × of a line that says what was refused. */
   dismiss: "Dismiss",
   newTask: NEW_TASK_LABEL,

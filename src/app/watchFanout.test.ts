@@ -61,7 +61,7 @@ describe("watch fanout", () => {
     const watch = makeWatchFanout(service);
     const start = holdNext();
     const stale = vi.fn();
-    const handle = watch("/repo", "workspace", stale);
+    const handle = watch("/repo", "project", stale);
     await start.entered;
     fire("/repo");
     // No intermediate deck notification reaches this watcher.
@@ -72,7 +72,7 @@ describe("watch fanout", () => {
     expect(stale).not.toHaveBeenCalled();
 
     const delivered = signal();
-    await watch("/repo", "workspace", delivered.resolve).ready;
+    await watch("/repo", "project", delivered.resolve).ready;
     fire("/repo");
     await delivered.promise;
     expect(stale).not.toHaveBeenCalled();
@@ -82,8 +82,8 @@ describe("watch fanout", () => {
     const { backend, fire, stopped, landed } = fakeBackend();
     const watch = makeWatchFanout(backend);
     const cb = vi.fn();
-    const first = watch("/repo", "workspace", cb);
-    const second = watch("/repo", "workspace", cb);
+    const first = watch("/repo", "project", cb);
+    const second = watch("/repo", "project", cb);
     await Promise.all([first.ready, second.ready]);
     expect(backend.start.mock.calls).toEqual([
       ["/repo", [], false, false],
@@ -107,13 +107,13 @@ describe("watch fanout", () => {
     const watch = makeWatchFanout(backend);
     const gone = vi.fn();
     const stays = vi.fn();
-    const first = watch("/repo", "workspace", () => {
+    const first = watch("/repo", "project", () => {
       second.dispose();
       throw new Error("subscriber blew up");
     });
-    const second = watch("/repo", "workspace", gone);
-    const third = watch("/repo", "workspace", stays);
-    const other = watch("/other", "workspace", stays);
+    const second = watch("/repo", "project", gone);
+    const third = watch("/repo", "project", stays);
+    const other = watch("/other", "project", stays);
     await Promise.all([first.ready, second.ready, third.ready, other.ready]);
 
     fire("/repo");
@@ -127,11 +127,11 @@ describe("watch fanout", () => {
     const { backend, landed, holdNext, fire } = fakeBackend();
     const watch = makeWatchFanout(backend);
     const first = holdNext();
-    const handle = watch("/repo", "workspace", vi.fn());
+    const handle = watch("/repo", "project", vi.fn());
     await first.entered;
     handle.dispose();
     const change = vi.fn();
-    const next = watch("/repo", "workspace", change);
+    const next = watch("/repo", "project", change);
     fire("/repo");
     first.allow();
     await next.ready;
@@ -145,10 +145,10 @@ describe("watch fanout", () => {
     const { backend, fire } = fakeBackend();
     backend.subscribe.mockRejectedValueOnce(new Error("listen failed"));
     const watch = makeWatchFanout(backend);
-    await expect(watch("/repo", "workspace", vi.fn()).ready).rejects.toThrow("listen failed");
+    await expect(watch("/repo", "project", vi.fn()).ready).rejects.toThrow("listen failed");
     expect(backend.start).not.toHaveBeenCalled();
     const change = vi.fn();
-    await watch("/repo", "workspace", change).ready;
+    await watch("/repo", "project", change).ready;
     fire("/repo");
     expect(change).toHaveBeenCalledOnce();
     expect(backend.stop).not.toHaveBeenCalled();
@@ -159,13 +159,13 @@ describe("watch fanout", () => {
     backend.start.mockRejectedValueOnce(new Error("no watchers left"));
     const watch = makeWatchFanout(backend);
     const cb = vi.fn();
-    const first = watch("/repo", "workspace", cb);
-    const second = watch("/repo", "workspace", cb);
+    const first = watch("/repo", "project", cb);
+    const second = watch("/repo", "project", cb);
     await expect(first.ready).rejects.toThrow("no watchers left");
     await expect(second.ready).rejects.toThrow("no watchers left");
     expect(backend.start).toHaveBeenCalledOnce();
 
-    await watch("/repo", "workspace", cb).ready;
+    await watch("/repo", "project", cb).ready;
     first.dispose();
     second.dispose();
     fire("/repo");
@@ -178,12 +178,12 @@ describe("watch fanout", () => {
     const { backend, fire, holdNext } = fakeBackend();
     const watch = makeWatchFanout({
       ...backend,
-      capture: async (_, scope) => ({ roots: scope === "workspace" ? ["/other"] : [] }),
+      capture: async (_, scope) => ({ roots: scope === "project" ? ["/other"] : [] }),
     });
     const start = holdNext();
     const refused = vi.fn();
     const allowed = vi.fn();
-    const first = watch("/repo", "workspace", refused);
+    const first = watch("/repo", "project", refused);
     const second = watch("/repo", "everywhere", allowed);
     const third = watch("/repo", "everywhere", allowed);
     await start.entered;
@@ -209,7 +209,7 @@ describe("watch fanout", () => {
     const a = vi.fn();
     const b = vi.fn();
     const first = watch("/repo", "everywhere", a);
-    const second = watch("/repo", "workspace", b);
+    const second = watch("/repo", "project", b);
     await start.entered;
     fire("/repo");
     expect(backend.start).toHaveBeenCalledOnce();
@@ -230,14 +230,14 @@ describe("watch fanout", () => {
     const { backend, fire, holdNext, stopped } = fakeBackend();
     const watch = makeWatchFanout({
       ...backend,
-      capture: async (_, scope) => ({ roots: scope === "workspace" ? ["/other"] : [] }),
+      capture: async (_, scope) => ({ roots: scope === "project" ? ["/other"] : [] }),
     });
     const active = vi.fn();
     const denied = vi.fn();
     const first = watch("/private", "everywhere", active);
     await first.ready;
     const join = holdNext();
-    const second = watch("/private", "workspace", denied);
+    const second = watch("/private", "project", denied);
     await join.entered;
     expect(backend.start).toHaveBeenLastCalledWith("/private", ["/other"], false, true);
     fire("/private");
@@ -265,7 +265,7 @@ describe("watch fanout", () => {
     const first = watch("/repo", "everywhere", vi.fn());
     await first.ready;
     const join = holdNext();
-    const second = watch("/repo", "workspace", vi.fn());
+    const second = watch("/repo", "project", vi.fn());
     await join.entered;
     first.dispose();
     join.deny(new Error("outside"));
@@ -280,7 +280,7 @@ describe("watch fanout", () => {
     const start = holdNext();
     const first = watch("/repo", "everywhere", vi.fn());
     const cb = vi.fn();
-    const abandoned = watch("/repo", "workspace", cb);
+    const abandoned = watch("/repo", "project", cb);
     await start.entered;
     abandoned.dispose();
     start.allow();
@@ -298,12 +298,12 @@ describe("watch fanout", () => {
     const first = watch("/repo", "everywhere", vi.fn());
     await first.ready;
     const join = holdNext();
-    const old = watch("/repo", "workspace", cb);
+    const old = watch("/repo", "project", cb);
     await join.entered;
     fire("/repo");
     first.dispose();
     old.dispose();
-    await watch("/repo", "workspace", cb).ready;
+    await watch("/repo", "project", cb).ready;
     join.deny(new Error("late"));
     await expect(old.ready).rejects.toThrow("late");
     old.dispose();
@@ -317,13 +317,13 @@ describe("watch fanout", () => {
     const check = vi.fn(async () => {});
     const watch = makeWatchFanout({
       ...backend,
-      capture: async (_, scope) => scope === "workspace" ? { roots: ["/repo"], check } : { roots: [] },
+      capture: async (_, scope) => scope === "project" ? { roots: ["/repo"], check } : { roots: [] },
     });
     const owner = vi.fn();
     await watch("/repo", "everywhere", owner).ready;
     const join = holdNext();
     const change = vi.fn();
-    const handle = watch("/repo", "workspace", change);
+    const handle = watch("/repo", "project", change);
     await join.entered;
     fire("/repo");
     check.mockRejectedValueOnce(new Error("revoked"));
@@ -344,7 +344,7 @@ describe("watch fanout", () => {
     });
     const delivered = signal();
     const change = vi.fn(delivered.resolve);
-    await watch("/repo", "workspace", change).ready;
+    await watch("/repo", "project", change).ready;
     const pending = signal();
     const latest = signal();
     const entered = signal();
@@ -363,7 +363,7 @@ describe("watch fanout", () => {
     expect(change).toHaveBeenCalledOnce();
   });
 
-  it("retires a revoked workspace watch on deck change without waiting for a file event", async () => {
+  it("retires a revoked project watch on deck change without waiting for a file event", async () => {
     const { backend, fire, stopped } = fakeBackend();
     const check = vi.fn(async () => {});
     const watch = makeWatchFanout({
@@ -371,7 +371,7 @@ describe("watch fanout", () => {
       capture: async () => ({ roots: ["/repo"], check }),
     });
     const change = vi.fn();
-    await watch("/repo", "workspace", change).ready;
+    await watch("/repo", "project", change).ready;
     check.mockRejectedValueOnce(new Error("revoked"));
     watch.rootsChanged();
     await stopped;

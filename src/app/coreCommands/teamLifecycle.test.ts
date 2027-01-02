@@ -1,7 +1,7 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, project } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { Team, Workspace } from "../../domain/deck";
+import type { Team, Project } from "../../domain/deck";
 import { refusalText } from "../../presentation/lifecycleWords";
 
 beforeEach(() => {
@@ -18,10 +18,10 @@ const CREATING: Team["location"] = {
   intent: { repo: "/repo", path: "/wt/docs", branch: "kd/docs", index: 2 },
 };
 
-/** Two teams in the active workspace: api, ready on its own worktree with a
+/** Two teams in the active project: api, ready on its own worktree with a
  * lead on it, and docs, wherever a case puts it. */
-const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }): Workspace =>
-  workspace({
+const teamed = (docs: Team["location"] = { kind: "attached", cwd: "/wt/docs" }): Project =>
+  project({
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
       { id: "team-2", name: "docs", location: docs },
@@ -35,7 +35,7 @@ describe("team process commands", () => {
     requestSuspendTeam.mockReturnValueOnce(false);
     for (const confirming of [false, true]) {
       expect(await registry.execute("team.suspend", { team: "api" }, PERSON)).toEqual({
-        ok: true, value: { workspaceId: "ws-1", teamId: "team-1", confirming },
+        ok: true, value: { projectId: "ws-1", teamId: "team-1", confirming },
       });
     }
     expect(requestSuspendTeam).toHaveBeenCalledWith("ws-1", "team-1");
@@ -46,18 +46,18 @@ describe("team process commands", () => {
     const members = [{ paneId: "p1", outcome: { kind: "resuming" as const } }];
     resumeTeam.mockResolvedValueOnce(members);
     expect(await registry.execute("team.resume", { team: "team-1" }, PERSON)).toEqual({
-      ok: true, value: { workspaceId: "ws-1", teamId: "team-1", members },
+      ok: true, value: { projectId: "ws-1", teamId: "team-1", members },
     });
     expect(resumeTeam).toHaveBeenCalledWith("ws-1", "team-1");
   });
 });
 
 describe("team.enter", () => {
-  it("puts the person inside the team it names — by name or id, in the active workspace when none is named", async () => {
+  it("puts the person inside the team it names — by name or id, in the active project when none is named", async () => {
     const { registry, activateTeam } = setup([teamed()]);
     const byName = await registry.execute("team.enter", { team: "API" }, PERSON);
-    expect(byName).toEqual({ ok: true, value: { workspaceId: "ws-1", teamId: "team-1" } });
-    const byId = await registry.execute("team.enter", { team: "team-2", workspace: "web" }, PERSON);
+    expect(byName).toEqual({ ok: true, value: { projectId: "ws-1", teamId: "team-1" } });
+    const byId = await registry.execute("team.enter", { team: "team-2", project: "web" }, PERSON);
     expect(byId.ok).toBe(true);
     expect(activateTeam.mock.calls).toEqual([
       ["ws-1", "team-1"],
@@ -65,19 +65,19 @@ describe("team.enter", () => {
     ]);
   });
 
-  it("enters a team in a workspace that is not the active one, when that workspace is named", async () => {
+  it("enters a team in a project that is not the active one, when that project is named", async () => {
     const { registry, activateTeam } = setup([
-      workspace({}),
-      workspace({
+      project({}),
+      project({
         id: "ws-2",
         name: "site",
         teams: [{ id: "team-9", name: "docs", location: { kind: "attached", cwd: "/wt/docs" } }],
       }),
     ]);
-    const result = await registry.execute("team.enter", { team: "docs", workspace: "site" }, PERSON);
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-2", teamId: "team-9" } });
+    const result = await registry.execute("team.enter", { team: "docs", project: "site" }, PERSON);
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-2", teamId: "team-9" } });
     expect(activateTeam).toHaveBeenCalledWith("ws-2", "team-9");
-    // And unnamed, the active workspace has no such team.
+    // And unnamed, the active project has no such team.
     const unnamed = await registry.execute("team.enter", { team: "docs" }, PERSON);
     expect(unnamed.ok).toBe(false);
   });
@@ -96,7 +96,7 @@ describe("team.rename", () => {
     const result = await registry.execute("team.rename", { team: "api", name: " platform " }, PERSON);
     expect(result).toEqual({
       ok: true,
-      value: { workspaceId: "ws-1", teamId: "team-1", name: "platform" },
+      value: { projectId: "ws-1", teamId: "team-1", name: "platform" },
     });
     expect(deck.renameTeam).toHaveBeenCalledWith("ws-1", "team-1", "platform");
   });
@@ -107,7 +107,7 @@ describe("team.rename", () => {
     // holds it after the call, which is all the answer promises.
     const { registry, deck } = setup([teamed()]);
     const respelled = await registry.execute("team.rename", { team: "api", name: "API" }, PERSON);
-    expect(respelled).toEqual({ ok: true, value: { workspaceId: "ws-1", teamId: "team-1", name: "API" } });
+    expect(respelled).toEqual({ ok: true, value: { projectId: "ws-1", teamId: "team-1", name: "API" } });
     const same = await registry.execute("team.rename", { team: "api", name: "api" }, PERSON);
     expect(same.ok).toBe(true);
     expect(deck.renameTeam).toHaveBeenCalledTimes(2);
@@ -132,7 +132,7 @@ describe("team.retry", () => {
     expect(result).toEqual({
       ok: true,
       value: {
-        workspaceId: "ws-1",
+        projectId: "ws-1",
         teamId: "team-2",
         worktree: { path: "/wt/docs", branch: "kd/docs" },
       },
@@ -167,7 +167,7 @@ describe("team.disband", () => {
     const { registry, previewClose, close } = setup([teamed()]);
     const folder = { repo: "/repo", path: "/wt/api", branch: null, stays: true };
     previewClose.mockResolvedValueOnce({ refusal: null, stops: ["p1"], folders: [folder], creations: [], lastOf: null });
-    const agent = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } } as const;
+    const agent = { kind: "external", client: "mcp", pane: { id: "p1", projectId: "ws-1", label: "Claude" } } as const;
     const result = await registry.execute("team.disband", { team: "api", deleteWorktree: true }, agent);
     expect(result).toMatchObject({ ok: true, value: { folder: { kept: true } } });
     // The machine is told of it all the same: it knows the folder too.
@@ -177,7 +177,7 @@ describe("team.disband", () => {
   it("called by an agent, does nothing when the machine would refuse it", async () => {
     const { registry, requestDisbandTeam, previewClose, close } = setup([teamed()]);
     previewClose.mockResolvedValueOnce({ refusal: { kind: "alreadyClosing" }, stops: [], folders: [], creations: [], lastOf: null });
-    const agent = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } } as const;
+    const agent = { kind: "external", client: "mcp", pane: { id: "p1", projectId: "ws-1", label: "Claude" } } as const;
     const result = await registry.execute("team.disband", { team: "api" }, agent);
     expect(result).toMatchObject({ ok: false, error: { message: refusalText({ kind: "alreadyClosing" }) } });
     expect(close).not.toHaveBeenCalled();
@@ -191,7 +191,7 @@ describe("team.disband", () => {
     expect(close).not.toHaveBeenCalled();
     expect(result).toEqual({
       ok: true,
-      value: { workspaceId: "ws-1", teamId: "team-1", name: "api", confirm: "dialog" },
+      value: { projectId: "ws-1", teamId: "team-1", name: "api", confirm: "dialog" },
     });
     expect(requestDisbandTeam).toHaveBeenCalledWith("ws-1", "team-1");
   });

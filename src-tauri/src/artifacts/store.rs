@@ -1,7 +1,7 @@
-//! The artifacts store: workspace-scoped persistence for fleet artifacts.
+//! The artifacts store: project-scoped persistence for fleet artifacts.
 //!
 //! Layout under the claimed root (`data_dir/artifacts/`):
-//! `ws/<workspaceId>/<slug>/manifest.json` + immutable version files named
+//! `ws/<projectId>/<slug>/manifest.json` + immutable version files named
 //! `v<n>.<html|md>` — the filename is DERIVED from the version number and
 //! the artifact's PINNED format; there is deliberately no `file` field in
 //! the manifest (nothing attacker-shaped is ever resolved — a hand-edited
@@ -32,7 +32,7 @@
 //! boundary is ever cached on the enabled state.
 //!
 //! A publish or a delete asks the commit gate under the data mutex: a write
-//! from a forgotten workspace, team or pane is refused. The workspace's drop
+//! from a forgotten project, team or pane is refused. The project's drop
 //! takes the same mutex, so a write already in lands before it and goes
 //! with it.
 
@@ -265,7 +265,7 @@ impl ArtifactsStore {
         now_ms: u64,
     ) -> StoreResult<PublishOutcome> {
         let source = source.into();
-        let workspace_id = source.workspace.as_str();
+        let project_id = source.project.as_str();
         self.with_gate(|root, data, gate| {
             let title = validate_title(request.title)?;
             // The stored state's own bounds, not just the wire's: these
@@ -287,10 +287,10 @@ impl ArtifactsStore {
             // EXPLICIT slug (absent for minted requests); suffix occupancy
             // is a directory probe.
             let existing = match request.slug {
-                Some(slug) => load_manifest(root, workspace_id, slug)?,
+                Some(slug) => load_manifest(root, project_id, slug)?,
                 None => None,
             };
-            let slug = resolve_slug(existing.as_ref(), &request, root, workspace_id)?;
+            let slug = resolve_slug(existing.as_ref(), &request, root, project_id)?;
             let slug = slug.as_str();
 
             let (outcome, mut manifest) = match existing {
@@ -320,7 +320,7 @@ impl ArtifactsStore {
                 }
             };
 
-            let dir = artifact_dir(root, workspace_id, slug);
+            let dir = artifact_dir(root, project_id, slug);
             fs::create_dir_all(&dir).map_err(|e| StoreError::new(format!("creating artifact directory failed: {e}")))?;
             let file_name = format!("v{}.{ext}", outcome.version, ext = manifest.format.extension());
             write_atomic(&dir.join(&file_name), &bytes)
@@ -349,32 +349,32 @@ impl ArtifactsStore {
     /// one — absence is normal operation here, never an error.
     pub fn versions(
         &self,
-        workspace_id: &str,
+        project_id: &str,
         slug: &str,
     ) -> StoreResult<Vec<VersionMeta>> {
         self.with_enabled(|root, _data| {
-            Ok(load_manifest(root, workspace_id, slug)?
+            Ok(load_manifest(root, project_id, slug)?
                 .map(|manifest| manifest.versions)
                 .unwrap_or_default())
         })
     }
 
-    /// List a workspace's artifacts — newest first by `updated_at`.
-    pub fn list(&self, workspace_id: &str) -> StoreResult<Vec<ArtifactMeta>> {
+    /// List a project's artifacts — newest first by `updated_at`.
+    pub fn list(&self, project_id: &str) -> StoreResult<Vec<ArtifactMeta>> {
         self.with_enabled(|root, _data| {
             let mut out = Vec::new();
-            for dir in sorted_dirs(&workspaces_root(root).join(workspace_id))? {
+            for dir in sorted_dirs(&projects_root(root).join(project_id))? {
                 let Some(slug) = dir.file_name().map(|n| n.to_string_lossy().into_owned()) else {
                     continue;
                 };
                 // A name that is not a safe slug is not an artifact: a
                 // quarantine aside (`sick.<ms>.quarantined`) or any junk
-                // dir an agent mkdir'd into the workspace — skipped, never
+                // dir an agent mkdir'd into the project — skipped, never
                 // propagated. One hostile dir must not brick the listing.
                 if require_slug(&slug).is_err() {
                     continue;
                 }
-                if let Some(manifest) = load_manifest(root, workspace_id, &slug)? {
+                if let Some(manifest) = load_manifest(root, project_id, &slug)? {
                     let last = manifest.versions.last();
                     out.push(ArtifactMeta {
                         id: slug,
@@ -395,12 +395,12 @@ impl ArtifactsStore {
     /// lives; a truncated half-artifact is worse than a pointer).
     pub fn read(
         &self,
-        workspace_id: &str,
+        project_id: &str,
         slug: &str,
         version: Option<u64>,
     ) -> StoreResult<ReadResult> {
         self.with_enabled(|root, _data| {
-            let manifest = load_manifest(root, workspace_id, slug)?
+            let manifest = load_manifest(root, project_id, slug)?
                 .ok_or_else(|| StoreError::refused(ArtifactFailure::ArtifactMissing))?;
             let n = version.unwrap_or_else(|| {
                 manifest.versions.last().map(|v| v.n).unwrap_or(1)
@@ -410,7 +410,7 @@ impl ArtifactsStore {
                 .iter()
                 .find(|v| v.n == n)
                 .ok_or_else(|| StoreError::refused(ArtifactFailure::VersionMissing))?;
-            let path = artifact_dir(root, workspace_id, slug)
+            let path = artifact_dir(root, project_id, slug)
                 .join(format!("v{}.{ext}", n, ext = manifest.format.extension()));
             // Size BEFORE read: a planted multi-GB version file would
             // allocate its whole body before the cap check — metadata is
@@ -467,12 +467,12 @@ impl ArtifactsStore {
         expected: Option<&str>,
     ) -> StoreResult<DeleteOutcome> {
         let source = source.into();
-        let workspace_id = source.workspace.as_str();
+        let project_id = source.project.as_str();
         self.with_gate(|root, data, gate| {
             let _guard = data.lock().expect("artifacts data poisoned");
             gate.admit(&source).map_err(|refused| StoreError::new(refused.to_string()))?;
-            let dir = artifact_dir(root, workspace_id, slug);
-            let manifest = load_manifest(root, workspace_id, slug)?;
+            let dir = artifact_dir(root, project_id, slug);
+            let manifest = load_manifest(root, project_id, slug)?;
             match manifest {
                 None => Ok(DeleteOutcome {
                     id: slug.to_string(),
@@ -503,8 +503,8 @@ impl ArtifactsStore {
         })
     }
 
-    /// Drop a workspace's whole store — called from workspace deletion
-    /// (the live workspace set is deck-model knowledge Rust cannot
+    /// Drop a project's whole store — called from project deletion
+    /// (the live project set is deck-model knowledge Rust cannot
     /// derive). Idempotent on absence. Takes the data guard like every
     /// other mutation: an unguarded drop racing a mid-write publish would
     /// let the publish RE-CREATE the directory after the drop removed it —
@@ -512,42 +512,42 @@ impl ArtifactsStore {
     ///
     /// The feature off is no reason to keep it: the toggle says whether the
     /// tools answer, the claim guards the data. Off, with nothing of the
-    /// workspace under `root`, there is nothing to drop; with something
+    /// project under `root`, there is nothing to drop; with something
     /// there, the store is claimed for the drop and let go after — under
     /// the lifecycle lock, so an enable in this process waits. Only a claim
     /// another copy holds, or a delete that fails, is said, to be asked
     /// again.
-    pub fn drop_workspace(&self, workspace_id: &str, root: &Path) -> StoreResult<()> {
+    pub fn drop_project(&self, project_id: &str, root: &Path) -> StoreResult<()> {
         // The id arrives as a raw invoke argument: the SAME wall every
-        // other workspace-id consumer applies (load_manifest's first act),
+        // other project-id consumer applies (load_manifest's first act),
         // or `../../x` would delete outside the store.
-        require_safe(workspace_id, "workspace id")?;
+        require_safe(project_id, "project id")?;
         let enabled = self.enabled.lock().expect("artifacts store poisoned");
         if let Some(state) = enabled.as_ref() {
             let _guard = state.data.lock().expect("artifacts data poisoned");
-            return remove_workspace(state._root.root(), workspace_id);
+            return remove_project(state._root.root(), project_id);
         }
-        let dir = workspaces_root(root).join(workspace_id);
+        let dir = projects_root(root).join(project_id);
         match fs::symlink_metadata(&dir) {
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(StoreError::new(format!("reading the artifact store for {workspace_id} failed: {e}"))),
+            Err(e) => return Err(StoreError::new(format!("reading the artifact store for {project_id} failed: {e}"))),
             Ok(_) => {}
         }
         // The lifecycle's door answers text, for its log: the claim's code
         // as it is.
         let _claimed =
             claim_within(root, ORDINARY_PATIENCE).map_err(|refusal| StoreError::new(format!("{:?}", refusal.refused(root))))?;
-        remove_workspace(root, workspace_id)
+        remove_project(root, project_id)
     }
 }
 
-/// A workspace's folder of the store at `root` goes; absent is gone.
-fn remove_workspace(root: &Path, workspace_id: &str) -> StoreResult<()> {
-    match fs::remove_dir_all(workspaces_root(root).join(workspace_id)) {
+/// A project's folder of the store at `root` goes; absent is gone.
+fn remove_project(root: &Path, project_id: &str) -> StoreResult<()> {
+    match fs::remove_dir_all(projects_root(root).join(project_id)) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         Err(e) => Err(StoreError::new(format!(
-            "dropping the artifact store for {workspace_id} failed: {e}"
+            "dropping the artifact store for {project_id} failed: {e}"
         ))),
     }
 }
@@ -558,10 +558,10 @@ const MANIFEST_FILE: &str = "manifest.json";
 // These re-read from disk per call (the H1 no-cache rule) and never
 // mutate — the server's whole read path is stateless against the store.
 
-/// One artifact's manifest by (workspace, slug) — the router's and the
+/// One artifact's manifest by (project, slug) — the router's and the
 /// keepalive tick's lookup. Absent/broken → None.
-pub fn manifest_for(root: &Path, ws: &str, slug: &str) -> Result<Option<Manifest>, String> {
-    manifest_for_inner(root, ws, slug).map_err(|e| e.detail)
+pub fn manifest_for(root: &Path, project: &str, slug: &str) -> Result<Option<Manifest>, String> {
+    manifest_for_inner(root, project, slug).map_err(|e| e.detail)
 }
 
 /// Is this artifact still there — one stat, no read, no parse.
@@ -578,30 +578,30 @@ pub fn manifest_for(root: &Path, ws: &str, slug: &str) -> Result<Option<Manifest
 /// question asked: the artifact was not removed. Corruption is found by
 /// every path that actually reads one, and quarantining is a write —
 /// which a keepalive thread has no business performing on a timer.
-pub fn artifact_exists(root: &Path, ws: &str, slug: &str) -> bool {
+pub fn artifact_exists(root: &Path, project: &str, slug: &str) -> bool {
     // The store's own door, as every other entry point: these strings
     // arrive from a subscription registry, and a path is built from them.
-    if require_safe(ws, "workspace id").is_err() || require_slug(slug).is_err() {
+    if require_safe(project, "project id").is_err() || require_slug(slug).is_err() {
         return false;
     }
-    fs::metadata(artifact_dir(root, ws, slug).join(MANIFEST_FILE))
+    fs::metadata(artifact_dir(root, project, slug).join(MANIFEST_FILE))
         .map(|meta| meta.is_file())
         .unwrap_or(false)
 }
 
-/// The ws scan (B3): every workspace's artifact under `slug`, for
-/// token-resolving an incoming request. O(workspaces) — a stated design.
-pub fn scan_workspaces(root: &Path, slug: &str) -> Result<Vec<(String, Manifest)>, String> {
+/// The project scan (B3): every project's artifact under `slug`, for
+/// token-resolving an incoming request. O(projects) — a stated design.
+pub fn scan_projects(root: &Path, slug: &str) -> Result<Vec<(String, Manifest)>, String> {
     let mut out = Vec::new();
-    for ws_dir in sorted_dirs(&workspaces_root(root)).map_err(|e| e.detail)? {
-        let ws = ws_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Per-workspace tolerance: one broken workspace skips (logged),
+    for project_dir in sorted_dirs(&projects_root(root)).map_err(|e| e.detail)? {
+        let project = project_dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        // Per-project tolerance: one broken project skips (logged),
         // the scan continues — a single bad directory must not 404
         // every artifact on the server.
-        match manifest_for_inner(root, &ws, slug) {
-            Ok(Some(manifest)) => out.push((ws, manifest)),
+        match manifest_for_inner(root, &project, slug) {
+            Ok(Some(manifest)) => out.push((project, manifest)),
             Ok(None) => {}
-            Err(e) => log::warn!("artifacts: scanning {ws:?} for {slug:?} skipped: {}", e.detail),
+            Err(e) => log::warn!("artifacts: scanning {project:?} for {slug:?} skipped: {}", e.detail),
         }
     }
     Ok(out)
@@ -611,12 +611,12 @@ pub fn scan_workspaces(root: &Path, slug: &str) -> Result<Vec<(String, Manifest)
 /// per-version 404 semantics).
 pub fn read_version_bytes(
     root: &Path,
-    ws: &str,
+    project: &str,
     slug: &str,
     manifest: &Manifest,
     n: u64,
 ) -> Option<Vec<u8>> {
-    let path = artifact_dir(root, ws, slug)
+    let path = artifact_dir(root, project, slug)
         .join(format!("v{}.{ext}", n, ext = manifest.format.extension()));
     // Cap-check via metadata BEFORE reading: the serve path draws the
     // same planted-huge-file line the inline read does (the FILE cap
@@ -638,14 +638,14 @@ pub struct IndexRow {
     pub token: String,
 }
 
-pub fn store_meta(root: &Path, ws: &str) -> Vec<IndexRow> {
+pub fn store_meta(root: &Path, project: &str) -> Vec<IndexRow> {
     let mut out = Vec::new();
-    let Ok(dirs) = sorted_dirs(&workspaces_root(root).join(ws)) else {
+    let Ok(dirs) = sorted_dirs(&projects_root(root).join(project)) else {
         return out;
     };
     for dir in dirs {
         let slug = dir.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        if let Ok(Some(manifest)) = manifest_for_inner(root, ws, &slug) {
+        if let Ok(Some(manifest)) = manifest_for_inner(root, project, &slug) {
             out.push(IndexRow {
                 id: slug,
                 title: manifest.title,
@@ -658,8 +658,8 @@ pub fn store_meta(root: &Path, ws: &str) -> Vec<IndexRow> {
     out
 }
 
-fn manifest_for_inner(root: &Path, ws: &str, slug: &str) -> StoreResult<Option<Manifest>> {
-    load_manifest(root, ws, slug)
+fn manifest_for_inner(root: &Path, project: &str, slug: &str) -> StoreResult<Option<Manifest>> {
+    load_manifest(root, project, slug)
 }
 
 #[derive(Debug)]
@@ -692,12 +692,12 @@ pub struct DeleteOutcome {
     pub created_at: Option<u64>,
 }
 
-fn workspaces_root(root: &Path) -> PathBuf {
+fn projects_root(root: &Path) -> PathBuf {
     root.join("ws")
 }
 
-fn artifact_dir(root: &Path, workspace_id: &str, slug: &str) -> PathBuf {
-    workspaces_root(root).join(workspace_id).join(slug)
+fn artifact_dir(root: &Path, project_id: &str, slug: &str) -> PathBuf {
+    projects_root(root).join(project_id).join(slug)
 }
 
 /// The SLUG wall — the grammar `^[a-z0-9-]{1,64}$`, and its one home.
@@ -745,12 +745,12 @@ fn sorted_dirs(dir: &Path) -> StoreResult<Vec<PathBuf>> {
 /// Absent = None (absence, not corruption).
 fn load_manifest(
     root: &Path,
-    workspace_id: &str,
+    project_id: &str,
     slug: &str,
 ) -> StoreResult<Option<Manifest>> {
-    require_safe(workspace_id, "workspace id")?;
+    require_safe(project_id, "project id")?;
     require_slug(slug)?;
-    let dir = artifact_dir(root, workspace_id, slug);
+    let dir = artifact_dir(root, project_id, slug);
     let path = dir.join(MANIFEST_FILE);
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
@@ -824,8 +824,8 @@ fn remove_dir_all_best_effort(dir: &Path) -> StoreResult<()> {
 }
 
 /// The mint path's occupancy probe.
-fn slug_occupied(root: &Path, workspace_id: &str, slug: &str) -> bool {
-    artifact_dir(root, workspace_id, slug).join(MANIFEST_FILE).exists()
+fn slug_occupied(root: &Path, project_id: &str, slug: &str) -> bool {
+    artifact_dir(root, project_id, slug).join(MANIFEST_FILE).exists()
 }
 
 /// Resolve the publish slug: explicit slugs are validated and used as
@@ -837,7 +837,7 @@ fn resolve_slug<'a>(
     existing: Option<&Manifest>,
     request: &PublishRequest<'a>,
     root: &Path,
-    workspace_id: &str,
+    project_id: &str,
 ) -> StoreResult<String> {
     if let Some(explicit) = request.slug {
         require_slug(explicit)?;
@@ -861,7 +861,7 @@ fn resolve_slug<'a>(
             cut.trim_end_matches('-').to_string()
         };
         let candidate = format!("{head}{suffix}");
-        if !slug_occupied(root, workspace_id, &candidate) {
+        if !slug_occupied(root, project_id, &candidate) {
             return Ok(candidate);
         }
     }
@@ -1090,9 +1090,9 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_source_neither_publishes_nor_deletes_and_its_workspace_drop_takes_what_came_before() {
+    fn a_forgotten_source_neither_publishes_nor_deletes_and_its_project_drop_takes_what_came_before() {
         let (store, _dir, root, forget) = store_with_gate("gate");
-        let pane = |id: &str| Source { workspace: WS.into(), team: None, pane: Some(id.into()) };
+        let pane = |id: &str| Source { project: PROJECT.into(), team: None, pane: Some(id.into()) };
         store.publish(pane("pane-1"), content_request(Some("kept"), b"<p/>"), 1000).unwrap();
         forget.forget("pane-1");
         let refused = store.publish(pane("pane-1"), content_request(Some("late"), b"<p/>"), 2000).unwrap_err();
@@ -1101,14 +1101,14 @@ mod tests {
         assert!(!root.join("ws/ws-1/late").exists(), "nothing of the refused write");
         assert!(store.publish(pane("pane-2"), content_request(Some("other"), b"<p/>"), 3000).is_ok(), "a teammate writes on");
 
-        forget.forget(WS);
-        assert!(store.publish(WS, content_request(Some("after"), b"<p/>"), 4000).is_err());
-        store.drop_workspace(WS, &root).unwrap();
+        forget.forget(PROJECT);
+        assert!(store.publish(PROJECT, content_request(Some("after"), b"<p/>"), 4000).is_err());
+        store.drop_project(PROJECT, &root).unwrap();
         assert!(!root.join("ws/ws-1").exists());
     }
 
-    /// Every publish in these tests belongs to the same workspace.
-    const WS: &str = "ws-1";
+    /// Every publish in these tests belongs to the same project.
+    const PROJECT: &str = "ws-1";
 
     fn content_request<'a>(slug: Option<&'a str>, content: &'a [u8]) -> PublishRequest<'a> {
         PublishRequest {
@@ -1126,7 +1126,7 @@ mod tests {
     fn roundtrip_publish_manifest_list_read() {
         let (store, _dir, root) = store_with_root("roundtrip");
         let out = store
-            .publish(WS, content_request(Some("auth-flow"), b"<h1>v1</h1>"), 1000)
+            .publish(PROJECT, content_request(Some("auth-flow"), b"<h1>v1</h1>"), 1000)
             .unwrap();
         assert_eq!((out.slug.as_str(), out.version, out.is_new), ("auth-flow", 1, true));
 
@@ -1152,8 +1152,8 @@ mod tests {
     #[test]
     fn republish_appends_rather_than_replacing() {
         let (store, _dir, _root) = store_with_root("append");
-        store.publish(WS, content_request(Some("x"), b"one"), 1000).unwrap();
-        let out = store.publish(WS, content_request(Some("x"), b"two"), 2000).unwrap();
+        store.publish(PROJECT, content_request(Some("x"), b"one"), 1000).unwrap();
+        let out = store.publish(PROJECT, content_request(Some("x"), b"two"), 2000).unwrap();
         assert_eq!((out.version, out.is_new), (2, false));
         let list = store.list("ws-1").unwrap();
         assert_eq!(list[0].version_count, 2);
@@ -1164,9 +1164,9 @@ mod tests {
     fn mint_retries_past_a_stranger_canvas() {
         let (store, _dir, _root) = store_with_root("mint");
         // Someone else holds auth-flow; a minted title derives the same base.
-        store.publish(WS, content_request(Some("auth-flow"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("auth-flow"), b"<p/>"), 1000).unwrap();
         let out = store
-            .publish(WS, content_request(None, b"<p/>"), 2000)
+            .publish(PROJECT, content_request(None, b"<p/>"), 2000)
             .unwrap();
         assert_eq!(out.slug, "auth-flow-2");
         assert!(out.is_new);
@@ -1175,7 +1175,7 @@ mod tests {
     #[test]
     fn delete_is_idempotent_whole_dir_and_informative() {
         let (store, _dir, root) = store_with_root("delete");
-        store.publish(WS, content_request(Some("gone"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("gone"), b"<p/>"), 1000).unwrap();
         let first = store.delete("ws-1", "gone", None).unwrap();
         assert!(first.deleted);
         assert_eq!(first.version_count, Some(1));
@@ -1196,9 +1196,9 @@ mod tests {
     fn delete_reports_the_whole_chain_it_removed() {
         let (store, _dir, _root) = store_with_root("delete-chain");
         for at in [1000, 2000, 3000] {
-            store.publish(WS, content_request(Some("chain"), b"<p/>"), at).unwrap();
+            store.publish(PROJECT, content_request(Some("chain"), b"<p/>"), at).unwrap();
         }
-        let out = store.delete(WS, "chain", None).unwrap();
+        let out = store.delete(PROJECT, "chain", None).unwrap();
         assert_eq!(
             (out.deleted, out.version_count, out.created_at),
             (true, Some(3), Some(1000))
@@ -1258,14 +1258,14 @@ mod tests {
         let over = "x".repeat(TITLE_MAX + 1);
         for title in ["", over.as_str()] {
             let request = PublishRequest { title, ..content_request(None, b"<p/>") };
-            let err = store.publish(WS, request, 1000).expect_err("refused");
+            let err = store.publish(PROJECT, request, 1000).expect_err("refused");
             assert!(err.detail.contains("title"), "{title:?}: {err:?}");
         }
-        assert!(store.list(WS).unwrap().is_empty(), "nothing was written");
+        assert!(store.list(PROJECT).unwrap().is_empty(), "nothing was written");
 
         let widest = "é".repeat(TITLE_MAX);
         let request = PublishRequest { title: &widest, ..content_request(None, b"<p/>") };
-        assert!(store.publish(WS, request, 1000).is_ok(), "{TITLE_MAX} chars fit");
+        assert!(store.publish(PROJECT, request, 1000).is_ok(), "{TITLE_MAX} chars fit");
     }
 
     #[test]
@@ -1276,11 +1276,11 @@ mod tests {
         // name. Only a compare INSIDE the guard can tell, because
         // whatever the asker read is already the past.
         let (store, _dir, root) = store_with_root("conditional");
-        store.publish(WS, content_request(Some("draft"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("draft"), b"<p/>"), 1000).unwrap();
         let asked_about = store.list("ws-1").unwrap()[0].generation.clone();
 
         store.delete("ws-1", "draft", None).unwrap();
-        store.publish(WS, content_request(Some("draft"), b"<p/>"), 3000).unwrap();
+        store.publish(PROJECT, content_request(Some("draft"), b"<p/>"), 3000).unwrap();
 
         let refused = store.delete("ws-1", "draft", Some(&asked_about));
         assert!(refused.is_err(), "the answer was about the artifact that is gone");
@@ -1308,8 +1308,8 @@ mod tests {
     #[test]
     fn versions_read_oldest_first_and_absence_is_an_empty_history() {
         let (store, _dir, _root) = store_with_root("history");
-        store.publish(WS, content_request(Some("doc"), b"<p>1</p>"), 1000).unwrap();
-        store.publish(WS, content_request(Some("doc"), b"<p>2</p>"), 2000).unwrap();
+        store.publish(PROJECT, content_request(Some("doc"), b"<p>1</p>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("doc"), b"<p>2</p>"), 2000).unwrap();
 
         let history = store.versions("ws-1", "doc").unwrap();
         assert_eq!(history.iter().map(|v| v.n).collect::<Vec<_>>(), vec![1, 2]);
@@ -1327,7 +1327,7 @@ mod tests {
         // in the OLD shape — raw JSON with the fields this store stopped
         // writing — rather than by knowing how serde behaves.
         let (store, _dir, root) = store_with_root("legacy-shape");
-        store.publish(WS, content_request(Some("old"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("old"), b"<p/>"), 1000).unwrap();
         let path = root.join("ws/ws-1/old/manifest.json");
         let mut manifest: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -1344,9 +1344,9 @@ mod tests {
     #[test]
     fn delete_then_republish_is_resurrection() {
         let (store, _dir, _root) = store_with_root("resurrect");
-        let first = store.publish(WS, content_request(Some("phoenix"), b"<p/>"), 1000).unwrap();
+        let first = store.publish(PROJECT, content_request(Some("phoenix"), b"<p/>"), 1000).unwrap();
         store.delete("ws-1", "phoenix", None).unwrap();
-        let second = store.publish(WS, content_request(Some("phoenix"), b"<p/>"), 3000).unwrap();
+        let second = store.publish(PROJECT, content_request(Some("phoenix"), b"<p/>"), 3000).unwrap();
         assert!(second.is_new, "resurrection is a first publish");
         assert_eq!(second.version, 1);
         assert_ne!(first.token, second.token, "fresh token, old URLs die");
@@ -1355,25 +1355,25 @@ mod tests {
     #[test]
     fn malformed_manifest_quarantines_never_crashes() {
         let (store, _dir, root) = store_with_root("quarantine");
-        store.publish(WS, content_request(Some("sick"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 1000).unwrap();
         std::fs::write(root.join("ws/ws-1/sick/manifest.json"), b"{ not json").unwrap();
         // The artifact 404s (absence), the store keeps working.
         let list = store.list("ws-1").unwrap();
         assert!(list.iter().all(|a| a.id != "sick"));
         assert!(store.read("ws-1", "sick", None).is_err());
         // And a new publish under the same slug resurrects cleanly.
-        let out = store.publish(WS, content_request(Some("sick"), b"<p/>"), 2000).unwrap();
+        let out = store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 2000).unwrap();
         assert!(out.is_new);
     }
 
     #[test]
     fn manual_rm_leaves_normal_operation() {
         let (store, _dir, root) = store_with_root("rm-rf");
-        store.publish(WS, content_request(Some("a"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
         std::fs::remove_file(root.join("ws/ws-1/a/manifest.json")).unwrap();
         // Absent manifest = absence: list empty, publish recreates.
         assert!(store.list("ws-1").unwrap().is_empty());
-        let out = store.publish(WS, content_request(Some("a"), b"<p/>"), 2000).unwrap();
+        let out = store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 2000).unwrap();
         assert!(out.is_new);
     }
 
@@ -1386,7 +1386,7 @@ mod tests {
             let store = Arc::clone(&store);
             handles.push(std::thread::spawn(move || {
                 store
-                    .publish(WS, content_request(Some("race"), b"<p/>"), 1000 + i)
+                    .publish(PROJECT, content_request(Some("race"), b"<p/>"), 1000 + i)
                     .unwrap()
             }));
         }
@@ -1399,31 +1399,31 @@ mod tests {
     }
 
     #[test]
-    fn drop_workspace_is_total_and_idempotent() {
+    fn drop_project_is_total_and_idempotent() {
         let (store, _dir, root) = store_with_root("drop");
-        store.publish(WS, content_request(Some("a"), b"<p/>"), 1000).unwrap();
-        store.drop_workspace("ws-1", &root).unwrap();
+        store.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
+        store.drop_project("ws-1", &root).unwrap();
         assert!(!root.join("ws/ws-1").exists());
-        store.drop_workspace("ws-1", &root).unwrap(); // absent is fine
+        store.drop_project("ws-1", &root).unwrap(); // absent is fine
     }
 
-    /// Off is no reason to keep a closed workspace's artifacts, nor to owe
+    /// Off is no reason to keep a closed project's artifacts, nor to owe
     /// their drop: nothing there is nothing to drop, and no store is made
     /// for it; something there goes under the claim, taken for the drop and
     /// let go, so turning the feature on right after works.
     #[test]
-    fn a_store_that_is_off_drops_a_workspace_all_the_same() {
+    fn a_store_that_is_off_drops_a_project_all_the_same() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("artifacts");
         let off = ArtifactsStore::default();
-        off.drop_workspace(WS, &root).unwrap();
+        off.drop_project(PROJECT, &root).unwrap();
         assert!(!root.exists(), "no store is made to drop nothing from");
 
         let on = ArtifactsStore::default();
         on.enable(&root, Forget::default().gate()).unwrap();
-        on.publish(WS, content_request(Some("a"), b"<p/>"), 1000).unwrap();
+        on.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
         on.disable();
-        off.drop_workspace(WS, &root).unwrap();
+        off.drop_project(PROJECT, &root).unwrap();
         assert!(!root.join("ws/ws-1").exists());
         off.enable(&root, Forget::default().gate()).expect("the drop let its claim go");
     }
@@ -1433,20 +1433,20 @@ mod tests {
     #[test]
     fn a_store_that_is_off_does_not_drop_under_another_copys_claim() {
         let (other, _dir, root) = store_with_root("held");
-        other.publish(WS, content_request(Some("a"), b"<p/>"), 1000).unwrap();
+        other.publish(PROJECT, content_request(Some("a"), b"<p/>"), 1000).unwrap();
         let off = ArtifactsStore::default();
-        assert!(off.drop_workspace(WS, &root).is_err());
+        assert!(off.drop_project(PROJECT, &root).is_err());
         assert!(root.join("ws/ws-1").exists());
     }
 
     #[test]
     fn missing_artifact_version_and_version_file_have_distinct_public_codes() {
         let (store, _dir, root) = store_with_root("read-codes");
-        let read = |version| store.read(WS, "private-slug", version).unwrap_err().code;
+        let read = |version| store.read(PROJECT, "private-slug", version).unwrap_err().code;
         assert_eq!(read(Some(2)), ArtifactFailure::ArtifactMissing);
-        store.publish(WS, content_request(Some("private-slug"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("private-slug"), b"<p/>"), 1000).unwrap();
         assert_eq!(read(Some(2)), ArtifactFailure::VersionMissing);
-        fs::remove_file(artifact_dir(&root, WS, "private-slug").join("v1.html")).unwrap();
+        fs::remove_file(artifact_dir(&root, PROJECT, "private-slug").join("v1.html")).unwrap();
         assert_eq!(read(None), ArtifactFailure::VersionFileMissing);
         assert_eq!(
             serde_json::to_value(read(Some(1))).unwrap(),
@@ -1504,7 +1504,7 @@ mod tests {
             message: None,
             cwd: Some(boundary.to_str().unwrap()),
         };
-        store.publish(WS, ok_request, 1000).unwrap();
+        store.publish(PROJECT, ok_request, 1000).unwrap();
 
         let other = tempfile::tempdir().unwrap();
         let secret = other.path().join("secret.html");
@@ -1534,7 +1534,7 @@ mod tests {
             message: None,
             cwd: Some(boundary.to_str().unwrap()),
         };
-        let err = store.publish(WS, escape_request, 2000).unwrap_err();
+        let err = store.publish(PROJECT, escape_request, 2000).unwrap_err();
         assert_eq!(err.code, ArtifactFailure::SourceOutside);
 
         // No boundary + the path arm = refusal with the remedy (the
@@ -1548,7 +1548,7 @@ mod tests {
             message: None,
             cwd: None,
         };
-        let err = store.publish(WS, no_cwd_request, 3000).unwrap_err();
+        let err = store.publish(PROJECT, no_cwd_request, 3000).unwrap_err();
         assert!(err.detail.contains("needs a pane cwd"), "no-boundary refusal: {}", err.detail);
 
         // Wrong extension vs declared format: refused.
@@ -1563,7 +1563,7 @@ mod tests {
             message: None,
             cwd: Some(boundary.to_str().unwrap()),
         };
-        let err = store.publish(WS, wrong_request, 4000).unwrap_err();
+        let err = store.publish(PROJECT, wrong_request, 4000).unwrap_err();
         assert_eq!(err.code, ArtifactFailure::Format);
 
         // The store's own root is not a publishable source.
@@ -1579,7 +1579,7 @@ mod tests {
             message: None,
             cwd: Some(root.to_str().unwrap()),
         };
-        let err = store.publish(WS, self_request, 5000).unwrap_err();
+        let err = store.publish(PROJECT, self_request, 5000).unwrap_err();
         assert!(err.detail.contains("not a publishable source"), "store wall: {}", err.detail);
 
         // Oversized file: refused.
@@ -1594,20 +1594,20 @@ mod tests {
             message: None,
             cwd: Some(boundary.to_str().unwrap()),
         };
-        let err = store.publish(WS, big_request, 6000).unwrap_err();
+        let err = store.publish(PROJECT, big_request, 6000).unwrap_err();
         assert!(err.detail.contains("cap"), "file cap: {}", err.detail);
     }
 
     #[test]
     fn a_crash_orphan_version_file_is_overwritten_by_the_next_publish() {
         let (store, _dir, root) = store_with_root("orphan");
-        store.publish(WS, content_request(Some("o"), b"one"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("o"), b"one"), 1000).unwrap();
         // A crash between the version write and the manifest write leaves
         // v2.html orphaned; the next publish computes v2 again and its
         // bytes replace the orphan's.
         std::fs::write(root.join("ws/ws-1/o/v2.html"), b"orphan bytes").unwrap();
         let out = store
-            .publish(WS, content_request(Some("o"), b"real two"), 2000)
+            .publish(PROJECT, content_request(Some("o"), b"real two"), 2000)
             .unwrap();
         assert_eq!(out.version, 2);
         let body = std::fs::read(root.join("ws/ws-1/o/v2.html")).unwrap();
@@ -1617,7 +1617,7 @@ mod tests {
     #[test]
     fn an_empty_versions_manifest_quarantines_strictly() {
         let (store, _dir, root) = store_with_root("empty-versions");
-        store.publish(WS, content_request(Some("phantom"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("phantom"), b"<p/>"), 1000).unwrap();
         let manifest_path = root.join("ws/ws-1/phantom/manifest.json");
         let raw = std::fs::read_to_string(&manifest_path).unwrap();
         let mut doc: serde_json::Value = serde_json::from_str(&raw).unwrap();
@@ -1632,7 +1632,7 @@ mod tests {
     #[test]
     fn listing_survives_quarantine_siblings_and_junk_dirs() {
         let (store, _dir, root) = store_with_root("junk");
-        store.publish(WS, content_request(Some("live"), b"<p/>"), 1000).unwrap();
+        store.publish(PROJECT, content_request(Some("live"), b"<p/>"), 1000).unwrap();
         // A quarantined aside (dotted name) and a junk dir an agent
         // mkdir'd — neither bricks the listing.
         std::fs::create_dir_all(root.join("ws/ws-1/sick.123.quarantined")).unwrap();
@@ -1642,11 +1642,11 @@ mod tests {
         assert_eq!(list[0].id, "live");
         // And the malformed-manifest flow specifically: quarantine, then
         // list AGAIN (the bricked-list regression), then recover.
-        store.publish(WS, content_request(Some("sick"), b"<p/>"), 2000).unwrap();
+        store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 2000).unwrap();
         std::fs::write(root.join("ws/ws-1/sick/manifest.json"), b"{ not json").unwrap();
         let _ = store.read("ws-1", "sick", None);
         store.list("ws-1").unwrap(); // <-- used to brick forever
-        let out = store.publish(WS, content_request(Some("sick"), b"<p/>"), 3000).unwrap();
+        let out = store.publish(PROJECT, content_request(Some("sick"), b"<p/>"), 3000).unwrap();
         assert!(out.is_new);
         let list = store.list("ws-1").unwrap();
         assert!(list.iter().any(|a| a.id == "sick"));
@@ -1806,10 +1806,10 @@ mod tests {
         let (store, _dir, _root) = store_with_root("cap");
         let at_cap = vec![b'x'; CONTENT_CAP_BYTES];
         let ok = content_request(Some("cap"), &at_cap);
-        store.publish(WS, ok, 1000).unwrap();
+        store.publish(PROJECT, ok, 1000).unwrap();
         let over_cap = vec![b'x'; CONTENT_CAP_BYTES + 1];
         let over = content_request(Some("cap2"), &over_cap);
-        let err = store.publish(WS, over, 2000).unwrap_err();
+        let err = store.publish(PROJECT, over, 2000).unwrap_err();
         assert!(err.detail.contains("cap"), "content cap: {}", err.detail);
     }
 
@@ -1828,7 +1828,7 @@ mod tests {
             message: None,
             cwd: Some(dir.path().to_str().unwrap()),
         };
-        store.publish(WS, request, 1000).unwrap();
+        store.publish(PROJECT, request, 1000).unwrap();
         match store.read("ws-1", "big-artifact", None).unwrap() {
             ReadResult::OverCap { note, size, .. } => {
                 assert!(note.contains("browser"), "note points at the durable forms: {note}");

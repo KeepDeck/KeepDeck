@@ -2,14 +2,14 @@
  * What the archive confirm says — decided apart from the dialog that paints
  * it. The person sees, before anything stops: how many agents stop and how
  * many are already suspended (and stay so), what happens to a remote one,
- * that nothing of the workspace is deleted, and where to find it again.
+ * that nothing of the project is deleted, and where to find it again.
  *
  * How many agents stop is the lifecycle machine's to say — its preview of
  * the archive names them, every local agent a parked or never-started one
  * too — not a reading of what is running. The ones already suspended and the
  * remote ones are the panes' own facts.
  */
-import { remoteEndpointOf, type Workspace } from "../domain/deck";
+import { remoteEndpointOf, type Project } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import { intentOutcomeText } from "./lifecycleWords";
 import { byCount } from "./countWords";
@@ -46,12 +46,12 @@ function agentsSentence(stopping: number, suspended: number, detached: number): 
   return parts.join(" ");
 }
 
-/** The confirm for archiving `ws`, which stops `stopping` agents. */
-export function archiveConfirmView(ws: Workspace, stopping: number): ArchiveConfirmView {
-  const suspended = ws.panes.filter((pane) => pane.idle?.reason === "suspended").length;
-  const detached = ws.panes.filter((pane) => remoteEndpointOf(pane) !== null).length;
+/** The confirm for archiving `project`, which stops `stopping` agents. */
+export function archiveConfirmView(project: Project, stopping: number): ArchiveConfirmView {
+  const suspended = project.panes.filter((pane) => pane.idle?.reason === "suspended").length;
+  const detached = project.panes.filter((pane) => remoteEndpointOf(pane) !== null).length;
   return {
-    title: `Archive project “${ws.name}”?`,
+    title: `Archive project “${project.name}”?`,
     message: [
       `${agentsSentence(stopping, suspended, detached)} Restore brings the project back with its agents still stopped; each conversation resumes where it stopped when you resume it, if its agent can.`,
       "Teams, worktrees and branches, the board, artifacts, MCP servers and session history are kept — nothing of the project is deleted.",
@@ -64,7 +64,7 @@ export function archiveConfirmView(ws: Workspace, stopping: number): ArchiveConf
 
 /** What a refused archive says, or null when there is nothing to say: an
  * archive the machine took on, or one already done elsewhere, needs no
- * word. A refusal of its own the archive says of the workspace by name;
+ * word. A refusal of its own the archive says of the project by name;
  * any other, in the machine's words. */
 export function archiveRefusalText(outcome: IntentOutcome, name: string): string | null {
   if (outcome.kind !== "refused") return intentOutcomeText(outcome);

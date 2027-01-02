@@ -125,7 +125,7 @@ fn watch(watchers: &HeadWatchers, path: String, deliver: impl Fn(HeadEvent) + Se
     Ok(())
 }
 
-/// Stop watching a worktree (pane closed / workspace gone). Unknown paths are
+/// Stop watching a worktree (pane closed / project gone). Unknown paths are
 /// a no-op — the close flow may race a failed registration.
 #[tauri::command]
 pub fn worktree_unwatch(watchers: State<HeadWatchers>, path: String) {

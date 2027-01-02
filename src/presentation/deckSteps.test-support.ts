@@ -1,6 +1,6 @@
-import { initialDeckState, type DeckAction, type DeckState, type WorkspaceView } from "../domain/deck";
+import { initialDeckState, type DeckAction, type DeckState, type ProjectView } from "../domain/deck";
 import { team } from "../domain/deck/reducer.testSupport";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { deckTransition } from "./stage/selection";
 
 /** A deck on the real transition (`deckTransition`, as the deck's store
@@ -11,19 +11,19 @@ export interface ReducedDeck {
 }
 
 /**
- * One workspace, ws-1, on screen: three panes on team-1, which is open — or,
+ * One project, ws-1, on screen: three panes on team-1, which is open — or,
  * `apart`, pane-2 on a team of its own, team-2, with team-1 (pane-1 and
  * pane-3) still the open one. Three, so a maximize on team-1 still stands
  * with one of them off the grid: a grid of one shows no maximize.
  */
-export function deckWith(view: WorkspaceView = {}, apart = false): ReducedDeck {
+export function deckWith(view: ProjectView = {}, apart = false): ReducedDeck {
   let state: DeckState = {
     ...initialDeckState,
-    workspaces: [
+    projects: [
       {
         id: "ws-1",
-        instance: createWorkspaceInstance(),
-        name: "Workspace",
+        instance: createProjectInstance(),
+        name: "Project",
         folders: [{ id: "root", path: "/tmp" }],
         worktreeBaseDir: null,
         teams: apart ? [team("team-1"), team("team-2")] : [team("team-1")],
@@ -35,7 +35,7 @@ export function deckWith(view: WorkspaceView = {}, apart = false): ReducedDeck {
       },
     ],
     activeId: "ws-1",
-    viewByWs: { "ws-1": { teamOpen: "team-1", ...view } },
+    viewByProject: { "ws-1": { teamOpen: "team-1", ...view } },
   };
   return {
     getSnapshot: () => state,

@@ -1,4 +1,4 @@
-//! The board machine: one instance per workspace board, the one writer of
+//! The board machine: one instance per project board, the one writer of
 //! it (artifact `board-machine`, §4–§6). It reads the board from the store,
 //! decides every intent on it whole, and answers each once the write that
 //! carries it has landed or not.
@@ -91,13 +91,13 @@ pub struct Facts {
     pub store: Store,
     /// Rises with every replacement of the store's file.
     pub generation: u64,
-    /// The workspace's live teams; `None` while there is no such fact, and
+    /// The project's live teams; `None` while there is no such fact, and
     /// then no team's tasks are touched.
     pub teams: Option<BTreeSet<String>>,
     /// Closing is a write barrier. Absence from a confirmed roster releases tasks.
     pub leaving: BTreeSet<String>,
     pub observed_at: i64,
-    /// The lifecycle forgot the workspace.
+    /// The lifecycle forgot the project.
     pub forgotten: bool,
 }
 
@@ -123,7 +123,7 @@ impl Landing {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Confirmed {
     pub board: Board,
-    /// The store's own id of the board — never the workspace's, which is
+    /// The store's own id of the board — never the project's, which is
     /// used again; none while the store holds no row of it.
     pub id: Option<String>,
     /// The store's revision of the board.
@@ -248,7 +248,7 @@ pub enum Stage {
     /// stage stays, so callers hear the same and nothing else changes.
     Unreadable { fault: LoadFault, attempt: u32, reading: bool },
     Ready(Box<Held>),
-    /// The workspace was forgotten: the board's rows are being deleted.
+    /// The project was forgotten: the board's rows are being deleted.
     Forgetting(Box<Forgetting>),
     /// The last stage: the registry lets the instance go.
     Done { why: Ended },
@@ -267,9 +267,9 @@ impl Stage {
 /// Why a board's life ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ended {
-    /// The workspace was forgotten, and the board never read.
+    /// The project was forgotten, and the board never read.
     Forgotten,
-    /// The workspace was forgotten, and the board's rows deleted.
+    /// The project was forgotten, and the board's rows deleted.
     Dropped,
 }
 
@@ -278,7 +278,7 @@ pub enum Ended {
 pub enum Start {
     Open,
     /// Started for a forget: it goes to forgetting at once, though the
-    /// workspace is already forgotten when it does. The command comes as a
+    /// project is already forgotten when it does. The command comes as a
     /// `Forget` of its own, which its caller can wait on; the rows are
     /// deleted once it has, so there is always a command to hear how.
     Forget,
@@ -287,7 +287,7 @@ pub enum Start {
 /// One board's machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct State {
-    pub ws: String,
+    pub project: String,
     /// Which birth of the board this is; the registry numbers them.
     pub life: u64,
     /// The app's run.
@@ -302,15 +302,15 @@ pub struct State {
 }
 
 impl State {
-    /// An instance started for `start`. A forgotten workspace's board is not
+    /// An instance started for `start`. A forgotten project's board is not
     /// read: an ordinary ask cannot bring a forgotten board back.
-    pub fn start(start: Start, ws: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
+    pub fn start(start: Start, project: impl Into<String>, life: u64, run: impl Into<String>, facts: Facts) -> State {
         let stage = match start {
             Start::Forget => Stage::Forgetting(Box::new(forget::started(Vec::new()))),
             Start::Open if facts.forgotten => Stage::Done { why: Ended::Forgotten },
             Start::Open => Stage::Loading { attempt: 0 },
         };
-        State { ws: ws.into(), life, run: run.into(), facts, stage, writes: 0, notices: Vec::new() }
+        State { project: project.into(), life, run: run.into(), facts, stage, writes: 0, notices: Vec::new() }
     }
 }
 
@@ -370,9 +370,9 @@ pub enum Event {
     Loaded { generation: u64, attempt: u32, read: Read },
     /// The store's state and generation, as its housekeeping last said.
     StoreFacts { store: Store, generation: u64 },
-    /// The workspace's live teams and whether it is forgotten, as the
+    /// The project's live teams and whether it is forgotten, as the
     /// lifecycle last said.
-    WorkspaceFacts { teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool },
+    ProjectFacts { teams: Option<BTreeSet<String>>, leaving: BTreeSet<String>, observed_at: i64, forgotten: bool },
     /// The write `id` by `attempt` went `outcome`, under `generation`.
     Wrote { id: String, attempt: u32, generation: u64, outcome: WriteOutcome },
     /// The pause after the write's unknown outcome is over.
@@ -383,7 +383,7 @@ pub enum Event {
     LoadDue { attempt: u32 },
     /// The board read again under `generation`, by the read `attempt`.
     Reread { generation: u64, attempt: u32, read: Read },
-    /// The lifecycle forgot the workspace and asks its board gone.
+    /// The lifecycle forgot the project and asks its board gone.
     Forget { command: CommandId },
     /// The delete `attempt` under `generation` went `result`.
     Dropped { generation: u64, attempt: u32, result: Result<Deleted, DropFault> },
@@ -460,7 +460,7 @@ fn handle(state: &State, event: Event) -> Next<State, Effect> {
         Event::Intent { ask, intent } => on_intent(state, ask, *intent),
         Event::Loaded { generation, attempt, read } => on_loaded(state, generation, attempt, read),
         Event::StoreFacts { store, generation } => facts::store(state, store, generation),
-        Event::WorkspaceFacts { teams, leaving, observed_at, forgotten } => facts::workspace(state, teams, leaving, observed_at, forgotten),
+        Event::ProjectFacts { teams, leaving, observed_at, forgotten } => facts::project(state, teams, leaving, observed_at, forgotten),
         Event::Wrote { id, attempt, .. } if matches!(state.stage, Stage::Forgetting(_)) => forget::landed(state, &id, attempt),
         Event::Wrote { id, attempt, generation, outcome } => {
             on_held(state, |held, _, effects| write::wrote(held, &state.facts, &id, attempt, generation, outcome, effects))
@@ -522,7 +522,7 @@ fn on_held(state: &State, step: impl FnOnce(&mut Held, &mut Vec<Notice>, &mut Ve
 /// `state` with what a held board owes next settled — an overlay begun, a
 /// receipt read, a write frozen — and `effects` asked for in order.
 fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
-    let State { ws, life, run, facts, stage, writes, notices } = &mut state;
+    let State { project, life, run, facts, stage, writes, notices } = &mut state;
     let Some(held) = stage.held_mut() else { return effects.into_iter().fold(to(state), Next::run) };
     write::drop_stale(held, facts);
     facts::begin_overlay(held, facts);
@@ -541,7 +541,7 @@ fn settle(mut state: State, mut effects: Vec<Effect>) -> Next<State, Effect> {
         facts,
         || {
             *writes += 1;
-            format!("{run}/{ws}/{life}/{writes}")
+            format!("{run}/{project}/{life}/{writes}")
         },
         &mut effects,
     );

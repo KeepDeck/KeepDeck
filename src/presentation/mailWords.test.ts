@@ -39,11 +39,11 @@ describe("why an address names nobody, in words", () => {
     expect(unresolvedWords({ kind: "teamEmpty", team: "team-b" }, teamName)).toBe('nobody is on team "web" yet');
   });
 
-  it("sends an agent that named a team by its name, or wrote no address, to the two forms and workspace.list", () => {
+  it("sends an agent that named a team by its name, or wrote no address, to the two forms and project.list", () => {
     const named = unresolvedWords({ kind: "noTeam", given: "web" }, teamName);
     expect(named).toContain('no team has the id "web"');
     expect(named).toContain("never its name");
-    expect(named).toContain("workspace.list");
+    expect(named).toContain("project.list");
     const blank = unresolvedWords({ kind: "notAnAddress", given: "@web" }, teamName);
     expect(blank).toContain('"@web" is no address');
     expect(blank).toContain("<address>@<team id>");

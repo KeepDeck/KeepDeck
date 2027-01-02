@@ -3,7 +3,7 @@ import type {
   PluginLogger,
   PluginSpawnOptions,
   PluginTerminalHandle,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { createRunManager, type RunManager, type RunManagerServices } from "./manager";
 
@@ -79,27 +79,27 @@ function heldSpawn() {
 
 const DEV = { presetId: "run-1", command: "pnpm dev", name: "Dev" };
 const TARGET = { worktree: "/wt/1", place: "first", branch: "kd/1" };
-const WS1: WorkspaceRef = { id: "ws-1", instance: "instance-1" };
-const WS2: WorkspaceRef = { id: "ws-2", instance: "instance-2" };
+const PROJECT1: ProjectRef = { id: "ws-1", instance: "instance-1" };
+const PROJECT2: ProjectRef = { id: "ws-2", instance: "instance-2" };
 
 /** Launch DEV and wait for its terminal. */
 async function launched(): Promise<string> {
-  const id = await manager.launchRun(WS1, TARGET, DEV);
+  const id = await manager.launchRun(PROJECT1, TARGET, DEV);
   await vi.waitFor(() => expect(manager.getSessions().find((s) => s.id === id)?.terminal).not.toBeNull());
   return id;
 }
 
 describe("launchRun", () => {
-  it("cancels launches waiting for a port on workspace replacement or close", async () => {
+  it("cancels launches waiting for a port on project replacement or close", async () => {
     for (const cancel of [
-      () => manager.cancelPendingOutside({ ...WS1, instance: "replacement" }),
-      () => manager.stopWorkspaceRuns(WS1),
+      () => manager.cancelPendingOutside({ ...PROJECT1, instance: "replacement" }),
+      () => manager.stopProjectRuns(PROJECT1),
     ]) {
       let grant = () => {};
       ports.allocate.mockImplementationOnce(() => new Promise<number>((resolve) => {
         grant = () => resolve(17040);
       }));
-      const pending = manager.launchRun(WS1, TARGET, DEV);
+      const pending = manager.launchRun(PROJECT1, TARGET, DEV);
       cancel();
       grant();
       await pending;
@@ -110,7 +110,7 @@ describe("launchRun", () => {
 
   it("leaves a live process alone on a switch but cancels a restart waiting for a port", async () => {
     const id = await launched();
-    manager.cancelPendingOutside(WS2);
+    manager.cancelPendingOutside(PROJECT2);
     expect(host.said).toEqual(["open t1"]);
     let grant = () => {};
     ports.allocate.mockImplementationOnce(() => new Promise<number>((resolve) => {
@@ -118,7 +118,7 @@ describe("launchRun", () => {
     }));
     const restarting = manager.restartRun(id);
     await vi.waitFor(() => expect(ports.allocate).toHaveBeenCalledTimes(2));
-    manager.cancelPendingOutside(WS2);
+    manager.cancelPendingOutside(PROJECT2);
     grant();
     await restarting;
     expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
@@ -129,18 +129,18 @@ describe("launchRun", () => {
     const id = await launched();
     const pending = heldSpawn();
     await manager.restartRun(id);
-    manager.cancelPendingOutside(WS2);
+    manager.cancelPendingOutside(PROJECT2);
     pending.land();
     await vi.waitFor(() => expect(manager.getSessions()[0]?.terminal).toBe("held"));
     expect(pending.close).not.toHaveBeenCalled();
   });
 
   it("allocates the port, spawns shell -c with the env contract in a terminal, snapshots running", async () => {
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
 
     expect(ports.allocate).toHaveBeenCalledWith("/wt/1");
     expect(host.spawned[0].opts).toMatchObject({
-      expectedWorkspace: WS1,
+      expectedProject: PROJECT1,
       command: null,
       args: ["-c", "pnpm dev"],
       cwd: "/wt/1",
@@ -152,7 +152,7 @@ describe("launchRun", () => {
     });
     expect(manager.getSessions()[0]).toMatchObject({
       id,
-      workspace: WS1,
+      project: PROJECT1,
       name: "Dev",
       presetId: "run-1",
       port: 17_040,
@@ -172,8 +172,8 @@ describe("launchRun", () => {
       new Promise<number>((resolve) => (releasePort = resolve)),
     );
 
-    const first = manager.launchRun(WS1, TARGET, DEV);
-    const second = manager.launchRun(WS1, TARGET, DEV);
+    const first = manager.launchRun(PROJECT1, TARGET, DEV);
+    const second = manager.launchRun(PROJECT1, TARGET, DEV);
     releasePort(17_040);
     const [firstId, secondId] = await Promise.all([first, second]);
 
@@ -184,9 +184,9 @@ describe("launchRun", () => {
     expect(manager.getSessions()[0]).toMatchObject({ port: 17_040 });
   });
 
-  it("does not start a command after the workspace closed during port allocation", async () => {
-    const launch = manager.launchRun(WS1, TARGET, DEV);
-    manager.stopWorkspaceRuns(WS1);
+  it("does not start a command after the project closed during port allocation", async () => {
+    const launch = manager.launchRun(PROJECT1, TARGET, DEV);
+    manager.stopProjectRuns(PROJECT1);
     await launch;
     expect(host.spawnTerminal).not.toHaveBeenCalled();
     expect(manager.getSessions()).toEqual([]);
@@ -194,7 +194,7 @@ describe("launchRun", () => {
 
   it("a failed port probe launches anyway, without KEEPDECK_PORT", async () => {
     ports.allocate.mockRejectedValue(new Error("exhausted"));
-    await manager.launchRun(WS1, TARGET, DEV);
+    await manager.launchRun(PROJECT1, TARGET, DEV);
 
     const env = (host.spawned[0].opts.env ?? []).map(([k]) => k);
     expect(env).not.toContain("KEEPDECK_PORT");
@@ -210,7 +210,7 @@ describe("launchRun", () => {
 
   it("a spawn that fails lands in the status, with no terminal and the reason kept", async () => {
     host.spawnTerminal.mockRejectedValueOnce(new Error("No such file or directory (os error 2)"));
-    await manager.launchRun(WS1, { worktree: "/gone", place: "/gone" }, DEV);
+    await manager.launchRun(PROJECT1, { worktree: "/gone", place: "/gone" }, DEV);
     await vi.waitFor(() =>
       expect(manager.getSessions()[0]).toMatchObject({
         status: { kind: "failed", message: expect.stringContaining("No such file or directory") },
@@ -239,7 +239,7 @@ describe("stop / restart / remove", () => {
 
   it("honors a Stop clicked before the handle arrives (launch→spawn window)", async () => {
     const spawn = heldSpawn();
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
     // The handle hasn't resolved yet, but the row already shows running.
     expect(manager.getSessions()[0].status.kind).toBe("running");
 
@@ -268,14 +268,14 @@ describe("stop / restart / remove", () => {
     const restarting = manager.restartRun(id);
     manager.stopRun(id);
     await restarting;
-    manager.cancelPendingOutside(WS2);
+    manager.cancelPendingOutside(PROJECT2);
     expect(host.said).toEqual(["open t1", "stop t1", "release t1"]);
     expect(manager.getSessions()[0].status.kind).toBe("exited");
   });
 
   it("waits for a pending live handle to close before restarting the command", async () => {
     const pending = heldSpawn();
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
     let finish!: () => void;
     pending.close.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
     const restart = manager.restartRun(id);
@@ -370,7 +370,7 @@ describe("stop / restart / remove", () => {
     // The first spawn is slow to answer; its program already ended, and the
     // person ran it again.
     const slow = heldSpawn();
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
     const firstExit = vi.mocked(host.spawnTerminal).mock.calls[0][1];
     firstExit(1);
     await manager.restartRun(id);
@@ -384,7 +384,7 @@ describe("stop / restart / remove", () => {
 
   it("a handle of the attempt a restart replaces is stale from the restart's start, while it lets the old go", async () => {
     const slow = heldSpawn();
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
     let portIn: (port: number) => void = () => {};
     ports.allocate.mockReturnValueOnce(new Promise<number>((resolve) => (portIn = resolve)));
     const restarting = manager.restartRun(id);
@@ -399,7 +399,7 @@ describe("stop / restart / remove", () => {
 
   it("a spawn landing after its run was removed is closed, and changes nothing", async () => {
     const spawn = heldSpawn();
-    const id = await manager.launchRun(WS1, TARGET, DEV);
+    const id = await manager.launchRun(PROJECT1, TARGET, DEV);
     manager.removeRun(id);
     spawn.land();
     await vi.waitFor(() => expect(spawn.close).toHaveBeenCalledTimes(1));
@@ -416,25 +416,25 @@ describe("stop / restart / remove", () => {
     expect(manager.getSessions()).toHaveLength(0);
   });
 
-  it("stopWorkspaceRuns takes down exactly that workspace's runs", async () => {
-    await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
+  it("stopProjectRuns takes down exactly that project's runs", async () => {
+    await manager.launchRun(PROJECT1, TARGET, DEV);
+    await manager.launchRun(PROJECT2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
 
-    manager.stopWorkspaceRuns(WS1);
+    manager.stopProjectRuns(PROJECT1);
     const left = manager.getSessions();
     expect(left).toHaveLength(1);
-    expect(left[0].workspace.id).toBe("ws-2");
+    expect(left[0].project.id).toBe("ws-2");
     expect(host.spawned[0].close).toHaveBeenCalled();
     expect(host.spawned[1].close).not.toHaveBeenCalled();
   });
 
-  it("does not stop a replacement that reused the same workspace id", async () => {
-    const replacement: WorkspaceRef = {
-      id: WS1.id,
+  it("does not stop a replacement that reused the same project id", async () => {
+    const replacement: ProjectRef = {
+      id: PROJECT1.id,
       instance: "replacement-instance",
     };
-    await manager.launchRun(WS1, TARGET, DEV);
+    await manager.launchRun(PROJECT1, TARGET, DEV);
     await manager.launchRun(
       replacement,
       { worktree: "/wt/replacement", place: "/wt/replacement" },
@@ -442,17 +442,17 @@ describe("stop / restart / remove", () => {
     );
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
 
-    manager.stopWorkspaceRuns(WS1);
+    manager.stopProjectRuns(PROJECT1);
 
     expect(manager.getSessions()).toHaveLength(1);
-    expect(manager.getSessions()[0].workspace).toEqual(replacement);
+    expect(manager.getSessions()[0].project).toEqual(replacement);
     expect(host.spawned[0].close).toHaveBeenCalled();
     expect(host.spawned[1].close).not.toHaveBeenCalled();
   });
 
   it("stopAll closes every run's terminal — the deactivation reap", async () => {
-    await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
+    await manager.launchRun(PROJECT1, TARGET, DEV);
+    await manager.launchRun(PROJECT2, { worktree: "/wt/2", place: "/wt/2" }, { command: "go run .", name: "srv" });
     await vi.waitFor(() => expect(manager.getSessions().every((s) => s.terminal !== null)).toBe(true));
 
     manager.stopAll();
@@ -468,7 +468,7 @@ describe("relaunch replaces, never piles", () => {
     host.spawned[0].exit(1);
 
     // The preset was edited meanwhile — the relaunch carries the new command.
-    const again = await manager.launchRun(WS1, TARGET, {
+    const again = await manager.launchRun(PROJECT1, TARGET, {
       ...DEV,
       command: "pnpm dev --host",
     });
@@ -483,7 +483,7 @@ describe("relaunch replaces, never piles", () => {
     expect(host.spawned[1].opts.args).toEqual(["-c", "pnpm dev --host"]);
     // Nor does its attachment: a folder attached again is another place.
     host.spawned[1].exit(0);
-    await manager.launchRun(WS1, { ...TARGET, place: "attached again" }, DEV);
+    await manager.launchRun(PROJECT1, { ...TARGET, place: "attached again" }, DEV);
     expect(host.spawnTerminal.mock.calls.map(([opts]) => opts)).toMatchObject([
       { cwd: "/wt/1", place: "first" }, { cwd: "/wt/1", place: "first" }, { cwd: "/wt/1", place: "attached again" },
     ]);
@@ -495,15 +495,15 @@ describe("relaunch replaces, never piles", () => {
   it("launching a preset already RUNNING in the target is a no-op", async () => {
     const id = await launched();
 
-    const again = await manager.launchRun(WS1, TARGET, DEV);
+    const again = await manager.launchRun(PROJECT1, TARGET, DEV);
     expect(again).toBe(id);
     expect(host.spawned).toHaveLength(1);
     expect(manager.getSessions()).toHaveLength(1);
   });
 
   it("the same preset in ANOTHER target is a separate instance", async () => {
-    await manager.launchRun(WS1, TARGET, DEV);
-    await manager.launchRun(WS1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
+    await manager.launchRun(PROJECT1, TARGET, DEV);
+    await manager.launchRun(PROJECT1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
     expect(manager.getSessions()).toHaveLength(2);
   });
 });
@@ -512,22 +512,22 @@ describe("removeDeadRunsFor", () => {
   it("sweeps the preset's dead sessions and leaves the running ones alone", async () => {
     await launched();
     host.spawned[0].exit(1);
-    const live = await manager.launchRun(WS1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
+    const live = await manager.launchRun(PROJECT1, { worktree: "/wt/2", place: "/wt/2" }, DEV);
     await vi.waitFor(() => expect(host.spawned).toHaveLength(2));
 
-    manager.removeDeadRunsFor(WS1, "run-1");
+    manager.removeDeadRunsFor(PROJECT1, "run-1");
     const left = manager.getSessions();
     expect(left.map((s) => s.id)).toEqual([live]);
     expect(left[0].status.kind).toBe("running");
     expect(host.spawned[1].close).not.toHaveBeenCalled();
   });
 
-  it("touches nothing of other presets or workspaces", async () => {
-    await manager.launchRun(WS1, TARGET, { presetId: "run-2", command: "x", name: "x" });
+  it("touches nothing of other presets or projects", async () => {
+    await manager.launchRun(PROJECT1, TARGET, { presetId: "run-2", command: "x", name: "x" });
     await vi.waitFor(() => expect(host.spawned).toHaveLength(1));
     host.spawned[0].exit(1);
 
-    manager.removeDeadRunsFor(WS1, "run-1");
+    manager.removeDeadRunsFor(PROJECT1, "run-1");
     expect(manager.getSessions()).toHaveLength(1);
   });
 });

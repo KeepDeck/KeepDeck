@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentInfo } from "../domain/agents";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import type { ResumeOutcome } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { askForPaneBack } from "./resumeOutcome";
 
@@ -17,10 +17,10 @@ const AGENTS: AgentInfo[] = [
   },
 ];
 
-const deck = (): Workspace[] => [
+const deck = (): Project[] => [
   seatOnRoot({
     id: "ws-1",
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name: "ws",
     folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
@@ -39,13 +39,13 @@ describe("askForPaneBack", () => {
     // The request can change the very pane the sentence is about — a resume
     // that lands moves it out of the state the label described. Reading after
     // would name whatever the deck became.
-    const workspaces = deck();
+    const projects = deck();
     const resume = vi.fn(async (): Promise<ResumeOutcome> => {
-      workspaces[0].panes = [];
+      projects[0].panes = [];
       return { kind: "blocked", why: "gone" };
     });
 
-    expect(await askForPaneBack(resume, workspaces, AGENTS, "ws-1", "pane-1")).toBe(
+    expect(await askForPaneBack(resume, projects, AGENTS, "ws-1", "pane-1")).toBe(
       "Claude 1 is no longer open.",
     );
   });

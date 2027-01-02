@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DeckState, Workspace, WorkspaceView } from "../domain/deck";
-import { deckState, team, teamedWorkspace } from "../domain/deck/reducer.testSupport";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import type { DeckState, Project, ProjectView } from "../domain/deck";
+import { deckState, team, teamedProject } from "../domain/deck/reducer.testSupport";
+import { createProjectInstance } from "../domain/projectInstance";
 import { log } from "../ipc/log";
 import type { AskAnswer } from "../ipc/arrangement";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
@@ -14,11 +14,11 @@ import { deckQueue } from "./deckWrites.test-support";
 import { createHintChannel } from "./hintChannel";
 import { createStageActions, type MinimizeOutcome, type StageActions, type StageOutcome } from "./stageActions";
 
-/** One workspace: team-1 of pane-1 and pane-2, open; team-2 of pane-3,
+/** One project: team-1 of pane-1 and pane-2, open; team-2 of pane-3,
  * parked. */
-const WORKSPACE: Workspace = {
+const PROJECT: Project = {
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "ws-1",
   folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
@@ -30,8 +30,8 @@ const WORKSPACE: Workspace = {
   ],
 };
 
-const deckWith = (view: WorkspaceView = {}): DeckState =>
-  deckState({ workspaces: [WORKSPACE], activeId: "ws-1", viewByWs: { "ws-1": { teamOpen: "team-1", ...view } } });
+const deckWith = (view: ProjectView = {}): DeckState =>
+  deckState({ projects: [PROJECT], activeId: "ws-1", viewByProject: { "ws-1": { teamOpen: "team-1", ...view } } });
 
 /** Past every promise and timer queued so far. */
 const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -103,7 +103,7 @@ async function rig(state: DeckState) {
   };
 }
 
-const viewOf = (store: DeckStore) => store.getSnapshot().viewByWs["ws-1"];
+const viewOf = (store: DeckStore) => store.getSnapshot().viewByProject["ws-1"];
 
 const DONE: StageOutcome = { kind: "done" };
 
@@ -120,7 +120,7 @@ describe("the stage's writer", () => {
     // Each act moves the open team's frame — but leaving the team, after
     // which no frame is shown.
     const deck = await rig(deckWith({ suspendedTray: ["pane-2", "pane-3"] }));
-    const acts: [string, (stage: StageActions) => Promise<MinimizeOutcome>, WorkspaceView][] = [
+    const acts: [string, (stage: StageActions) => Promise<MinimizeOutcome>, ProjectView][] = [
       ["shown from the tray", (stage) => stage.show("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"] }],
       ["maximize", (stage) => stage.flipMaximized("ws-1", "pane-2"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"] }],
       ["minimize", (stage) => stage.minimize("ws-1", "pane-1"), { teamOpen: "team-1", select: "pane-2", suspendedTray: ["pane-3"], focus: ["pane-2"], minimized: ["pane-1"] }],
@@ -198,14 +198,14 @@ describe("the stage's writer", () => {
   it.each<[string, (stage: StageActions) => Promise<StageOutcome>]>([
     ["show", (stage) => stage.show("ws-1", "pane-2")],
     ["reveal", (stage) => stage.reveal("ws-1", "pane-2")],
-  ])("puts a pane in front of the person by a %s as one write: its workspace on screen and the pane selected, at one revision, its frame in", async (_, bring) => {
+  ])("puts a pane in front of the person by a %s as one write: its project on screen and the pane selected, at one revision, its frame in", async (_, bring) => {
     // ws-2 on screen in front of ws-1, whose pane-2 stands on the open grid
     // unselected: nothing of it is hidden, so only the selection moves.
     const deck = await rig(
       deckState({
-        workspaces: [WORKSPACE, teamedWorkspace("ws-2", ["pane-9"], "team-9")],
+        projects: [PROJECT, teamedProject("ws-2", ["pane-9"], "team-9")],
         activeId: "ws-2",
-        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1" } },
+        viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-1" } },
       }),
     );
     const revision = deck.store.revision();
@@ -245,9 +245,9 @@ describe("the stage's writer", () => {
     // in one write.
     const deck = await rig(
       deckState({
-        workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+        projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"])],
         activeId: "ws-1",
-        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } },
+        viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-2"] } },
       }),
     );
     const asked = deck.door.calls.length;
@@ -265,9 +265,9 @@ describe("a member on loan to a maximize, from the stage's writer", () => {
    * maximize — shown into it — and selected. */
   const onLoan = () =>
     deckState({
-      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+      projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"])],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] } },
+      viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-2", focus: ["pane-2"], minimized: ["pane-2"] } },
     });
 
   it("keeps it on the stage as one write: its reason off, the maximize as it is", async () => {
@@ -314,7 +314,7 @@ describe("a team's shape, from the stage's writer", () => {
   /** team-1's frame as the stage shows it now. */
   const shownFrame = (deck: Awaited<ReturnType<typeof rig>>) => {
     const state = deck.store.getSnapshot();
-    return deck.frames.of(state.workspaces[0], state.viewByWs["ws-1"]);
+    return deck.frames.of(state.projects[0], state.viewByProject["ws-1"]);
   };
 
   it("asks the machine, and once it applied the shape has the team's frame of that state in before it answers — the view unchanged", async () => {
@@ -340,7 +340,7 @@ describe("a team's shape, from the stage's writer", () => {
     expect(await deck.frames.prepare(before, { team: "team-1", rev: 2 })).toEqual({ kind: "ready" });
     expect(deck.door.calls).toHaveLength(asked + 1);
     // The plaque: what Undo takes back, of the team the shape was asked of.
-    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } });
+    expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "leadOthers", lead: "pane-1" } });
   });
 
   it("writes the view after the outcome once the frame of the new shape is in: the maximize ended, its frame of the shape's state asked before the write", async () => {
@@ -371,7 +371,7 @@ describe("a team's shape, from the stage's writer", () => {
     expect(deck.unframed).toEqual([]);
     // The plaque goes up after the write, not before it.
     expect(hintAtWrite).toEqual([null]);
-    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } });
+    expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "evenGrid" } });
   });
 
   it("writes the view after an unchanged shape and after an Undo too, and opens the team its card asked for", async () => {
@@ -396,7 +396,7 @@ describe("a team's shape, from the stage's writer", () => {
     expect((await deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" })).kind).toBe("done");
     expect(viewOf(deck.store)?.teamOpen).toBe("team-2");
     expect(deck.unframed).toEqual([]);
-    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
+    expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
   });
 
   it("opens no team over a rename started on the cards while its card's answer was on the way — the rest written; one started before the ask stops nothing", async () => {
@@ -407,10 +407,10 @@ describe("a team's shape, from the stage's writer", () => {
     expect((await shaped).kind).toBe("done");
     expect(viewOf(deck.store)?.teamOpen).toBeUndefined();
     expect(deck.unframed).toEqual([]);
-    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
+    expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } });
 
     // The rename done with, the next item its card asks opens the team; so
-    // does one asked while another workspace's cards start a rename.
+    // does one asked while another project's cards start a rename.
     deck.answer(3, { kind: "unchanged" });
     const next = deck.stage.shape("ws-1", "team-2", { intent: { kind: "evenGrid" }, asker: "card" });
     deck.stage.renameStarted("ws-2");
@@ -458,13 +458,13 @@ describe("a team's shape, from the stage's writer", () => {
 
   it("takes the team's plaque down when its ⋯ takes the change back — another team's stays", async () => {
     const deck = await rig(deckWith());
-    const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+    const plaque: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
     deck.hints.show(plaque);
     deck.answer(2, { kind: "undone", unhide: [] });
     expect((await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).kind).toBe("done");
     expect(deck.hints.current()).toBeNull();
 
-    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    const other: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
     deck.hints.show(other);
     deck.answer(3, { kind: "undone", unhide: [] });
     expect((await deck.stage.shape("ws-1", "team-1", { intent: { kind: "undo" }, asker: "crumb" })).kind).toBe("done");
@@ -474,7 +474,7 @@ describe("a team's shape, from the stage's writer", () => {
   it("takes the plaque's change back from its Undo: the plaque down at once, then Undo of its team asked as the plaque asks it, opening nothing", async () => {
     // The plaque of team-2, while team-1 is the open one.
     const deck = await rig(deckWith());
-    const plaque: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    const plaque: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
     deck.hints.show(plaque);
     deck.answer(2, { kind: "undone", unhide: [] });
 
@@ -528,12 +528,12 @@ describe("a team's shape, from the stage's writer", () => {
 
   it("shows a late Focus target after the following resize is refused", async () => {
     const deck = await rig(deckState({
-      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+      projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"])],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-2", minimized: ["pane-1"] } },
+      viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-2", minimized: ["pane-1"] } },
     }));
     const release = await refusedAfterFocus(deck, "crumb");
-    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.store.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-3" });
     release();
     await vi.advanceTimersByTimeAsync(0);
     expect(viewOf(deck.store)).toEqual({ teamOpen: "team-1", select: "pane-3" });
@@ -543,9 +543,9 @@ describe("a team's shape, from the stage's writer", () => {
 
   it("keeps a newer maximized pane selected when an earlier Focus arrives", async () => {
     const deck = await rig(deckState({
-      workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3", "pane-4"])],
+      projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3", "pane-4"])],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { minimized: ["pane-1", "pane-3"] } },
+      viewByProject: { "ws-1": { minimized: ["pane-1", "pane-3"] } },
     }));
     const release = await refusedAfterFocus(deck, "card");
     await deck.stage.flipMaximized("ws-1", "pane-4");
@@ -556,9 +556,9 @@ describe("a team's shape, from the stage's writer", () => {
     expect(viewOf(deck.store)).toMatchObject({ teamOpen: "team-1", select: "pane-3", focus: ["pane-3"] });
   });
 
-  it.each(["stay", "visit team", "visit workspace"])("opens a late card Focus only on the original cards: %s", async (navigation) => {
+  it.each(["stay", "visit team", "visit project"])("opens a late card Focus only on the original cards: %s", async (navigation) => {
     const deck = await rig(deckState({
-      workspaces: [WORKSPACE, teamedWorkspace("ws-2", ["pane-9"], "team-9")],
+      projects: [PROJECT, teamedProject("ws-2", ["pane-9"], "team-9")],
       activeId: "ws-1",
     }));
     vi.useFakeTimers();
@@ -568,9 +568,9 @@ describe("a team's shape, from the stage's writer", () => {
       await deck.stage.enterTeam("ws-1", "team-1");
       await deck.stage.leaveTeam("ws-1");
     }
-    if (navigation === "visit workspace") {
-      deck.store.dispatch({ type: "selectWorkspace", id: "ws-2" });
-      deck.store.dispatch({ type: "selectWorkspace", id: "ws-1" });
+    if (navigation === "visit project") {
+      deck.store.dispatch({ type: "selectProject", id: "ws-2" });
+      deck.store.dispatch({ type: "selectProject", id: "ws-1" });
     }
     deck.answer(2, { kind: "refused", refusal: { kind: "nothingToUndo" } });
     const undo = deck.stage.shape("ws-1", "team-1", { asker: "card", intent: { kind: "undo" } });
@@ -727,7 +727,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", view: { hidden: ["pane-2"], maximized: null } })]]);
     expect(await deck.frames.prepare(deck.store.getSnapshot(), { team: "team-1", rev: 2 })).toEqual({ kind: "ready" });
     const plaque = deck.hints.current();
-    expect(plaque).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
+    expect(plaque).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
     if (plaque?.kind !== "shaped") throw new Error("no plaque");
     expect(hintView(plaque)).toEqual({
       text: "Minimized",
@@ -772,7 +772,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
       expect(viewOf(deck.store)?.minimized).toBeUndefined();
     }
     const landed = deck.store.revision();
-    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    const other: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
     if (scenario === "newer hint") deck.hints.show(other);
     const step: UndoKind = { kind: "minimized", panes: ["pane-2"] };
     acknowledge(3, { kind: "applied", step });
@@ -783,7 +783,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     ]);
     if (scenario === "shown from the tray") expect(deck.hints.current()).toBeNull();
     else if (scenario === "newer hint") expect(deck.hints.current()).toEqual(other);
-    else expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step });
+    else expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-1", step });
     expect(deck.store.revision()).toBe(landed);
   });
 
@@ -835,7 +835,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     deck.answer(2, { kind: "visibility", attempt: 5, change: "hide", panes: ["pane-2"] });
     deck.answer(2, { kind: "applied", step: { kind: "minimized", panes: ["pane-2"] } });
     await deck.stage.shape("ws-1", "team-1", released);
-    expect(deck.hints.current()).toEqual({ kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
+    expect(deck.hints.current()).toEqual({ kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "minimized", panes: ["pane-2"] } });
 
     // Another boundary of the team dragged while the plaque is up: the
     // machine's one step of the team is the resize now.
@@ -844,7 +844,7 @@ describe("a divider's release past the minimum, from the stage's writer", () => 
     expect(deck.hints.current()).toBeNull();
 
     // The plaque of team-2 stays through a resize of team-1.
-    const other: Plaque = { kind: "shaped", workspaceId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
+    const other: Plaque = { kind: "shaped", projectId: "ws-1", team: "team-2", step: { kind: "evenGrid" } };
     deck.hints.show(other);
     deck.answer(4, { kind: "applied", step: { kind: "resized" } });
     await deck.stage.shape("ws-1", "team-1", resize);

@@ -3,13 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ViewInstance, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ViewInstance, VisibleView, ProjectSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
 import { inertViewPorts } from "../runPorts.test-support";
 import { createRunView } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const workspace: WorkspaceSnapshot = {
+const project: ProjectSnapshot = {
   id: "ws-1",
   instance: "instance-1",
   name: "app",
@@ -28,7 +28,7 @@ const PLACES = [
 ];
 
 const panel = (selectedPaneId = "pane-2"): VisibleView => ({
-  place: "panel", interactive: true, workspace, selectedPaneId, places: PLACES,
+  place: "panel", interactive: true, project, selectedPaneId, places: PLACES,
 });
 let view: ViewInstance | undefined;
 
@@ -39,7 +39,7 @@ const PRESETS: RunPreset[] = [
 
 const running = (over: Partial<RunSession> = {}): RunSession => ({
   id: "s1",
-  workspace,
+  project,
   name: "Dev",
   presetId: "run-1",
   command: "pnpm dev",
@@ -72,7 +72,7 @@ const kv = { get: vi.fn(), set: vi.fn(async () => {}), delete: vi.fn(async () =>
 let settingsBag: Record<string, unknown> = {};
 const openPathWith = vi.fn(async (_path: string, _application: string) => {});
 const ctx = inertViewPorts({
-  storage: { workspace: vi.fn(() => kv) },
+  storage: { project: vi.fn(() => kv) },
   events: { onDeckChanged: vi.fn(() => ({ dispose: vi.fn() })) },
   services: { opener: { openPathWith } },
   settings: {
@@ -144,7 +144,7 @@ describe("RunTab — the merged Commands list", () => {
 
     await act(async () => present(button("Run: Dev"), "Run Dev").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
+      project,
       { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
@@ -192,7 +192,7 @@ describe("RunTab — the merged Commands list", () => {
     // command (the manager replaces the dead session for that target).
     await act(async () => present(button("Run again: Dev (kd/a)"), "Run Dev again in kd/a").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
+      project,
       { worktree: "/wt/a", place: "a#1", branch: "kd/a" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
@@ -210,7 +210,7 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Run again: Dev"), "Run Dev again").click());
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
+      project,
       { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
@@ -291,9 +291,9 @@ describe("RunTab — the merged Commands list", () => {
   });
 
   it("offers a detached folder's run only through a new choice of the folder", async () => {
-    const folders = { ...workspace, cwd: undefined, panes: [] };
+    const folders = { ...project, cwd: undefined, panes: [] };
     const show = (...places: NonNullable<VisibleView["places"]>) => act(async () => {
-      present(view, "the Run view").update({ ...panel(), workspace: folders, selectedPaneId: null, places });
+      present(view, "the Run view").update({ ...panel(), project: folders, selectedPaneId: null, places });
     });
     const a = { id: "A#1", cwd: "/A" }, b = { id: "B#1", cwd: "/B" };
     const run = (name: string) => present(button(name), name);
@@ -440,7 +440,7 @@ describe("RunTab — the merged Commands list", () => {
     act(() => present(button("Delete preset Tests"), "the button with text \"Delete preset Tests\"").click());
     // Dead sessions of the deleted command are swept — without this a
     // same-named orphan row made the delete look like it didn't work.
-    expect(manager.removeDeadRunsFor).toHaveBeenCalledWith(workspace, "run-2");
+    expect(manager.removeDeadRunsFor).toHaveBeenCalledWith(project, "run-2");
     expect(kv.set).toHaveBeenLastCalledWith(
       "presets",
       expect.not.arrayContaining([expect.objectContaining({ id: "run-2" })]),
@@ -491,17 +491,17 @@ describe("RunTab — target follows the highlighted pane", () => {
     const listbox = present(document.querySelector<HTMLElement>('[role="listbox"]'), "the [role=\"listbox\"] element");
     expect(document.body.contains(listbox)).toBe(true);
     expect(config.contains(listbox)).toBe(false);
-    const workspaceOption = present([...listbox.querySelectorAll<HTMLButtonElement>(
+    const projectOption = present([...listbox.querySelectorAll<HTMLButtonElement>(
       '[role="option"]',
     )].find((option) => option.textContent === "Project folder"), "the matching item");
 
     act(() => {
-      workspaceOption.dispatchEvent(
+      projectOption.dispatchEvent(
         new Event("pointerdown", { bubbles: true }),
       );
     });
     expect(document.querySelector('[role="listbox"]')).toBe(listbox);
-    act(() => workspaceOption.click());
+    act(() => projectOption.click());
 
     expect(target().textContent).toBe("Project folder");
     expect(document.querySelector('[role="listbox"]')).toBeNull();
@@ -535,7 +535,7 @@ describe("RunTab — Open in", () => {
     );
   });
 
-  it("a pick is written to the workspace slot and used on open", async () => {
+  it("a pick is written to the project slot and used on open", async () => {
     await renderTab();
     act(() =>
       present(present(row(), "the row").querySelector<HTMLButtonElement>(".dropdown__button"), "the .dropdown__button element").click(),
@@ -546,7 +546,7 @@ describe("RunTab — Open in", () => {
     expect(openPathWith).toHaveBeenCalledWith("/wt/b", "IntelliJ IDEA");
   });
 
-  it("hydrates the stored pick from the workspace slot", async () => {
+  it("hydrates the stored pick from the project slot", async () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "IntelliJ IDEA" : [],
     );

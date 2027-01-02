@@ -13,21 +13,21 @@ type Draft = {
 type Phase = "loading" | "ready" | "saving" | "saved" | "unavailable";
 
 function fields(report: DiscussionStorage): Fields {
-  return { workspaceMib: String(report.limits.workspaceMib), profileMib: String(report.limits.profileMib) };
+  return { projectMib: String(report.limits.projectMib), profileMib: String(report.limits.profileMib) };
 }
 
 // Only the visible section follows the deck. A rename changes labels alone.
-export function useDiscussionWorkspaceNames(refresh: () => void) {
+export function useDiscussionProjectNames(refresh: () => void) {
   const store = useRuntimePart("deckStore");
-  const workspaces = useSyncExternalStore(store.subscribe, () => store.getSnapshot().workspaces);
-  const ids = useMemo(() => JSON.stringify(workspaces.map(ws => ws.id).sort()), [workspaces]);
+  const projects = useSyncExternalStore(store.subscribe, () => store.getSnapshot().projects);
+  const ids = useMemo(() => JSON.stringify(projects.map(project => project.id).sort()), [projects]);
   const previous = useRef(ids);
   useLayoutEffect(() => {
     if (previous.current === ids) return;
     previous.current = ids;
     refresh();
   }, [ids, refresh]);
-  return useMemo(() => new Map(workspaces.map(ws => [ws.id, ws.name])), [workspaces]);
+  return useMemo(() => new Map(projects.map(project => [project.id, project.name])), [projects]);
 }
 
 export function useDiscussionStorage(active: boolean) {
@@ -81,10 +81,10 @@ export function useDiscussionStorage(active: boolean) {
 
   const status = phase === "ready" ? draft?.failure ?? phase : phase;
   const values = draft?.values ?? (report && fields(report));
-  const workspaceMib = Number(values?.workspaceMib);
+  const projectMib = Number(values?.projectMib);
   const profileMib = Number(values?.profileMib);
-  const valid = [workspaceMib, profileMib].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff);
-  const changed = draft && (workspaceMib !== draft.limits.workspaceMib || profileMib !== draft.limits.profileMib);
+  const valid = [projectMib, profileMib].every(n => Number.isInteger(n) && n > 0 && n <= 0xffffffff);
+  const changed = draft && (projectMib !== draft.limits.projectMib || profileMib !== draft.limits.profileMib);
   const busy = status === "loading" || status === "saving";
   const editable = status === "ready" || status === "saved";
   const canSave = !!changed && valid && status === "ready";
@@ -109,7 +109,7 @@ export function useDiscussionStorage(active: boolean) {
       saving.current = true;
       setPhase("saving");
       try {
-        const next = await discussionStorage.set(draft.version, { workspaceMib, profileMib });
+        const next = await discussionStorage.set(draft.version, { projectMib, profileMib });
         setDraft(null);
         if (view.current === current) {
           setReport(next);

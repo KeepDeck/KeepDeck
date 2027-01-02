@@ -23,10 +23,10 @@ fn words(warning: &Warning) -> String {
         Warning::DeckWriteRefused { command } => format!("{}: the deck refused command {}", command.op, command.index),
         Warning::StepsFailed { op, failed } => format!("{op}: {failed} cleanup step(s) failed; left in the journal"),
         Warning::StepFailed { op, step, reason } => format!("{op}: {step:?} failed: {reason}"),
-        Warning::StoresKept { op, reason } => format!("{op}: the stores kept data of gone workspaces: {reason}; the next launch tries again"),
+        Warning::StoresKept { op, reason } => format!("{op}: the stores kept data of gone projects: {reason}; the next launch tries again"),
         Warning::CreationUncertain { op, path, reason } => format!("{op}: worktree creation at {} is unresolved: {reason}", path.as_str()),
         Warning::WorktreeNotCreated { op, path, reason } => format!("{op}: the worktree of {} was not created: {reason}", path.as_str()),
-        Warning::WorkspaceGone { op } => format!("{op}: its workspace is gone; nothing more is added to it"),
+        Warning::ProjectGone { op } => format!("{op}: its project is gone; nothing more is added to it"),
         Warning::SeatStrayed { command, panes } => {
             let panes: Vec<String> = panes.iter().map(ToString::to_string).collect();
             format!("{}: a seat's answer named panes it did not add, or one twice ({}); no start is owed by it", command.op, panes.join(", "))
@@ -119,7 +119,7 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::Probed { op, path: probed, result })
                 });
             }
-            Effect::CreateWorktree { op, workspace, team, mut ticket, protected } => {
+            Effect::CreateWorktree { op, project, team, mut ticket, protected } => {
                 let journal = self.journal.clone();
                 let doors = self.doors.clone();
                 events.spawn(async move {
@@ -127,7 +127,7 @@ impl Effects<Effect, Event> for Handler {
                         let outcome = doors.create_worktree(&ticket, &protected);
                         if let Ok(birth) = &outcome {
                             ticket.birth = Some(birth.clone());
-                            journal.record(&crate::domain::journal::Receipt { op, workspace, team, ticket })
+                            journal.record(&crate::domain::journal::Receipt { op, project, team, ticket })
                                 .map_err(|e| e.to_string())?;
                         }
                         Ok(outcome)
@@ -180,7 +180,7 @@ impl Effects<Effect, Event> for Handler {
 mod tests {
     use super::*;
     use crate::domain::dir::Dir;
-    use crate::domain::ids::{OpId, WorkspaceId};
+    use crate::domain::ids::{OpId, ProjectId};
     use crate::domain::journal::Step;
 
     /// Each warning says in the log what the machine wrote there itself
@@ -196,9 +196,9 @@ mod tests {
             (Warning::BranchesUnread { op, path: path.clone(), error: "no reflog".into() }, "op-7: the branches of /wt/kd-app-1 could not be read (no reflog)"),
             (Warning::StepsFailed { op, failed: 2 }, "op-7: 2 cleanup step(s) failed; left in the journal"),
             (Warning::StepFailed { op, step: Step::Stores, reason: "locked".into() }, "op-7: Stores failed: locked"),
-            (Warning::StoresKept { op, reason: "locked".into() }, "op-7: the stores kept data of gone workspaces: locked; the next launch tries again"),
+            (Warning::StoresKept { op, reason: "locked".into() }, "op-7: the stores kept data of gone projects: locked; the next launch tries again"),
             (Warning::WorktreeNotCreated { op, path, reason: "exists".into() }, "op-7: the worktree of /wt/kd-app-1 was not created: exists"),
-            (Warning::WorkspaceGone { op }, "op-7: its workspace is gone; nothing more is added to it"),
+            (Warning::ProjectGone { op }, "op-7: its project is gone; nothing more is added to it"),
         ];
         for (warning, line) in lines {
             assert_eq!(words(&warning), line);
@@ -208,7 +208,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_store_cleanup_past_its_limit_is_left_owed_and_a_git_step_has_no_clock() {
         let stuck = || std::future::pending::<Result<(), String>>();
-        let stores = Clean::Stores { workspace: WorkspaceId("ws-a".into()) };
+        let stores = Clean::Stores { project: ProjectId("ws-a".into()) };
         let late = bounded(clean_limit(&stores), stuck()).await;
         assert!(late.unwrap_err().contains("left owed"));
         assert_eq!(bounded(clean_limit(&stores), async { Ok(()) }).await, Ok(()));

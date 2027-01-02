@@ -33,7 +33,7 @@ export function createCommandRegistry(
       at: now(),
       source: source.kind === "plugin"
         ? { kind: source.kind, pluginId: source.pluginId }
-        : { kind: source.kind, client: source.client, pane: { id: source.pane.id, workspaceId: source.pane.workspaceId } },
+        : { kind: source.kind, client: source.client, pane: { id: source.pane.id, projectId: source.pane.projectId } },
       commandId,
       outcome: errorCode ? "error" : "ok",
       ...(errorCode ? { errorCode } : {}),

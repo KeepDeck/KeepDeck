@@ -1,0 +1,151 @@
+{
+  "format": 1,
+  "op": 4,
+  "workspace": "ws-a1b2c3d4",
+  "work": {
+    "kind": "create",
+    "team": "team-b2",
+    "ticket": {
+      "repo": "/repo",
+      "path": "/workspace/wt",
+      "branch": "kd/workspace/1",
+      "base": "main"
+    }
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 4,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "addTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "draft": {
+            "change": {
+              "target": {
+                "workspace": "ws-draft"
+              }
+            },
+            "kind": "removeWorkspace",
+            "name": "workspace",
+            "nothing": null,
+            "owner": {
+              "workspace": "ws-draft"
+            },
+            "project": "kept",
+            "ratio": 1.5,
+            "removals": [
+              {
+                "owner": {
+                  "workspace": "ws-draft"
+                }
+              }
+            ],
+            "request": {
+              "workspace": "ws-draft"
+            },
+            "target": {
+              "kind": "workspace",
+              "workspace": "ws-draft"
+            },
+            "workspace": "ws-draft"
+          },
+          "place": {
+            "kind": "provisioning",
+            "op": 4,
+            "path": "/workspace/wt",
+            "branch": "kd/workspace/1",
+            "base": "main"
+          },
+          "members": [
+            {
+              "pane": "pane-3",
+              "draft": {
+                "change": {
+                  "target": {
+                    "workspace": "ws-draft"
+                  }
+                },
+                "kind": "removeWorkspace",
+                "name": "workspace",
+                "nothing": null,
+                "owner": {
+                  "workspace": "ws-draft"
+                },
+                "project": "kept",
+                "ratio": 1.5,
+                "removals": [
+                  {
+                    "owner": {
+                      "workspace": "ws-draft"
+                    }
+                  }
+                ],
+                "request": {
+                  "workspace": "ws-draft"
+                },
+                "target": {
+                  "kind": "workspace",
+                  "workspace": "ws-draft"
+                },
+                "workspace": "ws-draft"
+              },
+              "assignmentUuid": "9e2f6b0a"
+            }
+          ]
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 4,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "failTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "reason": "no workspace"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 4,
+          "index": 2
+        },
+        "cmd": {
+          "kind": "retryTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2"
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 4,
+          "index": 3
+        },
+        "cmd": {
+          "kind": "settleTeam",
+          "workspace": "ws-a1b2c3d4",
+          "team": "team-b2",
+          "cwd": "/workspace/wt",
+          "branch": "kd/workspace/1"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PluginSessions } from "@keepdeck/plugin-api";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
 import type { TerminalFact } from "../../ipc/generated/terminal/TerminalFact";
 import { callsOf, commandId, useHost } from "../../testing/host/host";
@@ -12,7 +12,7 @@ import { startDeck, type Deck } from "../../testing/host/deck";
 /**
  * A plugin's own processes, end to end on the app itself: started through
  * the door a plugin is handed — no pane's, leased by the machine in the
- * workspace on screen — in a folder of the plugin's choosing, as a fork's
+ * project on screen — in a folder of the plugin's choosing, as a fork's
  * export runs from the folder it forks into, or in none.
  */
 describe("a plugin's own processes, on the host", () => {
@@ -26,10 +26,10 @@ describe("a plugin's own processes, on the host", () => {
 
   async function opened() {
     const d = (deck = await startDeck(host()));
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const sessions: PluginSessions | null = d.stub.sessions;
     if (!sessions) throw new Error("the stub plugin was handed no process door");
-    return { d, ws, sessions };
+    return { d, project, sessions };
   }
 
   /** Start the stub program through the plugin's door, in `cwd`; what it
@@ -84,10 +84,10 @@ describe("a plugin's own processes, on the host", () => {
       return { handle, session, heard, exits, freed };
     }
 
-    /** Close `ws` as a person does who agreed to what the close stops. */
-    async function closeWorkspace(d: Deck, ws: WorkspaceRef) {
-      const consent = await d.consentFor({ kind: "closeWorkspace", workspace: ws.id, consent: { stops: [], folders: [], tickets: [] } });
-      expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace: ws, consent })).kind).toBe("accepted");
+    /** Close `project` as a person does who agreed to what the close stops. */
+    async function closeProject(d: Deck, project: ProjectRef) {
+      const consent = await d.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } });
+      expect((await d.runtime.orchestrator.close({ kind: "project", project, consent })).kind).toBe("accepted");
     }
 
     it("runs its program for the window's terminals, telling the plugin its exit alone; the exit frees nothing, its close does", async () => {
@@ -106,11 +106,11 @@ describe("a plugin's own processes, on the host", () => {
       await host().until("its terminal is freed", t.freed, 15_000);
     });
 
-    it("is freed with the workspace it was started in at the machine's word, though the plugin closes nothing, and the word is answered once it is", async () => {
-      const { d, ws, sessions } = await opened();
+    it("is freed with the project it was started in at the machine's word, though the plugin closes nothing, and the word is answered once it is", async () => {
+      const { d, project, sessions } = await opened();
       const t = await kept(d, sessions);
       await host().until("its program spoke to its terminal", () => t.heard.some((fact) => fact.kind === "launched" && fact.session === t.session), 15_000);
-      await closeWorkspace(d, ws);
+      await closeProject(d, project);
       await host().until("its terminal is freed", t.freed, 15_000);
       await host().until("the close is settled", () => d.settled(), 15_000);
       expect(callsOf(host(), "pty_release")).toEqual([{ session: t.session }]);

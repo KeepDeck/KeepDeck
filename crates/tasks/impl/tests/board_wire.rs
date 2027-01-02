@@ -50,7 +50,7 @@ fn write(id: &str, board: &str, expected_rev: i64, confirmed: &Board, next: &Boa
 }
 
 fn read_back(store: &mut Store) -> LoadedBoard {
-    loaded(store.load_workspace("ws-1").unwrap().expect("the board's row")).expect("it holds together")
+    loaded(store.load_project("ws-1").unwrap().expect("the board's row")).expect("it holds together")
 }
 
 #[test]
@@ -95,7 +95,7 @@ fn an_epic_stored_before_goes_under_a_task_and_is_written_back_an_epic() {
     let written: Vec<&str> = second.change.tasks.iter().map(|written| written.task.uid.as_str()).collect();
     assert_eq!(written, ["uid-task-2"], "and nothing of the others");
     store.apply(&change_set("ws-1", &second)).unwrap();
-    let stored = store.load_workspace("ws-1").unwrap().unwrap();
+    let stored = store.load_project("ws-1").unwrap().unwrap();
     assert_eq!(stored.tasks[1].log[0].author_kind.as_deref(), Some("user"));
     let read = loaded(stored).unwrap().board;
     assert_eq!(read, next);
@@ -155,7 +155,7 @@ fn a_second_write_appends_its_history_and_a_write_sent_again_is_not_applied_twic
     store.apply(&change_set("ws-1", &write("w3", "b-1", 2, &two, &three))).unwrap();
     drop(store);
     let mut reopened = Store::open(dir.path()).unwrap();
-    let stored = reopened.load_workspace("ws-1").unwrap().unwrap();
+    let stored = reopened.load_project("ws-1").unwrap().unwrap();
     assert_eq!(stored.tasks[0].log[0].author_kind.as_deref(), Some("role"));
     let read = loaded(stored).unwrap();
     assert_eq!(read.board, three);
@@ -169,7 +169,7 @@ fn a_board_read_that_does_not_hold_together_is_said_so() {
     let empty = Board::new(1, Vec::new(), Vec::new());
     let one = Board::new(2, vec![Arc::new(task("task-1"))], Vec::new());
     store.apply(&change_set("ws-1", &write("w1", "b-1", 0, &empty, &one))).unwrap();
-    let stored = store.load_workspace("ws-1").unwrap().unwrap();
+    let stored = store.load_project("ws-1").unwrap().unwrap();
     let fault = |stored| match loaded(stored) {
         Err(LoadFault::Inconsistent { detail }) => detail,
         other => panic!("held: {other:?}"),

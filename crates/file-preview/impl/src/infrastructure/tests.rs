@@ -1,6 +1,6 @@
 use super::*;
 use crate::domain::PreviewKind;
-use keepdeck_lifecycle_api::{LiveDirectory, LiveWorkspace, TeamId, WorkspaceId};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveProject, TeamId, ProjectId};
 use std::fs;
 use std::os::unix::fs::symlink;
 
@@ -12,7 +12,7 @@ fn attachment(path: &Path, generation: u64) -> LiveDirectory {
     }
 }
 fn roots(root: &Path) -> LiveRoots {
-    let ws = LiveWorkspace {
+    let project = LiveProject {
         instance: "attempt".into(),
         assigned_at: 1,
         generation: 1,
@@ -23,15 +23,15 @@ fn roots(root: &Path) -> LiveRoots {
         starts: BTreeMap::new(),
     };
     LiveRoots(Arc::new(BTreeMap::from([(
-        WorkspaceId("workspace".into()),
-        Arc::new(ws),
+        ProjectId("project".into()),
+        Arc::new(project),
     )])))
 }
-fn ws(roots: &mut LiveRoots) -> &mut LiveWorkspace {
+fn project(roots: &mut LiveRoots) -> &mut LiveProject {
     Arc::make_mut(Arc::make_mut(&mut roots.0).values_mut().next().unwrap())
 }
 fn folder(roots: &mut LiveRoots) -> &mut LiveDirectory {
-    ws(roots).folders.get_mut("root").unwrap()
+    project(roots).folders.get_mut("root").unwrap()
 }
 fn request(service: &Arc<Previews>, path: &Path) -> Request {
     service
@@ -46,7 +46,7 @@ fn service(root: &Path) -> Arc<Previews> {
 #[test]
 fn nearest_unique_owner_including_shared_team_directories() {
     let mut live = roots(Path::new("/work"));
-    let teams = &mut ws(&mut live).teams;
+    let teams = &mut project(&mut live).teams;
     teams.insert(TeamId("shared".into()), attachment(Path::new("/work"), 2));
     teams.insert(
         TeamId("other".into()),
@@ -66,8 +66,8 @@ fn nearest_unique_owner_including_shared_team_directories() {
             .generation,
         1
     );
-    assert_eq!(domain::select(&live, "/workspace/a"), Err(Error::Denied));
-    ws(&mut live).teams.insert(
+    assert_eq!(domain::select(&live, "/project/a"), Err(Error::Denied));
+    project(&mut live).teams.insert(
         TeamId("duplicate".into()),
         attachment(Path::new("/work/site"), 4),
     );
@@ -78,7 +78,7 @@ fn nearest_unique_owner_including_shared_team_directories() {
 fn a_panes_own_directory_adds_a_root_only_where_no_folder_or_team_is() {
     let start = |live: &mut LiveRoots, path: &str, generation| {
         let held = attachment(Path::new(path), generation);
-        ws(live).starts.insert(path.into(), held);
+        project(live).starts.insert(path.into(), held);
     };
     let owner = |live: &LiveRoots, path: &str| {
         domain::select(live, path).map(|found| (found.start, found.directory.generation))
@@ -96,10 +96,10 @@ fn a_panes_own_directory_adds_a_root_only_where_no_folder_or_team_is() {
     // or its folder keeps it.
     let mut other = roots(Path::new("/other"));
     start(&mut other, "/old", 5);
-    let other = ws(&mut other).clone();
-    Arc::make_mut(&mut live.0).insert(WorkspaceId("other".into()), Arc::new(other));
+    let other = project(&mut other).clone();
+    Arc::make_mut(&mut live.0).insert(ProjectId("other".into()), Arc::new(other));
     assert_eq!(owner(&live, "/old/a"), Err(Error::Denied));
-    let other = Arc::make_mut(&mut live.0).get_mut(&WorkspaceId("other".into())).unwrap();
+    let other = Arc::make_mut(&mut live.0).get_mut(&ProjectId("other".into())).unwrap();
     Arc::make_mut(other).teams.insert(TeamId("there".into()), attachment(Path::new("/old"), 6));
     assert_eq!(owner(&live, "/old/a"), Ok((false, 6)));
 }
@@ -121,13 +121,13 @@ fn macos_aliases_keep_the_same_owner_for_listed_documents_and_styles() {
         assert!(html.contains("p{color:red;}"));
     }
     let mut live = roots(short);
-    let teams = &mut ws(&mut live).teams;
+    let teams = &mut project(&mut live).teams;
     teams.insert(TeamId("shared".into()), attachment(&full, 2));
     teams.insert(TeamId("inner".into()), attachment(&full.join("site"), 3));
     let path = short.join("site/a");
     let name = path.to_str().unwrap();
     assert_eq!(domain::select(&live, name).unwrap().directory.generation, 3);
-    ws(&mut live).teams.insert(
+    project(&mut live).teams.insert(
         TeamId("duplicate".into()),
         attachment(&short.join("site"), 4),
     );
@@ -139,18 +139,18 @@ fn macos_aliases_keep_the_same_owner_for_listed_documents_and_styles() {
 #[test]
 fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
     let mut live = roots(Path::new("/work"));
-    ws(&mut live).teams.insert(
+    project(&mut live).teams.insert(
         TeamId("nested".into()),
         attachment(Path::new("/work/site"), 2),
     );
     let old = attachment(Path::new("/old"), 3);
-    ws(&mut live).starts.insert("/old".into(), old);
+    project(&mut live).starts.insert("/old".into(), old);
     let service = Arc::new(Previews::new(|_| false, move || live.clone()));
     let start = |target: &domain::PreviewTarget| {
         service.begin_for("request".into(), "/work/site/a".into(), Some(target))
     };
     let mut target = domain::PreviewTarget {
-        workspace: "workspace".into(),
+        project: "project".into(),
         instance: "attempt".into(),
         team: None,
         assigned_at: 1,
@@ -171,7 +171,7 @@ fn the_clicked_assignment_must_match_the_nearest_owner_before_reading() {
     target.instance = "other".into();
     assert!(matches!(start(&target), Err(Error::Denied)));
     target.instance = "attempt".into();
-    target.workspace = "other".into();
+    target.project = "other".into();
     assert!(matches!(start(&target), Err(Error::Denied)));
 }
 
@@ -199,18 +199,18 @@ fn owner_and_file_must_still_match_when_publishing() {
         request(&service, &path).open().unwrap().version
     );
     let queued = request(&service, &path);
-    ws(&mut current.lock().unwrap()).instance = "next".into();
+    project(&mut current.lock().unwrap()).instance = "next".into();
     assert_eq!(queued.open().unwrap_err(), Error::Denied);
     // The last pane leaves its directory while the file is being read.
     folder(&mut current.lock().unwrap()).cwd = "/elsewhere".into();
     let held = attachment(dir.path(), 9);
-    ws(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held.clone());
+    project(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held.clone());
     let result = request(&service, &path).read(|_, _, _| {
-        ws(&mut current.lock().unwrap()).starts.clear();
+        project(&mut current.lock().unwrap()).starts.clear();
         Ok(())
     });
     assert_eq!(result, Err(Error::Denied));
-    ws(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held);
+    project(&mut current.lock().unwrap()).starts.insert(held.cwd.clone(), held);
     let result = request(&service, &path).read(|_, _, _| {
         fs::rename(&path, dir.path().join("old")).unwrap();
         fs::write(&path, "same").unwrap();
@@ -516,7 +516,7 @@ fn relative_styles_images_and_css_urls_share_the_nearest_document_root() {
     )
     .unwrap();
     let mut live = roots(base);
-    ws(&mut live)
+    project(&mut live)
         .teams
         .insert(TeamId("other".into()), attachment(&site, 2));
     let service = Arc::new(Previews::new(|_| false, move || live.clone()));

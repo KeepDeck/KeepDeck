@@ -1,8 +1,8 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, paneTerminals, resetCoreCommandTestState, setup, project } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import { refusalText } from "../../presentation/lifecycleWords";
-import { rosterActivity } from "./workspaces";
+import { rosterActivity } from "./projects";
 
 /**
  * The commands read the lifecycle machine's phase of a pane through the
@@ -19,7 +19,7 @@ beforeEach(() => {
 
 describe("pane.write and the lifecycle", () => {
   const deck = () =>
-    workspace({
+    project({
       panes: [
         { id: "pane-1", agentType: "claude" },
         { id: "pane-2", agentType: "codex", name: "reviewer" },

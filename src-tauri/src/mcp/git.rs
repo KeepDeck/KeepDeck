@@ -572,7 +572,7 @@ mod tests {
         assert!(create(&args).is_some());
         for field in [
             "author",
-            "workspace",
+            "project",
             "session",
             "team",
             "role",

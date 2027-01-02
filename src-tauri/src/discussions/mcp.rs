@@ -30,7 +30,7 @@ enum PanelProcess {
 pub(crate) struct Seat {
     pane: String,
     session: u64,
-    workspace: String,
+    project: String,
     instance: String,
     team: String,
     assignment: String,
@@ -44,7 +44,7 @@ pub(crate) struct Seat {
 impl Seat {
     fn team(&self) -> Team {
         Team {
-            workspace: self.workspace.clone(),
+            project: self.project.clone(),
             instance: self.instance.clone(),
             id: self.team.clone(),
         }
@@ -198,7 +198,7 @@ impl Lease {
         let original = ResourceGrant {
             pane: seat.pane.clone(),
             session: seat.session,
-            workspace: seat.workspace.clone(),
+            project: seat.project.clone(),
             instance: seat.instance.clone(),
             team: seat.team.clone(),
             role: seat.role.clone(),
@@ -215,7 +215,7 @@ impl Lease {
         let (identity, live) =
             service
                 .access
-                .live_scope(&caller, &seat.workspace, &seat.instance)?;
+                .live_scope(&caller, &seat.project, &seat.instance)?;
         if identity.page != page
             || !matches!(&identity.subject, Subject::Agent{assignment_uuid} if assignment_uuid == &seat.assignment)
         {
@@ -251,7 +251,7 @@ impl Lease {
         let (identity, live) =
             service
                 .access
-                .live_scope(&caller, &self.seat.workspace, &self.seat.instance)?;
+                .live_scope(&caller, &self.seat.project, &self.seat.instance)?;
         if identity != self.identity || directory(&live, &self.seat)? != &self.directory {
             return None;
         }
@@ -292,7 +292,7 @@ impl Lease {
             return None;
         }
         let resource = Resource {
-            workspace: self.original.workspace.clone(),
+            project: self.original.project.clone(),
             instance: self.original.instance.clone(),
             source: identify(&checkout).ok()?,
         };
@@ -345,7 +345,7 @@ fn directory<'a>(live: &'a Live<'_>, seat: &Seat) -> Option<&'a LiveDirectory> {
         .value
         .live_roots()
         .0
-        .get(&WorkspaceId(seat.workspace.clone()))?
+        .get(&ProjectId(seat.project.clone()))?
         .teams
         .get(&TeamId(seat.team.clone()))
 }
@@ -379,7 +379,7 @@ impl Registry {
                 let roots = state.value.live_roots();
                 roots
                     .0
-                    .get(&WorkspaceId(seat.workspace.clone()))
+                    .get(&ProjectId(seat.project.clone()))
                     .is_some_and(|root| {
                         root.instance == seat.instance
                             && root.generation == lease.identity.root

@@ -1,8 +1,8 @@
 // FIRST: the doubles register when this module evaluates.
-import { PERSON, setup, workspace } from "./testSupport";
+import { PERSON, setup, project } from "./testSupport";
 import { describe, expect, it } from "vitest";
 
-const attached = () => workspace({ teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] });
+const attached = () => project({ teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }] });
 
 describe("agent.models", () => {
   it("lists what the agent offers in the team's directory, each model as team.add takes it", async () => {
@@ -19,7 +19,7 @@ describe("agent.models", () => {
       age: "stale",
       gap: null,
     });
-    expect(await registry.execute("agent.models", { agentType: "claude", workspace: "web", team: "api" }, PERSON)).toEqual({
+    expect(await registry.execute("agent.models", { agentType: "claude", project: "web", team: "api" }, PERSON)).toEqual({
       ok: true,
       value: {
         agentType: "claude",
@@ -32,7 +32,7 @@ describe("agent.models", () => {
         stale: true,
       },
     });
-    const place = { agent: "claude", workspace: { id: "ws-1", instance: deck.workspaces[0].instance }, cwd: "/wt/api" };
+    const place = { agent: "claude", project: { id: "ws-1", instance: deck.projects[0].instance }, cwd: "/wt/api" };
     expect(models.ask).toHaveBeenCalledExactlyOnceWith(place, "held", undefined);
   });
 });

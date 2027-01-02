@@ -100,7 +100,7 @@ export interface AgentPaneProps {
   /** It stands alone on its grid (`aloneOnGrid`): its title has nothing
    * to tell apart. */
   alone: boolean;
-  /** The only pane in its workspace: no maximize control ([U1]). Chrome
+  /** The only pane in its project: no maximize control ([U1]). Chrome
    * vocabulary only — a list row reads `solo: true` as well, so the frame
    * ladder must not learn "fills the stage" from it (that fact is
    * [`framePlace`]). */

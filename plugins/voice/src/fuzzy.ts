@@ -1,6 +1,6 @@
 /**
  * Fuzzy name resolution — the bridge between what STT heard and the real
- * workspace/agent names. Deliberately conservative: a confident unique best
+ * project/agent names. Deliberately conservative: a confident unique best
  * match or nothing; a tie or a weak match returns null and the command is
  * refused with the transcript shown, never executed against a guess.
  */
@@ -20,7 +20,7 @@ function score(candidate: string, spoken: string): number {
   const s = canon(spoken);
   if (!c || !s) return 0;
   if (c === s || packed(candidate) === packed(spoken)) return 100;
-  // Spoken references inflect and trail off ("кипдеке", "keepdeck workspace")
+  // Spoken references inflect and trail off ("кипдеке", "keepdeck project")
   // — a prefix either way is a strong signal.
   if (packed(candidate).startsWith(packed(spoken)) || packed(spoken).startsWith(packed(candidate)))
     return 80;

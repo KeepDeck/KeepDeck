@@ -1,6 +1,6 @@
 /**
- * Deck — the core model: workspaces owning agent panes, a team's cap, the
- * deck reducer, hit-test geometry for drag-reordering the workspace strip,
+ * Deck — the core model: projects owning agent panes, a team's cap, the
+ * deck reducer, hit-test geometry for drag-reordering the project strip,
  * close-hotkey policy, and the deck document's schema + tolerant codec
  * (persist).
  */
@@ -18,5 +18,5 @@ export * from "./agentLifecycle";
 export * from "./spotlights";
 export * from "./stage";
 export * from "./teams";
-export * from "./workspaces";
+export * from "./projects";
 export * from "./roots";

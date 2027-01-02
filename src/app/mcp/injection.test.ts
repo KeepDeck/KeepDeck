@@ -66,7 +66,7 @@ const ports = {
 const target: McpInjectionTarget = {
   agentType: "claude",
   cwd: "/repo",
-  workspaceId: "ws-1",
+  projectId: "ws-1",
   client: "pane-secret",
 };
 

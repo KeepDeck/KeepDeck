@@ -29,7 +29,7 @@ fn a_team_offers_only_its_own_stable_members_and_uses_their_individual_gates() {
     sim.pane_facts(1, |fact| fact.available = false);
     assert_eq!(controls(&sim).resume.skip[0], MemberBlock::Pane(ResumeBlock::Unavailable));
     assert_eq!(controls(&sim).suspend.take, [PaneId(2)]);
-    sim.state.world.workspaces.get_mut(&ws()).unwrap().archived = true;
+    sim.state.world.projects.get_mut(&test_project_id()).unwrap().archived = true;
     assert_eq!(controls(&sim).resume.skip, vec![MemberBlock::Pane(ResumeBlock::Archived); 2]);
     assert!(controls(&sim).suspend.take.is_empty());
 }
@@ -93,7 +93,7 @@ fn an_accepted_resume_is_already_starting_while_the_screen_still_says_suspended(
 
 fn act(sim: &mut Sim, action: model::TeamAction, instance: &str, members: &[u64]) -> Vec<model::MemberDecision> {
     let ask = sim.intent(Intent::ControlTeam {
-        workspace: ws(),
+        project: test_project_id(),
         instance: instance.into(),
         team: team("1"),
         action,
@@ -104,7 +104,7 @@ fn act(sim: &mut Sim, action: model::TeamAction, instance: &str, members: &[u64]
 }
 
 #[test]
-fn the_group_request_is_bounded_by_its_original_workspace_and_confirmed_seats() {
+fn the_group_request_is_bounded_by_its_original_project_and_confirmed_seats() {
     let mut sim = parked_pair();
     let stale = act(&mut sim, model::TeamAction::Resume, "old", &[1, 2]);
     assert!(stale.iter().all(|d| d.refusal == Some(Refusal::NotFound)));

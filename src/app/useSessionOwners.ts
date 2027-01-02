@@ -13,13 +13,13 @@ import { titleAgentOf } from "./titleAgent";
 export function useSessionOwners(): (session: SessionId) => SessionOwner {
   const deckStore = useRuntimePart("deckStore");
   const plugins = useRuntimePart("plugins");
-  const { workspaces } = useSyncExternalStore(deckStore.subscribe, deckStore.getSnapshot);
+  const { projects } = useSyncExternalStore(deckStore.subscribe, deckStore.getSnapshot);
   const installed = useInstalledPlugins(plugins.pluginHost);
   const agents = useContributions(plugins.pluginRegistries.agents);
   return sessionOwners({
     paneSessions: paneSessions(),
     pluginOf: plugins.pluginTerminalOwner,
-    workspaces,
+    projects,
     agents: agents.map(({ entry }) => titleAgentOf(entry)),
     plugins: installed.map((plugin) => ({ id: plugin.manifest.id, name: plugin.manifest.name })),
   });

@@ -172,7 +172,7 @@ describe("MinimizedItem", () => {
     act(() => button.blur());
   });
 
-  it("listens for no scroll once its workspace goes off screen under the cursor", () => {
+  it("listens for no scroll once its project goes off screen under the cursor", () => {
     const button = present(document.querySelector<HTMLButtonElement>(".minimized"), "the .minimized element");
     act(() => button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
     const removed = vi.spyOn(window, "removeEventListener");

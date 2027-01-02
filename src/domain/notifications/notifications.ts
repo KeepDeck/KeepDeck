@@ -1,5 +1,5 @@
 import type { StatsTab } from "../usage/statsTabs";
-import type { WorkspaceRef } from "../workspaceInstance";
+import type { ProjectRef } from "../projectInstance";
 
 /**
  * Notifications — the domain model and pure transforms behind the
@@ -17,22 +17,22 @@ import type { WorkspaceRef } from "../workspaceInstance";
  * host constructs it — a plugin cannot claim a pane origin or another
  * plugin's id. */
 
-export type NotificationWorkspace = WorkspaceRef;
+export type NotificationProject = ProjectRef;
 
 export type NotificationSource =
   | {
       type: "pane";
-      workspace: NotificationWorkspace;
+      project: NotificationProject;
       paneId: string;
     }
   | {
       type: "plugin";
       pluginId: string;
-      workspace?: NotificationWorkspace;
+      project?: NotificationProject;
       viewId?: string;
     }
   | { type: "app" }
-  | { type: "review"; workspace: NotificationWorkspace; review: string; publication: string; number: number }
+  | { type: "review"; project: NotificationProject; review: string; publication: string; number: number }
   /** Opens the Statistics dialog, optionally on a named tab — achievement
    * unlocks land on the trophy case, not in Settings — and, for the weekly
    * digest, on the week it reports (its Monday's day ordinal). Typed
@@ -44,14 +44,14 @@ export type NotificationSource =
    * in-app surface is claimed. IDENTIFIERS only, never a URL: the URL is
    * session-scoped (ephemeral port), identity is the durable form; the
    * router resolves the live URL at click time. `artifactId` absent or
-   * dead → the workspace INDEX; resolution failure → silent no-op. */
-  | { type: "artifacts"; workspace: NotificationWorkspace; artifactId?: string }
-  /** A task event on a workspace's board: put there by an agent, moved
+   * dead → the project INDEX; resolution failure → silent no-op. */
+  | { type: "artifacts"; project: NotificationProject; artifactId?: string }
+  /** A task event on a project's board: put there by an agent, moved
    * along the ladder, or a change withdrawn. The click target is the Tasks
    * dialog on that task — or on the board, for one about no single task;
-   * identifiers only: the router resolves the live workspace at click time
+   * identifiers only: the router resolves the live project at click time
    * and opens the dialog focused on the id. */
-  | { type: "tasks"; workspace: NotificationWorkspace; taskId: string | null };
+  | { type: "tasks"; project: NotificationProject; taskId: string | null };
 
 export type NotificationSeverity = "info" | "warning" | "error";
 
@@ -127,7 +127,7 @@ export function bannerCooldownKey(
   // line in the list: its entries are tagged per task (the replace key),
   // and letting that tag name the cooldown bannered once per task moved —
   // a team moving ten tasks at once raised ten OS banners.
-  if (notification.source.type === "tasks") return `tasks:${notification.source.workspace.id}`;
+  if (notification.source.type === "tasks") return `tasks:${notification.source.project.id}`;
   if (notification.tag !== undefined) return `tag:${notification.tag}`;
   const { source } = notification;
   switch (source.type) {
@@ -138,9 +138,9 @@ export function bannerCooldownKey(
     case "plugin":
       return `plugin:${source.pluginId}`;
     case "artifacts":
-      // An artifacts event's flapping unit is its workspace — two panes
-      // publishing in one workspace are one voice for the cooldown.
-      return `artifacts:${source.workspace.id}`;
+      // An artifacts event's flapping unit is its project — two panes
+      // publishing in one project are one voice for the cooldown.
+      return `artifacts:${source.project.id}`;
     case "review":
       return "review";
     case "stats":
@@ -212,17 +212,17 @@ export function markAllRead(
   return markReadWhere(items, () => true, at);
 }
 
-/** A task event about THIS workspace lifetime's board — matched on the
+/** A task event about THIS project lifetime's board — matched on the
  * instance as well as the id, as every lifetime reference is: a board of a
- * workspace that was closed is not this one's. */
+ * project that was closed is not this one's. */
 export function isTaskNotificationOf(
   n: Notification,
-  workspace: NotificationWorkspace,
+  project: NotificationProject,
 ): boolean {
   return (
     n.source.type === "tasks" &&
-    n.source.workspace.id === workspace.id &&
-    n.source.workspace.instance === workspace.instance
+    n.source.project.id === project.id &&
+    n.source.project.instance === project.instance
   );
 }
 
@@ -241,7 +241,7 @@ export function unreadCount(items: readonly Notification[]): number {
 export interface BannerContext {
   /** The app window has OS focus. */
   windowFocused: boolean;
-  /** The notification's source is on screen right now (its workspace is
+  /** The notification's source is on screen right now (its project is
    * active and the pane is actually visible). Callers resolve this; pass
    * `false` when unknown — a spurious banner beats a swallowed one. */
   sourceVisible: boolean;

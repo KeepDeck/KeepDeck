@@ -127,14 +127,14 @@ impl RepoLocks {
                 }
                 let registration = registered(&parent.common, &parent.root);
                 let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
-                    let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
+                    let (project, folder_id) = (target.project.clone(), target.folder_id.clone());
                     let (relative, resolved) = (relative.into(), Some(resolved));
                     match linked {
                         Some(dir) => Event::BeginLinkedWrite {
-                            ask, workspace, folder_id, generation, dir, target: WriteTarget::Nested { relative, resolved },
+                            ask, project, folder_id, generation, dir, target: WriteTarget::Nested { relative, resolved },
                         },
                         None => Event::BeginNestedWrite {
-                            ask, workspace, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation,
+                            ask, project, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation,
                             registration: registration.clone(), relative, resolved,
                         },
                     }
@@ -173,7 +173,7 @@ impl RepoLocks {
         let found = || root.and_then(|root| registered(shared_dir, root));
         let registration = found();
         let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
-            let (workspace, folder_id) = (target.workspace.clone(), target.folder_id.clone());
+            let (project, folder_id) = (target.project.clone(), target.folder_id.clone());
             let claim = match kind {
                 GitWrite::Shared(_, claim) => claim,
                 GitWrite::Setup(_) => keepdeck_lifecycle_api::BranchClaim {
@@ -183,9 +183,9 @@ impl RepoLocks {
                 _ => Default::default(),
             };
             match linked {
-                Some(dir) => Event::BeginLinkedWrite { ask, workspace, folder_id, generation, dir, target: WriteTarget::Root(claim) },
+                Some(dir) => Event::BeginLinkedWrite { ask, project, folder_id, generation, dir, target: WriteTarget::Root(claim) },
                 None => Event::BeginRootWrite {
-                    ask, workspace, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation,
+                    ask, project, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation,
                     registration: registration.clone(), claim,
                 },
             }
@@ -250,7 +250,7 @@ pub struct RepoInfo {
 
 /// What the UI learns about a candidate worktree PATH typed in the "+ Agent"
 /// dialog, to drive its live location hint ([F2], the per-agent worktree/main
-/// choice). Mirrors [`RepoInfo`]'s role for the workspace working directory.
+/// choice). Mirrors [`RepoInfo`]'s role for the project working directory.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathProbe {
@@ -327,7 +327,7 @@ fn base_branch_options(path: &Path) -> Result<Vec<String>, String> {
     Ok(branch::pin_first(list, pin.as_deref()))
 }
 
-/// One of a repository's checkouts, as the Workspaces window lists them.
+/// One of a repository's checkouts, as the Projects window lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedWorktree {
@@ -754,17 +754,17 @@ mod tests {
     /// The answer to a new project on `folder`. None once the machine commands
     /// the page to add it: the answer then waits for a page to save it.
     async fn create_project(machine: &Requester, folder: &Path) -> Option<Response<Answer>> {
-        use keepdeck_lifecycle::domain::{command::Cmd, ids::WorkspaceId, machine::snapshot::snapshot, model::Intent};
-        let workspace = WorkspaceId("late".into());
-        let intent = Intent::CreateWorkspace {
-            workspace: workspace.clone(), name: "late".into(),
+        use keepdeck_lifecycle::domain::{command::Cmd, ids::ProjectId, machine::snapshot::snapshot, model::Intent};
+        let project = ProjectId("late".into());
+        let intent = Intent::CreateProject {
+            project: project.clone(), name: "late".into(),
             folders: vec![folder.to_str().unwrap().into()], worktree_base: None,
         };
         let mut states = machine.machine().state();
         tokio::select! {
             reply = machine.request(|ask| Event::Intent { ask, intent }) => Some(reply),
             commanded = states.wait_for(|at| snapshot(&at.value).commands.iter().any(|due| {
-                matches!(&due.cmd, Cmd::AddWorkspace { workspace: added, .. } if *added == workspace)
+                matches!(&due.cmd, Cmd::AddProject { project: added, .. } if *added == project)
             })) => {
                 commanded.unwrap();
                 None
@@ -779,7 +779,7 @@ mod tests {
         use keepdeck_git::layout::discover;
         use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
         use keepdeck_lifecycle::domain::{
-            command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
+            command::Revision, dir::Dir, machine::{start::{StartFacts, StartProject}, Load},
         };
 
         let home = tempfile::tempdir().unwrap();
@@ -793,7 +793,7 @@ mod tests {
         let machine = lifecycle.requester();
         let mut deck = deck();
         let mut roots = std::collections::BTreeMap::new();
-        let template = deck.workspaces.pop().unwrap();
+        let template = deck.projects.pop().unwrap();
         for path in [&repo, &linked] {
             let mut row = template.clone();
             row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
@@ -801,24 +801,24 @@ mod tests {
             row.folders[0].path = Dir::new(assigned.to_str().unwrap());
             row.teams.clear();
             row.panes.clear();
-            roots.insert(row.id.clone(), StartWorkspace {
+            roots.insert(row.id.clone(), StartProject {
                 archived: None, instance: "test".into(), assigned_at: Revision(0),
                 folders: attached(row.folders[0].path.as_str(), 0), teams: Default::default(),
             });
-            deck.workspaces.push(row);
+            deck.projects.push(row);
         }
         let starts = StartFacts {
             seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
-            workspaces: roots, panes: Default::default(),
+            projects: roots, panes: Default::default(),
         };
         let target = |index: usize| GitTarget {
-            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
+            project: deck.projects[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
         };
         let (main, other) = (target(0), target(1));
         let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;
         assert!(matches!(reply, Response::Replied(Answer::Booted { .. })));
         let states = machine.machine().state();
-        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].folders["root"].generation;
+        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.project].folders["root"].generation;
         let (first, second) = (generation(&main), generation(&other));
         let (started, ready) = tokio::sync::oneshot::channel();
         let (finish, wait) = std::sync::mpsc::channel();
@@ -887,7 +887,7 @@ mod tests {
             tokio::task::spawn_blocking(move || {
                 let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
                 locks.with_write(&machine, &nested_target, first, kind, || {
-                    // The original workspace uses one alias. Others appear after
+                    // The original project uses one alias. Others appear after
                     // the protected set was handed to this writer.
                     std::os::unix::fs::symlink(&child.root, &late_lib).unwrap();
                     std::os::unix::fs::symlink(child.root.join("vendor"), &late_vendor).unwrap();

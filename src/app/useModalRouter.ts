@@ -3,7 +3,7 @@ import { useState } from "react";
 import { isStatsTab, type StatsTab } from "../domain/usage/statsTabs";
 import { cameFromAfter, focusAfter, type BoardTarget, type TaskFocus } from "../presentation/tasks/dialogState";
 
-/** A door that brings a workspace on screen with its dialog: the workspace on
+/** A door that brings a project on screen with its dialog: the project on
  * screen `from` which it does, and the one it brings. */
 export interface Arrival {
   from: string | null;
@@ -13,7 +13,7 @@ export interface Arrival {
 /**
  * THE owner of the app-surface dialog layer: which of the exclusive
  * dialogs (settings, statistics, skills, MCP servers, artifacts, review, tasks,
- * workspaces, the palette that leads to a team) is open, and every verb that
+ * projects, the palette that leads to a team) is open, and every verb that
  * opens, closes or retargets one. All entry points — toolbar, hotkey,
  * update banner, notification deep link, future command — speak these
  * verbs, so the gate ("one dialog at a time, never over a transaction")
@@ -40,24 +40,24 @@ export function useModalRouter({
   const [review, setReview] = useState<ReviewDestination | null>(null);
   const [tasksOpen, setTasksOpen] = useState(false);
   /** The task the dialog should land on, when a door named one — with its
-   * workspace, as the one on screen can change under the dialog. */
+   * project, as the one on screen can change under the dialog. */
   const [tasksFocus, setTasksFocus] = useState<TaskFocus | null>(null);
   /** The team whose board a door opened, when it named one. */
   const [tasksTarget, setTasksTarget] = useState<BoardTarget | null>(null);
-  /** The workspace on screen before a notification brought another one with
+  /** The project on screen before a notification brought another one with
    * the dialog: where its Back leads. */
   const [tasksCameFrom, setTasksCameFrom] = useState<string | null>(null);
-  const [workspacesScreen, setWorkspacesScreen] = useState<"closed" | "list" | "create">("closed");
-  /** The workspace the window shows, when a door named one. */
-  const [workspacesFocus, setWorkspacesFocus] = useState<string | null>(null);
+  const [projectsScreen, setProjectsScreen] = useState<"closed" | "list" | "create">("closed");
+  /** The project the window shows, when a door named one. */
+  const [projectsFocus, setProjectsFocus] = useState<string | null>(null);
   const [goToOpen, setGoToOpen] = useState(false);
   const [statsOpen, setStatsOpen] = useState(false);
   const [statsTab, setStatsTab] = useState<StatsTab>("overview");
 
-  const workspacesOpen = workspacesScreen !== "closed";
-  const workspaceCreationOpen = workspacesScreen === "create";
+  const projectsOpen = projectsScreen !== "closed";
+  const projectCreationOpen = projectsScreen === "create";
   const anyDialogOpen =
-    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || review !== null || tasksOpen || workspacesOpen || goToOpen;
+    settingsOpen || statsOpen || skillsOpen || mcpOpen || artifactsOpen || review !== null || tasksOpen || projectsOpen || goToOpen;
   const canOpenDialog = !transactionOpen && !anyDialogOpen;
 
   const openSettings = (sectionId?: string): boolean => {
@@ -141,7 +141,7 @@ export function useModalRouter({
     setTasksOpen(true);
   };
   const openTasksFromReview = (focus: TaskFocus) => {
-    if (!review?.current() || transactionOpen || review.workspace.id !== focus.workspaceId) return;
+    if (!review?.current() || transactionOpen || review.project.id !== focus.projectId) return;
     setReview(null);
     setTasksFocus(focus);
     setTasksOpen(true);
@@ -154,37 +154,37 @@ export function useModalRouter({
     setTasksCameFrom(null);
   };
   /** The dialog's own selection moves through the same seam the deep link
-   * uses, so one owner holds which task is open. It names the workspace of
+   * uses, so one owner holds which task is open. It names the project of
    * the board that asked: an answer can land after another took its place. */
-  const focusTask = (workspaceId: string, taskId: string | null) =>
-    setTasksFocus((now) => focusAfter(now, workspaceId, taskId));
+  const focusTask = (projectId: string, taskId: string | null) =>
+    setTasksFocus((now) => focusAfter(now, projectId, taskId));
 
-  /** The Workspaces window, the Tasks shape: a door naming a workspace while
+  /** The Projects window, the Tasks shape: a door naming a project while
    * the window is open refocuses it; closing forgets the focus. */
-  const openWorkspaces = (wsId?: string | null): boolean => {
-    if (workspaceCreationOpen) return false;
-    if (workspacesOpen) {
-      if (wsId) setWorkspacesFocus(wsId);
+  const openProjects = (projectId?: string | null): boolean => {
+    if (projectCreationOpen) return false;
+    if (projectsOpen) {
+      if (projectId) setProjectsFocus(projectId);
       return true;
     }
     if (!canOpenDialog) return false;
-    setWorkspacesFocus(wsId ?? null);
-    setWorkspacesScreen("list");
+    setProjectsFocus(projectId ?? null);
+    setProjectsScreen("list");
     return true;
   };
-  const dismissWorkspaces = () => {
-    setWorkspacesScreen("closed");
-    setWorkspacesFocus(null);
+  const dismissProjects = () => {
+    setProjectsScreen("closed");
+    setProjectsFocus(null);
   };
-  const closeWorkspaces = () => {
-    if (!transactionOpen && workspacesScreen === "list") dismissWorkspaces();
+  const closeProjects = () => {
+    if (!transactionOpen && projectsScreen === "list") dismissProjects();
   };
-  const focusWorkspace = (wsId: string | null) => setWorkspacesFocus(wsId);
-  const openWorkspaceCreation = () => {
-    if (!transactionOpen && workspacesScreen === "list") setWorkspacesScreen("create");
+  const focusProject = (projectId: string | null) => setProjectsFocus(projectId);
+  const openProjectCreation = () => {
+    if (!transactionOpen && projectsScreen === "list") setProjectsScreen("create");
   };
-  const cancelWorkspaceCreation = () => {
-    if (!transactionOpen && workspaceCreationOpen) setWorkspacesScreen("list");
+  const cancelProjectCreation = () => {
+    if (!transactionOpen && projectCreationOpen) setProjectsScreen("list");
   };
 
   const openGoTo = (): boolean => {
@@ -197,7 +197,7 @@ export function useModalRouter({
   const openTasksFromGoTo = (focus: TaskFocus, from: string): boolean => {
     if (!goToOpen || transactionOpen) return false;
     setGoToOpen(false);
-    setTasksCameFrom(cameFromAfter(null, from, focus.workspaceId));
+    setTasksCameFrom(cameFromAfter(null, from, focus.projectId));
     setTasksFocus(focus);
     setTasksOpen(true);
     return true;
@@ -264,17 +264,17 @@ export function useModalRouter({
     openTasksFromGoTo,
     closeTasks,
     focusTask,
-    workspacesOpen,
-    workspacesFocus,
-    openWorkspaces,
-    closeWorkspaces,
-    focusWorkspace,
-    workspaceCreationOpen,
-    openWorkspaceCreation,
-    cancelWorkspaceCreation,
+    projectsOpen,
+    projectsFocus,
+    openProjects,
+    closeProjects,
+    focusProject,
+    projectCreationOpen,
+    openProjectCreation,
+    cancelProjectCreation,
     /** What was asked over the window is made: it goes, though the form that
      * made it is still up in this render. */
-    finishInWorkspaces: dismissWorkspaces,
+    finishInProjects: dismissProjects,
     goToOpen,
     openGoTo,
     closeGoTo,

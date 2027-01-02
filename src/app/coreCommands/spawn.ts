@@ -1,10 +1,10 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
-import { findPane, findTeam, findWorkspaceByRef, teamFolder, teamNameTaken, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
+import { findPane, findTeam, findProjectByRef, teamFolder, teamNameTaken, PROJECT_GONE_MESSAGE, type Project } from "../../domain/deck";
 import type { AgentDraft, IntentOutcome } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { MODEL_COMMAND_WORDS, modelAskedFor } from "../../presentation/modelCommandView";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
@@ -19,7 +19,7 @@ import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
 import { refusedBy } from "./refused";
 import type { CoreCommandDeps } from ".";
-import { requireUnarchived, targetAgentType, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
+import { requireUnarchived, targetAgentType, targetTeam, targetProject, worktreeAhead } from "./targets";
 
 /**
  * Landing agents and teams: `team.create`, a new team with its first agent,
@@ -62,7 +62,7 @@ export function registerSpawnCommands(
    * judged is who asked: the member's draft carries it to its landing.
    */
   async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<Asker> {
-    const asker = managerOf(source, deps.deck().workspaces);
+    const asker = managerOf(source, deps.deck().projects);
     const refusal = await deps.judgeSpawn(asker, onto, held, role);
     if (refusal !== null) throw new CommandRefusal(spawnRefusalWords(refusal));
     return asker;
@@ -74,23 +74,23 @@ export function registerSpawnCommands(
    * in HOW the pane lands: onto a team, or as a new team's first member.
    * What the person sees of it is not the door's: the step that seats it
    * lands it by who asked (stage/landing). A directory is prepared before
-   * asking for models there. The workspace and caller must still stand when
+   * asking for models there. The project and caller must still stand when
    * the recruit lands.
    */
   async function recruit<T>(
     args: CommandArgs,
     source: CommandSource,
-    ws: Workspace,
+    project: Project,
     paneName: string | undefined,
-    prepare: (ws: Workspace) => { cwd: string; selection: T } | Promise<{ cwd: string; selection: T }>,
-    judge: (ws: Workspace) => Promise<Asker>,
-    land: (asked: { current: Workspace; workspace: WorkspaceRef; pane: AgentDraft; live: () => Workspace; selection: T }) => Promise<{ landed: IntentOutcome; joined?: string }>,
+    prepare: (project: Project) => { cwd: string; selection: T } | Promise<{ cwd: string; selection: T }>,
+    judge: (project: Project) => Promise<Asker>,
+    land: (asked: { current: Project; project: ProjectRef; pane: AgentDraft; live: () => Project; selection: T }) => Promise<{ landed: IntentOutcome; joined?: string }>,
   ) {
     const agents = deps.agents();
-    const workspace = { id: ws.id, instance: ws.instance };
-    const live = (): Workspace => {
-      const current = findWorkspaceByRef(deps.deck().workspaces, workspace);
-      if (!current) throw new CommandRefusal(WORKSPACE_GONE_MESSAGE);
+    const projectRef = { id: project.id, instance: project.instance };
+    const live = (): Project => {
+      const current = findProjectByRef(deps.deck().projects, projectRef);
+      if (!current) throw new CommandRefusal(PROJECT_GONE_MESSAGE);
       // Archived across the await: refused like at the door.
       return requireUnarchived(current);
     };
@@ -104,7 +104,7 @@ export function registerSpawnCommands(
     live();
     // Before anything lands: a refusal leaves no team, seat or folder.
     if (modelChoice) {
-      await requireModel(deps.models, { agent: agentType, workspace, cwd }, modelChoice);
+      await requireModel(deps.models, { agent: agentType, project: projectRef, cwd }, modelChoice);
       await judge(live());
     }
 
@@ -118,10 +118,10 @@ export function registerSpawnCommands(
     // is kept.
     const pane: AgentDraft = { agentType, name: paneName, yolo, ...(modelChoice && { modelChoice }) };
 
-    // Every refusal — a full team, a gone workspace, a held place, a role
+    // Every refusal — a full team, a gone project, a held place, a role
     // that is taken or unknown — is said in the one spelling every door
     // uses: the machine and the deck decide, this door only tells.
-    const { landed, joined } = await land({ current: live(), workspace, pane, live, selection });
+    const { landed, joined } = await land({ current: live(), project: projectRef, pane, live, selection });
     if (landed.kind !== "accepted") throw refusedBy(landed);
     const id = landed.minted.panes[0];
     if (id === undefined) throw new CommandRefusal("the lifecycle made no agent");
@@ -134,11 +134,11 @@ export function registerSpawnCommands(
     // and — the part that matters for teams — whether anything will
     // open a turn on it. A recruit spawned with no task never has one,
     // so nothing it is told can ride a turn boundary.
-    log.info("web:spawn", `${id}: ${agentType} in ${workspace.id} on ${teamId ?? "?"}, task ${task ? "scheduled" : "none"}`);
+    log.info("web:spawn", `${id}: ${agentType} in ${projectRef.id} on ${teamId ?? "?"}, task ${task ? "scheduled" : "none"}`);
     if (task) void deliverTask(id, task);
     return {
       paneId: id,
-      workspaceId: workspace.id,
+      projectId: projectRef.id,
       teamId,
       agentType,
       ...modelAskedFor(modelChoice),
@@ -155,7 +155,7 @@ export function registerSpawnCommands(
       title: `Create a team with its first agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
-          name: "workspace",
+          name: "project",
           type: "string",
           required: true,
           description: "Project name or id",
@@ -170,7 +170,7 @@ export function registerSpawnCommands(
           type: "string",
           required: true,
           description:
-            'Absolute path of a project folder or an existing linked worktree. Required even for one folder. Use a folders[].path from workspace.list or a worktrees[] path from workspace.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
+            'Absolute path of a project folder or an existing linked worktree. Required even for one folder. Use a folders[].path from project.list or a worktrees[] path from project.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
         },
         {
           name: "shared",
@@ -205,16 +205,16 @@ export function registerSpawnCommands(
         // Preserve the exact path for lifecycle to verify, including whitespace.
         const directory = text(args, "directory");
         const role = requiredStr(args, "role");
-        const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
+        const project = targetProject(deps.deck(), requiredStr(args, "project"));
         // A new team holds nobody.
         const judge = () => judged(source, null, [], role);
         await judge();
         const prepare = async () => {
-          const shown = await deps.previewMcpTeam(ws, directory);
+          const shown = await deps.previewMcpTeam(project, directory);
           if (shown.kind !== "ready") throw new CommandRefusal(unavailableTarget(shown));
           return { cwd: shown.cwd, selection: shown.site };
         };
-        const answer = await recruit(args, source, ws, str(args, "paneName"), prepare, judge, async ({ current, workspace, pane, live, selection: site }) => {
+        const answer = await recruit(args, source, project, str(args, "paneName"), prepare, judge, async ({ current, project, pane, live, selection: site }) => {
           if (name && teamNameTaken(current, name)) {
             throw new CommandRefusal(`a team called “${name}” already exists here — name the new team otherwise`);
           }
@@ -226,14 +226,14 @@ export function registerSpawnCommands(
               throw new CommandRefusal(sharedDirectoryChanged);
             case "required":
               throw new CommandRefusal(sharedDirectoryRefusal(
-                selection.checked, directoryUsers(deps.deck().workspaces, selection.users), selection.confirmation,
+                selection.checked, directoryUsers(deps.deck().projects, selection.users), selection.confirmation,
               ));
             case "allowed":
-              return { landed: await deps.createTeam({ workspace, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };
+              return { landed: await deps.createTeam({ project, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };
           }
         });
         // Read back rather than echoed: the name may be the auto one.
-        const current = findWorkspaceByRef(deps.deck().workspaces, ws);
+        const current = findProjectByRef(deps.deck().projects, project);
         const team = current && answer.teamId !== null ? findTeam(current, answer.teamId) : undefined;
         return { ...answer, name: team?.name ?? name ?? null };
       },
@@ -243,7 +243,7 @@ export function registerSpawnCommands(
       title: `Add an agent to a team, your own only when you are an agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
-          name: "workspace",
+          name: "project",
           type: "string",
           required: true,
           description: "Project name or id",
@@ -252,7 +252,7 @@ export function registerSpawnCommands(
           name: "team",
           type: "string",
           required: true,
-          description: "Team id or name (see workspace.list teams) — an agent adds to its own team only",
+          description: "Team id or name (see project.list teams) — an agent adds to its own team only",
         },
         AGENT_TYPE_ARG,
         ...MODEL_ARGS,
@@ -269,15 +269,15 @@ export function registerSpawnCommands(
        * Sixteen on one team is the cap. */
       run: async (args, source) => {
         const role = requiredStr(args, "role");
-        const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
-        const onto = targetTeam(ws, requiredStr(args, "team"));
+        const project = targetProject(deps.deck(), requiredStr(args, "project"));
+        const onto = targetTeam(project, requiredStr(args, "team"));
         const team = onto.id;
-        const judge = (current: Workspace) => judged(source, team, seatsOnTeam(current, team), role);
-        const asker = await judge(ws);
+        const judge = (current: Project) => judged(source, team, seatsOnTeam(current, team), role);
+        const asker = await judge(project);
         // The team as it is by then: its folder may have come meanwhile.
-        const prepare = (current: Workspace) => ({ cwd: teamFolder(findTeam(current, team) ?? onto), selection: null });
-        return recruit(args, source, ws, str(args, "name"), prepare, judge, async ({ workspace, pane }) => ({
-          landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
+        const prepare = (current: Project) => ({ cwd: teamFolder(findTeam(current, team) ?? onto), selection: null });
+        return recruit(args, source, project, str(args, "name"), prepare, judge, async ({ project, pane }) => ({
+          landed: await deps.createPane({ project, pane, team, role, asker: asker.kind }),
           joined: team,
         }));
       },

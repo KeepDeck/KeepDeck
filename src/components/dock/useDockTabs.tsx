@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useState, useSyncExternalStore } from "react";
-import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ProjectSnapshot } from "@keepdeck/plugin-api";
 import { TerminalRetentionContext } from "../../app/runtimeContext";
 import type { PluginCrash } from "../../app/pluginHealth";
 import type { PluginViews, Renderer, ViewRegistration } from "../../app/pluginViews";
@@ -13,13 +13,13 @@ export interface DockViews {
   contributions: readonly ViewRegistration[];
   crashes: readonly PluginCrash[];
   instance: string;
-  snapshot(): WorkspaceSnapshot;
+  snapshot(): ProjectSnapshot;
   selectedPaneId: string | null;
   openTeamId: string | null;
   onOpenPreview(): void;
 }
 
-// Mount after the first visible assignment of this visit to the workspace.
+// Mount after the first visible assignment of this visit to the project.
 // Returning to one tool must not reload another tool's hidden document.
 const ViewBody = memo(function ViewBody({ renderer, shown }: { renderer: Renderer; shown: boolean }) {
   const [visited, setVisited] = useState(false);
@@ -71,7 +71,7 @@ export function useDockTabs(
   useLayoutEffect(() => {
     owner.present(registration && place !== "hidden" ? {
       registration,
-      facts: { place, workspace: snapshot(), selectedPaneId, openTeamId, interactive },
+      facts: { place, project: snapshot(), selectedPaneId, openTeamId, interactive },
       onOpenPreview,
     } : null);
   }, [owner, registration, place, snapshot, selectedPaneId, openTeamId, interactive, onOpenPreview]);

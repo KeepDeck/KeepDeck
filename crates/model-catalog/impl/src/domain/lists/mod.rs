@@ -43,9 +43,9 @@ const PLACES: usize = 32;
 /// work owed is compared on every event.
 const READS: usize = 8;
 
-/// One lifetime of a workspace: its id may name another later.
+/// One lifetime of a project: its id may name another later.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct WorkspaceRef {
+pub struct ProjectRef {
     pub id: String,
     pub instance: String,
 }
@@ -54,7 +54,7 @@ pub struct WorkspaceRef {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place {
     pub agent: String,
-    pub workspace: WorkspaceRef,
+    pub project: ProjectRef,
     pub cwd: String,
 }
 

@@ -355,6 +355,6 @@ async fn the_last_change_withdrawn_before_a_forget_reaches_the_page_though_only_
     let hub = Arc::new(Hub::default());
     hub.subscribe(page.clone());
     publish(board.machine().state(), hub, Arc::new(tokio::sync::watch::Sender::new(Showing::Nothing))).await;
-    let ws = "ws-1".to_string();
-    assert_eq!(*page.0.lock().unwrap(), [Published::Withdrawn { ws: ws.clone(), life: 1, notices }, Published::Gone { ws, life: 1 }]);
+    let project = "ws-1".to_string();
+    assert_eq!(*page.0.lock().unwrap(), [Published::Withdrawn { project: project.clone(), life: 1, notices }, Published::Gone { project, life: 1 }]);
 }

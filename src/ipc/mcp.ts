@@ -32,7 +32,7 @@ export async function mcpConnectionCommand(): Promise<McpConnection> {
  * to how many were running; throws when one did not start again. */
 export async function mcpRestart(scope: McpScope, name: string): Promise<number> {
   return await invoke<number>("mcp_restart", {
-    wsId: scope.kind === "workspace" ? scope.wsId : null,
+    projectId: scope.kind === "project" ? scope.projectId : null,
     name,
   });
 }

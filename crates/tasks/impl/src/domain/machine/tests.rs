@@ -68,7 +68,7 @@ fn a_board_opened_is_read_under_the_generation_the_store_is_in() {
 }
 
 #[test]
-fn a_forgotten_workspace_s_board_is_not_read_and_takes_nothing() {
+fn a_forgotten_project_s_board_is_not_read_and_takes_nothing() {
     let state = State::start(Start::Open,"ws-1", 1, "run-1", Facts { forgotten: true, ..facts() });
     assert_eq!(state.stage, Stage::Done { why: Ended::Forgotten });
     assert!(work(&state).into_iter().next().is_none());
@@ -87,7 +87,7 @@ fn a_board_read_is_ready_as_the_store_confirmed_it() {
 }
 
 #[test]
-fn a_board_read_is_brought_to_the_workspace_s_live_teams_and_that_is_a_change() {
+fn a_board_read_is_brought_to_the_project_s_live_teams_and_that_is_a_change() {
     let state = ready(board(vec![task("task-1"), Task { team_id: Some("team-9".into()), ..task("task-2") }], vec![]));
     let released = held(&state);
     assert_eq!(released.data.tasks().len(), 2);
@@ -518,7 +518,7 @@ fn a_new_intent_after_a_refusal_freezes_a_new_write_and_lets_the_fault_go() {
 }
 
 #[test]
-fn a_write_refused_for_a_forgotten_workspace_is_not_tried_again() {
+fn a_write_refused_for_a_forgotten_project_is_not_tried_again() {
     let (state, effects) = wrote(&changed(), WriteOutcome::Refused(WriteRefusal::Forgotten));
     assert_eq!(answers(&effects), [(AskId(1), 1, Some(NotSaved::Forgotten))]);
     assert!(work(&state).into_iter().next().is_none());
@@ -835,13 +835,13 @@ fn a_store_that_takes_writes_again_has_the_held_changes_written() {
 #[test]
 fn a_team_gone_releases_its_tasks_and_with_no_fact_none_is_touched() {
     let state = ready(board(vec![task("task-1"), Task { team_id: Some("team-2".into()), ..task("task-2") }], vec![]));
-    let (blind, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: None, forgotten: false });
+    let (blind, _) = step(&state, Event::ProjectFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: None, forgotten: false });
     assert_eq!((held(&blind).data.tasks().len(), held(&blind).rev), (2, 0));
-    let (gone, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: Some(BTreeSet::from(["team-1".into()])), forgotten: false });
+    let (gone, _) = step(&state, Event::ProjectFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: Some(BTreeSet::from(["team-1".into()])), forgotten: false });
     assert_eq!((held(&gone).data.tasks().len(), held(&gone).rev), (2, 1));
     assert!(flight(&gone).change.removed.is_empty());
     assert_eq!(flight(&gone).change.tasks[0].task.team_id, None);
-    let (forgotten, _) = step(&state, Event::WorkspaceFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: state.facts.teams.clone(), forgotten: true });
+    let (forgotten, _) = step(&state, Event::ProjectFacts { leaving: BTreeSet::new(), observed_at: 5_000, teams: state.facts.teams.clone(), forgotten: true });
     assert_eq!(refused(&step(&forgotten, ask(1, lead(), change("task-1", vec![]))).1, 1), Refusal::Board(BoardRefusal::Forgotten));
 }
 
@@ -1240,17 +1240,17 @@ fn a_read_owed_under_a_file_since_replaced_goes_and_the_overlay_reads_the_new_on
 const PENDING: Store = Store::Pending;
 
 #[test]
-fn an_ask_is_refused_by_the_board_s_stage_first_then_its_caller_closing_then_the_workspace_forgotten() {
+fn an_ask_is_refused_by_the_board_s_stage_first_then_its_caller_closing_then_the_project_forgotten() {
     let ready = ready(board(vec![task("task-1")], vec![]));
     assert!(ready.met(false).is_ok());
     assert_eq!(opened().met(true).err(), Some(BoardRefusal::Loading), "its stage first");
     assert_eq!(ready.met(true).err(), Some(BoardRefusal::Closing), "then the caller closing");
     let forgotten = State { facts: Facts { forgotten: true, ..ready.facts.clone() }, ..ready.clone() };
     assert_eq!(forgotten.met(false).err(), Some(BoardRefusal::Forgotten));
-    assert_eq!(forgotten.met(true).err(), Some(BoardRefusal::Closing), "the caller closing before the workspace forgotten");
+    assert_eq!(forgotten.met(true).err(), Some(BoardRefusal::Closing), "the caller closing before the project forgotten");
     let loading = opened();
     let forgotten = State { facts: Facts { forgotten: true, ..loading.facts.clone() }, ..loading };
-    assert_eq!(forgotten.met(false).err(), Some(BoardRefusal::Loading), "the stage before the workspace forgotten");
+    assert_eq!(forgotten.met(false).err(), Some(BoardRefusal::Loading), "the stage before the project forgotten");
 }
 
 /// The store's revision each answer in `effects` gives.
@@ -1615,7 +1615,7 @@ fn a_stale_writer_waits_for_confirmed_absence_then_checks_its_lost_receipt() {
     let (resent, _) = step(&lost, Event::Resend { id: receipt.clone(), attempt: 0 });
     let (waiting, _) = wrote(&resent, WriteOutcome::StaleTeams);
     assert!(held(&waiting).reread.is_none());
-    let event = || Event::WorkspaceFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), observed_at: 6_000, forgotten: false };
+    let event = || Event::ProjectFacts { teams: Some(BTreeSet::new()), leaving: BTreeSet::new(), observed_at: 6_000, forgotten: false };
     let (absent, _) = step(&waiting, event());
     let (landed, effects) = reread(&absent, read_back(target, &receipt));
     assert_eq!(answers(&effects), [(AskId(1), 1, None)]);
@@ -1635,7 +1635,7 @@ fn replay_after_file_replacement_keeps_confirmed_work_of_the_other_team() {
     let (state, _) = step(&state, ask(1, lead(), change("task-1", vec![TaskChange::Comment { body: "pending".into() }])));
     let (state, _) = store_facts(&state, WRITABLE, 2);
     let (state, _) = wrote(&state, WriteOutcome::Stale { generation: 2 });
-    let (state, _) = step(&state, Event::WorkspaceFacts {
+    let (state, _) = step(&state, Event::ProjectFacts {
         teams: Some(BTreeSet::from(["team-2".into()])), leaving: BTreeSet::new(), observed_at: 7_000, forgotten: false,
     });
     let (state, effects) = reread(&state, Read::Nothing);
