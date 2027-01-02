@@ -134,6 +134,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const all = "readReviews" in published ? { store: published, view: published.getSnapshot() } : undefined;
   const [chosenOnly, setChosenOnly] = useState(false);
   const [quoted, setQuoted] = useState<{ open?: ThreadKey; last?: ThreadKey }>({});
+  const standing = quoted.open ?? quoted.last;
+  // Outlives the page of the list that brought it: the way goes on from there.
+  const stood = useRef<{ key: ThreadKey; item: DiscussedThread }>(undefined);
+  const standingItem = standing === undefined ? undefined : all?.view.thread(standing);
+  if (standing !== undefined && standingItem) stood.current = { key: standing, item: standingItem };
+  const position = standing === undefined ? undefined : all?.view.position(standing);
+  // The step being read, and the discussion it led to until it is shown.
+  const stepping = useRef<object>(undefined);
+  const [stepped, setStepped] = useState<ThreadKey>();
   const [assignment] = useState(() => createBranchReviewAssignment(files, changes));
   const assignId = useId();
   const [assigning, setAssigning] = useState<{
@@ -206,6 +215,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (review.ready) view.published = currentReview?.current;
   }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading, returnReasons]);
 
+  // Its place is known once the page that brought it is drawn.
+  const arrive = useRef(showThread);
+  arrive.current = showThread;
+  useLayoutEffect(() => {
+    if (stepped === undefined) return;
+    setStepped(undefined);
+    arrive.current(stepped);
+  }, [stepped]);
+
   const openInputs = useMemo(() => entries.filter((input): input is BranchLineInput => !!input.location && input.comparison === comparison &&
     input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
   const answers = useMemo(() => {
@@ -229,6 +247,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     }
     return { byFile, threads };
   }, [places, listing.complete, listing.files, review.snapshot]);
+  function discussed(file: string) {
+    const threads = placed.byFile.get(file);
+    return threads && { complete: talk.complete, total: threads.length, open: threads.filter(({ key }) => {
+      const thread = placed.threads.get(key);
+      return thread && talk.thread(thread.key)?.thread.status !== "closed";
+    }).length };
+  }
   const notes = useMemo(() => {
     const byFile = new Map<string, InlineNote[]>();
     const editors = new Map(openInputs.map(input => [editorKey(input.id), input]));
@@ -544,7 +569,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   }, [focusLater, review.loading]);
 
   function go(place: Location, expand = true) {
-    setRevealFile(place.file);
+    // Every file is gone through again only to bring back a hidden one.
+    if (!fileAt.has(place.file)) setRevealFile(place.file);
     if (expand && allClosed !== closed.has(place.file)) {
       const next = new Set(closed);
       if (allClosed) next.add(place.file);
@@ -557,6 +583,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   /** The person scrolls by hand: nothing may take the list elsewhere. */
   function leaveJump() {
     awaited.current = undefined;
+    stepping.current = undefined;
     if (destination) jump(undefined);
   }
 
@@ -669,6 +696,25 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     awaited.current = undefined;
     go({ file: location.file, line: location, note, focus: true });
     return true;
+  }
+
+  /** A discussion under its line, or at its quotation when it has none. */
+  function showThread(key: ThreadKey) {
+    if (!all) return;
+    if (openThread(key)) return setQuoted({ last: key });
+    setQuoted({ open: key, last: key });
+    if (!list) openList(all);
+    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
+  }
+
+  /** To the discussion before or after the one shown last, in the order of the
+   * list and under its filter. */
+  async function stepThread(where: "newer" | "more") {
+    if (!all || !listing.complete) return;
+    const step = stepping.current = {};
+    const key = await all.store.step(stood.current?.key === standing ? stood.current?.item : undefined, where);
+    // Whatever the person does meanwhile calls it off.
+    if (key && stepping.current === step) setStepped(key);
   }
 
   function answerThread(key: ThreadKey) {
@@ -986,9 +1032,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
 
   return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDownCapture={() => {
     awaited.current = undefined;
+    stepping.current = undefined;
     view.arrive = undefined;
   }} onPointerDownCapture={event => {
     awaited.current = undefined;
+    stepping.current = undefined;
     view.arrive = undefined;
     const target = event.target;
     const Element = event.currentTarget.ownerDocument.defaultView?.Element;
@@ -1032,13 +1080,21 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         go(returnPlace);
         setReturnPlace(undefined);
         setDrafts(false);
-        setRevealFile(returnPlace.file);
       }}>Back to reading</Button>}
       {(all || (currentReview && review.snapshot)) && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
         disabled={!all && !showDiscussions && review.loading}
         onClick={() => showDiscussions ? closeDiscussions() : all ? openList(all) : openDiscussion()}>
         {showDiscussions ? "Back to changes" : all?.view.open === undefined ? "Discussions" : `Discussions · ${all.view.open}`}
       </Button>}
+      {all && (!!all.view.items.length || standing !== undefined) && <span className="kdg-thread-steps" role="group" aria-label="Go through discussions">
+        <Button size="sm" label="Previous discussion" title="Previous discussion (⌥↑)"
+          disabled={all.view.loading || !listing.complete || !standing || position?.first}
+          onClick={() => void stepThread("newer")}><ChevronUpIcon /></Button>
+        {position?.number !== undefined && <span>{position.number}{position.total !== undefined && ` / ${position.total}`}</span>}
+        <Button size="sm" label="Next discussion" title="Next discussion (⌥↓)"
+          disabled={all.view.loading || !listing.complete || position?.last}
+          onClick={() => void stepThread("more")}><ChevronDownIcon /></Button>
+      </span>}
       {currentReview && assignButton(currentReview.current.reviewUid, "toolbar")}
       {!recorded && <BranchReviewNotify key={round && JSON.stringify([round.reviewUid, round.number])} round={round}
         current={currentReview && sameRound(currentReview.current, round) ? currentReview : undefined}
@@ -1074,7 +1130,15 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     {choosing && <BranchDraftTransfer source={choosing.source} destination={choosing.destination}
       thread={destinationThread} round={choosing.current.number} enabled={model.canTransfer(choosing.source)} busy={review.loading}
       cancel={() => setTransfer(undefined)} confirm={confirmTransfer} />}
-    <div className="kdg-stream-layout">
+    <div className="kdg-stream-layout" onKeyDown={event => {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || event.nativeEvent.isComposing) return;
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      // In a field these keys move the caret.
+      const Element = event.currentTarget.ownerDocument.defaultView?.Element;
+      if (!Element || !(event.target instanceof Element) || event.target.closest("input, textarea, select, [contenteditable], .kdg-stream-sidebar")) return;
+      event.preventDefault();
+      void stepThread(event.key === "ArrowDown" ? "more" : "newer");
+    }}>
       <div className="kdg-stream-scroll" ref={scroll} role="region" aria-label="Branch changes" tabIndex={0}
         inert={showDiscussions}
         onScroll={recordPlace} onWheel={leaveJump}
@@ -1169,7 +1233,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         }} /> : showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy}
         assign={assignButton} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
-        <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
+        <BranchReviewSidebar discussed={discussed} files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
           setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}
           hide={value => { setRevealFile(undefined); setHideViewed(value); }} open={file => {
             setDiscussions(false);

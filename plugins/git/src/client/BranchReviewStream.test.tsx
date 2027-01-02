@@ -1182,6 +1182,20 @@ it("leads from the list to either of two discussions of one line, whichever vers
     await click("Back to changes");
     await click("Back to reading");
     expect(host.querySelector('[aria-label="Published discussions"]')).toBeNull();
+
+    // One by one, in the order of the list: at a quotation or under a line.
+    expect(present(host.querySelector('[aria-label="Go through discussions"]'), "steps").textContent).toBe("3 / 3");
+    expect(button("Next discussion").disabled).toBe(true);
+    await click("Previous discussion");
+    expect(panel().textContent).toContain("line as review 1 saw it");
+    const up = (target: Element) => act(async () => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", altKey: true, bubbles: true, cancelable: true }));
+    });
+    await up(present(document.activeElement, "focus"));
+    expect(host.querySelector('[aria-label="Published discussions"]')).toBeNull();
+    expect(thread().contains(document.activeElement)).toBe(true);
+    expect(button("Previous discussion").disabled).toBe(true);
+    expect(host.querySelector('.kdg-stream-file-link [aria-label="1 open discussion"]')).not.toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

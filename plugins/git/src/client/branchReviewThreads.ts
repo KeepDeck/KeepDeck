@@ -43,6 +43,8 @@ export type ThreadReplies = {
 export type DiscussionsView = {
   /** The same array until a thread comes, goes or moves. */
   places: readonly ThreadPlace[];
+  /** False while there may be discussions that `places` does not have. */
+  complete: boolean;
   /** Undefined means not loaded, and says nothing about its status. */
   thread(key: ThreadKey): DiscussedThread | undefined;
   /** Undefined until they are first asked for, and once they were let go. */
@@ -72,7 +74,7 @@ export type InlineDiscussions = {
   bring?(key: ThreadKey, item: DiscussedThread): void;
 };
 
-const nothing: DiscussionsView = { places: [], thread: () => undefined, replies: () => undefined };
+const nothing: DiscussionsView = { places: [], complete: false, thread: () => undefined, replies: () => undefined };
 export const noDiscussions: InlineDiscussions = {
   subscribe: () => () => {},
   getSnapshot: () => nothing,

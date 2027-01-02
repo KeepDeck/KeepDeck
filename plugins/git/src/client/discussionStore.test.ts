@@ -22,15 +22,18 @@ function host(threads: number, replies: number) {
     const totals = { open: state.threads, revision: state.revision };
     if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...totals } };
     if (action.kind === "discussions") {
-      const { after } = action;
-      if (after && after.revision !== state.revision) return { ok: false, error: "conflict" };
-      const from = after?.message ?? 0;
-      const numbers = Array.from({ length: Math.min(16, state.threads - from) }, (_, index) => from + index + 1);
+      const { of, after, before } = action;
+      const place = after ?? before;
+      if (place && place.revision !== state.revision) return { ok: false, error: "conflict" };
+      const all = of.kind === "threads" ? of.threads.map(({ at }) => at) : Array.from({ length: state.threads }, (_, index) => index + 1);
+      const left = all.filter(at => after ? at > after.message : !before || at < before.message);
+      const numbers = before ? left.slice(-16) : left.slice(0, 16);
+      const edge = before ? numbers[0] : numbers.at(-1);
       return { ...ok, result: { kind: "discussions", ...totals,
         reviews: [{ ...review, author: { kind: "user" }, assignment: null, open: state.threads, provenance: null }],
         items: numbers.map(number => ({ snapshot: "tip", at: number, replies: state.replies, thread: { root: post(`thread-${number}`, `root-${number}`), status: "open",
           version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
-        next: from + 16 < state.threads ? { revision: state.revision, review: 1, message: from + 16 } : null } };
+        next: left.length > 16 && edge ? { revision: state.revision, review: 1, message: edge } : null } };
     }
     if (action.kind !== "review" || action.page.kind === "rounds") return { ok: false, error: "invalid" };
     const { page } = action;
@@ -43,40 +46,69 @@ function host(threads: number, replies: number) {
   return { state, access };
 }
 
-it("starts over when something changed between pages, and forgets everything with the access", async () => {
-  const { state, access } = host(40, 1);
+it("reaches every thread both ways in a bounded window, and forgets everything with the access", async () => {
+  const { state, access } = host(140, 1);
   const store = createBranchDiscussions(access, branch);
   const stop = store.start();
   await store.refresh();
-  const keys = () => store.getSnapshot().items.map(item => item.key);
-  expect(keys()).toHaveLength(16);
-  await store.turn("more");
-  expect(keys()).toEqual(Array.from({ length: 32 }, (_, index) => key(index + 1)));
+  const walk = async (from: number | undefined, where: "newer" | "more") => {
+    const met: string[] = [];
+    for (let at = from && key(from); ;) {
+      const next = await store.step(at && store.getSnapshot().thread(at), where);
+      if (!next) return met;
+      met.push(next);
+      at = next;
+      expect(store.getSnapshot().items.length).toBeLessThanOrEqual(48);
+      // Others go on writing meanwhile. What is new stands at the end.
+      if (next === key(100) && state.revision === 1) {
+        state.revision++;
+        state.threads++;
+      }
+    }
+  };
+  const keys = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => key(from + index));
+  expect(await walk(undefined, "more")).toEqual(keys(1, 141));
+  expect(await walk(141, "newer")).toEqual(keys(1, 140).reverse());
+  expect(store.getSnapshot().position(key(1))).toMatchObject({ number: 1 });
+  expect(store.getSnapshot()).toMatchObject({ newer: false, more: true, loading: false, failure: undefined });
 
+  // The count never runs ahead of the rows it counts.
   state.revision++;
-  state.asked = [];
-  await store.turn("more");
-  expect(store.getSnapshot()).toMatchObject({ restarted: true, loading: false, failure: undefined });
-  expect(keys()).toHaveLength(32);
-  // One refused page and the two it holds, all of one state.
-  expect(state.asked).toHaveLength(3);
-  state.asked = [];
+  state.threads++;
+  const seen: unknown[] = [];
+  const unsubscribe = store.subscribe(() => {
+    const { open, items } = store.getSnapshot();
+    seen.push([open, items[0].replies]);
+  });
+  state.replies = 2;
   await store.refresh();
-  expect(state.asked.map(action => action.kind)).toEqual(["openDiscussions", "openDiscussions"]);
+  unsubscribe();
+  expect(new Set(seen.map(pair => JSON.stringify(pair)))).toEqual(new Set(["[141,1]", "[142,2]"]));
 
-  // Another comparison of the branch holds a thread far down its list, which
-  // has been answered since.
+  // Another comparison of the branch holds a thread far down its list, and
+  // the way goes on from there.
   const other = createBranchDiscussions(access, branch);
   const stopOther = other.start();
   const item = present(store.getSnapshot().thread(key(30)), "thread");
-  state.replies = 2;
-  state.asked = [];
+  state.replies = 3;
   other.bring?.(key(30), item);
-  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 1 });
+  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 2 });
   await Promise.all([other.refresh(), settle()]);
   expect(other.getSnapshot().items).toHaveLength(16);
-  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 2 });
-  expect(state.asked.filter(action => action.kind === "discussions")).toHaveLength(2);
+  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 3 });
+  other.retainReplies([key(30)]);
+  // It is read again when anything changed, though on no page of the list.
+  state.replies = 4;
+  state.revision++;
+  await other.refresh();
+  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 4 });
+  expect(await other.step(item, "newer")).toBe(key(29));
+  expect(await other.step(item, "more")).toBe(key(31));
+  // So it does when the list went far away from it meanwhile.
+  while (other.getSnapshot().more) await other.turn("more");
+  other.retainReplies([]);
+  expect(other.getSnapshot().thread(key(30))).toBeUndefined();
+  expect(await other.step(item, "more")).toBe(key(31));
   stopOther();
 
   store.openReplies(key(1));
