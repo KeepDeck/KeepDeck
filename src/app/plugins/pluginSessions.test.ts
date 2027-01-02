@@ -95,7 +95,7 @@ describe("createPluginSessions", () => {
 
   it("starts nothing with no workspace open to own it", async () => {
     const r = rig({ kind: "answered", answer: { kind: "leased", permit: 3 } }, null);
-    await expect(r.sessions.spawn("p.run", OPTS, () => {})).rejects.toThrow(/no workspace is open/);
+    await expect(r.sessions.spawn("p.run", OPTS, () => {})).rejects.toThrow(/no project is open/);
     expect(r.deps.lease).not.toHaveBeenCalled();
   });
 
@@ -208,7 +208,7 @@ describe("a plugin's terminal", () => {
     expect(await r.sessions.releaseWorkspace(WS_A.id)).toBe(false);
     r.on.workspace = { ...WS_A, instance: "next" };
     r.claimIn();
-    await expect(spawning).rejects.toThrow("workspace closed");
+    await expect(spawning).rejects.toThrow("project closed");
     expect(r.deps.lease).not.toHaveBeenCalled();
     expect(r.deps.open).not.toHaveBeenCalled();
     const fresh = await started(r);
@@ -313,7 +313,7 @@ describe("a plugin's terminal", () => {
     const refused = rig({ kind: "answered", answer: { kind: "refused", refusal: { kind: "archived" } } });
     await expect(started(refused)).rejects.toThrow(refusalText({ kind: "archived" }));
     const nowhere = rig(LEASED, null);
-    await expect(started(nowhere)).rejects.toThrow(/no workspace is open/);
+    await expect(started(nowhere)).rejects.toThrow(/no project is open/);
     expect(refused.deps.open).not.toHaveBeenCalled();
     expect(nowhere.deps.lease).not.toHaveBeenCalled();
   });
