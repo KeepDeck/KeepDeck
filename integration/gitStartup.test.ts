@@ -61,7 +61,7 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
     notify(page, set.seq);
     expect(await pending).toMatchObject({ ok: true, value: { scope: "new" } });
     expect(ipc.discover).toHaveBeenCalledExactlyOnceWith("owner", {
-      workspace: ws.id, instance: ws.instance, assignedAt: set.workspaces[ws.id].assignedAt, team: null,
+      workspace: ws.id, instance: ws.instance, assignedAt: set.workspaces[ws.id].assignedAt, team: null, folderId: "root",
     }, 1);
   } finally {
     git.revoke();

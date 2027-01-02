@@ -66,6 +66,7 @@ describe("deckFactsOf", () => {
       { id: "ws-done", archived: true, archiving: false },
       { id: "ws-mid", archived: false, archiving: true },
     ]);
-    expect(facts.workspaces[0]).toMatchObject({ name: "web", cwd: "/repo", worktreeBase: "/wt" });
+    expect(facts.workspaces[0]).toMatchObject({ name: "web", worktreeBase: "/wt" });
+    expect(facts.workspaces[0].folders).toEqual([{ id: "root", path: "/repo" }]);
   });
 });
