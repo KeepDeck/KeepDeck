@@ -449,15 +449,94 @@ const PROJECT_COMMANDS: ReadonlyMap<string, string> = new Map(
   ["*", "list", "switch", "update"].map((name) => [`workspace.${name}`, `project.${name}`]),
 );
 const COMMANDS_ENTRY = "commands:";
+const PRINTABLE_ASCII = /^[ -~]*$/;
+
+/** Whether `items` stand as `sort()` would leave them. */
+const inOrder = (items: readonly string[]) => items.every((item, at) => at === 0 || items[at - 1] <= item);
+
+/** Two lists, each in order, as one. */
+function merged(left: readonly string[], right: readonly string[]): string[] {
+  const out: string[] = [];
+  let at = 0;
+  for (const item of left) {
+    while (at < right.length && right[at] < item) out.push(right[at++]);
+    out.push(item);
+  }
+  while (at < right.length) out.push(right[at++]);
+  return out;
+}
+
+/**
+ * `items`, all ASCII, as `sort()` would leave them, in time linear in their
+ * length: a group is split by the first character its items differ in, and
+ * the groups are taken in the order of that character.
+ */
+function orderedAscii(items: readonly string[]): string[] {
+  const out: string[] = [];
+  // The groups still to order, the next one last; its items agree up to `from`.
+  const pending = [{ group: items, from: 0 }];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const { group } = next;
+    const first = group[0];
+    let at = next.from;
+    while (at < first.length && group.every((item) => item[at] === first[at])) at++;
+    const split: string[][] = [];
+    for (const item of group) {
+      if (item.length === at) out.push(item);
+      else (split[item.charCodeAt(at)] ??= []).push(item);
+    }
+    for (let code = split.length - 1; code >= 0; code--) {
+      if (split[code]) pending.push({ group: split[code], from: at + 1 });
+    }
+  }
+  return out;
+}
+
+/**
+ * An ordered list with the items `rename` has a new name for moved to where
+ * that name sorts: the rest stand as they did, and the renamed are merged
+ * back, ordered first where their new names changed their places among
+ * themselves. `items` itself when none is renamed. `null` when `rename` says
+ * so, or when the list is not in order or a new name is not ASCII: no gate
+ * wrote that.
+ */
+function renamedInOrder(
+  items: readonly string[],
+  rename: (item: string) => string | null | undefined,
+): readonly string[] | null {
+  const kept: string[] = [];
+  const moved: string[] = [];
+  for (const item of items) {
+    const name = rename(item);
+    if (name === null) return null;
+    if (name === undefined) kept.push(item);
+    else moved.push(name);
+  }
+  if (moved.length === 0) return items;
+  if (!inOrder(items) || !moved.every((name) => PRINTABLE_ASCII.test(name))) return null;
+  return merged(kept, inOrder(moved) ? moved : orderedAscii(moved));
+}
+
+const commandsOf = (entry: string) =>
+  entry.startsWith(COMMANDS_ENTRY) ? entry.slice(COMMANDS_ENTRY.length).split(",") : [];
+
+/** The new spelling of one receipt entry, `undefined` when it keeps its own. */
+function projectEntry(entry: string): string | null | undefined {
+  const ids = commandsOf(entry);
+  const renamed = renamedInOrder(ids, (id) => PROJECT_COMMANDS.get(id));
+  if (renamed === ids) return PROJECT_SCOPES.get(entry);
+  return renamed && COMMANDS_ENTRY + renamed.join(",");
+}
 
 /**
  * A stored consent receipt for the same access under the project names, in
  * the order the gate's fingerprint writes it. Only whole entries and whole
  * command ids are renamed: what else a receipt holds — programs, variables,
- * paths, hosts — is the plugin's. `null` for one that already names a
- * `project` command: no build wrote the host's then, so what it allowed was
- * something else, and it consents to nothing now. What cannot be read as a
- * receipt stays as stored — it matches no fingerprint.
+ * paths, hosts — is the plugin's. `null`, consenting to nothing, for one
+ * that already names a `project` command — no build wrote the host's then,
+ * so what it allowed was something else — and for one no gate wrote in this
+ * order. What cannot be read as a receipt stays as stored — it matches no
+ * fingerprint.
  */
 function projectReceipt(stored: string): string | null {
   let entries: unknown;
@@ -467,26 +546,13 @@ function projectReceipt(stored: string): string | null {
     return stored;
   }
   if (!Array.isArray(entries) || !entries.every((entry): entry is string => typeof entry === "string")) return stored;
-  const commandsOf = (entry: string) =>
-    entry.startsWith(COMMANDS_ENTRY) ? entry.slice(COMMANDS_ENTRY.length).split(",") : [];
   const renamedIds = new Set(PROJECT_COMMANDS.values());
   if (entries.some((entry) => commandsOf(entry).some((id) => renamedIds.has(id)))) return null;
-  let renamed = false;
-  const next = entries.map((entry) => {
-    const commands = commandsOf(entry);
-    if (commands.some((id) => PROJECT_COMMANDS.has(id))) {
-      renamed = true;
-      return COMMANDS_ENTRY + commands.map((id) => PROJECT_COMMANDS.get(id) ?? id).sort().join(",");
-    }
-    const scope = PROJECT_SCOPES.get(entry);
-    if (scope === undefined) return entry;
-    renamed = true;
-    return scope;
-  });
-  if (!renamed) return stored;
-  // The category leads; the capabilities follow sorted.
-  const [category, ...capabilities] = next;
-  return JSON.stringify([category, ...capabilities.sort()]);
+  // The category leads; the capabilities follow in order.
+  const [category, ...capabilities] = entries;
+  const next = renamedInOrder(capabilities, projectEntry);
+  if (next === null) return null;
+  return next === capabilities ? stored : JSON.stringify([category, ...next]);
 }
 
 /** Carry the consent receipts of a document from before projects. */

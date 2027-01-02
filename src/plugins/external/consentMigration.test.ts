@@ -24,6 +24,8 @@ describe("consent receipts from before projects", () => {
     const json = stored({
       "dev.sample": JSON.stringify([
         "category:deck",
+        // Moves ahead of the entry it stood after.
+        "commands:run.launch",
         "commands:team.add,workspace.list",
         "exec:workspace,workspace.list",
         "fs:workspace",
@@ -32,6 +34,7 @@ describe("consent receipts from before projects", () => {
       ]),
     });
     const updated = fingerprint([
+      { kind: "commands", execute: ["run.launch"] },
       { kind: "commands", execute: ["team.add", "project.list"] },
       { kind: "exec", commands: ["workspace.list", "workspace"] },
       { kind: "fs", scope: "project" },
@@ -42,6 +45,30 @@ describe("consent receipts from before projects", () => {
     expect(receipts(json)).toEqual({ "dev.sample": updated });
     const saved = serializeSettings(present(hydrateSettings(json), "settings read").doc);
     expect(receipts(saved)).toEqual({ "dev.sample": updated });
+  });
+
+  it("keep the gate's order where renamed command entries change places", () => {
+    const json = stored({
+      "dev.sample": JSON.stringify([
+        "category:deck",
+        "commands:s.a,workspace.update",
+        "commands:t.a,t.b,workspace.list",
+        "commands:t.a,workspace.list",
+        "commands:t.a,workspace.list",
+        "commands:u.a,workspace.*",
+      ]),
+    });
+    const updated = fingerprint(
+      [
+        ["s.a", "project.update"],
+        ["t.a", "t.b", "project.list"],
+        ["t.a", "project.list"],
+        ["t.a", "project.list"],
+        ["u.a", "project.*"],
+      ].map((execute): Capability => ({ kind: "commands", execute })),
+    );
+
+    expect(receipts(json)).toEqual({ "dev.sample": updated });
   });
 
   it("are dropped where they already named a project command", () => {
