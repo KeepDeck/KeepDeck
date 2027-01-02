@@ -9,6 +9,7 @@ import {
   folderChangeCompleted,
   folderChangeView,
   type FolderChangeState,
+  type FolderChangeView,
 } from "../../presentation/projectFolderChangeView";
 import { WORKSPACES_WORDS } from "../../presentation/workspacesWindowView";
 import { isBehindModalLayer } from "../../ui/inertBackground";
@@ -70,8 +71,12 @@ export function useProjectFolderChange(
     return active.current === expected && expected.opener.isConnected;
   }
 
-  async function pick(target: Omit<FolderChangeRequest, "state">, selected: string | null, previous?: FolderChangeState) {
-    const picking: FolderChangeRequest = { ...target, state: { kind: "picking", selected } };
+  async function pick(
+    target: Omit<FolderChangeRequest, "state">,
+    selected: string | null,
+    previous?: { state: FolderChangeState; asked: FolderChangeView },
+  ) {
+    const picking: FolderChangeRequest = { ...target, state: { kind: "picking", selected, asked: previous?.asked } };
     pickerOpen.current = true;
     show(picking);
     let path: string | null;
@@ -85,7 +90,7 @@ export function useProjectFolderChange(
     }
     if (!owns(picking)) return;
     if (path === null) {
-      if (previous && previous.kind !== "checking") show({ ...picking, state: previous });
+      if (previous && previous.state.kind !== "checking") show({ ...picking, state: previous.state });
       else close(picking.opener);
       return;
     }
@@ -105,9 +110,9 @@ export function useProjectFolderChange(
     }
   }
 
-  async function confirm(expected: FolderChangeRequest, plan: FolderChangePlan) {
+  async function confirm(expected: FolderChangeRequest, plan: FolderChangePlan, asked: FolderChangeView) {
     if (!owns(expected)) return;
-    const saving: FolderChangeRequest = { ...expected, state: { kind: "saving", plan } };
+    const saving: FolderChangeRequest = { ...expected, state: { kind: "saving", plan, asked } };
     show(saving);
     let outcome: IntentOutcome | null;
     try {
@@ -138,14 +143,14 @@ export function useProjectFolderChange(
       }, null);
     },
     choose() {
-      if (!request || !view?.choose || pickerOpen.current || !owns(request)) return;
-      void pick(request, view.selected, request.state);
+      if (!request || !view?.choose || view.waiting || pickerOpen.current || !owns(request)) return;
+      void pick(request, view.selected, { state: request.state, asked: view });
     },
     dismiss() {
       if (request && view?.cancel && owns(request)) close(request.opener);
     },
     confirm() {
-      if (request && view?.confirm) void confirm(request, view.confirm.plan);
+      if (request && view?.confirm && !view.waiting) void confirm(request, view.confirm.plan, view);
     },
   };
 }

@@ -9,10 +9,13 @@ import { folderUsageRow, folderUsageRows } from "./workspacesWindowView";
 type Preview = Exclude<FolderChange, { kind: "same" }>;
 
 export type FolderChangeState =
-  | { kind: "picking" | "pickerFailed"; selected: string | null }
+  /** `asked` is what the dialog showed when the picker or the save began: it
+   * stays until the answer. */
+  | { kind: "picking"; selected: string | null; asked?: FolderChangeView }
+  | { kind: "pickerFailed"; selected: string | null }
   | { kind: "checking" | "checkFailed"; selected: string }
   | { kind: "checked"; selected: string; answer: Preview }
-  | { kind: "saving"; plan: FolderChangePlan }
+  | { kind: "saving"; plan: FolderChangePlan; asked: FolderChangeView }
   | { kind: "saveFailed"; plan: FolderChangePlan; outcome: Exclude<IntentOutcome, { kind: "accepted" }> | null };
 
 export const FOLDER_CHANGE_WORDS = {
@@ -20,6 +23,7 @@ export const FOLDER_CHANGE_WORDS = {
   selected: "Selected folder",
   users: "Teams and sessions using the current folder",
   cancel: "Cancel",
+  saving: "Saving…",
   unchanged: "This folder is already in the project.",
 };
 
@@ -69,7 +73,7 @@ function planUsers(workspace: Workspace, plan: FolderChangePlan) {
   });
 }
 
-interface FolderChangeView {
+export interface FolderChangeView {
   title: string;
   current: string;
   selected: string | null;
@@ -77,6 +81,11 @@ interface FolderChangeView {
   alert?: boolean;
   choose: boolean;
   cancel: boolean;
+  /** The picker or the save is out: choosing and confirming wait. */
+  waiting: boolean;
+  saving: boolean;
+  /** Said to a screen reader where the shown message stays. */
+  progress: string | null;
   confirm?: { label: string; plan: FolderChangePlan };
   users?: ReturnType<typeof folderUsageRows>;
   worktrees?: { title: string; paths: string[] };
@@ -89,10 +98,15 @@ export function folderChangeView(workspace: Workspace, from: ProjectFolder, stat
     selected: "selected" in state ? state.selected : state.plan.selected.path,
     choose: true,
     cancel: true,
+    waiting: false,
+    saving: false,
+    progress: null,
   };
   switch (state.kind) {
-    case "picking":
-      return { ...base, message: "Waiting for the folder picker…", choose: false };
+    case "picking": {
+      const message = "Waiting for the folder picker…";
+      return state.asked ? { ...state.asked, waiting: true, progress: message } : { ...base, message, waiting: true };
+    }
     case "pickerFailed":
       return { ...base, message: "Could not open the folder picker. Try again.", alert: true };
     case "checking":
@@ -100,7 +114,7 @@ export function folderChangeView(workspace: Workspace, from: ProjectFolder, stat
     case "checkFailed":
       return { ...base, message: "Could not check the selected folder. Choose a folder to try again.", alert: true };
     case "saving":
-      return { ...base, message: "Waiting for the project to be saved…", choose: false, cancel: false };
+      return { ...state.asked, waiting: true, saving: true, cancel: false, progress: "Waiting for the project to be saved…" };
     case "saveFailed":
       return {
         ...base,

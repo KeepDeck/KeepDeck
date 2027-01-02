@@ -363,6 +363,11 @@ button.workspaces__folder-heading {
   overflow-wrap: anywhere;
 }
 
+.workspaces__folder-dialog .confirm__actions > [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
 .workspaces__folder-dialog h3,
 .workspaces__folder-dialog-list {
   font-size: var(--kd-font-normal);

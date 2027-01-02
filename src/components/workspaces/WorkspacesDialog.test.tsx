@@ -510,8 +510,16 @@ describe("WorkspacesDialog", () => {
       confirm.click();
     });
     expect(acts.onDetachFolder).toHaveBeenCalledExactlyOnceWith({ id: project.id, instance: project.instance }, kernel.id);
+    // The page drops the folder before the save is answered: the question keeps
+    // what it showed, and neither act can be pressed again.
     await render({ ...inspected, workspaces: [DECK[0], { ...single, folders: [] }] });
-    expect(folderDialog()?.querySelector("[role='status']")?.textContent).toContain("Waiting");
+    expect(folderDialog()?.querySelector(".kd-sr[role='status']")?.textContent).toContain("Waiting");
+    expect(folderDialog()?.textContent).toContain("Devices will have 0 folders.");
+    expect(folderDialog()?.querySelector("li")?.textContent).toBe(checkout.path);
+    act(() => button("Cancel").click());
+    act(() => button("Removing…").click());
+    expect(acts.onDetachFolder).toHaveBeenCalledOnce();
+    expect([button("Cancel"), button("Removing…")].map((act) => act.getAttribute("aria-disabled"))).toEqual(["true", "true"]);
     expect(document.querySelector(".workspaces__folder-toolbar [role='status']")).toBeNull();
     await act(async () => saved.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
     expect(folderDialog()).toBeNull();

@@ -5,6 +5,7 @@ import {
   type folderDialogView,
   type folderUsageRows,
 } from "../../presentation/workspacesWindowView";
+import { ButtonLabel } from "@keepdeck/ui-kit/Button";
 import { Button } from "../../ui/Button";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { useEscape, useHeldEnterGuard } from "../../ui/useEscape";
@@ -51,6 +52,8 @@ export function ProjectFolderUsageDialog({
         {view.message && (
           <p className="confirm__message kd-selectable" role={view.refusal ? "alert" : "status"}>{view.message}</p>
         )}
+        {/* Shown by the button that was pressed; said here. */}
+        <span className="kd-sr" role="status">{view.progress ?? ""}</span>
         <ProjectFolderUsers users={view.users} onOpenTeam={onOpenTeam} />
         {confirmation && confirmation.worktrees.length > 0 && (
           <>
@@ -60,19 +63,28 @@ export function ProjectFolderUsageDialog({
             </ul>
           </>
         )}
-        {!view.busy && (
-          <div className="confirm__actions">
-            <button type="button" className="form__cancel" ref={back} onClick={onDismiss}>
-              {confirmation ? FOLDER_REMOVAL_WORDS.cancel : FOLDER_REMOVAL_WORDS.back}
+        {/* Refused with `aria-disabled`, so the pressed button keeps the keyboard. */}
+        <div className="confirm__actions">
+          <button type="button" className="form__cancel" ref={back} aria-disabled={view.busy} onClick={onDismiss}>
+            {confirmation ? FOLDER_REMOVAL_WORDS.cancel : FOLDER_REMOVAL_WORDS.back}
+          </button>
+          {view.retry && (
+            <button type="button" className="form__create" aria-disabled={view.checkingAgain} onClick={onRetry}>
+              <ButtonLabel
+                text={view.checkingAgain ? FOLDER_REMOVAL_WORDS.checking : FOLDER_REMOVAL_WORDS.retry}
+                alternatives={[FOLDER_REMOVAL_WORDS.retry, FOLDER_REMOVAL_WORDS.checking]}
+              />
             </button>
-            {view.retry && (
-              <button type="button" className="form__create" onClick={onRetry}>{FOLDER_REMOVAL_WORDS.retry}</button>
-            )}
-            {confirmation && (
-              <button type="button" className="form__create" onClick={confirmation.onConfirm}>{FOLDER_REMOVAL_WORDS.remove}</button>
-            )}
-          </div>
-        )}
+          )}
+          {confirmation && (
+            <button type="button" className="form__create" aria-disabled={view.removing} onClick={confirmation.onConfirm}>
+              <ButtonLabel
+                text={view.removing ? FOLDER_REMOVAL_WORDS.removing : FOLDER_REMOVAL_WORDS.remove}
+                alternatives={[FOLDER_REMOVAL_WORDS.remove, FOLDER_REMOVAL_WORDS.removing]}
+              />
+            </button>
+          )}
+        </div>
       </div>
     </ModalOverlay>
   );

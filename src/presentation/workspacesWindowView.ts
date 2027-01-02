@@ -84,6 +84,8 @@ export const FOLDER_REMOVAL_WORDS = {
   back: "Back to folders",
   retry: "Check again",
   remove: "Remove folder",
+  removing: "Removing…",
+  checking: "Checking…",
   keptWorktrees: "Worktrees kept on disk",
 } as const;
 
@@ -125,19 +127,30 @@ export function folderUsageRow(workspace: Workspace, user: FolderUser, markPrevi
   }
 }
 
+/** What a check or a removal came to. */
+type FolderAnswer =
+  | { kind: "checkFailed" | "removeFailed" }
+  | { kind: "checked"; usage: FolderUsage }
+  | { kind: "refused"; outcome: Exclude<IntentOutcome, { kind: "accepted" }> };
+
 export type FolderCheckState =
-  | { kind: "checking" }
+  /** `previous` is the answer being checked again. */
+  | { kind: "checking"; previous?: FolderAnswer }
   | { kind: "checkFailed" }
   | { kind: "checked"; usage: FolderUsage };
 
 type FolderRemovalState =
   | FolderCheckState
-  | { kind: "removing" | "removeFailed" }
-  | { kind: "refused"; outcome: Exclude<IntentOutcome, { kind: "accepted" }> };
+  | FolderAnswer
+  /** `folders` is how many the project had when the removal was asked for:
+   * the page can drop the folder before the save is answered. */
+  | { kind: "removing"; folders: number };
 
 export type FolderDialogState =
   | { kind: "saved"; state: FolderCheckState }
   | { kind: "remove"; state: FolderRemovalState };
+
+const LOOKING = "Looking for teams and saved sessions that use this folder…";
 
 export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { kind, state }: FolderDialogState) {
   const saved = kind === "saved";
@@ -149,70 +162,76 @@ export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { 
     retry: false,
     refusal: false,
     users: [] as ReturnType<typeof folderUsageRows>,
+    /** A removal or a second check is under way: what was shown stays, and
+     * this is said with it. */
+    progress: null as string | null,
+    removing: false,
+    checkingAgain: false,
   };
   const empty = "No previous session starts found.";
+  /** What removing the folder does, asked of a project of `folders`. */
+  const question = (folders: number) => {
+    const scope = folders === 1
+      ? `${workspace.name} will have 0 folders. Add a folder to work with project files again.`
+      : `This removes the folder only from ${workspace.name}.`;
+    return {
+      ...base,
+      message: `${scope} All files and worktrees stay on disk. Tasks and history stay in the project.`,
+      confirm: true,
+    };
+  };
   if (state.kind === "removing") {
-    return { ...base, title: "Removing folder", message: "Waiting for the project to be saved…", busy: true };
+    return { ...question(state.folders), busy: true, removing: true, progress: "Waiting for the project to be saved…" };
   }
   const current = workspace.folders.some(({ id, path }) => id === folder.id && path === folder.path);
   if (!current || (!saved && !offersFolderRemoval(workspace))) {
     return { ...base, message: "The project’s folders changed. Return to the list and check the folder again.", refusal: true };
   }
-  switch (state.kind) {
-    case "checking":
-      return {
-        ...base,
-        title: saved ? base.title : "Checking folder use",
-        message: "Looking for teams and saved sessions that use this folder…",
-      };
-    case "checkFailed":
-      return { ...base, message: "Could not check which teams or sessions use this folder.", retry: true, refusal: true };
-    case "removeFailed":
-      return { ...base, message: "Could not confirm the folder was removed. Check the folder list.", refusal: true };
-    case "refused":
-      return {
-        ...base,
-        title: state.outcome.kind === "refused" && state.outcome.refusal.kind === "locationHeld" ? "Folder in use" : base.title,
-        message: intentOutcomeText(state.outcome),
-        retry: state.outcome.kind === "refused",
-        refusal: true,
-      };
-    case "checked":
-      switch (state.usage.kind) {
-        case "free": {
-          if (saved) return { ...base, message: empty };
-          const removalScope = workspace.folders.length === 1
-            ? `${workspace.name} will have 0 folders. Add a folder to work with project files again.`
-            : `This removes the folder only from ${workspace.name}.`;
-          return {
-            ...base,
-            message: `${removalScope} All files and worktrees stay on disk. Tasks and history stay in the project.`,
-            confirm: true,
-          };
+  const answered = (answer: FolderAnswer): typeof base => {
+    switch (answer.kind) {
+      case "checkFailed":
+        return { ...base, message: "Could not check which teams or sessions use this folder.", retry: true, refusal: true };
+      case "removeFailed":
+        return { ...base, message: "Could not confirm the folder was removed. Check the folder list.", refusal: true };
+      case "refused":
+        return {
+          ...base,
+          title: answer.outcome.kind === "refused" && answer.outcome.refusal.kind === "locationHeld" ? "Folder in use" : base.title,
+          message: intentOutcomeText(answer.outcome) ?? "",
+          retry: answer.outcome.kind === "refused",
+          refusal: true,
+        };
+      case "checked":
+        switch (answer.usage.kind) {
+          case "free":
+            return saved ? { ...base, message: empty } : question(workspace.folders.length);
+          case "inUse": {
+            const users = folderUsageRows(workspace, answer.usage.users, saved);
+            if (saved) return { ...base, message: users.some((user) => user.previous) ? "" : empty, users };
+            return {
+              ...base,
+              title: "Folder in use",
+              message: "You can remove this folder once no team or saved session uses it.",
+              users,
+            };
+          }
+          case "unknown":
+            return {
+              ...base,
+              title: saved ? base.title : "Folder use could not be verified",
+              message: "KeepDeck could not verify all working directories and saved session paths for this folder.",
+              retry: true,
+              refusal: true,
+              users: folderUsageRows(workspace, answer.usage.users, saved),
+            };
+          case "missing":
+            return { ...base, message: "KeepDeck could not find this folder in the project.", retry: true, refusal: true };
         }
-        case "inUse": {
-          const users = folderUsageRows(workspace, state.usage.users, saved);
-          if (saved) return { ...base, message: users.some((user) => user.previous) ? "" : empty, users };
-          return {
-            ...base,
-            title: "Folder in use",
-            message: "You can remove this folder once no team or saved session uses it.",
-            users,
-          };
-        }
-        case "unknown":
-          return {
-            ...base,
-            title: saved ? base.title : "Folder use could not be verified",
-            message: "KeepDeck could not verify all working directories and saved session paths for this folder.",
-            retry: true,
-            refusal: true,
-            users: folderUsageRows(workspace, state.usage.users, saved),
-          };
-        case "missing":
-          return { ...base, message: "KeepDeck could not find this folder in the project.", retry: true, refusal: true };
-      }
-  }
+    }
+  };
+  if (state.kind !== "checking") return answered(state);
+  if (state.previous) return { ...answered(state.previous), checkingAgain: true, progress: LOOKING };
+  return { ...base, title: saved ? base.title : "Checking folder use", message: LOOKING };
 }
 
 export type FolderAddState =

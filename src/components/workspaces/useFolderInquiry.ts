@@ -45,10 +45,15 @@ export function useFolderInquiry(
   const submitted = useRef<FolderInquiry | null>(null);
   const view = inquiry && source && folderDialogView(source.workspace, inquiry.folder, inquiry);
 
-  async function check(kind: FolderInquiry["kind"], folder: InquiredFolder, opener: HTMLButtonElement) {
+  async function check(
+    kind: FolderInquiry["kind"],
+    folder: InquiredFolder,
+    opener: HTMLButtonElement,
+    previous?: Extract<FolderCheckState, { kind: "checking" }>["previous"],
+  ) {
     if (!source) return;
     const project = { id: source.workspace.id, instance: source.workspace.instance };
-    const request: FolderInquiry = { kind, project, folder, opener, state: { kind: "checking" } };
+    const request: FolderInquiry = { kind, project, folder, opener, state: { kind: "checking", previous } };
     setInquiry(request);
     let state: FolderCheckState;
     try {
@@ -65,10 +70,10 @@ export function useFolderInquiry(
   }
 
   async function confirm() {
-    if (!source || inquiry?.kind !== "remove" || !view?.confirm || submitted.current === inquiry) return;
+    if (!source || inquiry?.kind !== "remove" || !view?.confirm || view.busy || submitted.current === inquiry) return;
     submitted.current = inquiry;
     const { project, folder } = inquiry;
-    setInquiry({ ...inquiry, state: { kind: "removing" } });
+    setInquiry({ ...inquiry, state: { kind: "removing", folders: source.workspace.folders.length } });
     try {
       const outcome = await source.onDetachFolder(project, folder.id);
       if (outcome.kind === "accepted") {
@@ -97,7 +102,11 @@ export function useFolderInquiry(
         close();
         on.dismissed(inquiry.opener);
       },
-      onRetry: () => void check(inquiry.kind, inquiry.folder, inquiry.opener),
+      onRetry: () => {
+        const { state } = inquiry;
+        if (state.kind === "checking" || state.kind === "removing") return;
+        void check(inquiry.kind, inquiry.folder, inquiry.opener, state);
+      },
       removal: inquiry.kind === "remove"
         ? { worktrees: inquiry.folder.worktrees, onConfirm: () => void confirm() }
         : undefined,
