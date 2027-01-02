@@ -20,12 +20,16 @@ export interface DeckPresence {
   allArchived: boolean;
 }
 
+/** The way to a new project, as the strip's «+» and the all-archived stage
+ * both name it. */
+export const NEW_PROJECT_LABEL = "New project";
+
 /** What the stage says when every workspace is archived. */
 export const ALL_ARCHIVED_WORDS = {
   title: "Every workspace is archived",
   body: "They are all kept — teams, worktrees, boards and artifacts — and nothing in them runs. Restore one to work in it again.",
-  open: "Show archived workspaces",
-  create: "New workspace",
+  open: "Show archived projects",
+  create: NEW_PROJECT_LABEL,
 } as const;
 
 export function deckPresence(

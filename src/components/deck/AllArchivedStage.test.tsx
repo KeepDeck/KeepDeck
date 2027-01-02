@@ -20,8 +20,8 @@ describe("AllArchivedStage", () => {
     expect(document.body.textContent).toContain("Every workspace is archived");
     const button = (text: string) =>
       present(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === text), text);
-    act(() => button("Show archived workspaces").click());
-    act(() => button("New workspace").click());
+    act(() => button("Show archived projects").click());
+    act(() => button("New project").click());
     expect(onOpenArchived).toHaveBeenCalledOnce();
     expect(onCreate).toHaveBeenCalledOnce();
   });

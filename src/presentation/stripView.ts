@@ -30,6 +30,7 @@ import {
 import { foldMarks, type AgentMark, type MarkOf } from "./agentMark";
 import { badgeCount, counted } from "./countWords";
 import { workspaceMarks } from "./workspaceMark";
+import { NEW_PROJECT_LABEL } from "./deckPresence";
 import type { ActiveWorkspace } from "./workspaceCrumbView";
 import { TEAM_CARD_WORDS, teamDot, type TeamCardDot } from "./teamCardView";
 
@@ -83,8 +84,8 @@ export interface StripView {
 
 export const STRIP_WORDS = {
   /** The strip as a screen reader names it. */
-  nav: "Workspaces",
-  addWorkspace: "New workspace",
+  nav: "Projects",
+  addWorkspace: NEW_PROJECT_LABEL,
   projectSettings: "Project settings",
   projectSettingsLabel: (name: string) => `Project settings for ${name}`,
   projectSettingsTitle: (name: string) => `Project settings · ${name}`,
@@ -96,7 +97,7 @@ export const STRIP_WORDS = {
   /** The strip foot's door into the archived workspaces: its name beside it
    * while the strip is open, and its tooltip and accessible name. */
   archivedDoor: "Archived",
-  archivedDoorLabel: (count: number) => `${counted(count, "archived workspace")} — open the Workspaces window`,
+  archivedDoorLabel: (count: number) => `${counted(count, "archived project")} — open the Projects window`,
 } as const;
 
 const DOT_WORDS: Record<AgentMark, string> = {

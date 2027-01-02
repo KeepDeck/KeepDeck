@@ -317,7 +317,7 @@ describe("WorkspaceStrip", () => {
 
   it("pins «+» above the marks, outside the list that scrolls", () => {
     render();
-    const add = present(byLabel("New workspace"), "New workspace field");
+    const add = present(byLabel("New project"), "New project field");
     expect(add.closest(".strip__marks")).toBeNull();
     act(() => add.click());
     expect(callbacks.onAdd).toHaveBeenCalledOnce();
@@ -326,7 +326,7 @@ describe("WorkspaceStrip", () => {
   it("opens the archived workspaces from a box at its foot, its count on the corner, only while the view has a door", () => {
     render({ version: "0.33.2" });
     expect(host.querySelector(".strip__mark--archive")).toBeNull();
-    const label = "12 archived workspaces — open the Workspaces window";
+    const label = "12 archived projects — open the Projects window";
     render({ version: "0.33.2", view: { ...VIEW, archivedDoor: { count: "12", label } } });
     const door = present(byLabel(label), "the archived door");
     expect(door.className).toBe("strip__mark strip__mark--archive");
@@ -568,7 +568,7 @@ describe("WorkspaceStrip «+»", () => {
         inDrags(createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks })),
       ),
     );
-    const tile = present(document.querySelector('button[aria-label="New workspace"] .strip__tile'), "element 'button[aria-label=\"New workspace\"] .strip__tile'");
+    const tile = present(document.querySelector('button[aria-label="New project"] .strip__tile'), "element 'button[aria-label=\"New workspace\"] .strip__tile'");
     expect(tile.querySelector("svg")).not.toBeNull();
     expect(tile.textContent).toBe("");
     act(() => root.unmount());
