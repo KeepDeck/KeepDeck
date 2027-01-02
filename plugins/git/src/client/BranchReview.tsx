@@ -1,5 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { GitName, GitSnapshot, PaneSnapshot, TeamSnapshot } from "@keepdeck/plugin-api";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import type { GitName, GitSnapshot, PaneSnapshot, ReviewProvenance, TeamSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
 import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
@@ -60,6 +60,30 @@ function pairFor(branch: BranchHistoryState, snapshot: GitSnapshot): Pair | unde
     label: label ?? "Comparison base",
     branch: snapshot.head.kind === "branch" ? gitName(snapshot.head.branch) : "HEAD",
     ref: snapshot.head.kind === "branch" ? snapshot.head.branch : null,
+  };
+}
+
+const encoder = new TextEncoder();
+function named(name: GitName, bytes: readonly number[]) {
+  const own = typeof name === "string" ? encoder.encode(name) : name.bytes;
+  return own.length === bytes.length && bytes.every((byte, index) => byte === own[index]);
+}
+
+/** The comparison a round recorded, while this checkout still stands where
+ * the round was made. Git opens it for a review only then, and no decision
+ * on it is taken from anywhere else. */
+function pairOf(round: ReviewProvenance, { head, repository }: GitSnapshot): Pair | undefined {
+  const { kind, before, after, base, branch } = round;
+  if (kind !== "branch" || !before || !after || !base || head.kind === "unborn" || head.oid !== after) return;
+  if (head.kind === "branch" ? !branch || !named(head.branch, branch) : branch) return;
+  const { reference } = base;
+  const ref = reference && repository?.refs.find(({ name, oid }) => oid === base.oid && named(name, reference));
+  if (reference && !ref) return;
+  return {
+    choice: { kind: "branch", left: before, right: after, base: ref ? { kind: "ref", name: ref.name, oid: ref.oid } : { kind: "commit", oid: base.oid } },
+    label: ref ? gitName(ref.name) : base.oid.slice(0, 8),
+    branch: head.kind === "branch" ? gitName(head.branch) : "HEAD",
+    ref: head.kind === "branch" ? head.branch : null,
   };
 }
 
@@ -133,6 +157,19 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
       setPinned(live);
     }}>Review latest</Button>}
   </>;
+  function openRound(round: ReviewProvenance) {
+    const found = pairOf(round, snapshot);
+    const wanted = found && comparisonKey(identity, found.choice);
+    if (!wanted || wanted === key) return;
+    return (arrive: NonNullable<ReviewView["arrive"]>) => {
+      const next = memory.reading(wanted).view;
+      next.arrive = arrive;
+      next.current = arrive.item.review.current;
+      const pair = live && wanted === latest ? live : found;
+      memory.pairs.set(identity, pair);
+      setPinned(pair);
+    };
+  }
   const version = snapshot.repository?.graphVersion;
   if (!pair || !version || !key) return <section className="kdg-branch-review kdg-review" aria-label="Branch review"
     onKeyDown={event => {
@@ -147,13 +184,14 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
   return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, reload])} reading={memory.reading(key)}
     notifications={memory.notifications} checkout={checkout} comparison={key} choice={pair.choice} branch={pair.ref}
     scope={snapshot.scope} version={version} git={git} invalidate={invalidate} panes={panes} teams={teams} changes={changes}
-    comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} restart={() => setReload(value => value + 1)} />;
+    comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} openRound={openRound} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, notifications, checkout, comparison, choice, branch, scope, version, git, invalidate, panes, teams, changes, comparisonLabel, copy, back, header, restart }: {
+function ReviewPair({ reading, notifications, checkout, comparison, choice, branch, scope, version, git, invalidate, panes, teams, changes, comparisonLabel, copy, back, header, openRound, restart }: {
   reading: Reading; notifications: ReviewNotificationMemory; checkout: string; comparison: string; choice: BranchComparison; branch: GitName | null;
   scope: string; version: string; git: Props["git"]; invalidate: Props["invalidate"];
   panes: PaneSnapshot[]; teams?: TeamSnapshot[]; changes?: AssignmentChanges; comparisonLabel: string; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
+  openRound: ComponentProps<typeof BranchReviewStream>["openRound"];
 }) {
   const [files] = useState(() => createBranchReviewFiles(git, scope, version, choice, invalidate));
   const [assignmentChanges] = useState(() => changes ?? new AssignmentChanges());
@@ -169,8 +207,10 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, bran
     const stopReview = model.start();
     const stopFiles = files.start();
     const stopDiscussions = discussions.start();
+    const { arrive } = reading.view;
+    if (arrive) discussions.bring?.(arrive.key, arrive.item);
     return () => { stopReview(); stopFiles(); stopDiscussions(); };
-  }, [files, model, discussions]);
+  }, [files, model, discussions, reading]);
   useLayoutEffect(() => { void model.refresh(files.readVersion(version)); }, [files, model, version]);
   // What was published from here, or found published by others.
   const { roots, receiptId } = review;
@@ -191,5 +231,5 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, bran
       request={(snapshot, action) => files.review(undefined, snapshot, action)}
       disabled={!review.ready || review.loading || !!review.publication || !!failure}
       onPresented={current => void model.select(current)} onNewReview={() => void model.select()} />}
-    back={back} header={header} />;
+    back={back} header={header} openRound={openRound} />;
 }

@@ -1,4 +1,4 @@
-import type { GitName, GitReviewFailure, ReviewAssignment, ReviewPost, ReviewSummary, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitName, GitReviewFailure, ReviewAssignment, ReviewPost, ReviewProvenance, ReviewSummary, ReviewThread } from "@keepdeck/plugin-api";
 import type { ReviewLocation } from "./branchReviewModel";
 
 /** Names a thread across reviews: two of them can stand on one line. */
@@ -20,7 +20,11 @@ export type DiscussedThread = {
   replies: number;
   /** Read with the page of threads, once for all those of one review. The
    * assignment is undefined while it is not known. */
-  review: ReviewSummary & { assignment?: ReviewAssignment | null };
+  review: ReviewSummary & { assignment?: ReviewAssignment | null;
+    /** What its latest round compared. Null if that was not recorded. */
+    provenance?: ReviewProvenance | null };
+  /** Where its root stands in the review, as pages of threads count. */
+  at?: number;
 };
 /** An unbroken run of a thread's replies. */
 export type ThreadReplies = {
@@ -60,6 +64,9 @@ export type InlineDiscussions = {
   /** The thread was answered or decided from here: read it again. `thread` is
    * how it stands since, when that is known already. */
   changed(key: ThreadKey, thread?: ReviewThread): void;
+  /** Hold a thread that was being read in another comparison, whichever page
+   * it is on here, and read it again. */
+  bring?(key: ThreadKey, item: DiscussedThread): void;
 };
 
 const nothing: DiscussionsView = { places: [], thread: () => undefined, replies: () => undefined };
