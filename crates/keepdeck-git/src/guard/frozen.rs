@@ -288,12 +288,13 @@ fn project<'a>(
         let mut pair = record.splitn(2, |b| *b == b'\n');
         let key = pair.next().ok_or_else(invalid)?;
         let value = pair.next();
-        // Apple Git also reads a file from its developer directory and gives
-        // it no scope, even with GIT_CONFIG_SYSTEM=/dev/null. Accept only what
-        // Apple ships there, which none of the frozen commands reads.
+        // Apple Git reads a file of its own and gives it no scope, even with
+        // GIT_CONFIG_SYSTEM=/dev/null. Without a scope only a setting the
+        // frozen commands never read is accepted, from a file that is there
+        // to watch, and none of it is projected.
         if scope == b"unknown" {
             if !origin.is_absolute()
-                || !origin.ends_with("usr/share/git-core/gitconfig")
+                || !file.metadata().is_ok_and(|meta| meta.is_file())
                 || !matches!(key, b"credential.helper" | b"init.defaultbranch")
             {
                 return Err(invalid());
@@ -435,31 +436,34 @@ fn write_entry(
 }
 
 #[test]
-fn settings_without_a_scope_are_accepted_only_as_apple_git_ships_them() {
-    fn accepted(origin: &str, record: &str) -> bool {
-        let dump = format!("unknown\0file:{origin}\0{record}\0");
+fn settings_without_a_scope_are_accepted_only_when_inert_and_from_a_file() {
+    fn read(root: &Path, origin: &Path, record: &str) -> Result<(Vec<u8>, Sources), GitError> {
+        let dump = format!("unknown\0file:{}\0{record}\0", origin.display());
         let mut sources = Sources::default();
-        let projected = project(
-            Path::new("/repo"),
-            dump.as_bytes(),
-            &mut sources,
-            Use::UpdateRef,
-        )
-        .map(|(config, _)| config);
-        projected.is_ok_and(|config| config.is_empty()) && sources.0.contains_key(Path::new(origin))
+        let (config, _) = project(root, dump.as_bytes(), &mut sources, Use::UpdateRef)?;
+        Ok((config, sources))
     }
-    const XCODE: &str = "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig";
-    const TOOLS: &str = "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig";
-    assert!(accepted(XCODE, "credential.helper\nosxkeychain"));
-    assert!(accepted(TOOLS, "init.defaultbranch\nmain"));
-    assert!(!accepted(
-        "/opt/git/etc/gitconfig",
-        "init.defaultbranch\nmain"
-    ));
-    assert!(!accepted(
-        "usr/share/git-core/gitconfig",
-        "init.defaultbranch\nmain"
-    ));
-    assert!(!accepted(XCODE, "core.autocrlf\ninput"));
-    assert!(!accepted(XCODE, "include.path\n/tmp/more"));
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("gitconfig");
+    fs::write(&file, "").unwrap();
+    let refused = |origin: &Path, record: &str| {
+        matches!(read(root, origin, record), Err(GitError::InvalidInput(_)))
+    };
+    let inert = "credential.helper\nosxkeychain";
+    let (config, sources) = read(root, &file, inert).unwrap();
+    assert!(config.is_empty());
+    assert!(read(root, &file, "init.defaultbranch\nmain").is_ok());
+
+    assert!(refused(Path::new("gitconfig"), inert));
+    assert!(refused(&root.join("missing"), inert));
+    assert!(refused(root, inert));
+    assert!(refused(&file, "core.autocrlf\ninput"));
+    assert!(refused(&file, "user.name\nSomeone"));
+    assert!(refused(&file, "include.path\n/tmp/more"));
+
+    // The accepted file is one of the watched sources.
+    sources.verify().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(sources.verify().is_err());
 }
