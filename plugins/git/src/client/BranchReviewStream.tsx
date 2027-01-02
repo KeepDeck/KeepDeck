@@ -963,7 +963,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const { threadId } = thread.root.revision;
     const key = threadKey(of.current.reviewUid, threadId);
     return <BranchReviewNotify key={"ask/" + key} round={of.current} current={thread.status === "closed" ? undefined : of} threadId={threadId}
-      kept={questions.get(key)} keep={text => { if (text) keepRecent(questions, key, text); else questions.delete(key); }}
+      kept={() => questions.get(key)} keep={text => { if (text) keepRecent(questions, key, text); else questions.delete(key); }}
       notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />;
   }
 

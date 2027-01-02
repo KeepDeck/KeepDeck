@@ -1,5 +1,4 @@
 import type { GitName } from "../ipc/generated/gitOperations/GitName";
-import type { ReviewNotice } from "../ipc/reviewNotices";
 
 export function reviewTitle(number: number | undefined): string {
   return number === undefined ? "Review" : `Review ${number}`;
@@ -8,7 +7,7 @@ export function reviewTitle(number: number | undefined): string {
 export const reviewUnavailable = "Open the original working directory in Git to view this review.";
 export const reviewPublished = "New comments are available in KeepDeck.";
 
-export function reviewMailBody({ number, round, thread, message }: Pick<ReviewNotice, "number" | "round" | "thread" | "message">): string {
+export function reviewMailBody({ number, round, thread, message }: { number: number; round?: number; thread?: string; message?: string }): string {
   const title = reviewTitle(number);
   const intro = round === undefined
     ? `${title} was published in KeepDeck.`

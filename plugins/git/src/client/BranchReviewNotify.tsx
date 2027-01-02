@@ -17,8 +17,8 @@ type Props = {
   /** Ask one agent about this published thread alone. */
   threadId?: string;
   /** Text not sent yet. The row with the button may leave the page while it
-   * is written. */
-  kept?: string;
+   * is written. Read when the form opens: keeping it draws nothing. */
+  kept?(): string | undefined;
   keep?(text: string): void;
   notifications: Notifications;
   directory: Directory;
@@ -89,14 +89,14 @@ function NotificationPanel({ current, round, threadId, kept, keep, notifications
   </FloatingPanel>;
 }
 
-function NotificationForm({ target, threadId, kept = "", keep, saved, notifications, directory, knownPeople, dismiss }: Pick<Props, "kept" | "keep"> & {
+function NotificationForm({ target, threadId, kept, keep, saved, notifications, directory, knownPeople, dismiss }: Pick<Props, "kept" | "keep"> & {
   target: ReviewSummary; threadId?: string; saved: ReturnType<Notifications["get"]>; notifications: Notifications;
   directory: Directory; knownPeople: RecipientChoices; dismiss(): void;
 }) {
   const [roster, setRoster] = useState<Roster>({ kind: "checking" });
   const [recheck, setRecheck] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
-  const [message, setMessage] = useState(() => kept ? { ...emptyNotificationText, text: kept } : emptyNotificationText);
+  const [message, setMessage] = useState(() => ({ ...emptyNotificationText, text: kept?.() ?? "" }));
   const [sendIssue, setSendIssue] = useState<Awaited<ReturnType<Notifications["send"]>>>();
   const [manageStorage, setManageStorage] = useState(false);
   const asking = threadId !== undefined;
