@@ -5,8 +5,8 @@ import type { WelcomeProjectRow, WelcomeView } from "../../presentation/welcomeV
 
 /**
  * The screen KeepDeck shows while it has no workspace: the greeting, the
- * New project button, the words that name what it does, the
- * agents this machine has, and the projects agents have worked in. Dumb:
+ * New project button and its key, the steps, the agents this machine
+ * has, and the projects agents have worked in. Dumb:
  * it draws `welcomeView` and emits intent.
  */
 export function WelcomeScreen({

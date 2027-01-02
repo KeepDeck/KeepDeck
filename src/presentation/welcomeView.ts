@@ -25,7 +25,7 @@ export const WELCOME_WORDS = {
   agentsFound: "Agents found:",
   noAgents: "No coding agents found on this machine yet.",
   recentHeading: "Recent projects",
-  recentCaption: "where your agents worked · picking one only names the new project",
+  recentCaption: "Select a name for your new project.",
   showAll: "Show all…",
 } as const;
 
@@ -37,7 +37,7 @@ export const WELCOME_STEPS: readonly { title: string; text: string }[] = [
 
 export interface WelcomeProjectRow {
   key: string;
-  /** The folder the project opens — what a click hands on. */
+  /** The folder the new project is named after — what a click hands on. */
   dir: string;
   name: string;
   path: string;
