@@ -1,0 +1,212 @@
+import { useLayoutEffect, useRef, type RefObject } from "react";
+import type { RowWindow } from "@keepdeck/ui-kit/useRowWindow";
+import { stopInside, type DiscussionsView, type InlineDiscussions, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
+
+/** A point in an open discussion, and where it stands in the view. */
+export type HeldPoint = {
+  key: ThreadKey;
+  /** A reply by its number, the last one once it is read, the answer being
+   * written, or the discussion itself. */
+  at?: number | "end" | "field";
+  top: number;
+  /** The part of it above the view, which a new width lays out anew. */
+  above?: number;
+  /** Its replies are not read yet. Whatever height the discussion has until
+   * then says nothing of where the person is. */
+  waiting?: boolean;
+  /** Nobody asked for them yet. */
+  ask?: boolean;
+};
+
+type Input = {
+  scroll: RefObject<HTMLElement | null>;
+  list: RowWindow;
+  talk: DiscussionsView;
+  published: InlineDiscussions;
+  model: { subscribe(listener: () => void): () => void };
+  open: ReadonlySet<ThreadKey>;
+  rowOf(key: ThreadKey): number | undefined;
+  threadAt(index: number): ThreadKey | undefined;
+  layoutOf(key: ThreadKey): ThreadLayout | undefined;
+  /** The discussion the person asked for more of. */
+  loading(): ThreadKey | undefined;
+  /** The list is on its way elsewhere. */
+  paused: boolean;
+  start?: HeldPoint;
+};
+
+function threadNode(list: HTMLElement, key: ThreadKey) {
+  for (const node of list.querySelectorAll<HTMLElement>("[data-thread]")) if (node.dataset.thread === key) return node;
+}
+
+/** Keeps what a person reads in a discussion where it is, whatever comes, goes
+ * or changes its height around it. The point is taken before a change, and put
+ * back after every layout until the person moves the list. The list itself
+ * only knows rows, and a discussion is one row of any length. */
+export function useHeldReply(input: Input) {
+  const { scroll, list, talk, published, model, open, rowOf, threadAt, layoutOf, loading, paused, start } = input;
+  const held = useRef<HeldPoint | undefined>(start);
+  /** Where the list was left. Found elsewhere, the person scrolled it. */
+  const left = useRef(0);
+  const seen = useRef<HeldPoint>(undefined);
+  const watched = useRef<{ node: HTMLElement; height: number; observer: ResizeObserver }>(undefined);
+
+  function hold(point?: HeldPoint) {
+    held.current = point;
+    left.current = scroll.current?.scrollTop ?? 0;
+  }
+
+  /** What is read now: the field being written in, or the first reply in view
+   * of the discussion at the top of it. */
+  function read(wanted?: ThreadKey): HeldPoint | undefined {
+    const node = scroll.current;
+    if (!node) return;
+    const view = node.getBoundingClientRect();
+    const inView = (box: DOMRect) => box.bottom > view.top && box.top < view.bottom;
+    const field = node.ownerDocument.activeElement;
+    const writing = field?.matches("textarea") && node.contains(field) && field.closest<HTMLElement>("[data-thread]")?.dataset.thread;
+    if (field && writing) {
+      const box = field.getBoundingClientRect();
+      if (inView(box)) return { key: writing, at: "field", top: box.top - view.top };
+    }
+    const asked = wanted && threadNode(node, wanted);
+    const chosen = asked && inView(asked.getBoundingClientRect()) ? wanted : undefined;
+    const row = list.rowAt(node.scrollTop + 1);
+    const key = chosen ?? (row && row.start < node.scrollTop ? threadAt(row.index) : undefined);
+    const thread = key === undefined ? undefined : threadNode(node, key);
+    if (key === undefined || !thread) return;
+    const room = thread.querySelector('[data-replies="away"]');
+    if (room) {
+      const layout = layoutOf(key);
+      const inside = view.top - room.getBoundingClientRect().top;
+      if (!layout || inside <= 0) return;
+      const { number, top } = stopInside(layout, inside);
+      return { key, at: number, top, waiting: true };
+    }
+    let last: HeldPoint | undefined;
+    for (const reply of thread.querySelectorAll<HTMLElement>("[data-reply]")) {
+      const box = reply.getBoundingClientRect();
+      const top = box.top - view.top;
+      last = { key, at: Number(reply.dataset.reply), top, above: top < 0 && box.height ? -top / box.height : undefined };
+      if (box.bottom > view.top) return last;
+    }
+    return chosen === undefined ? undefined : last;
+  }
+
+  /** Before a change, while the page still shows what was there. */
+  function take() {
+    if (paused) return;
+    const scrolled = Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1;
+    if (!held.current || (scrolled && !held.current.waiting)) hold(read(loading()));
+  }
+
+  /** After a change, before it is painted. */
+  function keep() {
+    const node = scroll.current;
+    let point = held.current;
+    // A point the list has left for another place is not read any more.
+    if (paused && !point?.waiting) return hold();
+    if (!node || !point || paused) return;
+    const { key } = point;
+    if (!open.has(key)) return hold();
+    const head = () => threadNode(node, key)?.querySelector<HTMLElement>(".kdg-thread-head")?.offsetHeight ?? 0;
+    let focus = false;
+    if (point.at !== "field") {
+      const replies = talk.replies(key);
+      if (!replies?.rows.length) {
+        const ask = point.ask && !replies && !!talk.thread(key)?.replies;
+        held.current = { ...point, waiting: true, ask: point.ask && !ask };
+        if (ask) published.openReplies(key, typeof point.at === "number" ? point.at : undefined);
+        return;
+      }
+      if (point.waiting && replies.reading) return;
+      const last = replies.first + replies.rows.length - 1;
+      if (point.at === "end") {
+        if (replies.more) return hold();
+        focus = true;
+        point = { key, at: last, top: head() };
+      } else if (point.at !== undefined && (point.at < replies.first || point.at > last)) {
+        // It cannot be found any more: the nearest one there is.
+        point = { key, at: Math.min(Math.max(point.at, replies.first), last), top: head() };
+      }
+    }
+    point = { ...point, waiting: false };
+    held.current = point;
+    const thread = threadNode(node, key);
+    if (!thread) {
+      // The list had it out of view at a height it has no more.
+      const index = rowOf(key);
+      const row = index === undefined ? undefined : list.rowOf(index);
+      if (row && (row.end <= node.scrollTop || row.start >= node.scrollTop + node.clientHeight)) {
+        node.scrollTop = row.start;
+        list.movedItself();
+      }
+      left.current = node.scrollTop;
+      return;
+    }
+    const field = node.ownerDocument.activeElement;
+    const target = point.at === "field" ? (field?.matches("textarea") && thread.contains(field) ? field as HTMLElement : undefined)
+      : point.at === undefined ? thread : thread.querySelector<HTMLElement>(`[data-reply="${point.at}"]`);
+    if (!target) return hold();
+    const box = target.getBoundingClientRect();
+    const moved = box.top - node.getBoundingClientRect().top - (point.above === undefined ? point.top : -point.above * box.height);
+    if (Math.abs(moved) > 0.5) {
+      node.scrollTop += moved;
+      list.movedItself();
+    }
+    left.current = node.scrollTop;
+    if (focus) target.focus({ preventScroll: true });
+  }
+
+  /** Remember what is read, to hold it when a change is heard of too late. */
+  function note() {
+    seen.current = read();
+    return held.current?.waiting ? held.current : seen.current;
+  }
+
+  /** A change of height that no one told of ahead. `measure` lets the list
+   * take it first. */
+  function resized(measure: () => void) {
+    if (!held.current) hold(seen.current);
+    measure();
+    keep();
+  }
+
+  /** Ahead of the list's own listener, which lays it out at once. */
+  function scrolled() {
+    if (held.current && !held.current.waiting && !paused && Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1) held.current = undefined;
+  }
+
+  const latest = useRef({ take, resized, list });
+  latest.current = { take, resized, list };
+  useLayoutEffect(() => {
+    const before = () => latest.current.take();
+    const ends = [published.subscribe(before), model.subscribe(before)];
+    return () => ends.forEach(end => end());
+  }, [published, model]);
+
+  // The list's own observer is older and is told first, so this one has the
+  // last word before the paint.
+  useLayoutEffect(() => {
+    const key = held.current?.key ?? seen.current?.key;
+    const node = key && scroll.current ? threadNode(scroll.current, key) : undefined;
+    if (watched.current?.node === node) return;
+    watched.current?.observer.disconnect();
+    watched.current = undefined;
+    const owner = node?.ownerDocument.defaultView;
+    if (!node || !owner) return;
+    const now = { node, height: node.offsetHeight, observer: new owner.ResizeObserver(() => {
+      if (node.offsetHeight === now.height || !node.isConnected) return;
+      now.height = node.offsetHeight;
+      latest.current.resized(() => latest.current.list.measureDrawn());
+    }) };
+    now.observer.observe(node);
+    watched.current = now;
+  });
+  useLayoutEffect(() => () => {
+    watched.current?.observer.disconnect();
+    watched.current = undefined;
+  }, []);
+
+  return { hold, read, keep, note, resized, scrolled };
+}
