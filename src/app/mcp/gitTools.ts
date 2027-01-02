@@ -113,10 +113,10 @@ export const gitTools = [
     text("file", "File or comparison key for the legacy form.", false),
     text("snapshot", "Required with file.", false)),
   tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply. For a review link, linkedRound identifies the round it opens."
-    + talk + " Keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
+    + talk + " since is null until the last part: read on with keepdeck_git_more, then keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
     review, text("publication", "Publication ID.")),
   tool("thread", "Read one published thread: its first comment with the quote, then replies and decisions." + talk, review, thread),
   tool("updates", "Read what others have added to a review since you last read it: comments, replies and decisions. Yours are left out."
     + " newRound: round is newer than the one you knew, and threads that were ready are open again." + talk,
-    review, text("since", "since from keepdeck_git_open or from the last part of the previous updates.")),
+    review, text("since", "since from the last part, where next is null, of keepdeck_git_open or of the previous updates.")),
 ];

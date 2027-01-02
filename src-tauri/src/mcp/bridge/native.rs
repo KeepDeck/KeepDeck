@@ -92,15 +92,23 @@ impl McpBridge {
             Ok(id) => id,
             Err(reply) => return Some(reply),
         };
+        let args = params
+            .get("arguments")
+            .cloned()
+            .unwrap_or_else(|| json!({}));
+        // Decoding reads the arguments alone, so a mistake in them is told
+        // apart from a refused access and says nothing about any review.
+        let Some(ask) = resolve(&frame.pane, frame.via_service, &args) else {
+            return Some(Reply::Line(error_reply(
+                &frame.line,
+                -32602,
+                "invalid arguments",
+            )));
+        };
         let run = || {
             if message["jsonrpc"] != "2.0" {
                 return None;
             }
-            let args = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let ask = resolve(&frame.pane, frame.via_service, &args)?;
             let call = self.native.owner.begin(
                 &frame.pane,
                 frame.session.map(|s| s.0),
@@ -252,6 +260,22 @@ mod tests {
             let answer: Value = serde_json::from_str(&line).unwrap();
             assert_eq!(answer.get("id"), Some(&expected));
             assert_eq!(answer["error"]["code"], code);
+        }
+        // A mistake in the arguments does not read as a lost access.
+        for (since, code) in [(json!("x"), -32602), (json!("1.0.0"), CALLER_REFUSED)] {
+            let msg = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"keepdeck_git_updates","arguments":{"review":"r","since":since}}});
+            let Some(Reply::Line(line)) = bridge.native_reply(
+                &mut frame(&msg.to_string()),
+                Instant::now() + REPLY_TIMEOUT,
+                Arc::default(),
+                None,
+                |_| panic!("unexpected challenge"),
+            ) else {
+                panic!("reserved request fell through");
+            };
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(answer["error"]["code"], code, "{since}");
         }
         let mut r = frame(r#"{"method":"tools/call","params":{"name":"keepdeck_git_changes"}}"#);
         assert!(matches!(
