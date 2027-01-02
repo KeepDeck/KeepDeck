@@ -30,6 +30,25 @@
   cursor: default;
 }
 
+/* ButtonLabel, in this button or any other: every label shares one cell, so
+   the widest sets the width and only the current one is seen. */
+.kd-btn-label {
+  display: inline-grid;
+  justify-items: center;
+}
+
+.kd-btn-label > span {
+  grid-area: 1 / 1;
+}
+
+.kd-btn-label__sizer {
+  visibility: hidden;
+}
+
+.kd-btn-label__sizer::before {
+  content: attr(data-label);
+}
+
 /* ── size: geometry ───────────────────────────────────────────────── */
 
 .kd-btn {

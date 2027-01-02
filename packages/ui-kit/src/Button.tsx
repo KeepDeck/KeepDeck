@@ -130,3 +130,25 @@ export function Button({
     </button>
   );
 }
+
+export interface ButtonLabelProps {
+  /** What the action reads now. */
+  text: string;
+  /** Every other label the action can read; listing `text` too is fine. */
+  alternatives: readonly string[];
+}
+
+/** The words of an action that changes them, as wide as the widest it can
+ *  read, so nothing beside the button moves. Goes inside a `Button` or a
+ *  native `<button>`. Only `text` is seen, heard and in `textContent`: the
+ *  alternatives are drawn from an attribute and give width alone. */
+export function ButtonLabel({ text, alternatives }: ButtonLabelProps) {
+  return (
+    <span className="kd-btn-label">
+      <span>{text}</span>
+      {alternatives.map((label) => (
+        <span key={label} className="kd-btn-label__sizer" data-label={label} aria-hidden />
+      ))}
+    </span>
+  );
+}

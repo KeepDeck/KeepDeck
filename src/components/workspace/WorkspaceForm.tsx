@@ -1,4 +1,5 @@
 import { useId, useRef, useState } from "react";
+import { ButtonLabel } from "@keepdeck/ui-kit/Button";
 import { useWorkspaceCreation, type WorkspaceCreate, type WorkspaceSave } from "../../app/useWorkspaceCreation";
 import { useEscape } from "../../ui/useEscape";
 import { noAutoCorrect } from "../../ui/inputProps";
@@ -34,15 +35,7 @@ export function WorkspaceForm({
     leave?.();
   };
   useEscape(close, Boolean(leave), surface);
-  // Every label shares the action's one cell, unseen but for the current one.
-  const face = (
-    <>
-      <span>{view.actionLabel}</span>
-      {view.actionLabels.map((label) => (
-        <span key={label} className="workspace-form__sizer" data-label={label} aria-hidden />
-      ))}
-    </>
-  );
+  const face = <ButtonLabel text={view.actionLabel} alternatives={view.actionLabels} />;
 
   return (
     <form
@@ -77,11 +70,11 @@ export function WorkspaceForm({
           </button>
         )}
         {view.retrySave ? (
-          <button type="button" className="form__create workspace-form__action" onClick={creation.retry}>
+          <button type="button" className="form__create" onClick={creation.retry}>
             {face}
           </button>
         ) : (
-          <button type="submit" className="form__create workspace-form__action" disabled={!view.canCreate}>
+          <button type="submit" className="form__create" disabled={!view.canCreate}>
             {face}
           </button>
         )}
