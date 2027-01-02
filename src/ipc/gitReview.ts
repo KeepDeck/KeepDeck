@@ -1,8 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
-  GitCommitRange, GitLocalView, GitRangeChoice, GitReviewAccessAction, GitReviewAccessAnswer,
-  GitReviewAction, GitReviewAnswer, GitReviewFailure,
+  GitCommitRange, GitComparison, GitLocalView, GitRangeChoice, GitReviewAccessAction, GitReviewAccessAnswer,
+  GitReviewAction, GitReviewAnswer, GitReviewFailure, GitReviewRoundAction, GitReviewRoundPage, GitReviewRoundResult,
   GitReviewInputAction, GitReviewInputAnswer,
+  ReviewRound,
 } from "@keepdeck/plugin-api";
 import type { InputAnswer } from "./generated/discussionInputs/InputAnswer";
 import type { InputRequest } from "./generated/discussionInputs/InputRequest";
@@ -34,6 +35,49 @@ export async function reviewInputsGit(owner: string, key: string, action: GitRev
   try {
     const request: InputRequest = action;
     const value = await invoke<InputAnswer>("review_inputs", { owner, key, action: request });
+    return { ...value, ok: true };
+  } catch (reason) {
+    return { ok: false, error: reviewFailure(reason) };
+  }
+}
+
+type RecordedRead =
+  | { kind: "open"; version: string; current: ReviewRound; cursor?: string; attempt: number }
+  | { kind: "compare"; version: string; selection: string; index: number; attempt: number };
+
+async function recordedRead<T>(owner: string, key: string, query: RecordedRead, signal?: AbortSignal):
+  Promise<GitReviewRoundResult<T>> {
+  if (signal?.aborted) return { ok: false, error: "unavailable" };
+  const cancel = () => {
+    void invoke("cancel_recorded_review_read", { owner, key, attempt: query.attempt }).catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
+  try {
+    const value = await invoke<T>("review_recorded", { owner, key, query });
+    return signal?.aborted ? { ok: false, error: "unavailable" } : { ok: true, value };
+  } catch (reason) {
+    return { ok: false, error: signal?.aborted ? "unavailable" : reviewFailure(reason) };
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+  }
+}
+
+export function openReviewRoundGit(owner: string, key: string, version: string, current: ReviewRound,
+  attempt: number, cursor?: string, signal?: AbortSignal) {
+  return recordedRead<GitReviewRoundPage>(owner, key, { kind: "open", version, current, cursor, attempt }, signal);
+}
+
+export function compareReviewRoundGit(owner: string, key: string, version: string, selection: string, index: number,
+  attempt: number, signal: AbortSignal) {
+  return recordedRead<GitComparison>(owner, key, { kind: "compare", version, selection, index, attempt }, signal);
+}
+
+export async function reviewRoundGit(owner: string, key: string, version: string, selection: string,
+  snapshot: string, action: GitReviewRoundAction): Promise<GitReviewAnswer> {
+  try {
+    const value = await invoke<Omit<Extract<GitReviewAnswer, { ok: true }>, "ok">>("review_recorded", {
+      owner, key, query: { kind: "review", version, selection, snapshot, action },
+    });
     return { ...value, ok: true };
   } catch (reason) {
     return { ok: false, error: reviewFailure(reason) };

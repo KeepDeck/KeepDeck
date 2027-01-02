@@ -333,6 +333,12 @@ impl Files {
         self.rows(index, 1).next().transpose()
     }
 
+    pub fn page(&self, from: u32) -> Result<Vec<GitCommitChange>, GitFailure> {
+        revision::change_page(self.rows(from, crate::domain::GRAPH_PAGE_SIZE).map(|row| {
+            row.map(|file| revision::commit_change(file.index, &file.change))
+        }))
+    }
+
     /// At most `count` files, each read only when it is asked for.
     pub fn rows(
         &self,

@@ -256,6 +256,10 @@ pub enum Request {
     RoundSource {
         current: ReviewRound,
     },
+    /// The published current round and its recorded comparison for the selected checkout.
+    CurrentRoundSource {
+        current: ReviewRound,
+    },
     ReplyDraft {
         current: ReviewRound,
         thread_id: String,
@@ -513,6 +517,10 @@ pub enum Reply {
     Round(ReviewRound),
     RoundPreview(Box<RoundPreview>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        presentation: Presentation,
+        provenance: GitProvenance,
+    },
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,

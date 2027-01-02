@@ -265,6 +265,19 @@ pub(super) fn inspect(
                 |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
+        Request::CurrentRoundSource { current } => {
+            tx.query_row("SELECT t.number,t.presentation,t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace,source,current.review_uid],
+                |row| Ok(Facts::CurrentRoundSource {
+                    latest: row.get(0)?,
+                    presentation: history::presentation(row)?,
+                    provenance: git_provenance(row, 2)?,
+                }),
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
         Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
             let uid=&current.review_uid;
             if let Request::Present { key, .. } = request {

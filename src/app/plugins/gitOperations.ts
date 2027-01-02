@@ -287,7 +287,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
     const reviews = new WeakMap<GitComparison, { selection: ReviewSelection; valid(): boolean }>();
-    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0, sync: 0 };
+    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0, sync: 0, recorded: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -295,6 +295,16 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const { target } = selection;
       const now = targetOf(roots, { id: target.workspace, instance: target.instance }, target.team?.id);
       return now?.assignedAt === target.assignedAt && now.team?.assignedAt === target.team?.assignedAt;
+    }
+
+    async function withReviewScope<T>(scope: string, run: (owner: string) => Promise<T>) {
+      const selection = selected;
+      const denied = { ok: false, error: "denied" } as const;
+      if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+        return denied;
+      }
+      const result = await run(owner);
+      return current(selection) && selection.scope === scope ? result : denied;
     }
 
     function retireOwner() {
@@ -863,14 +873,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       fileTrace: (scope, version, commit, path, mode, offset) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.fileTrace(key, scope, { version, attempt, commit, path, mode, offset })),
-      async reviewAccess(scope, action) {
-        const selection = selected;
-        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
-          return { ok: false, error: "denied" };
-        }
-        const result = await ipc.reviewAccess(owner, scope, action);
-        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
-      },
+      reviewAccess: (scope, action) => withReviewScope(scope, owner => ipc.reviewAccess(owner, scope, action)),
+      openReviewRound: (scope, version, current, cursor, signal) =>
+        withReviewScope(scope, owner => ipc.openReviewRound(owner, scope, version, current, ++attempts.recorded, cursor, signal)),
+      compareReviewRound: (scope, version, selection, index, signal) =>
+        withReviewScope(scope, owner => ipc.compareReviewRound(owner, scope, version, selection, index, ++attempts.recorded, signal)),
+      reviewRound: (scope, version, selection, snapshot, action) =>
+        withReviewScope(scope, owner => ipc.reviewRound(owner, scope, version, selection, snapshot, action)),
       async reviewBranch(scope, version, token, snapshot, action) {
         const selection = selected;
         if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
@@ -886,14 +895,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!current(selection)) return { ok: false, error: "denied" };
         return valid() ? result : { ok: false, error: "conflict" };
       },
-      async reviewInputs(scope, action) {
-        const selection = selected;
-        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
-          return { ok: false, error: "denied" };
-        }
-        const result = await ipc.reviewInputs(owner, scope, action);
-        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
-      },
+      reviewInputs: (scope, action) => withReviewScope(scope, owner => ipc.reviewInputs(owner, scope, action)),
       async review(file, snapshot, action) {
         const bound = reviews.get(file);
         if (!owner || !selected?.scope || !bound?.valid()) return { ok: false, error: "denied" };

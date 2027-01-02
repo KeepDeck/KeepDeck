@@ -190,6 +190,22 @@ impl ReviewRequest {
         &self.request
     }
 
+    pub fn bound_to_recorded_round(&self, round: &ReviewRound) -> Result<(), Failure> {
+        match &self.request {
+            Request::Review {
+                review_uid,
+                page: ReviewPage::Threads { .. } | ReviewPage::Replies { .. } | ReviewPage::Decisions { .. },
+            } if *review_uid == round.review_uid => Ok(()),
+            Request::Transition {
+                current,
+                assignment_epoch: None,
+                action: ThreadAction::Accept | ThreadAction::Return { .. } | ThreadAction::Reopen,
+                ..
+            } if current == round => Ok(()),
+            _ => Err(Failure::Denied),
+        }
+    }
+
     pub(crate) fn resolve(
         mut self,
         expected: Option<&str>,
