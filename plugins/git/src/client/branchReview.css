@@ -211,7 +211,7 @@
   font-variant-numeric: tabular-nums;
 }
 .kdg-file-discussions[data-open="true"] { border-color: var(--kd-working-line); color: var(--kd-text); background: var(--kd-working-tint); }
-.kdg-thread-steps { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.kdg-discussion-steps { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .kdg-stream-drafts { overflow: auto; overflow-wrap: anywhere; padding: 8px; }
 .kdg-stream-drafts > * { margin-block-end: 8px; }
 .kdg-stream-draft-item { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-block: 4px; }
