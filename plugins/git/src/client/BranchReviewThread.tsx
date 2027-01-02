@@ -138,9 +138,9 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
     {open && <>
       {total > 0 && <div ref={list} className="kdg-thread-replies" data-replies={loaded ? "" : "away"} style={loaded ? undefined : { minHeight: layout?.height }}>
         {loaded ? <>
-          {replies.first > 1 && loading("earlier", `Load earlier replies · ${replies.first - 1}`)}
+          {replies.first > 1 && loading("earlier", `${replies.full === "earlier" ? "Go to" : "Load"} earlier replies · ${replies.first - 1}`)}
           <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
-          {replies.more && loading("later", `Load later replies · ${Math.max(total - last, 1)}`)}
+          {replies.more && loading("later", `${replies.full === "later" ? "Go to" : "Load"} later replies · ${Math.max(total - last, 1)}`)}
         </> : loading("open", "Load replies")}
         {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
       </div>}
