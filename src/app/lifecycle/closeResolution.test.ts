@@ -13,48 +13,52 @@ const failure: CloseFailure = {
   failures: [],
 };
 
+/** The owner over a snapshot the test moves and replies it gives by hand. */
+function resolving() {
+  let snapshot = { closeFailures: [failure] };
+  const replies: ((reply: Reply) => void)[] = [];
+  const owner = createCloseResolution({
+    snapshot: { current: () => snapshot, subscribe: () => () => {} },
+    send: () => new Promise((resolve) => replies.push(resolve)),
+  });
+  const show = (next: Partial<CloseFailure>) => {
+    snapshot = { closeFailures: [{ ...failure, ...next }] };
+    return owner.current()[0];
+  };
+  return { owner, replies, show };
+}
+
+const unwritten: Reply = { kind: "answered", answer: { kind: "refused", refusal: { kind: "journalUnavailable" } } };
+
 describe("resolving an unfinished close", () => {
-  it("sends one choice per attempt, and again only after a refusal", async () => {
-    const snapshot = { closeFailures: [failure] };
-    const sent: Intent[] = [];
-    const replies: ((reply: Reply) => void)[] = [];
-    const owner = createCloseResolution({
-      snapshot: { current: () => snapshot, subscribe: () => () => {} },
-      send: (intent) => {
-        sent.push(intent);
-        return new Promise((resolve) => replies.push(resolve));
-      },
+  it("holds one choice while it is written, and says why it was not", async () => {
+    const { owner, replies, show } = resolving();
+
+    const chosen = owner.resolve(failure, "retry");
+    void owner.resolve(failure, "keep");
+    expect(replies).toHaveLength(1);
+
+    expect(show({ canResolve: false }).sending).toBe(true);
+    expect(show({ canResolve: true }).sending).toBe(true);
+    replies[0](unwritten);
+    await chosen;
+
+    expect(owner.current()[0]).toMatchObject({
+      sending: false,
+      refused: { kind: "refused", refusal: { kind: "journalUnavailable" } },
     });
-
-    owner.resolve(failure, "retry");
-    owner.resolve(failure, "keep");
-    expect(sent).toHaveLength(1);
-
-    replies[0]({ kind: "unavailable" });
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(owner.current()[0].sending).toBe(false);
-    owner.resolve(failure, "keep");
-    expect(sent).toHaveLength(2);
+    void owner.resolve(failure, "keep");
+    expect(replies).toHaveLength(2);
   });
 
   it("keeps a late refusal of an earlier attempt off the one shown now", async () => {
-    let snapshot = { closeFailures: [failure] };
-    const replies: ((reply: Reply) => void)[] = [];
-    const owner = createCloseResolution({
-      snapshot: { current: () => snapshot, subscribe: () => () => {} },
-      send: () => new Promise((resolve) => replies.push(resolve)),
-    });
+    const { owner, replies, show } = resolving();
 
-    for (let attempt = 1; attempt <= 100; attempt += 1) {
-      owner.resolve(owner.current()[0].failure, "retry");
-      snapshot = { closeFailures: [{ ...failure, attempt: attempt + 1 }] };
-      expect(owner.current()[0]).toMatchObject({ sending: false, refused: null });
-    }
-    owner.resolve(owner.current()[0].failure, "keep");
-    for (const reply of replies.slice(0, -1)) reply({ kind: "unavailable" });
-    await new Promise((resolve) => setTimeout(resolve));
+    const earlier = owner.resolve(failure, "retry");
+    void owner.resolve(show({ attempt: 2 }).failure, "keep");
+    replies[0](unwritten);
+    await earlier;
 
-    expect(replies).toHaveLength(101);
     expect(owner.current()[0]).toMatchObject({ sending: true, refused: null });
   });
 });

@@ -15,6 +15,10 @@ export interface CloseFailureView {
   lines: string[];
   /** What the person can do about it, or what happens without them. */
   note: string;
+  /** Whether the two acts stand, and whether they can be pressed; none when
+   * there is nothing to choose. A choice on its way keeps them in place,
+   * though the machine takes no other meanwhile. */
+  acts: { disabled: boolean } | null;
   /** Why their last choice did not go ahead. */
   refusal: string | null;
 }
@@ -34,7 +38,7 @@ const REFUSED: Record<Code, string> = {
   InvalidName: "Its name is not a valid Git name.",
   Occupied: "Something else is using it.",
   Exists: "Something already stands in its place.",
-  ExternalFilter: "Git has an external filter set up here, so KeepDeck won’t delete it.",
+  ExternalFilter: "Checking its files would mean running an external Git filter, so KeepDeck didn’t delete it.",
 };
 
 function reasonWords(reason: CloseGitReason): string {
@@ -53,16 +57,26 @@ function leftLine(left: CloseGitFailure): string {
   return `${what}: ${reasonWords(left.reason)}`;
 }
 
+/** The general words for `changed` are about a close not yet made. */
+function refusalWords(refused: Exclude<IntentOutcome, { kind: "accepted" }>): string | null {
+  return refused.kind === "refused" && refused.refusal.kind === "changed"
+    ? "What is left changed while you were choosing. Check the list and choose again."
+    : intentOutcomeText(refused);
+}
+
 export function closeFailureView(
   { name, canResolve, failures }: CloseFailure,
+  sending: boolean,
   refused: Exclude<IntentOutcome, { kind: "accepted" }> | null,
 ): CloseFailureView {
+  const offered = canResolve || sending;
   return {
     title: name === null ? "A closed project wasn’t fully cleaned up" : `“${name}” wasn’t fully cleaned up`,
     lines: failures.map(leftLine),
-    note: canResolve
-      ? "Remaining worktrees and branches will stay on disk. Deleted items won’t be restored."
+    note: offered
+      ? `If you choose “${CLOSE_FAILURE_ACTS.keep}”, remaining worktrees and branches will stay on disk. Deleted items won’t be restored.`
       : "KeepDeck will try again at its next launch.",
-    refusal: refused && intentOutcomeText(refused),
+    refusal: refused && refusalWords(refused),
+    acts: offered ? { disabled: sending } : null,
   };
 }

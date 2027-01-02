@@ -13,7 +13,7 @@ export function CloseFailures({ closes }: { closes: CloseResolution }) {
   return (
     <div className="deck__close-failures" role="status">
       {unfinished.map(({ key, failure, sending, refused }) => {
-        const view = closeFailureView(failure, refused);
+        const view = closeFailureView(failure, sending, refused);
         return (
           <section key={key} className="deck__close-failure">
             <div className="deck__close-failure-text">
@@ -24,12 +24,12 @@ export function CloseFailures({ closes }: { closes: CloseResolution }) {
               <span>{view.note}</span>
               {view.refusal && <span role="alert">{view.refusal}</span>}
             </div>
-            {failure.canResolve && (
+            {view.acts && (
               <div className="deck__close-failure-acts">
-                <Button size="sm" variant="primary" disabled={sending} onClick={() => closes.resolve(failure, "retry")}>
+                <Button size="sm" variant="primary" disabled={view.acts.disabled} onClick={() => void closes.resolve(failure, "retry")}>
                   {CLOSE_FAILURE_ACTS.retry}
                 </Button>
-                <Button size="sm" disabled={sending} onClick={() => closes.resolve(failure, "keep")}>
+                <Button size="sm" disabled={view.acts.disabled} onClick={() => void closes.resolve(failure, "keep")}>
                   {CLOSE_FAILURE_ACTS.keep}
                 </Button>
               </div>

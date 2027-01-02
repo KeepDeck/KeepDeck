@@ -25,7 +25,8 @@ export interface UnfinishedClose {
 export interface CloseResolution {
   current(): readonly UnfinishedClose[];
   subscribe(listener: () => void): () => void;
-  resolve(failure: CloseFailure, action: CloseAction): void;
+  /** Settles once the machine's answer to the choice has been taken in. */
+  resolve(failure: CloseFailure, action: CloseAction): Promise<void>;
 }
 
 /** The choice made for one attempt: on its way while nothing refused it. */
@@ -89,11 +90,11 @@ export function createCloseResolution(deps: {
       const { workspace, op, attempt } = failure;
       const close = closeOf(failure);
       const made = choices.get(close);
-      if (made?.attempt === attempt && made.refused === null) return;
+      if (made?.attempt === attempt && made.refused === null) return Promise.resolve();
       const choice: Choice = { attempt, refused: null };
       choices.set(close, choice);
       changed();
-      void deps.send({ kind: "resolveClose", workspace, op, attempt, action })
+      return deps.send({ kind: "resolveClose", workspace, op, attempt, action })
         .then(intentOutcomeOf, (): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }))
         .then((outcome) => {
           // A taken choice stays marked until the machine stops asking; a
