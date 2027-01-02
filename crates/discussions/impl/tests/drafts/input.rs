@@ -1,7 +1,7 @@
 use super::*;
 use keepdeck_discussions_api::{
     InputAnswer, InputEdit, InputPlacement, InputRequest, InputSide, ReviewInput, ReviewRound,
-    Revision, StorageRequest,
+    Revision, StorageReport, StorageRequest,
 };
 
 const A: &str = "4611dd0d-79ca-42aa-ad96-30158cf01daf";
@@ -66,7 +66,7 @@ fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
     revision
 }
 
-fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
+fn report(owner: &Owner, store: &mut Store<Owner>) -> StorageReport {
     let Reply::Storage(report) = owner
         .run(
             store,
@@ -77,7 +77,25 @@ fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
     else {
         panic!("storage usage");
     };
-    report.profile.used
+    report
+}
+
+fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
+    report(owner, store).profile.used
+}
+
+/// The listed workspaces, which together must hold each stored byte once.
+fn listed(owner: &Owner, store: &mut Store<Owner>) -> Vec<String> {
+    let report = report(owner, store);
+    let total: u64 = report.workspaces.iter().map(|row| row.budget.used).sum();
+    assert_eq!(total, report.profile.used);
+    let mut names: Vec<_> = report
+        .workspaces
+        .into_iter()
+        .map(|row| row.workspace)
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
@@ -391,21 +409,39 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
     let path = temp.path().join("review.sqlite");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
-    let target = target();
+    let mut target = target();
+    target.presentation = Presentation::Git {
+        snapshot: "a".repeat(64),
+    };
+    let mut elsewhere = target.clone();
+    elsewhere.resource.workspace = "other".into();
     let round = ReviewRound {
         review_uid: FIRST.into(),
         number: 1,
     };
-    let mut a = input(A, "unpublished", "a.txt", InputSide::Before, &round);
+    let a = input(A, "unpublished", "a.txt", InputSide::Before, &round);
     let (initial, _) = list(&owner, &mut store, &target);
     let kept = write(&owner, &mut store, remember(&target, &initial, &a));
     let charge = used(&owner, &mut store);
-    a.body = "é".repeat(32 * 1024 + 1);
+    let mut oversized = a.clone();
+    oversized.body = "é".repeat(32 * 1024 + 1);
     assert_eq!(
-        owner.run(&mut store, Subject::User, remember(&target, &kept, &a)),
+        owner.run(
+            &mut store,
+            Subject::User,
+            remember(&target, &kept, &oversized)
+        ),
         Err(Failure::QuotaExceeded)
     );
     assert_eq!(used(&owner, &mut store), charge);
+    let (initial, _) = list(&owner, &mut store, &elsewhere);
+    write(&owner, &mut store, remember(&elsewhere, &initial, &a));
+    let mut both = [
+        target.resource.workspace.clone(),
+        elsewhere.resource.workspace.clone(),
+    ];
+    both.sort();
+    assert_eq!(listed(&owner, &mut store), both);
     drop(store);
 
     let db = Connection::open(&path).unwrap();
@@ -422,6 +458,19 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
 
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert_eq!(list(&owner, &mut store, &target).1[0].body, "unpublished");
+    assert_eq!(listed(&owner, &mut store), both);
+    let (revision, _) = list(&owner, &mut store, &elsewhere);
+    let discard = InputRequest::DiscardInput {
+        id: A.into(),
+        revision,
+    };
+    write(&owner, &mut store, private(&elsewhere, discard));
+    let only = [target.resource.workspace.clone()];
+    assert_eq!(listed(&owner, &mut store), only);
+    let save = create(None, &format!("branch-input/{A}"), "unpublished");
+    draft(owner.run(&mut store, Subject::User, on(&target, save)));
+    assert!(list(&owner, &mut store, &target).1.is_empty());
+    assert_eq!(listed(&owner, &mut store), only);
     let forget = Operation::ForgetWorkspace {
         workspace: target.resource.workspace.clone(),
     };
