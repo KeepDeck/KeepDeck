@@ -11,7 +11,7 @@ import { BranchReviewNotify } from "./BranchReviewNotify";
 import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { DiscussionList } from "./DiscussionList";
-import type { BranchDiscussions, ListedThread } from "./discussionStore";
+import type { BranchDiscussions, DiscussionFilter, ListedThread } from "./discussionStore";
 import { BranchReviewThread, ThreadAnswer } from "./BranchReviewThread";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
@@ -58,7 +58,9 @@ export type ReviewView = {
 };
 /** A discussion to open in another comparison: one to decide on there, or
  * the one a person left here, with the place it stood at. */
-export type Arrival = { key: ThreadKey; item: DiscussedThread; place?: Location; stop?: ReplyStop };
+export type Arrival = { key: ThreadKey; item: DiscussedThread; place?: Location; stop?: ReplyStop; list?: ListPlace };
+/** How the list of discussions stood around the quotation read in it. */
+type ListPlace = { filter: DiscussionFilter; top: number; near?: number };
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadRow = (key: ThreadKey) => "thread/" + key;
@@ -164,6 +166,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // Replies left in the middle are read again first. Until then, their head.
   const [leftReading] = useState(() => view.reading && !view.arrive && view.place?.note === threadRow(view.reading.key)
     ? { ...view.reading, waiting: true, ask: true } : undefined);
+  // Back at a quotation: where its panel stood, until it is there again.
+  const quoteReturn = useRef<{ key: ThreadKey; top: number }>(undefined);
   const [destination, jump] = useState<Destination | undefined>(leftReading && view.place ? { ...view.place, offset: 0 } : view.place);
   const [returnPlace, setReturnPlace] = useState<Location>();
   const foldedPlace = useRef<Location | undefined>(undefined);
@@ -453,7 +457,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // in: its line, or the list with its quotation.
   useLayoutEffect(() => {
     if (!view.arrive || !talk.thread(view.arrive.key)) return;
-    const { key, place, stop } = view.arrive;
+    const { key, place, stop, list: left } = view.arrive;
     const shown = !!review.snapshot && listing.complete;
     if (!shown && (review.loading || !(listing.failure || review.failure))) return;
     view.arrive = undefined;
@@ -463,9 +467,26 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       return go(place, false);
     }
     // What was read before is in the other comparison.
-    if (openThread(key, false) || !all) return;
+    if ((!left && openThread(key, false)) || !all) return;
+    if (left) {
+      const { review: only, openOnly } = left.filter;
+      if (only || openOnly) all.store.setFilter(left.filter);
+      quoteReturn.current = { key, top: left.top };
+    }
     openList(all, key);
-    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
+    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key, left?.near);
+  });
+
+  // The panel takes the focus to its heading as it opens. Then it goes back to
+  // the step the person left from, and the panel to where it stood.
+  useLayoutEffect(() => {
+    const back = quoteReturn.current;
+    const panel = back && quoted.open === back.key ? discussionsPanel() : undefined;
+    if (!back || !panel) return;
+    panel.scrollTop = back.top;
+    const step = panel.querySelector<HTMLElement>(".kdg-thread-steps button:not(:disabled)");
+    step?.focus({ preventScroll: true });
+    if ((step || !review.loading) && (Math.abs(panel.scrollTop - back.top) <= 1 || !talk.replies(back.key)?.reading)) quoteReturn.current = undefined;
   });
 
   useEffect(() => {
@@ -857,13 +878,18 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
+  function discussionsPanel() {
+    return scroll.current?.parentElement?.querySelector<HTMLElement>(":scope > .kdg-stream-discussions") ?? undefined;
+  }
+
   /** Where a discussion stands now, to come back to it. One read beside its
-   * quotation has no line, and is opened there again. */
+   * quotation has no line, and goes back to the list as it was. */
   function leftAt(key: ThreadKey, item: DiscussedThread): Arrival {
+    if (list) return { key, item, list: { filter: list.view.filter, top: discussionsPanel()?.scrollTop ?? 0, near: talk.replies(key)?.first } };
     const note = threadRow(key);
     const location = placed.threads.get(note)?.location;
     const top = threadTop(key);
-    if (list || !location || top === undefined) return { key, item };
+    if (!location || top === undefined) return { key, item };
     const stop = top < 0 && openThreads.has(key) ? replyStop(key, top) : undefined;
     // Its replies are read again first, so go to its head and then to the reply.
     const reply = stop?.number === undefined ? undefined : stop;
@@ -880,10 +906,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : why === "conflict" ? `Review #${number} has moved on since. Reload comparison to see its current round.`
         : why || listing.failure ? `${round} couldn’t be opened. Reload comparison to try again.` : `Opening round ${current.number}…`}</span>;
     }
-    // A recorded round that did not open must not hide the way to a later one.
-    if (!review.snapshot && !recorded?.failure()) return <span>Steps are shown once this comparison is open.</span>;
+    // This comparison may no longer open for a review, and the round still can.
+    if (!review.snapshot && !open && !recorded?.failure()) return <span>Steps are shown once this comparison is open.</span>;
     if (open) return <>
-      <span>{snapshot === review.snapshot ? `The branch or its base has moved since round ${current.number}.` : `${round} is on another version of the code.`}</span>
+      <span>{!review.snapshot ? "This comparison isn’t open for a review." : snapshot === review.snapshot ? `The branch or its base has moved since round ${current.number}.` : `${round} is on another version of the code.`}</span>
       <Button size="sm" disabled={review.loading || !!review.publication} onClick={() => open({ key, item }, leftAt(key, item))}>Open round {current.number} to decide</Button>
     </>;
     return <span>{provenance?.kind === "branch" && provenance.after
@@ -1001,12 +1027,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     else groups.set(key, [item]);
   }
 
-  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDownCapture={() => {
+  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onWheelCapture={() => {
+    quoteReturn.current = undefined;
+  }} onKeyDownCapture={() => {
     reading.hold();
+    quoteReturn.current = undefined;
     stepping.current = undefined;
     view.arrive = undefined;
   }} onPointerDownCapture={event => {
     reading.hold();
+    quoteReturn.current = undefined;
     stepping.current = undefined;
     view.arrive = undefined;
     const target = event.target;
