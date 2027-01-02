@@ -8,7 +8,7 @@ use crate::domain::command::{Cmd, Outcome, Revision};
 use crate::domain::ids::PaneId;
 use crate::domain::world::World;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Assignments(BTreeMap<PaneId, Expected>);
@@ -143,41 +143,6 @@ impl Assignments {
 }
 
 impl State {
-    /// Check only the requested identities in one pass, including duplicate facts
-    /// elsewhere in the deck. A missing or ambiguous identity has no holder.
-    pub fn assignment_panes<'a>(
-        &self,
-        identities: impl IntoIterator<Item = &'a str>,
-    ) -> BTreeMap<&'a str, Option<PaneId>> {
-        let mut requested: BTreeMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
-        let Some(facts) = self.starts.facts.as_ref() else {
-            return requested;
-        };
-        if requested.is_empty() {
-            return requested;
-        }
-        let mut repeated = BTreeSet::new();
-        for (&pane, fact) in &facts.panes {
-            let Some(uuid) = fact.assignment_uuid.as_deref() else {
-                continue;
-            };
-            let Some(slot) = requested.get_mut(uuid) else {
-                continue;
-            };
-            if slot.replace(pane).is_some() {
-                repeated.insert(uuid);
-            }
-        }
-        for (&uuid, pane) in &mut requested {
-            if repeated.contains(uuid)
-                || pane.is_some_and(|id| self.assignment_identity(id) != Some(uuid))
-            {
-                *pane = None;
-            }
-        }
-        requested
-    }
-
     /// Identity only. Live session and resource permissions remain separate.
     pub fn assignment_uuid(&self, pane: PaneId) -> Option<&str> {
         let uuid = self.assignment_identity(pane)?;
@@ -189,7 +154,9 @@ impl State {
         .then_some(uuid)
     }
 
-    fn assignment_identity(&self, pane: PaneId) -> Option<&str> {
+    /// The identity this pane may hold, without looking for other claimants:
+    /// a batch caller must give one that any two panes record to nobody.
+    pub fn assignment_identity(&self, pane: PaneId) -> Option<&str> {
         if self.page != self.facts_page || self.forgotten.pane(&self.world, &pane) {
             return None;
         }
