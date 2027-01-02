@@ -7,6 +7,17 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   114 — Breaking change. What the contract called a workspace is a project.
+ *        The host rejects earlier revisions before loading, and the external
+ *        wire moves to 114 with it. `ctx.workspaces` is `ctx.projects`,
+ *        `storage.workspace()` is `storage.project()`, `onWorkspaceClosed` is
+ *        `onProjectClosed` and `expectedWorkspace` is `expectedProject`.
+ *        `WorkspaceRef` and `WorkspaceSnapshot` are `ProjectRef` and
+ *        `ProjectSnapshot`, and a `workspace` field that held one is
+ *        `project`. `GitProjectWorktree.workspace` is `projectFolder`. The
+ *        `workspace` scope of `fs` and `git` is `project`. The `workspace.*`
+ *        commands are `project.*`, their `workspace` argument is `project`
+ *        and they answer with `projectId`.
  *   113 — Built-in views that run the user's shell or read project files
  *         receive the project's `places`, and `sessions.spawnTerminal` takes
  *         one as `place`. Built-in `fs` with the workspace scope reads each
@@ -94,10 +105,10 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 113;
+export const API_VERSION = 114;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
-export const MIN_COMPATIBLE_API_VERSION = 100;
+export const MIN_COMPATIBLE_API_VERSION = 114;
 
 /**
  * Whether a manifest's floor falls inside the host's compatibility window.

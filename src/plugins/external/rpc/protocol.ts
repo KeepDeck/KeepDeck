@@ -25,7 +25,7 @@ import type { AgentHistory, PluginManifest, SpawnPlanOutput, ViewFacts } from "@
 
 /** Shared by logic and view handshakes. A host-only API addition leaves
  * the external wire unchanged, including the historical apiVersion field. */
-export const PLUGIN_WIRE_VERSION = 100;
+export const PLUGIN_WIRE_VERSION = 114;
 
 // --------------------------------------------------------------- guest → host
 

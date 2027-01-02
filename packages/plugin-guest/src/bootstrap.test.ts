@@ -5,20 +5,20 @@ import type { KeepDeckPlugin } from "@keepdeck/plugin-api";
 import { bootstrapPluginRealm } from "./bootstrap";
 import { bootstrapPluginView } from "./view";
 
-it("answers the shipped revision-100 view challenge and ignores a different wire revision", () => {
+it("answers a view challenge of its own wire revision and ignores the one before it", () => {
   const post = vi.spyOn(window.parent, "postMessage").mockImplementation((...args: unknown[]) => {
     const ports = args[2];
     if (Array.isArray(ports)) for (const port of ports) port.close();
   });
   const view = bootstrapPluginView({ init: vi.fn(), update: vi.fn() });
   try {
-    for (const apiVersion of [101, 100]) {
+    for (const apiVersion of [100, PLUGIN_WIRE_VERSION]) {
       window.dispatchEvent(new MessageEvent("message", {
         source: window.parent, origin: "https://host", data: { kind: "kd-view", apiVersion, nonce: "load" },
       }));
     }
     expect(post).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ kind: "kd-view", apiVersion: 100, nonce: "load" }),
+      expect.objectContaining({ kind: "kd-view", apiVersion: PLUGIN_WIRE_VERSION, nonce: "load" }),
       "https://host", expect.any(Array),
     );
   } finally {
