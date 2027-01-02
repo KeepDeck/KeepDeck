@@ -4,11 +4,11 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
 
-export type ListedThread = DiscussedThread & { key: ThreadKey };
+export type ListedThread = DiscussedThread & { key: ThreadKey; at: number };
 /** A review to narrow the list to. */
 export type ReviewChoice = {
   reviewUid: string;
@@ -42,8 +42,9 @@ export type DiscussionListView = Omit<DiscussionsView, "thread"> & {
   read: boolean;
   loading: boolean;
   failure?: GitReviewFailure;
-  /** Something changed while it was being read on, so it starts over. */
-  restarted: boolean;
+  /** Where a thread stands in the list. Its number, from 1, and `total` are
+   * there only while they are known for certain. */
+  position(key: ThreadKey): { number?: number; total?: number; first: boolean; last: boolean } | undefined;
   /** Undefined until the panel asks for them. */
   reviews?: { branch: Choices; unrecorded: Choices };
 };
@@ -56,16 +57,22 @@ export type BranchDiscussions = Omit<InlineDiscussions, "getSnapshot"> & {
   refresh(): Promise<void>;
   setFilter(filter: DiscussionFilter): void;
   turn(where: "newer" | "more"): Promise<void>;
+  /** The thread next to this one in the list, over the edge of what is held
+   * and even when this one is held no more. Without a thread, the first.
+   * Undefined at the end. */
+  step(from: DiscussedThread | undefined, where: "newer" | "more"): Promise<ThreadKey | undefined>;
   readReviews(): Promise<void>;
   moreReviews(group: "branch" | "unrecorded"): Promise<void>;
 };
 
 // The list, a narrowed list and the threads open in the diff share 128
 // threads and 2 Mi characters. Replies have as much of their own.
-const listPages = 4;
+const listPages = 3;
 const listCharacters = 768 * 1024;
 const keptThreads = 32;
 const keptCharacters = 512 * 1024;
+// As many as one request names.
+const namedThreads = 16;
 const replyLimit = 128;
 const replyCharacters = 2 * 1024 * 1024;
 const choiceLimit = 128;
@@ -74,24 +81,26 @@ const markedThreads = 128;
 const markedPages = 128;
 
 type Item = ListedThread & { characters: number; place?: ThreadPlace };
-/** A run of whole pages. `starts[i]` is where page i of the reading began, and
- * `from` is the first one still held. */
+/** A run of whole pages, all from one state of the list. Any of its threads
+ * can be read on from, so nothing is kept about the pages let go. */
 type List = {
   id: object;
   of: ReviewDiscussionScope;
   openOnly: boolean;
-  starts: (ReviewDiscussionPlace | undefined)[];
-  from: number;
   pages: Item[][];
-  next?: ReviewDiscussionPlace | null;
+  /** How many threads stand before them, while that is known. */
+  offset?: number;
+  total?: number;
+  newer: boolean;
+  more: boolean;
+  open?: number;
   revision?: number;
   loading?: boolean;
   failure?: GitReviewFailure;
-  restarted?: boolean;
 };
 type Mark = { first: number; start: number; count: number };
 type ReplyPage = ReplySpan & { rows: ReviewPost[]; characters: number };
-type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; view?: ThreadReplies };
+type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; full?: ThreadReplies["full"]; view?: ThreadReplies };
 type Group = { of: ReviewDiscussionScope; items: ReviewChoice[]; revision?: number; next?: { revision: number; review: number } | null };
 
 const unavailable = { ok: false, error: "unavailable" } as const;
@@ -105,7 +114,7 @@ function characters({ revision: { body, anchor } }: ReviewPost) {
   return body.length + (anchor?.quote.length ?? 0);
 }
 
-function listed(item: DiscussedThread): Item {
+function listed(item: DiscussedThread & { at: number }): Item {
   const { thread, snapshot } = item;
   const { message, threadId, anchor } = thread.root.revision;
   const key = threadKey(message.reviewUid, threadId);
@@ -124,7 +133,8 @@ export function createBranchDiscussions(
   access: BranchReviewFiles["reviewAccess"], of: Extract<ReviewDiscussionScope, { kind: "branch" }>, changes?: AssignmentChanges,
 ): BranchDiscussions {
   const unrecorded: ReviewDiscussionScope = { kind: "unrecorded" };
-  const list = (scope: ReviewDiscussionScope, openOnly: boolean): List => ({ id: {}, of: scope, openOnly, starts: [undefined], from: 0, pages: [] });
+  const list = (scope: ReviewDiscussionScope, openOnly: boolean): List =>
+    ({ id: {}, of: scope, openOnly, pages: [], offset: 0, newer: false, more: false });
   const group = (scope: ReviewDiscussionScope): Group => ({ of: scope, items: [] });
   let epoch: object | undefined;
   // The diff shows threads of the whole pair, so they stay when the panel
@@ -132,13 +142,17 @@ export function createBranchDiscussions(
   let pair = list(of, false);
   let narrowed: List | undefined;
   let filter: DiscussionFilter = { openOnly: false };
-  let totals: { pair?: number; unrecorded?: number } = {};
+  let loose: { open: number; revision: number } | undefined;
   let groups: { branch: Group; unrecorded: Group } | undefined;
   let kept = new Map<ThreadKey, Item>();
-  let retained: readonly ThreadKey[] = [];
+  // The state of both lists that the kept threads were last read in.
+  let keptOf: string | undefined;
+  let retained: readonly ShownThread[] = [];
   // Held until the diff retains it as it does the others.
   let brought: ThreadKey | undefined;
   const replies = new Map<ThreadKey, Replies>();
+  // One page comes in at a time, so no more than one is ever held over the limit.
+  let incoming = Promise.resolve();
   // Where the pages began, so that a person can return to one let go.
   const marks = new Map<ThreadKey, Mark[]>();
   let known: ReadonlyMap<ThreadKey, Item> = new Map();
@@ -163,24 +177,31 @@ export function createBranchDiscussions(
     const next = [...all.values()].flatMap(item => item.place ? [item.place] : []);
     if (next.length !== places.length || next.some((place, index) => place.key !== places[index].key)) places = next;
     const current = shown();
+    const shownItems = items(current);
     const choices = ({ items, next }: Group): Choices => ({ items, more: !!next });
     return {
-      places, thread: key => all.get(key), replies: key => repliesView(all.get(key), replies.get(key)),
-      open: totals.pair, unrecorded: totals.unrecorded, filter,
-      items: items(current), newer: current.from > 0, more: !!current.next, read: current.revision !== undefined,
-      loading: !!current.loading, failure: current.failure, restarted: !!current.restarted,
+      places, complete: pair.revision !== undefined && !pair.newer && !pair.more, thread: key => all.get(key), replies: key => repliesView(all.get(key), replies.get(key)),
+      open: pair.open, unrecorded: loose?.open, filter,
+      items: shownItems, newer: current.newer, more: current.more, read: current.revision !== undefined,
+      loading: !!current.loading, failure: current.failure,
+      position(key) {
+        const index = shownItems.findIndex(item => item.key === key);
+        if (index < 0) return;
+        return { number: current.offset === undefined ? undefined : current.offset + index + 1, total: current.total,
+          first: !index && !current.newer, last: index === shownItems.length - 1 && !current.more };
+      },
       reviews: groups && { branch: choices(groups.branch), unrecorded: choices(groups.unrecorded) },
     };
   }
 
   function repliesView(item: Item | undefined, value: Replies | undefined): ThreadReplies | undefined {
     if (!value) return;
-    const { pages, ended, reading, failure } = value;
+    const { pages, ended, reading, failure, full } = value;
     const first = pages[0]?.first ?? 1;
     const last = first + pages.reduce((count, page) => count + page.rows.length, 0) - 1;
     const more = !ended || (item?.replies ?? 0) > last;
     const old = value.view;
-    if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure };
+    if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure, full };
     return value.view;
   }
 
@@ -193,7 +214,7 @@ export function createBranchDiscussions(
     const old = replies.get(key) ?? { pages: [], ended: false };
     const next: Replies = { ...old, ...patch, view: undefined };
     // The rows are laid out again only when they are others.
-    if (old.view && next.pages === old.pages) next.view = { ...old.view, reading: next.reading, failure: next.failure, more: !next.ended };
+    if (old.view && next.pages === old.pages) next.view = { ...old.view, reading: next.reading, failure: next.failure, full: next.full, more: !next.ended };
     replies.delete(key);
     replies.set(key, next);
   }
@@ -202,9 +223,10 @@ export function createBranchDiscussions(
     pair = { ...list(of, false), failure };
     narrowed = undefined;
     filter = { openOnly: false };
-    totals = {};
+    loose = undefined;
     groups = undefined;
     kept = new Map();
+    keptOf = undefined;
     brought = undefined;
     replies.clear();
     marks.clear();
@@ -239,7 +261,7 @@ export function createBranchDiscussions(
     const listed = new Map([...items(pair), ...items(narrowed)].map(item => [item.key, item]));
     const next = new Map<ThreadKey, Item>();
     let size = 0;
-    for (const key of brought ? [brought, ...retained] : retained) {
+    for (const key of [...(brought ? [brought] : []), ...retained.map(({ key }) => key)]) {
       const item = listed.has(key) ? undefined : known.get(key);
       if (!item || next.size >= keptThreads || size + item.characters > keptCharacters) continue;
       next.set(key, item);
@@ -248,8 +270,8 @@ export function createBranchDiscussions(
     kept = next;
   }
 
-  async function read(from: Pick<List, "of" | "openOnly">, place?: ReviewDiscussionPlace) {
-    const answer = await ask({ kind: "discussions", of: from.of, openOnly: from.openOnly, after: place });
+  async function read(from: Pick<List, "of" | "openOnly">, page?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace }) {
+    const answer = await ask({ kind: "discussions", of: from.of, openOnly: from.openOnly, ...page });
     if (!answer) return;
     if (!answer.ok) return { failure: answer.error };
     const { result } = answer;
@@ -263,92 +285,156 @@ export function createBranchDiscussions(
       }) };
   }
 
-  /** Read a kept thread from its own place. No page of the list has to stand
-   * there, and the page that answers begins with it. */
-  async function readKept(key: ThreadKey) {
-    const item = kept.get(key);
-    if (item?.at === undefined) return;
-    const { review: { number, current: { reviewUid } }, at } = item;
-    const scope: ReviewDiscussionScope = { kind: "review", reviewUid };
-    const now = await total(scope);
-    const answer = now && await read({ of: scope, openOnly: false }, { revision: now.revision, review: number, message: at - 1 });
-    if (!answer || answer.failure || !kept.has(key)) return;
-    const found = answer.page.find(other => other.key === key);
-    kept = new Map(kept);
-    if (found) kept.set(key, found);
-    else kept.delete(key);
-    changedView();
+  /** Read again the threads that stand on no page of the lists, each from its
+   * own place. One that is gone is let go here too. */
+  async function readKept() {
+    const asked = [...kept.values()];
+    for (let from = 0; from < asked.length; from += namedThreads) {
+      const part = asked.slice(from, from + namedThreads);
+      const answer = await read({ of: { kind: "threads", threads: part.map(({ review, at }) => ({ reviewUid: review.current.reviewUid, at })) },
+        openOnly: false });
+      if (!answer || answer.failure) return false;
+      const found = new Map(answer.page.map(item => [item.key, item]));
+      kept = new Map([...kept].flatMap(([key, item]) => {
+        const now = part.includes(item) ? found.get(key) : item;
+        return now ? [[key, now] as const] : [];
+      }));
+    }
+    return true;
   }
 
-  /** Read the list from its start, as many pages as it holds. They are shown
-   * together and come from one state: if it changes on the way, those read
-   * so far stand, and nothing is tried again until it is asked for. */
-  async function reload(old: List, restarted = false) {
+  const placeOf = ({ review, at }: Pick<Item, "review" | "at">, revision: number): ReviewDiscussionPlace => ({ revision, review: review.number, message: at });
+
+  /** Read a list anew where it stands, as many pages as it holds and all from
+   * one state. The caller shows it, together with what has to agree with it.
+   * Nothing is tried a third time until it is asked for. */
+  async function load(old: List, revision?: number): Promise<List | undefined> {
     // A page on its way for the old reading must not be added to this one.
-    const from = { ...old, id: {}, loading: true };
+    const from: List = { ...old, id: {}, loading: true };
     if (!replace(from, old.id)) return;
     changedView();
-    const fresh: List = { ...list(from.of, from.openOnly), id: from.id, restarted };
+    const first = from.newer ? from.pages[0]?.[0] : undefined;
     const wanted = Math.max(1, from.pages.length);
-    while (fresh.pages.length < wanted) {
-      const answer = await read(fresh, fresh.next ?? undefined);
-      if (!answer) return;
-      if (answer.failure) {
-        if (answer.failure === "conflict" && fresh.pages.length) break;
-        if (replace({ ...from, loading: false, failure: answer.failure })) changedView();
-        return;
+    let failure: GitReviewFailure = "conflict";
+    for (let attempt = 0; attempt < 2 && failure === "conflict"; attempt++) {
+      let after: ReviewDiscussionPlace | undefined;
+      if (first) {
+        const now = attempt || revision === undefined ? (await total(from.of))?.revision : revision;
+        if (now === undefined) return epoch ? { ...from, loading: false, failure: "unavailable" } : undefined;
+        after = placeOf({ ...first, at: first.at - 1 }, now);
       }
-      if (fresh.pages.length) fresh.starts.push(fresh.next ?? undefined);
-      fresh.pages.push(answer.page);
-      fresh.next = answer.next;
-      fresh.revision = answer.revision;
-      if (from.of === of) totals.pair = answer.open;
-      if (!answer.next) break;
+      const fresh: List = { ...list(from.of, from.openOnly), id: from.id, newer: !!first, offset: first ? undefined : 0 };
+      do {
+        const answer = await read(fresh, after && { after });
+        if (!answer) return;
+        if (answer.failure) {
+          failure = answer.failure;
+          break;
+        }
+        fresh.pages.push(answer.page);
+        fresh.more = !!answer.next;
+        fresh.open = answer.open;
+        if (from.openOnly) fresh.total = answer.open;
+        fresh.revision = answer.revision;
+        after = answer.next ?? undefined;
+      } while (after && fresh.pages.length < wanted);
+      // What was read before a change is of one state still.
+      if (fresh.pages.length) return trim(fresh, "more");
     }
-    if (!replace(trim(fresh, "more"))) return;
+    return { ...from, loading: false, failure };
+  }
+
+  async function reload(old: List) {
+    const fresh = await load(old);
+    if (!fresh || !replace(fresh)) return;
     keep();
     changedView();
   }
 
   function trim(value: List, where: "newer" | "more"): List {
-    let { from, pages } = value;
-    let next = value.next;
+    let { pages, offset, newer, more } = value;
+    if (!more && offset !== undefined) value = { ...value, total: offset + pages.flat().length };
     while (pages.length > 1 && (pages.length > listPages || sum(pages.flat()) > listCharacters)) {
       if (where === "more") {
+        offset = offset === undefined ? undefined : offset + pages[0].length;
         pages = pages.slice(1);
-        from++;
+        newer = true;
       } else {
         pages = pages.slice(0, -1);
-        next = value.starts[from + pages.length];
+        more = true;
       }
     }
-    return { ...value, from, pages, next };
+    return { ...value, pages, offset, newer, more };
   }
 
-  async function turn(where: "newer" | "more") {
+  async function turn(where: "newer" | "more", again = false): Promise<void> {
     const from = shown();
-    if (!epoch || from.loading) return;
-    if (where === "more" ? !from.next : from.from === 0) return;
-    const index = where === "more" ? from.from + from.pages.length : from.from - 1;
-    const place = where === "more" ? from.next ?? undefined : from.starts[index];
-    replace({ ...from, loading: true, failure: undefined, restarted: false });
+    const held = items(from);
+    const edge = where === "more" ? held.at(-1) : held[0];
+    if (!epoch || from.loading || !from[where] || !edge || from.revision === undefined) return;
+    replace({ ...from, loading: true, failure: undefined });
     changedView();
-    const answer = await read(from, place);
+    const place = placeOf(edge, from.revision);
+    const answer = await read(from, where === "more" ? { after: place } : { before: place });
     if (!answer) return;
-    // The first page needs no place and never conflicts: it may be newer.
-    if (answer.failure === "conflict" || (!answer.failure && answer.revision !== from.revision)) return reload(from, true);
+    if (answer.failure === "conflict") {
+      const asked = filter;
+      if (!replace({ ...from, loading: false })) return;
+      await refresh();
+      // The person asked for the next page, not for the same one again.
+      if (!again && filter === asked && !shown().failure) await turn(where, true);
+      return;
+    }
     if (answer.failure) {
       if (replace({ ...from, loading: false, failure: answer.failure })) changedView();
       return;
     }
-    const more = where === "more";
-    const next = trim({ ...from, loading: false, failure: undefined, restarted: false,
-      starts: more ? [...from.starts.slice(0, index), place] : from.starts,
-      from: more ? from.from : index, pages: more ? [...from.pages, answer.page] : [answer.page, ...from.pages],
-      next: more ? answer.next : from.next }, where);
-    if (!replace(next)) return;
+    const { page, next } = answer;
+    const back = where === "newer";
+    const pages = !page.length ? from.pages : back ? [page, ...from.pages] : [...from.pages, page];
+    if (!replace(trim({ ...from, loading: false, failure: undefined, pages, [where]: !!next,
+      offset: !back ? from.offset : !next ? 0 : from.offset === undefined ? undefined : from.offset - page.length }, where))) return;
     keep();
     changedView();
+  }
+
+  async function step(stood: DiscussedThread | undefined, where: "newer" | "more", again = false): Promise<ThreadKey | undefined> {
+    if (shown().loading) await refreshing;
+    if (stood?.at === undefined) {
+      if (!items(shown()).length) await refresh();
+      return items(shown())[0]?.key;
+    }
+    const { message, threadId } = stood.thread.root.revision;
+    const key = threadKey(message.reviewUid, threadId);
+    const held = () => items(shown()).findIndex(other => other.key === key);
+    const beside = () => items(shown())[held() + (where === "more" ? 1 : -1)]?.key;
+    if (held() >= 0) {
+      if (!beside()) await turn(where);
+      if (held() >= 0) return beside();
+    }
+    // It stands outside of what is held, or the filter leaves it out. Its
+    // place is enough: what follows it is read, and the list moves there.
+    const from = shown();
+    if (from.loading || from.revision === undefined) return;
+    const back = where === "newer";
+    const place = placeOf({ review: stood.review, at: stood.at }, from.revision);
+    const answer = await read(from, back ? { before: place } : { after: place });
+    if (!answer || shown() !== from) return;
+    if (answer.failure) {
+      if (answer.failure === "conflict") {
+        await refresh();
+        return again ? undefined : step(stood, where, true);
+      }
+      if (replace({ ...from, failure: answer.failure })) changedView();
+      return;
+    }
+    const { page, next } = answer;
+    if (!page.length) return;
+    replace({ ...from, id: {}, pages: [page], offset: back && !next ? 0 : undefined, total: undefined,
+      newer: back ? !!next : true, more: back ? true : !!next }, from.id);
+    keep();
+    changedView();
+    return page.at(back ? -1 : 0)?.key;
   }
 
   async function total(scope: ReviewDiscussionScope) {
@@ -356,24 +442,35 @@ export function createBranchDiscussions(
     return answer?.ok && answer.result.kind === "openDiscussions" ? answer.result : undefined;
   }
 
+  /** What is shown together changes together: the count, the lists and the
+   * threads kept for the diff. */
   async function check() {
     const started = epoch;
+    const lost = () => epoch !== started;
     const found = pair.revision === undefined ? undefined : await total(of);
-    if (epoch !== started) return;
-    if (found) totals.pair = found.open;
-    if (!found || found.revision !== pair.revision || pair.failure) await reload(pair);
-    if (epoch !== started) return;
-    const loose = await total(unrecorded);
-    if (epoch !== started) return;
-    if (loose) {
-      totals.unrecorded = loose.open;
-      changedView();
+    if (lost()) return;
+    const stale = !found || found.revision !== pair.revision || !!pair.failure;
+    const fresh = stale ? await load(pair, found?.revision) : undefined;
+    if (lost()) return;
+    const unplaced = await total(unrecorded);
+    if (lost()) return;
+    let own: List | undefined;
+    const seen = narrowed;
+    if (seen && !seen.loading) {
+      const now = seen.of === of ? (fresh ?? pair).revision
+        : seen.of.kind === "unrecorded" ? unplaced?.revision : (await total(seen.of))?.revision;
+      if (lost()) return;
+      if (now !== seen.revision || seen.failure) own = await load(seen, now);
+      if (lost()) return;
     }
-    if (narrowed) {
-      const own = await total(narrowed.of);
-      if (epoch !== started) return;
-      if (narrowed && (own?.revision !== narrowed.revision || narrowed.failure)) await reload(narrowed);
-    }
+    if (fresh) replace(fresh);
+    if (own) replace(own);
+    loose = unplaced ?? loose;
+    keep();
+    const now = JSON.stringify([pair.revision, loose?.revision]);
+    if (now !== keptOf && await readKept()) keptOf = now;
+    if (lost()) return;
+    changedView();
     if (groups && (groups.branch.revision !== pair.revision || groups.unrecorded.revision !== loose?.revision)) await readReviews();
   }
 
@@ -421,61 +518,102 @@ export function createBranchDiscussions(
     }
   }
 
-  /** Make room for the replies just read. Those nobody looks at go first, then
-   * the least needed of the others, and last the far side of this thread. */
-  function makeRoom(key: ThreadKey, where: "earlier" | "later") {
-    const needed = new Set(retained);
-    const full = () => {
-      let count = 0;
-      let size = 0;
-      for (const { pages } of replies.values()) for (const page of pages) {
-        count += page.rows.length;
-        size += page.characters;
-      }
-      return count > replyLimit || size > replyCharacters;
+  /** Make room for a page just read. Those nobody has open go first, then the
+   * far side of its own thread, and last what the other open threads have out
+   * of view. What is in view stays: false when that leaves no room, and then
+   * nothing was let go. */
+  function makeRoom(key: ThreadKey, own: ReplyPage[], ended: boolean, arrived: ReplyPage, where: "earlier" | "later") {
+    const held = new Map([...replies].map(([other, { pages }]) => [other, [...pages]]));
+    held.set(key, [...own]);
+    const shown = new Map(retained.map(item => [item.key, item]));
+    let count = 0;
+    let size = 0;
+    for (const pages of held.values()) for (const page of pages) {
+      count += page.rows.length;
+      size += page.characters;
+    }
+    const full = () => count > replyLimit || size > replyCharacters;
+    /** How many replies lie between a page and those in view. */
+    const away = (other: ThreadKey, page: ReplyPage) => {
+      const { first, last } = shown.get(other) ?? {};
+      if (first === undefined || last === undefined) return Infinity;
+      return Math.max(page.first - last, first - (page.first + page.rows.length - 1), 0);
     };
-    const others = [...[...replies.keys()].filter(other => !needed.has(other)), ...[...retained].reverse()];
-    for (const other of others) {
-      if (!full()) return;
-      if (other !== key && !replies.get(other)?.reading) replies.delete(other);
+    const shorten = (other: ThreadKey, side: "first" | "last") => {
+      const page = side === "first" ? held.get(other)?.shift() : held.get(other)?.pop();
+      count -= page?.rows.length ?? 0;
+      size -= page?.characters ?? 0;
+    };
+    for (const [other, pages] of held) if (other !== key && !shown.has(other)) while (full() && pages.length) shorten(other, "last");
+    const mine = held.get(key) ?? [];
+    for (const side = where === "later" ? "first" : "last"; full() && mine.length > 1;) {
+      const page = side === "first" ? mine[0] : mine[mine.length - 1];
+      if (page === arrived || !away(key, page)) break;
+      shorten(key, side);
     }
-    for (let value = replies.get(key); value && value.pages.length > 1 && full(); value = replies.get(key)) {
-      if (where === "later") put(key, { pages: value.pages.slice(1) });
-      else put(key, { pages: value.pages.slice(0, -1), ended: false });
+    for (const { key: other } of [...retained].reverse()) {
+      const pages = other === key ? [] : held.get(other) ?? [];
+      while (full() && pages.length) {
+        const before = away(other, pages[0]);
+        const after = away(other, pages[pages.length - 1]);
+        if (!Math.max(before, after)) break;
+        shorten(other, before > after ? "first" : "last");
+      }
     }
+    if (full()) return false;
+    for (const [other, pages] of held) {
+      const old = replies.get(other);
+      if (!old || other === key || pages.length === old.pages.length) continue;
+      if (!pages.length && !old.reading) replies.delete(other);
+      else put(other, { pages, ended: old.ended && pages[pages.length - 1] === old.pages[old.pages.length - 1] });
+    }
+    put(key, { pages: mine, ended: ended && mine[mine.length - 1] === own[own.length - 1] });
+    return true;
   }
 
-  async function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity) {
-    const item = view.thread(key);
+  function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity): Promise<void> {
     const old = replies.get(key);
-    if (!item || !epoch || old?.reading) return;
-    const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
-    const held = old?.pages ?? [];
-    const edge = where === "earlier" ? held[0] : held[held.length - 1];
-    if (where !== "latest" && !edge) return;
-    const marked = near === Infinity ? undefined : marks.get(key)?.find(({ first, count }) => first <= near && near < first + count);
-    put(key, { reading: true, failure: undefined });
+    if (!epoch || !view.thread(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
+    const started = epoch;
+    put(key, { reading: true, failure: undefined, full: undefined });
     changedView();
-    const answer = await ask({ kind: "review", reviewUid, page: where === "later" || marked
-      ? { kind: "replies", threadId, after: marked ? marked.start - 1 : edge.end }
-      : { kind: "earlierReplies", threadId, before: where === "earlier" ? edge.start : undefined } });
-    if (!answer || !replies.has(key)) return;
-    const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
-    if (!result || result.items.kind !== "replies") {
-      put(key, { reading: false, failure: answer.ok ? "unavailable" : answer.error });
+    incoming = incoming.then(() => epoch === started ? readPage(key, where, near) : undefined);
+    return incoming;
+  }
+
+  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number) {
+    const item = view.thread(key);
+    const held = replies.get(key)?.pages;
+    const done = (patch: Partial<Replies>) => {
+      put(key, { ...patch, reading: false });
       changedView();
-      return;
-    }
+    };
+    if (!held) return;
+    // Another page took its room, or its thread, while this one waited.
+    if (!item || (where !== "latest" && !held.length)) return done({});
+    const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
+    const first = held[0];
+    const last = held[held.length - 1];
+    const marked = near === Infinity ? undefined : marks.get(key)?.find(({ first, count }) => first <= near && near < first + count);
+    const after = where === "later" ? last.end : where === "earlier" ? undefined : marked ? marked.start - 1
+      : last && near === last.first + last.rows.length ? last.end : undefined;
+    const before = where === "earlier" || (after === undefined && first && near === first.first - 1) ? first.start : undefined;
+    const answer = await ask({ kind: "review", reviewUid, page: after !== undefined
+      ? { kind: "replies", threadId, after } : { kind: "earlierReplies", threadId, before } });
+    const now = replies.get(key);
+    if (!answer || !now) return;
+    const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
+    if (!result || result.items.kind !== "replies") return done({ failure: answer.ok ? "unavailable" : answer.error });
     // Each reply repeats the quotation of its thread. Keep it once.
     const rows = result.items.rows.map(post => post.revision.anchor?.quote === anchor?.quote
       ? { ...post, revision: { ...post.revision, anchor: null } } : post);
     const page = result.span && { ...result.span, rows, characters: rows.reduce((size, post) => size + characters(post), 0) };
-    if (page) mark(key, page);
-    const ended = where === "later" || marked ? !result.next : where === "latest" || !!old?.ended;
-    put(key, { reading: false, ended,
-      pages: !page ? held : where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page] });
-    makeRoom(key, where === "later" ? "later" : "earlier");
-    changedView();
+    const ended = after !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
+    if (!page) return done({ ended });
+    mark(key, page);
+    const pages = where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page];
+    const side = where === "latest" ? before === undefined ? "later" : "earlier" : where;
+    done(makeRoom(key, pages, ended, page, side) ? {} : { full: side });
   }
 
   function patchItems(patch: (item: Item) => Item) {
@@ -525,29 +663,34 @@ export function createBranchDiscussions(
       changedView();
       if (narrowed) void reload(narrowed);
     },
-    turn,
+    turn: where => turn(where),
+    step: (from, where) => step(from, where),
     readReviews,
     moreReviews: name => readGroup(name, true),
-    retainReplies(keys) {
-      retained = keys;
-      if (brought && keys.includes(brought)) brought = undefined;
+    retainReplies(shown) {
+      const same = shown.length === retained.length && shown.every(({ key }, index) => key === retained[index].key);
+      retained = shown;
+      // Scrolling within the same threads asks nothing more of their roots.
+      if (same) return;
+      if (shown.some(({ key }) => key === brought)) brought = undefined;
       keep();
     },
-    openReplies: (key, near) => { void readReplies(key, "latest", near); },
+    openReplies(key, near) { void readReplies(key, "latest", near); },
     latestReplies: key => { void readReplies(key, "latest"); },
     moreReplies: (key, where) => { void readReplies(key, where); },
     bring(key, item) {
-      if (!epoch) return;
+      const { at } = item;
+      if (!epoch || at === undefined) return;
       brought = key;
-      kept = new Map(kept).set(key, listed(item));
+      kept = new Map(kept).set(key, listed({ ...item, at }));
       changedView();
-      void readKept(key);
+      void readKept().then(changedView);
     },
     changed(key, thread) {
       if (thread) patchItems(item => item.key === key && thread.version > item.thread.version ? { ...item, thread } : item);
       const known = view.replies(key);
       const atEnd = known ? !known.more : view.thread(key)?.replies === 0;
-      void refresh().then(() => readKept(key)).then(() => atEnd ? readReplies(key, replies.get(key)?.pages.length ? "later" : "latest") : undefined);
+      void refresh().then(() => atEnd ? readReplies(key, replies.get(key)?.pages.length ? "later" : "latest") : undefined);
     },
   };
 }

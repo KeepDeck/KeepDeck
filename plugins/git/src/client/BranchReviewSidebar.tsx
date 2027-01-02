@@ -11,8 +11,12 @@ import {
 } from "./branchReviewModel";
 
 type Listing = ReturnType<BranchReviewFiles["getSnapshot"]>;
+/** `complete` is false while the file may have more of them. */
+type DiscussionCount = { open: number; total: number; complete: boolean };
 type Props = {
   files: ReviewFile[];
+  /** The discussions known to stand on a file's lines. */
+  discussed(file: string): DiscussionCount | undefined;
   listing: Listing;
   viewed: ReadonlySet<string>;
   active?: string;
@@ -38,8 +42,16 @@ export function FileStats({ counts }: { counts?: { added: number; removed: numbe
   return counts && <span className="kdg-stream-stats"><span>+{counts.added}</span> <span>−{counts.removed}</span></span>;
 }
 
+function FileDiscussions({ count }: { count?: DiscussionCount }) {
+  if (!count) return null;
+  const { open, total, complete } = count;
+  const text = open ? `${complete ? "" : "At least "}${open} open discussion${open === 1 ? "" : "s"}`
+    : complete ? "All discussions closed" : "Closed discussions. Others may not be read yet";
+  return <span className="kdg-file-discussions" role="img" aria-label={text} title={text} data-open={!!open}>{open || total}{!complete && "+"}</span>;
+}
+
 export function BranchReviewSidebar({
-  files, listing, viewed, active, filter, setFilter, hideViewed, hide, open, drafts, setDrafts, model, inputs,
+  files, discussed, listing, viewed, active, filter, setFilter, hideViewed, hide, open, drafts, setDrafts, model, inputs,
   comparison, copy, openInput, openDraft, beginTransfer,
 }: Props) {
   const state = model.getSnapshot();
@@ -87,6 +99,7 @@ export function BranchReviewSidebar({
           onClick={() => open(file)}>
           <span className="kdg-stream-file-status" aria-label={file.change.kind}>{file.change.kind[0].toUpperCase()}</span>
           <bdi dir="ltr">{file.path}</bdi>
+          <FileDiscussions count={discussed(file.key)} />
           {viewed.has(file.key) && <span aria-label="Viewed">✓</span>}
           <FileStats counts={listing.counts.get(file.key)} />
         </button>} /> : <p>{listing.complete ? "No matching files." : "Reading file names…"}</p>}

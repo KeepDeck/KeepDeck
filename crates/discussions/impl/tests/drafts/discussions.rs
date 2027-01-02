@@ -3,9 +3,9 @@ use super::publication::{publish, receipt};
 use super::rounds::{assign, assigned, history, present, reply, revised, transition};
 use super::*;
 use keepdeck_discussions_api::{
-    DiscussedReviewPlace, DiscussedReviews, DiscussionPlace, DiscussionScope, DiscussionTotals,
-    Discussions, GitComparisonKind, GitReviewBase, ReplySpan, Review, ReviewItems, ReviewPage,
-    ReviewRound, ThreadAction, ThreadStatus,
+    DiscussedReviewPlace, DiscussedReviews, DiscussionAt, DiscussionPage, DiscussionPlace,
+    DiscussionScope, DiscussionTotals, Discussions, GitComparisonKind, GitReviewBase, ReplySpan,
+    Review, ReviewItems, ReviewPage, ReviewRound, ThreadAction, ThreadStatus,
 };
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
@@ -36,7 +36,7 @@ fn all(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
     Request::Discussions {
         of: of.clone(),
         open_only: false,
-        after,
+        page: after.map_or(DiscussionPage::First, DiscussionPage::After),
     }
 }
 
@@ -44,7 +44,7 @@ fn open(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
     Request::Discussions {
         of: of.clone(),
         open_only: true,
-        after,
+        page: after.map_or(DiscussionPage::First, DiscussionPage::After),
     }
 }
 
@@ -208,6 +208,62 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         panic!()
     };
     assert_eq!(steps[0].root, rest.threads[0].thread.root);
+
+    // Back over the same border, the page before is the same one.
+    let back = |place| Request::Discussions {
+        of: pair.clone(),
+        open_only: false,
+        page: DiscussionPage::Before(place),
+    };
+    let border = DiscussionPlace {
+        message: rest.threads[0].at,
+        ..next
+    };
+    let again = page(run(Subject::User, &stored(), back(border)));
+    assert_eq!(again.threads, first.threads);
+    assert_eq!(again.reviews, first.reviews);
+    assert_eq!(again.next, None);
+    let start = DiscussionPlace {
+        review: 3,
+        message: first.threads[0].at,
+        ..next
+    };
+    assert!(page(run(Subject::User, &stored(), back(start)))
+        .threads
+        .is_empty());
+
+    // Threads met before are read by their places, those of this checkout.
+    let at = |root: &Draft, at| DiscussionAt {
+        review_uid: root.message.review_uid.clone(),
+        at,
+    };
+    let named = |threads| Request::Discussions {
+        of: DiscussionScope::Threads(threads),
+        open_only: false,
+        page: DiscussionPage::First,
+    };
+    let last = at(&root, rest.threads[0].at);
+    let met = page(run(
+        Subject::User,
+        &stored(),
+        named(vec![
+            last.clone(),
+            at(&newest, 1),
+            at(&elsewhere, 1),
+            at(&root, 99),
+        ]),
+    ));
+    assert_eq!(
+        met.threads,
+        [first.threads[0].clone(), rest.threads[0].clone()]
+    );
+    assert_eq!(met.reviews, first.reviews);
+    for wrong in [vec![], vec![last.clone(), last]] {
+        assert_eq!(
+            run(Subject::User, &stored(), named(wrong)),
+            Err(Failure::Invalid)
+        );
+    }
 
     // No closed thread, and a ready one is open. The review it was in is gone.
     let unresolved = page(run(Subject::User, &stored(), open(&pair, None)));

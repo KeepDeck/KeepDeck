@@ -8,7 +8,8 @@ use crate::domain::thread::{describe, Role};
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
     Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
-    DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, ReviewRound, ReviewSummary,
+    DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, ReviewRound,
+    ReviewSummary,
 };
 use rusqlite::{params, types::Value, Result, Row, Transaction};
 
@@ -17,6 +18,7 @@ use rusqlite::{params, types::Value, Result, Row, Transaction};
 struct Found {
     reviews: &'static str,
     when: &'static str,
+    roots: &'static str,
     by: Value,
     totals: DiscussionTotals,
 }
@@ -28,6 +30,11 @@ fn find(
     of: &DiscussionScope,
     open_only: bool,
 ) -> Result<Option<Found>> {
+    let roots = if open_only {
+        "messages m INDEXED BY open_roots ON m.closed=0 AND"
+    } else {
+        "messages m INDEXED BY review_roots ON"
+    };
     let pair = match of {
         DiscussionScope::Branch(provenance) => totals::key(source, provenance),
         DiscussionScope::Unrecorded => Some(totals::unrecorded(source)),
@@ -36,10 +43,24 @@ fn find(
                 totals::of_review(tx, workspace, source, uid)?.map(|totals| Found {
                     reviews: "public_reviews n",
                     when: "n.review=?6",
+                    roots,
                     by: Value::Text(uid.clone()),
                     totals,
                 }),
             )
+        }
+        DiscussionScope::Threads(threads) => {
+            let named: Vec<_> = threads.iter().map(|t| (&t.review_uid, t.at)).collect();
+            return Ok(Some(Found {
+                reviews: "json_each(?6) named CROSS JOIN public_reviews n",
+                when: "n.review=json_extract(named.value,'$[0]')",
+                roots: "messages m INDEXED BY review_roots
+                        ON m.visible_at=json_extract(named.value,'$[1]') AND",
+                by: Value::Text(
+                    serde_json::to_string(&named).map_err(|_| rusqlite::Error::InvalidQuery)?,
+                ),
+                totals: DiscussionTotals::default(),
+            }));
         }
     };
     let Some(pair) = pair else {
@@ -56,6 +77,7 @@ fn find(
         } else {
             "n.pair=?6"
         },
+        roots,
         by: Value::Blob(pair.to_vec()),
         totals: totals::of_pair(tx, workspace, source, &pair)?,
     }))
@@ -158,19 +180,33 @@ pub(super) fn page(
     source: &str,
     of: &DiscussionScope,
     open_only: bool,
-    after: Option<DiscussionPlace>,
+    page: DiscussionPage,
 ) -> Result<Facts> {
     let Some(found) = find(tx, workspace, source, of, open_only)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
-    if after.is_some_and(|place| place.revision != revision) {
+    let (from, back) = match page {
+        DiscussionPage::First => (None, false),
+        DiscussionPage::After(place) => (Some(place), false),
+        DiscussionPage::Before(place) => (Some(place), true),
+    };
+    if from.is_some_and(|place| place.revision != revision) {
         return Ok(Facts::DiscussionsMoved);
     }
-    let roots = if open_only {
-        "messages m INDEXED BY open_roots ON m.closed=0 AND"
+    // Backwards the same indexes are walked from the other side.
+    let (reviews, threads, order) = if back {
+        (
+            "n.number>=?3",
+            "m.visible_at<CASE WHEN n.number=?3 THEN ?4 ELSE 9223372036854775807 END",
+            "n.number,m.visible_at DESC",
+        )
     } else {
-        "messages m INDEXED BY review_roots ON"
+        (
+            "n.number<=?3",
+            "m.visible_at>CASE WHEN n.number=?3 THEN ?4 ELSE 0 END",
+            "n.number DESC,m.visible_at",
+        )
     };
     // The join order is the order of the answer. Left to itself SQLite may
     // start from the messages and sort them all. The review's own workspace
@@ -181,18 +217,17 @@ pub(super) fn page(
                 {DISCUSSED}
            FROM {}
           CROSS JOIN reviews r ON r.uid=n.review
-          CROSS JOIN {roots} m.review=n.review AND m.is_reply=0
-                 AND m.visible_at>CASE WHEN n.number=?3 THEN ?4 ELSE 0 END
+          CROSS JOIN {} m.review=n.review AND m.is_reply=0 AND {threads}
           CROSS JOIN rounds c ON c.review=n.review
                  AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
           LEFT JOIN review_assignments a ON a.review=n.review
           CROSS JOIN published_versions v ON v.message=m.id
           CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-          WHERE {} AND n.workspace=?1 AND n.number<=?3 AND r.workspace=n.workspace AND r.source=?2
-          ORDER BY n.number DESC,m.visible_at LIMIT ?5",
-        found.reviews, found.when
+          WHERE {} AND n.workspace=?1 AND {reviews} AND r.workspace=n.workspace AND r.source=?2
+          ORDER BY {order} LIMIT ?5",
+        found.reviews, found.roots, found.when
     ))?;
-    let (review, message) = after.map_or((i64::MAX, 0), |place| {
+    let (review, message) = from.map_or((i64::MAX, 0), |place| {
         (i64::from(place.review), place.message)
     });
     let mut rows = query.query(params![
@@ -225,6 +260,13 @@ pub(super) fn page(
         let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
             .map_err(|_| damaged(12))?;
         roots.push((reviews.len() - 1, at.message, original, root));
+    }
+    if back {
+        reviews.reverse();
+        roots.reverse();
+        for (review, ..) in &mut roots {
+            *review = reviews.len() - 1 - *review;
+        }
     }
     let asked: Vec<_> = roots
         .iter()

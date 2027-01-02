@@ -58,12 +58,12 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
   const reading = !!thread;
   const back = useRef(last);
   back.current = last;
-  // Only when the panel opens or turns between the list and a thread.
+  // Only when the panel opens or turns to the list or to another thread.
   useLayoutEffect(() => {
     const row = reading || !back.current ? undefined
       : [...list.current?.querySelectorAll<HTMLElement>("[data-listed]") ?? []].find(node => node.dataset.listed === back.current);
     (row ?? heading.current)?.focus();
-  }, [reading]);
+  }, [reading, picked]);
 
   if (picked && thread) return <section className="kdg-stream-discussions" aria-label="Published discussions">
     <div className="kdg-review-row">
@@ -96,7 +96,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
       <label><Checkbox checked={filter.openOnly} onChange={() => store.setFilter({ ...filter, openOnly: !filter.openOnly })} /> Open only</label>
       {reviews?.branch.more && <Button size="sm" variant="ghost" onClick={() => void store.moreReviews("branch")}>More reviews</Button>}
       {reviews?.unrecorded.more && <Button size="sm" variant="ghost" onClick={() => void store.moreReviews("unrecorded")}>More reviews without a branch</Button>}
-      <span role="status">{view.loading ? "Reading discussions…" : view.restarted ? "Something changed. The list starts from the newest again." : ""}</span>
+      <span role="status">{view.loading ? "Reading discussions…" : ""}</span>
     </div>
     {view.failure && <div className="kdg-review-row"><span role="alert">{reviewErrors[view.failure]}</span>
       <Button size="sm" onClick={() => void store.refresh()}>Try again</Button></div>}

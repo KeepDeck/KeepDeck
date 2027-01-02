@@ -211,6 +211,8 @@ const withoutReceipt = {
 };
 
 type PathIndex = Record<ReviewAnchor["side"], Map<string, string | undefined>>;
+// Discussions whose steps were asked for one by one.
+const addressedThreads = 16;
 const pathIndexes = new WeakMap<readonly ReviewFile[], PathIndex>();
 
 /** The file with this path on this side. Undefined when several have it. */
@@ -253,6 +255,8 @@ export function createBranchReview(
   let lifetime: object | undefined;
   let lastPick: string | undefined;
   const threadPages = new Map<string, { after: number; row: ReviewThread }>();
+  // Those read from their own place, which belong to no page of the list.
+  let addressed: string[] = [];
   let transition: Extract<GitReviewAction, { kind: "transition" }> | undefined;
   let saving: Promise<ReviewDraft | undefined> | undefined;
   let discussionVersion = 0;
@@ -475,6 +479,7 @@ export function createBranchReview(
         const more = !changed && page.after > 0;
         if (!more) threadPages.clear();
         for (const [id, known] of pages) threadPages.set(id, known);
+        addressed = addressed.filter(id => threadPages.has(id) && !pages.has(id));
         const roots = rows.map(row => row.root);
         patch.roots = more ? [...state.roots, ...roots] : roots;
         patch.next = next;
@@ -1035,7 +1040,11 @@ export function createBranchReview(
       if (after !== undefined && active === epoch && !state.failure && (chosen || !findThread(threadId))) {
         const page = { kind: "threads", after } as const;
         const row = (await threads(epoch, page, true))?.find(({ root }) => root.revision.threadId === threadId);
-        if (row && active === epoch) threadPages.set(threadId, { after, row });
+        if (row && active === epoch) {
+          if (!threadPages.has(threadId)) addressed.push(threadId);
+          threadPages.set(threadId, { after, row });
+          if (addressed.length > addressedThreads) threadPages.delete(addressed.splice(0, 1)[0]);
+        }
       }
       if (!chosen && active === epoch && !accessDenied()) await pastDrafts(epoch);
     });
