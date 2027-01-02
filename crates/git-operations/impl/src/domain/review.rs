@@ -551,6 +551,7 @@ struct Listed {
     /// The comparison the thread was started on, not the review's latest.
     snapshot: String,
     span: Option<Lines>,
+    deleted: bool,
     preview: String,
     cut: bool,
 }
@@ -772,6 +773,7 @@ impl Answer {
                                 },
                                 lines: span.lines,
                             }),
+                            deleted: t.deleted,
                             preview: t.preview,
                             cut: t.cut,
                         })

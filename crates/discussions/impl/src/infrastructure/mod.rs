@@ -14,6 +14,8 @@ mod storage;
 
 pub struct Store<A> {
     db: Mutex<Connection>,
+    /// Taken only while `db` is held.
+    counts: Mutex<rows::Counts>,
     authority: A,
     profile: String,
 }
@@ -157,6 +159,7 @@ impl<A: Authority> Store<A> {
         tx.commit().map_err(unavailable)?;
         Ok(Self {
             db: Mutex::new(db),
+            counts: Mutex::default(),
             authority,
             profile,
         })
@@ -289,6 +292,7 @@ impl<A: Authority> Store<A> {
                             &author,
                             can_present.then_some(&subject),
                             provenance.as_ref(),
+                            &self.counts,
                         )?;
                         let mut guard = Some(guard);
                         if let crate::domain::Facts::Presentation(candidate) = &mut facts {

@@ -231,7 +231,11 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
 }
 
 fn restore_v19(db: &Connection) {
-    db.execute_batch("DROP TABLE deleted_replies; PRAGMA user_version=19;")
+    db.execute_batch(
+        "DROP TABLE deleted_replies;
+         ALTER TABLE discussion_threads DROP COLUMN deleted;
+         PRAGMA user_version=19;",
+    )
         .unwrap();
 }
 

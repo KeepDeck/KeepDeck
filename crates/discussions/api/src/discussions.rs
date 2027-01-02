@@ -90,12 +90,16 @@ pub struct ListedDiscussion {
     /// Present exactly while the thread is closed.
     pub closure: Option<Closure>,
     pub version: u32,
+    /// Published replies that are not deleted.
     pub replies: u32,
     /// The number of its last reply. Numbers stay when a reply is deleted.
     pub last_reply: u32,
     pub presentation: Presentation,
     /// None for a thread on the whole review.
     pub span: Option<DiscussionSpan>,
+    /// Its author deleted the comment that started it. Nothing is left of it
+    /// to preview.
+    pub deleted: bool,
     /// Where the comment begins, and never all of it unless `cut` is false.
     pub preview: String,
     pub cut: bool,

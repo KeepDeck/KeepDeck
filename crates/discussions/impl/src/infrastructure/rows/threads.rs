@@ -7,7 +7,8 @@ use keepdeck_discussions_api::{
     anchor::{Anchor, Side},
     Closure, Decision, DiscussionSpan,
 };
-use rusqlite::{params, OptionalExtension, Result, Row, Transaction};
+use rusqlite::{params, Error, OptionalExtension, Result, Row, Transaction};
+use std::collections::{BTreeMap, HashMap};
 
 use super::totals::Home;
 
@@ -80,7 +81,7 @@ fn one(changed: usize) -> Result<()> {
     if changed == 1 {
         Ok(())
     } else {
-        Err(rusqlite::Error::InvalidQuery)
+        Err(Error::InvalidQuery)
     }
 }
 
@@ -108,6 +109,87 @@ fn answered(
             thread
         ],
     )?)
+}
+
+/// The author deleted this comment: a reply less, or nothing left to preview.
+pub(super) fn erased(tx: &Transaction<'_>, home: &Home, message: &str) -> Result<()> {
+    let (reply, at): (bool, i64) = tx.query_row(
+        "SELECT m.is_reply,root.visible_at FROM messages m
+           JOIN messages root ON root.review=m.review AND root.thread=m.thread AND root.is_reply=0
+          WHERE m.id=?1",
+        [message],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let set = if reply {
+        "replies=replies-1"
+    } else {
+        "deleted=1,preview='',cut=0"
+    };
+    one(tx.execute(
+        &format!(
+            "UPDATE discussion_threads SET {set}
+              WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3 AND at=?4"
+        ),
+        params![home.workspace, home.pair, home.rank, at],
+    )?)
+}
+
+/// A thread as it is now.
+pub(super) struct Listed {
+    pub replies: u32,
+    pub last_reply: u32,
+    /// The number of the last reply a reading may show. Another one than
+    /// `last_reply` if the reading began before it.
+    pub seen: u32,
+    pub standing: Standing,
+    pub version: u32,
+}
+
+/// The threads on one page of a review, in one statement. Each comes with the
+/// place of its root, if the page knows it. `until` is the last place shown by
+/// a reading that began earlier.
+pub(super) fn listed(
+    tx: &Transaction<'_>,
+    home: &Home,
+    review: &str,
+    threads: &BTreeMap<&str, Option<i64>>,
+    until: Option<i64>,
+) -> Result<HashMap<String, Listed>> {
+    let threads = serde_json::to_string(threads).map_err(|_| Error::InvalidQuery)?;
+    let mut query = tx.prepare(
+        "WITH asked AS MATERIALIZED (
+             SELECT key AS thread,coalesce(value,(
+                        SELECT visible_at FROM messages
+                         WHERE review=?4 AND thread=key AND is_reply=0 AND visible_at IS NOT NULL
+                    )) AS at
+               FROM json_each(?5)
+         )
+         SELECT a.thread,t.replies,t.last_reply,t.closure,t.ready,t.version,
+                CASE WHEN ?6 IS NULL THEN t.last_reply ELSE coalesce((
+                    SELECT r.reply_number FROM messages r
+                     WHERE r.review=?4 AND r.thread=a.thread AND r.is_reply=1 AND r.visible_at<=?6
+                     ORDER BY r.visible_at DESC LIMIT 1
+                ),0) END AS seen
+           FROM asked a
+          CROSS JOIN discussion_threads t ON t.workspace=?1 AND t.pair=?2
+                 AND t.closed IN (0,1) AND t.rank=?3 AND t.at=a.at",
+    )?;
+    let found = query
+        .query_map(
+            params![home.workspace, home.pair, home.rank, review, threads, until],
+            |row| {
+                let listed = Listed {
+                    replies: row.get("replies")?,
+                    last_reply: row.get("last_reply")?,
+                    seen: row.get("seen")?,
+                    standing: standing(row)?,
+                    version: row.get("version")?,
+                };
+                Ok((row.get("thread")?, listed))
+            },
+        )?
+        .collect();
+    found
 }
 
 pub(super) fn standing(row: &Row<'_>) -> Result<Standing> {

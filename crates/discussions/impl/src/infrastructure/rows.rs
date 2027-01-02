@@ -8,6 +8,7 @@ use keepdeck_discussions_api::{
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
 mod deletion;
+pub(super) use deletion::Counts;
 mod discussions;
 mod history;
 pub(super) use history::index_drafts;
@@ -112,6 +113,7 @@ pub(super) fn inspect(
     author: &str,
     presenter: Option<&crate::domain::Subject>,
     provenance: Option<&GitProvenance>,
+    counts: &std::sync::Mutex<Counts>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -217,6 +219,7 @@ pub(super) fn inspect(
             &publication::Scope { target, source: &source, presentation: &presentation, author },
             &talk::Ask { review: review_uid, slice, after: *after, until: *until, room: *room },
             presenter,
+            counts,
         ).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author

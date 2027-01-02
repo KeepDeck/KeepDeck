@@ -5,7 +5,7 @@ use super::publication::{publish, published, receipt};
 use super::rounds::{assign, assigned, history, reply, transition};
 use super::*;
 use keepdeck_discussions_api::{
-    DiscussionPage, DiscussionScope, Discussions, Given, InputEdit, InputSide, PublishedMessage,
+    DiscussionAt, DiscussionPage, DiscussionScope, Discussions, Given, InputEdit, InputSide, PublishedMessage,
     Review, ReviewInput, ReviewItems, ReviewLink, ReviewPage, ReviewRound, Slice, Talk, Thread,
     ThreadAction, ThreadStatus,
 };
@@ -126,6 +126,17 @@ fn only_the_author_deletes_a_comment_and_its_thread_goes_on_without_the_text() {
     expected[0].root.revision.body.clear();
     assert_eq!(after, expected);
     assert_eq!(after[0].status, ThreadStatus::Ready);
+    let list = Request::Discussions {
+        of: DiscussionScope::Review(uid.clone()),
+        open_only: true,
+        page: DiscussionPage::First,
+    };
+    let Ok(Reply::Discussions(list)) = run(Subject::User, &stored(), list) else {
+        panic!()
+    };
+    let listed = &list.threads[0];
+    assert_eq!((listed.deleted, listed.preview.as_str()), (true, ""));
+    assert_eq!((listed.replies, listed.status), (2, ThreadStatus::Ready));
     let page = ReviewPage::Replies {
         thread_id: root.thread_id.clone(),
         after: 0,
@@ -310,8 +321,13 @@ fn deleted_replies_leave_the_count_and_keep_their_places_in_a_store_made_before(
         let thread = &discussions(run(&stored(), listed.clone())).threads[0];
         assert_eq!(thread.replies as usize, 40 - gone.len());
         assert_eq!(thread.last_reply, 40);
-        let rest = said(run(&stored(), talk(began, Some(first.mark), 1000)));
+        let now = said(run(&stored(), talk(Given::default(), None, 1)));
+        assert_eq!(now.messages[0].replies as usize, 40 - gone.len());
         let live = 3 - gone.iter().filter(|&&number| number <= 3).count();
+        let mut rest = said(run(&stored(), talk(began, Some(first.mark), 1000)));
+        assert!(rest.messages.iter().all(|m| m.replies as usize == live));
+        // Nothing changed since, and the count is the same.
+        rest = said(run(&stored(), talk(began, Some(first.mark), 1000)));
         assert!(rest.messages.iter().all(|m| m.replies as usize == live));
         let places: Vec<_> = rest
             .messages
@@ -323,4 +339,21 @@ fn deleted_replies_leave_the_count_and_keep_their_places_in_a_store_made_before(
             .collect();
         assert_eq!(places, expected);
     }
+
+    let listed = discussions(run(&stored(), listed.clone())).threads.remove(0);
+    assert_eq!((listed.deleted, listed.preview.as_str()), (false, "root"));
+    // The root goes last, and the thread is still there to open.
+    run(&stored(), delete(&root)).unwrap();
+    let at = DiscussionAt {
+        review_uid: uid.clone(),
+        at: listed.at,
+    };
+    let Ok(Reply::DiscussionsAt(found)) =
+        run(&stored(), Request::DiscussionsAt { threads: vec![at] })
+    else {
+        panic!()
+    };
+    let whole = &found.threads[0];
+    assert!(whole.thread.root.deleted && whole.thread.root.revision.body.is_empty());
+    assert_eq!((whole.replies, whole.last_reply), (0, 40));
 }
