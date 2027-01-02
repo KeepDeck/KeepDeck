@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { ReviewDraft } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
@@ -55,6 +56,7 @@ export function BranchReviewSidebar({
   comparison, copy, openInput, openDraft, beginTransfer,
 }: Props) {
   const state = model.getSnapshot();
+  const rowOf = useMemo(() => new Map(files.map((file, index) => [file.key, index])), [files]);
   const here = inputs.filter(input => input.comparison === comparison && model.canOpen(input));
   const hereIds = new Set(here.map(input => input.id));
   const old = inputs.filter(input => !hereIds.has(input.id));
@@ -93,7 +95,7 @@ export function BranchReviewSidebar({
       </div>
       {files.length ? <FixedList className="kdg-stream-file-list" ariaLabel="Changed files"
         items={{ length: files.length, at: index => files[index] }} itemKey={fileKey}
-        rowHeight={28} revealIndex={files.findIndex(file => file.key === active)}
+        rowHeight={28} revealIndex={active === undefined ? -1 : rowOf.get(active) ?? -1}
         render={(file, _index, tabIndex) => <button type="button" className="kdg-stream-file-link"
           title={file.path} aria-current={file.key === active ? "location" : undefined} tabIndex={tabIndex}
           onClick={() => open(file)}>

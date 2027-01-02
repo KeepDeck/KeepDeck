@@ -320,7 +320,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       (file.path.toLowerCase().includes(search) && (!hideViewed || !viewed.has(file.key))));
   }, [filter, hideViewed, listing.files, revealFile, viewed]);
 
-  const noteRows = rememberNotes(inlineNotes);
+  // A note is a row only once the text of its file is here. Discussions read
+  // for other files leave the rows as they are.
+  const drawnNotes = useMemo(() => {
+    const byFile = new Map<string, readonly InlineNote[]>();
+    for (const file of listing.data.keys()) {
+      const own = inlineNotes.get(file);
+      if (own) byFile.set(file, own);
+    }
+    return byFile;
+  }, [inlineNotes, listing.data]);
+  const noteRows = rememberNotes(drawnNotes);
   const rowsView = useMemo(() => streamRows(visible, listing.data, key => allClosed !== closed.has(key),
     noteRows, measures.current, (file, value, notes) => prepare(file, value, mode, notes, context.get(file.key))),
   [visible, listing.data, allClosed, closed, noteRows, prepare, mode, context]);
