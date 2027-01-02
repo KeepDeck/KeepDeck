@@ -129,7 +129,7 @@ pub struct Removal {
 
 /// One step of an operation's tail that is done. What is not done yet is the
 /// plan minus these; a refused deletion stays undone even when the user keeps it.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Step {
     Checkout { path: Dir },
@@ -184,15 +184,6 @@ pub enum CloseGitReason {
 pub enum CloseGitFailure {
     Checkout { path: Dir, reason: CloseGitReason },
     Branch { repo: Dir, name: String, reason: CloseGitReason },
-}
-
-impl CloseGitFailure {
-    pub fn step(&self) -> Step {
-        match self {
-            Self::Checkout { path, .. } => Step::Checkout { path: path.clone() },
-            Self::Branch { repo, name, .. } => Step::Branch { repo: repo.clone(), name: name.clone() },
-        }
-    }
 }
 
 /// Keep the original consent and completed steps intact. A decision to

@@ -151,13 +151,13 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::BranchesRead { op, path: read, result })
                 });
             }
-            Effect::Clean { op, attempt, step, how } => {
+            Effect::Clean { op, attempt, slot, step, how } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {
                     let limit = clean_limit(&how);
                     let result = bounded(limit, supervised(move || Ok(doors.clean(&how)))).await
                         .unwrap_or_else(|error| Err(error.into()));
-                    Some(Event::StepDone { op, attempt, step, result })
+                    Some(Event::StepDone { op, attempt, slot, step, result })
                 });
             }
             Effect::Stop { session } => self.doors.stop(session),

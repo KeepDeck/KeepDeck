@@ -444,7 +444,7 @@ pub enum Event {
     Verified { op: OpId, result: StepResult },
     Created { op: OpId, result: crate::domain::doors::Created },
     BranchesRead { op: OpId, path: Dir, result: Result<Vec<(String, String)>, String> },
-    StepDone { op: OpId, #[serde(default)] attempt: u32, step: Step, result: Result<(), crate::domain::doors::CleanError> },
+    StepDone { op: OpId, #[serde(default)] attempt: u32, #[serde(default)] slot: Option<usize>, step: Step, result: Result<(), crate::domain::doors::CleanError> },
     /// The spawn door's start boundary, for the attempts a Close took over.
     Cancelled { op: OpId, started: Vec<AttemptId> },
     SessionAppeared { session: SessionId, attempt: Option<AttemptId>, owner: SessionOwner, dir: Option<Dir> },
@@ -473,7 +473,7 @@ pub enum Effect {
     CreateWorktree { op: OpId, workspace: WorkspaceId, team: TeamId, ticket: Ticket, protected: crate::domain::doors::Protection },
     ReadBranches { op: OpId, repo: Dir, path: Dir },
     /// One removal or cleanup step; its result comes back as `StepDone`.
-    Clean { op: OpId, #[serde(default)] attempt: u32, step: Step, how: Clean },
+    Clean { op: OpId, #[serde(default)] attempt: u32, #[serde(default)] slot: Option<usize>, step: Step, how: Clean },
     /// Stop this exact session, by the sessions machine's one stop rule.
     Stop { session: SessionId },
     /// Cancel these admitted launches at the spawn door's start boundary.
@@ -521,8 +521,8 @@ pub enum Warning {
 pub enum Clean {
     /// Only a separate, explicit removal may request discard.
     Unheld { target: Box<crate::domain::doors::UnheldTarget> },
-    Checkout { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
-    BranchAt { ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
+    Checkout { ticket: Box<Ticket>, protected: std::sync::Arc<crate::domain::doors::Protection> },
+    BranchAt { ticket: Box<Ticket>, protected: std::sync::Arc<crate::domain::doors::Protection> },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },
@@ -692,7 +692,7 @@ fn step(state: &mut State, event: Event, fx: &mut Fx) {
         Event::Verified { op, result } => create::verified(state, op, result, fx),
         Event::Created { op, result } => create::created(state, op, result, fx),
         Event::BranchesRead { op, path, result } => teardown::branches_read(state, op, path, result, fx),
-        Event::StepDone { op, attempt, step, result } => teardown::step_done(state, op, attempt, step, result, fx),
+        Event::StepDone { op, attempt, slot, step, result } => teardown::step_done(state, op, attempt, slot, step, result, fx),
         Event::Cancelled { op, started } => boundary::cancelled(state, op, started),
         Event::SessionAppeared { session, attempt, owner, dir } => launch::appeared(state, session, attempt, owner, dir),
         Event::SessionUnconfirmed { session } => state.sessions.unconfirm(session),

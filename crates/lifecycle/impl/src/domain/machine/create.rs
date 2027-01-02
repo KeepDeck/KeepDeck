@@ -1807,7 +1807,7 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
             if let Some(discard) = &fork.discard {
                 if !discard.once_started.is_empty() && !fork.done.contains(&Step::Discard) && !fork.failed {
                     let how = Clean::Discard { plugin: discard.plugin.clone(), paths: discard.once_started.clone() };
-                    owed = owed.run(Effect::Clean { op: id, attempt: 0, step: Step::Discard, how });
+                    owed = owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step: Step::Discard, how });
                 }
             }
         }
@@ -1848,7 +1848,7 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                             let Some(ticket) = &create.ticket else { continue };
                             let checkout = Step::Checkout { path: ticket.path.clone() };
                             let Some((_, protected)) = fork.undo_protected.as_ref().filter(|(active, _)| active == &step) else { continue };
-                            let protected = protected.clone();
+                            let protected = std::sync::Arc::new(protected.clone());
                             let ticket = Box::new(ticket.clone());
                             if step == checkout {
                                 Clean::Checkout { ticket, protected }
@@ -1860,7 +1860,7 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                         }
                         _ => continue,
                     };
-                    owed = owed.run(Effect::Clean { op: id, attempt: 0, step, how });
+                    owed = owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step, how });
                 }
             }
         }

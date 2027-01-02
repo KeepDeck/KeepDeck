@@ -314,9 +314,11 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
             // close the same refusal as a live check leaves a choice after
             // the non-Git tail. Other operations keep their original hold.
             owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id));
-            for r in removals {
-                let checkout = entry.done.contains(&Step::Checkout { path: r.path.clone() });
-                let branches = r.branches.iter().all(|name| entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }));
+            teardown.unverified.resize(removals.len(), false);
+            let completed = super::teardown::plan::completed(removals, &entry.done);
+            for (index, r) in removals.iter().enumerate() {
+                let checkout = completed[index].checkout;
+                let branches = completed[index].branches;
                 if teardown.progress.keep || (checkout && branches) { continue }
                 if !state.boot.cleans() || state.usage.unknown() {
                     owed = true;
@@ -334,7 +336,7 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 });
                 if !verified {
                     if kind == model::Teardown::CloseWorkspace {
-                        teardown.unverified.insert(r.path.clone());
+                        teardown.unverified[index] = true;
                     } else {
                         owed = true;
                     }
@@ -495,5 +497,5 @@ pub fn work(id: OpId, reconcile: &Reconcile, owed: Owed<Effect, Event>) -> Owed<
     if reconcile.done {
         return owed;
     }
-    owed.run(Effect::Clean { op: id, attempt: 0, step: Step::Stores, how: Clean::Retain { workspaces: reconcile.workspaces.clone() } })
+    owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step: Step::Stores, how: Clean::Retain { workspaces: reconcile.workspaces.clone() } })
 }

@@ -486,12 +486,12 @@ impl Sim {
                 Effect::Probe { op, path, .. } => planned(op, path, false),
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
-                Effect::Clean { op, attempt, step: done, how } => {
+                Effect::Clean { op, attempt, slot, step: done, how } => {
                     let result = step(&how);
                     if result.is_ok() && !self.cleaned.contains(&how) {
                         self.cleaned.push(how);
                     }
-                    Event::StepDone { attempt, op, step: done, result }
+                    Event::StepDone { slot, attempt, op, step: done, result }
                 }
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 Effect::Cancel { op, .. } => Event::Cancelled { op, started: Vec::new() },
@@ -1033,8 +1033,8 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert!(owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Disarm { .. }, .. })));
     assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::BranchAt { .. }, .. })));
     for effect in owed {
-        if let Effect::Clean { op, step, how: Clean::Disarm { .. }, .. } = effect {
-            sim.send(Event::StepDone { attempt: 0, op, step, result: Ok(()) });
+        if let Effect::Clean { op, slot, step, how: Clean::Disarm { .. }, .. } = effect {
+            sim.send(Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) });
         }
     }
     let owed = sim.owed();
@@ -1092,8 +1092,8 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
                 Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The first checkout of the repository goes; the second stays.
-                Effect::Clean { op, step, how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-1") => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
-                Effect::Clean { op, step, how: Clean::Disarm { .. } | Clean::Stores { .. }, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, slot, step, how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-1") => Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, slot, step, how: Clean::Disarm { .. } | Clean::Stores { .. }, .. } => Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) },
                 Effect::Clean { step, .. } if step == second => panic!("the second branch went before its checkout"),
                 _ => continue,
             };
@@ -1105,10 +1105,17 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let checkout = Step::Checkout { path: owned(2).ticket.path };
     let branch = Step::Branch { repo: Dir::new("/repo"), name: "kd/app/1".into() };
     let owed = sim.owed();
-    assert!(owed.iter().any(|e| matches!(e, Effect::Clean { step, .. } if *step == checkout)));
+    let checkout_slot = owed.iter().find_map(|e| match e {
+        Effect::Clean { step, slot, .. } if *step == checkout => *slot,
+        _ => None,
+    }).unwrap();
     let worker = owed.iter().find(|e| matches!(e, Effect::Clean { step, .. } if *step == branch)).unwrap();
-    let Effect::Clean { op, attempt, .. } = *worker else { unreachable!() };
-    sim.send(Event::StepDone { op, attempt, step: checkout, result: Err("busy".into()) });
+    let Effect::Clean { op, attempt, slot, .. } = *worker else { unreachable!() };
+    for wrong in [slot, None, Some(usize::MAX)] {
+        sim.send(Event::StepDone { op, attempt, slot: wrong, step: checkout.clone(), result: Ok(()) });
+        assert_eq!(sim.owed(), owed);
+    }
+    sim.send(Event::StepDone { op, attempt, slot: Some(checkout_slot), step: checkout, result: Err("busy".into()) });
     assert!(sim.owed().contains(worker), "journaling a sibling must not restart branch deletion");
 
     // Retry both failures, then only the branch that failed again.
@@ -1116,13 +1123,14 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let first = snapshot(&sim.state).close_failures.unwrap().remove(0);
     assert!(first.can_resolve);
     assert_eq!(first.failures.len(), 2);
-    assert!(first.failures.iter().any(|failure| failure.step() == branch));
+    let failed_branch = CloseGitFailure::Branch { repo: Dir::new("/repo"), name: "kd/app/1".into(), reason: CloseGitReason::Unknown };
+    assert!(first.failures.contains(&failed_branch));
     let retry = sim.intent(resolve_close(&first, CloseAction::Retry));
     assert!(sim.answer(retry).is_none());
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { .. })));
     sim.write_journals();
     assert_eq!(sim.accepted_op(retry), op);
-    sim.send(Event::StepDone { op, attempt: first.attempt, step: branch.clone(), result: Ok(()) });
+    sim.send(Event::StepDone { op, attempt: first.attempt, slot, step: branch.clone(), result: Ok(()) });
     sim.drive_with(&|how| match how {
         Clean::BranchAt { ticket, .. } if ticket.branch == "kd/app/1" => Err("still in use".into()),
         Clean::Checkout { ticket, .. } if ticket.path == owned(2).ticket.path => Ok(()),
@@ -1132,7 +1140,7 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
     let again = snapshot(&sim.state).close_failures.unwrap().remove(0);
     assert!(again.can_resolve && again.attempt != first.attempt);
     assert_eq!(again.failures.len(), 1);
-    assert_eq!(again.failures[0].step(), branch);
+    assert_eq!(again.failures[0], failed_branch);
     let stale = sim.intent(resolve_close(&first, CloseAction::Keep));
     assert_eq!(sim.refusal(stale), Some(Refusal::Changed));
     let retry = sim.intent(resolve_close(&again, CloseAction::Retry));
@@ -1260,8 +1268,8 @@ fn a_failed_cleanup_step_keeps_the_entry_and_the_place_and_says_the_worktree_was
         for effect in sim.owed() {
             let event = match effect {
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
-                Effect::Clean { op, step, how: Clean::Checkout { .. }, .. } => Event::StepDone { attempt: 0, op, step, result: Err("busy".into()) },
-                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, slot, step, how: Clean::Checkout { .. }, .. } => Event::StepDone { slot, attempt: 0, op, step, result: Err("busy".into()) },
+                Effect::Clean { op, slot, step, .. } => Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) },
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 _ => continue,
             };
@@ -1323,7 +1331,7 @@ fn a_checkouts_branches_git_cannot_read_are_said() {
         for effect in sim.owed() {
             let event = match effect {
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Err("no reflog".into()) },
-                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, slot, step, .. } => Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) },
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 _ => continue,
             };
@@ -1877,11 +1885,11 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
                 Effect::Probe { op, path, .. } => planned(op, path, false),
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
-                Effect::Clean { op, step, how, .. } => {
+                Effect::Clean { op, slot, step, how, .. } => {
                     if !sim.cleaned.contains(&how) {
                         sim.cleaned.push(how);
                     }
-                    Event::StepDone { attempt: 0, op, step, result: Ok(()) }
+                    Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) }
                 }
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 Effect::Cancel { op, .. } => Event::Cancelled { op, started: Vec::new() },
@@ -3672,9 +3680,9 @@ fn an_unheld_tag_must_be_durable_before_the_selected_checkout_can_go() {
     let op = *sim.disk.keys().next().unwrap();
     let tag = Step::Tag { path: path.clone(), name: "keep".into() };
     let checkout = Step::Checkout { path: path.clone() };
-    sim.send(Event::StepDone { attempt: 0, op, step: checkout.clone(), result: Ok(()) });
+    sim.send(Event::StepDone { slot: None, attempt: 0, op, step: checkout.clone(), result: Ok(()) });
     assert!(sim.owed().iter().any(|e| matches!(e, Effect::Clean { how: Clean::TagHead { target }, .. } if target.selection == "shown")));
-    sim.send(Event::StepDone { attempt: 0, op, step: tag.clone(), result: Ok(()) });
+    sim.send(Event::StepDone { slot: None, attempt: 0, op, step: tag.clone(), result: Ok(()) });
     assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
     sim.flush_journals();
     // A previous build recorded the exact checkout but no folder ID.
@@ -3684,7 +3692,7 @@ fn an_unheld_tag_must_be_durable_before_the_selected_checkout_can_go() {
     let entry: Entry = serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert_eq!(entry.done, vec![tag.clone()]);
     let mut restored = Sim::booted_with(two_roots(), vec![entry]);
-    restored.send(Event::StepDone { attempt: 0, op, step: tag, result: Err("late".into()) });
+    restored.send(Event::StepDone { slot: None, attempt: 0, op, step: tag, result: Err("late".into()) });
     assert!(super::create::reserved(&restored.state, &Dir::new("/wt/orphan/src")));
     restored.drive();
     assert!(restored.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target }
@@ -3920,7 +3928,7 @@ fn a_branch_a_closed_workspaces_cleanup_still_owes_stays_held_within_its_reposit
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The branch's step is still owed.
                 Effect::Clean { step, .. } if step == branch => continue,
-                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, slot, step, .. } => Event::StepDone { slot, attempt: 0, op, step, result: Ok(()) },
                 _ => continue,
             };
             sim.send(event);
@@ -3968,6 +3976,17 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
     if let Work::Close { space, .. } = &mut legacy.work {
         *space = Some(Dir::new("/repo"));
     }
+    // A long legacy reflog must reach a choice without exhausting settlement.
+    let mut many = legacy.clone();
+    if let Work::Close { removals, .. } = &mut many.work {
+        removals[0].branches = (0..100).map(|i| format!("feature/{i}")).collect();
+        many.done.push(Step::Checkout { path: removals[0].path.clone() });
+    }
+    let mut replay = Sim::booted_with(facts.clone(), vec![many]);
+    replay.drive();
+    assert!(!replay.warnings().iter().any(|w| matches!(w, Warning::NotSettled { .. })));
+    assert_eq!(snapshot(&replay.state).close_failures.unwrap()[0].failures.len(), 100);
+
     // Two old checkout reflogs could list the same branch. Once both
     // checkouts have gone there is still just one refused deletion.
     let mut shared = legacy.clone();
@@ -5311,7 +5330,7 @@ fn a_fork_rolled_back_stops_what_runs_in_its_checkout_and_removes_one_step_after
     let Some((op_id, step, paths)) = discard else { panic!("then the scaffolding goes: {:?}", sim.owed()) };
     assert_eq!(paths, vec!["/c/scratch".to_string(), "/c/copy".to_string()]);
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "one step after the other");
-    sim.send(Event::StepDone { attempt: 0, op: op_id, step, result: Ok(()) });
+    sim.send(Event::StepDone { slot: None, attempt: 0, op: op_id, step, result: Ok(()) });
     sim.flush_journals();
     assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "then the checkout goes");
 }
@@ -6290,7 +6309,7 @@ fn a_dispatched_checkout_excludes_late_placements_until_its_own_answer() {
         sim.attach(elsewhere(), "other", "/other");
         sim.attach(elsewhere(), "free", "/free");
         let worker = pause_checkout(&mut sim);
-        let Effect::Clean { op, ref step, how: Clean::Checkout { ref ticket, .. }, .. } = worker else { unreachable!() };
+        let Effect::Clean { op, slot, ref step, how: Clean::Checkout { ref ticket, .. }, .. } = worker else { unreachable!() };
         let physical = &ticket.plan.as_ref().unwrap().destination;
         let place = |sim: &mut Sim, path: &str, resolved: Option<Dir>| {
             let ask = sim.next_ask();
@@ -6313,7 +6332,7 @@ fn a_dispatched_checkout_excludes_late_placements_until_its_own_answer() {
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
         assert!(sim.owed().contains(&worker));
 
-        let answer = Event::StepDone { attempt: 0, op, step: step.clone(), result };
+        let answer = Event::StepDone { slot, attempt: 0, op, step: step.clone(), result };
         sim.send(answer.clone());
         sim.drive();
         sim.send(answer);
