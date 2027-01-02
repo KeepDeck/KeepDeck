@@ -35,7 +35,7 @@ pub struct Said {
     pub status: ThreadStatus,
     /// The thread's version, for a decision on it.
     pub version: u32,
-    /// Published replies in the thread.
+    /// Published replies in the thread that are not deleted.
     pub replies: u32,
     /// The first message of its thread in this slice that owes the quotation.
     pub quoted: bool,

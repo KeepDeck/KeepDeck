@@ -14,6 +14,8 @@ mod storage;
 
 pub struct Store<A> {
     db: Mutex<Connection>,
+    /// Taken only while `db` is held.
+    counts: Mutex<rows::Counts>,
     authority: A,
     profile: String,
 }
@@ -67,7 +69,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=19 => {}
+            1..=20 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -136,10 +138,14 @@ impl<A: Authority> Store<A> {
         if version < 19 {
             rows::index_pairs(&tx).map_err(unavailable)?;
         }
+        if version < 20 {
+            tx.execute_batch(include_str!("deleted.sql"))
+                .map_err(unavailable)?;
+        }
         input::install(&tx).map_err(unavailable)?;
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 19 {
-            tx.pragma_update(None, "user_version", 19)
+        if version < 20 {
+            tx.pragma_update(None, "user_version", 20)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -153,6 +159,7 @@ impl<A: Authority> Store<A> {
         tx.commit().map_err(unavailable)?;
         Ok(Self {
             db: Mutex::new(db),
+            counts: Mutex::default(),
             authority,
             profile,
         })
@@ -285,6 +292,7 @@ impl<A: Authority> Store<A> {
                             &author,
                             can_present.then_some(&subject),
                             provenance.as_ref(),
+                            &self.counts,
                         )?;
                         let mut guard = Some(guard);
                         if let crate::domain::Facts::Presentation(candidate) = &mut facts {

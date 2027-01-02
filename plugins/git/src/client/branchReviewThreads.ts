@@ -19,9 +19,10 @@ export type DiscussedThread = {
   /** The comparison it was started on. On another one its lines are only a
    * quotation. */
   snapshot: string;
-  /** All published replies, read or not. */
+  /** Published replies, read or not, without those deleted. */
   replies: number;
-  /** The number of the last of them. Absent from a host that does not tell. */
+  /** The number of the last one, deleted or not. Absent from a host that does
+   * not tell. */
   lastReply?: number;
   /** Read with the page of threads, once for all those of one review. The
    * assignment is undefined while it is not known. */
@@ -31,6 +32,15 @@ export type DiscussedThread = {
   /** Where its root stands in the review, as pages of threads count. */
   at?: number;
 };
+/** Replies keep their numbers when others are deleted, so what is read, seen
+ * or still to come is told by this one and not by how many there are. */
+export const lastReplyOf = ({ replies, lastReply }: Pick<DiscussedThread, "replies" | "lastReply">) => lastReply ?? replies;
+
+/** What is left of a comment that its author deleted. */
+export const deletedPost = (post: ReviewPost): ReviewPost => ({ ...post, deleted: true, revision: { ...post.revision, body: "" } });
+/** Answers why it was not deleted, or nothing once it is. */
+export type DeleteComment = (post: ReviewPost) => Promise<GitReviewFailure | undefined>;
+
 /** An unbroken run of a thread's replies. */
 export type ThreadReplies = {
   /** The number of its first reply in the thread, from 1. */
@@ -95,6 +105,8 @@ export type InlineDiscussions = {
   /** Hold a thread that was being read in another comparison, whichever page
    * it is on here, and read it again. */
   bring?(key: ThreadKey, item: DiscussedThread): void;
+  /** Delete a comment of the person's own. The others keep their places. */
+  remove?: DeleteComment;
 };
 
 const nothing: DiscussionsView = { places: [], complete: false, closed: () => false, thread: () => undefined, unread: () => false, replies: () => undefined };
@@ -149,6 +161,6 @@ export function stopInside({ first, tops }: ThreadLayout, inside: number): Reply
 /** Take the replies a thread has when it is first shown as read: nothing
  * recorded earlier says otherwise. */
 export function noticeThread(seen: ThreadReading["seen"], key: ThreadKey, { thread }: DiscussionsView) {
-  const replies = seen.has(key) ? undefined : thread(key)?.replies;
-  if (replies !== undefined) readThread(seen, key, replies);
+  const item = seen.has(key) ? undefined : thread(key);
+  if (item) readThread(seen, key, lastReplyOf(item));
 }

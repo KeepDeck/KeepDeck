@@ -1,15 +1,17 @@
 //! One bounded read of published messages and decisions. It never touches a
 //! draft or an editor: every message comes through its published version.
+use super::deletion::{count_seen, Counts};
 use super::publication::{published, Scope};
-use super::thread::{decision, last_decision};
-use super::{Assignment, Facts};
+use super::thread::decision;
+use super::threads;
+use super::{totals::Home, Assignment, Facts};
 use crate::domain::{thread::status, Subject};
 use keepdeck_discussions_api::{
-    anchor::Anchor, Decided, Decision, Given, Mark, PublishedMessage, ReviewRound, Said, Slice,
-    Talk, ThreadAction,
+    anchor::Anchor, Decided, Given, Mark, PublishedMessage, ReviewRound, Said, Slice, Talk,
+    ThreadAction,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
-use std::collections::HashMap;
+use std::{collections::BTreeMap, sync::Mutex};
 
 /// Rows of one part, however short their texts are.
 const ROWS: usize = 128;
@@ -47,53 +49,12 @@ struct Visible {
     message: PublishedMessage,
 }
 
-pub(super) struct ThreadFacts {
-    /// Published replies, up to the message asked for.
-    pub replies: u32,
-    pub last: Option<Decision>,
-}
-
-/// The threads of one bounded page, each by its review and its own ID. Find
-/// the last visible reply and the latest decision once per distinct thread,
-/// in a single statement.
-pub(super) fn thread_facts(
-    tx: &Transaction<'_>,
-    until: i64,
-    threads: &[(&str, &str)],
-) -> Result<HashMap<(String, String), ThreadFacts>> {
-    let threads = serde_json::to_string(threads).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let mut query = tx.prepare(
-        "SELECT t.review AS requested_review, t.thread AS requested_thread, coalesce((
-                    SELECT r.reply_number FROM messages r
-                     WHERE r.review=t.review AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?1
-                     ORDER BY r.visible_at DESC LIMIT 1
-                ),0) AS replies, d.*
-           FROM (SELECT DISTINCT json_extract(value,'$[0]') AS review,json_extract(value,'$[1]') AS thread
-                   FROM json_each(?2)) t
-           LEFT JOIN decisions d ON d.rowid=(
-               SELECT last.rowid FROM decisions last WHERE last.review=t.review AND last.thread=t.thread
-                ORDER BY last.version DESC LIMIT 1
-           )",
-    )?;
-    let facts = query
-        .query_map(params![until, threads], |row| {
-            Ok((
-                (row.get("requested_review")?, row.get("requested_thread")?),
-                ThreadFacts {
-                    replies: row.get("replies")?,
-                    last: last_decision(row)?,
-                },
-            ))
-        })?
-        .collect();
-    facts
-}
-
 pub(super) fn read(
     tx: &Transaction<'_>,
     scope: &Scope<'_>,
     ask: &Ask<'_>,
     presenter: Option<&Subject>,
+    counts: &Mutex<Counts>,
 ) -> Result<Facts> {
     let uid = ask.review;
     let header = tx
@@ -101,7 +62,8 @@ pub(super) fn read(
             "SELECT n.number,(SELECT max(number) FROM rounds WHERE review=r.uid),
                     a.assignment_uuid,a.epoch,
                     (SELECT max(visible_at) FROM messages WHERE review=r.uid AND visible_at IS NOT NULL),
-                    coalesce(?4,(SELECT count(*) FROM decisions WHERE review=r.uid))
+                    coalesce(?4,(SELECT count(*) FROM decisions WHERE review=r.uid)),
+                    n.pair
                FROM public_reviews n JOIN reviews r ON r.uid=n.review
                LEFT JOIN review_assignments a ON a.review=n.review
               WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
@@ -114,8 +76,14 @@ pub(super) fn read(
             |row| {
                 let assignment_uuid = row.get(2)?;
                 let assignment = row.get::<_, Option<String>>(3)?;
+                let number = row.get::<_, u32>(0)?;
                 Ok((
-                    row.get::<_, u32>(0)?,
+                    number,
+                    Home {
+                        workspace: scope.target.resource.workspace.clone(),
+                        pair: row.get(6)?,
+                        rank: -i64::from(number),
+                    },
                     assignment.map(|epoch| Assignment { assignment_uuid, epoch }),
                     Mark {
                         round: row.get(1)?,
@@ -126,10 +94,12 @@ pub(super) fn read(
             },
         )
         .optional()?;
-    let Some((number, assignment, now)) = header else {
+    let Some((number, home, assignment, now)) = header else {
         return Ok(Facts::Missing);
     };
     let mut linked_round = None;
+    // Where the only thread of this reading starts.
+    let mut root = None;
     let (messages, filter, name, mark) = match ask.slice {
         Slice::Publication { publication_id } => {
             // Possessing a link does not grant access. Match the exact recipient
@@ -196,13 +166,15 @@ pub(super) fn read(
             ("messages m", filter, name, Mark { message, ..now })
         }
         Slice::Thread { thread_id } => {
-            let known = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM messages WHERE review=?1 AND thread=?2
-                                 AND is_reply=0 AND visible_at IS NOT NULL)",
-                params![uid, thread_id],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if !known {
+            root = tx
+                .query_row(
+                    "SELECT visible_at FROM messages
+                      WHERE review=?1 AND thread=?2 AND is_reply=0 AND visible_at IS NOT NULL",
+                    params![uid, thread_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()?;
+            if root.is_none() {
                 return Ok(Facts::Missing);
             }
             (
@@ -246,7 +218,7 @@ pub(super) fn read(
     };
     let mut query = tx.prepare(&format!(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,d.discarded,
                 length(CAST(d.body AS BLOB)) AS size,
                 (SELECT a.original_round FROM anchors a WHERE a.review=d.review AND a.thread=d.thread) AS placed,
                 CASE WHEN ?5 THEN NOT EXISTS(
@@ -296,23 +268,29 @@ pub(super) fn read(
             Slice::Publication { .. } => now.message,
             _ => until.message,
         };
-        let threads: Vec<_> = visible
-            .iter()
-            .map(|row| (uid, row.message.revision.thread_id.as_str()))
-            .collect();
-        let facts = thread_facts(tx, replies_through, &threads)?;
+        // A root on the page comes before its replies.
+        let mut asked = BTreeMap::new();
+        for row in &visible {
+            let at = root.or((!row.message.revision.is_reply).then_some(row.at.message));
+            asked
+                .entry(row.message.revision.thread_id.as_str())
+                .or_insert(at);
+        }
+        let earlier = (replies_through < now.message).then_some(replies_through);
+        let mut threads = threads::listed(tx, &home, uid, &asked, earlier)?;
+        count_seen(tx, counts, uid, &mut threads)?;
         for row in visible {
-            let thread = facts
-                .get(&(uid.to_owned(), row.message.revision.thread_id.clone()))
+            let thread = threads
+                .get(&row.message.revision.thread_id)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
             talk.messages.push(Said {
                 at: row.at,
-                message: row.message,
                 quoted: row.quoted,
                 placed: row.placed,
-                status: status(thread.last.as_ref(), &current),
-                version: thread.last.as_ref().map_or(0, |last| last.version),
+                status: thread.standing.status(current.number),
+                version: thread.version,
                 replies: thread.replies,
+                message: row.message,
             });
         }
     }

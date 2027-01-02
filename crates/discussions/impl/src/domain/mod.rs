@@ -241,6 +241,11 @@ pub(crate) enum Facts {
         editing: bool,
     },
     Discarded,
+    Comment {
+        /// The caller wrote this very message.
+        own: bool,
+        deleted: bool,
+    },
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
         /// The caller has the code of this round open.
@@ -282,6 +287,7 @@ pub(crate) enum Write {
 pub(crate) enum Effect {
     WriteInput,
     DiscardDraft,
+    DeleteComment,
     SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
@@ -440,6 +446,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
         Request::Input(_)
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
+            | Request::DeleteComment { .. }
             | Request::Deliveries { .. }
             | Request::Notify { .. }
             | Request::NotificationDeliveries { .. }
@@ -572,6 +579,9 @@ fn valid(operation: &Operation) -> bool {
                 !message.review_uid.is_empty()
                     && !message.message_id.is_empty()
                     && *expected_version > 0
+            }
+            Request::DeleteComment { message } => {
+                !message.review_uid.is_empty() && !message.message_id.is_empty()
             }
             Request::Notify {
                 current,
@@ -1030,6 +1040,17 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Answer(Ok(Reply::DraftDiscarded))
             } else {
                 Effect::DiscardDraft
+            }
+        }
+        // Only authorship counts. Deciding on a thread gives no right to its
+        // texts.
+        (Request::DeleteComment { .. }, Facts::Comment { own, deleted }) => {
+            if !own {
+                Answer(Err(Failure::Denied))
+            } else if deleted {
+                Answer(Ok(Reply::CommentDeleted))
+            } else {
+                Effect::DeleteComment
             }
         }
         (

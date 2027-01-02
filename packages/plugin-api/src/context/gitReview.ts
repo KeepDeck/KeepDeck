@@ -37,6 +37,8 @@ export type ReviewDraft = {
 };
 export type ReviewPost = {
   author: ReviewAuthor;
+  /** Its author deleted it. The body is empty, and its place stays. */
+  deleted?: boolean;
   revision: ReviewDraft;
   /** Only the author can look up delivery receipts for this publication. */
   publicationId?: string;
@@ -88,7 +90,7 @@ export type ListedDiscussion = Pick<ReviewThread, "status" | "closure" | "versio
   /** The round it was started in. */
   round: number;
   replies: number;
-  /** The number of its last reply. */
+  /** The number of its last reply, deleted or not. */
   lastReply: number;
   /** The comparison the thread was started on. */
   snapshot: string;
@@ -97,6 +99,8 @@ export type ListedDiscussion = Pick<ReviewThread, "status" | "closure" | "versio
   /** Where the comment begins. There is more of it while `cut`. */
   preview: string;
   cut: boolean;
+  /** Its author deleted the comment, and the preview is empty. */
+  deleted?: boolean;
 };
 /** Where threads of one review stand, all started on one comparison. */
 export type PlacedDiscussions = {
@@ -149,6 +153,9 @@ export type GitReviewAction =
   | { kind: "list"; before?: number }
   | { kind: "pastDrafts"; reviewUid: string; before?: number }
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
+  /** The user's own published comment. Its text goes for good, and its thread,
+   * replies and decisions stay. Asked again it answers the same. */
+  | { kind: "deleteComment"; message: ReviewMessage }
   | { kind: "reviews"; before?: number }
   | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean;
     /** The items come in the same order either way. */
@@ -188,6 +195,7 @@ export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "draftDiscarded" }
+  | { kind: "commentDeleted" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
   /** Newest review first, then in the order its threads were published.
    * `open` counts all threads asked for that are not closed, and `next` is
@@ -218,7 +226,7 @@ export type GitReviewAnswer =
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
-    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "deleteComment" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 }
     | { kind: "replies"; threadId: string; after: number } | EarlierReplies }
@@ -226,6 +234,6 @@ export type GitReviewAccessAction =
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
+    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "commentDeleted" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

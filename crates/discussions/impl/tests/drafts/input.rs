@@ -8,7 +8,13 @@ const A: &str = "4611dd0d-79ca-42aa-ad96-30158cf01daf";
 const B: &str = "93cae070-8dd3-4087-97a9-8c55655268fa";
 const C: &str = "41f2ca6f-b983-4ac7-a2ce-a1979f737c70";
 
-fn input(id: &str, body: &str, file: &str, side: InputSide, round: &ReviewRound) -> ReviewInput {
+pub(super) fn input(
+    id: &str,
+    body: &str,
+    file: &str,
+    side: InputSide,
+    round: &ReviewRound,
+) -> ReviewInput {
     ReviewInput {
         id: id.into(),
         body: body.into(),
@@ -33,7 +39,11 @@ fn private(target: &Target, action: InputRequest) -> Operation {
     on(&target, Request::Input(action))
 }
 
-fn list(owner: &Owner, store: &mut Store<Owner>, target: &Target) -> (String, Vec<ReviewInput>) {
+pub(super) fn list(
+    owner: &Owner,
+    store: &mut Store<Owner>,
+    target: &Target,
+) -> (String, Vec<ReviewInput>) {
     let Reply::Input(InputAnswer::PrivateInputs { revision, items }) = owner
         .run(
             store,
@@ -47,7 +57,7 @@ fn list(owner: &Owner, store: &mut Store<Owner>, target: &Target) -> (String, Ve
     (revision, items)
 }
 
-fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
+pub(super) fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
     private(
         target,
         InputRequest::RememberInput {
@@ -57,7 +67,7 @@ fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
     )
 }
 
-fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
+pub(super) fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
     let Reply::Input(InputAnswer::InputChanged { revision }) =
         owner.run(store, Subject::User, op).unwrap()
     else {

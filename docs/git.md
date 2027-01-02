@@ -206,6 +206,10 @@ To remove one of your saved drafts, choose **Discard saved draft** and **Confirm
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
+### Delete a published comment
+
+To delete a comment or a reply of yours, open its discussion, choose **Delete** beside your name and confirm **Delete comment**. Its text is removed for good, and **Comment deleted** stands in its place for everyone, agents included. The other replies, the decisions and the status of the discussion stay. An agent that has already read the text may still have it in its conversation.
+
 ### Decide on a discussion
 
 Open the comparison for the review's current round. In **Discussions**, choose a thread to act under its line or beside its quotation. If **Choose review #… to decide** appears, use it to load the actions for that review.
@@ -259,6 +263,7 @@ The link in a review mail is enough to read the comments and answer them. The ag
 | `keepdeck_git_discard` | `review`, `message`, `version` | Deletes one of its own unpublished drafts |
 
 - Each comment has the IDs of its `thread` and `message`, so equal comments in different files are told apart. `path`, `side`, `lines` and `quote` are from the code of `placeRound`, the round in which the thread was opened. `outdated` means that the review has a newer round, and the code there may differ. `round` is the one the message itself was written in.
+- `deleted` means that the author deleted this message after publishing it. Its `body` is empty, `replies` does not count it, and the rest of the discussion stays. A text that was being read in parts ends there. `keepdeck_git_updates` does not report the deletion of a message that was already read: read the discussion again to see it.
 - `keepdeck_git_updates` returns messages and decisions of others only. `newRound` is set when the review has moved to a newer `round`, even with no new message. Threads that were ready are then open again. Each complete answer gives the `since` for the next one. It stays valid after a restart.
 - `resolve` closes an open discussion without judging a fix, and the history says `resolve`. `accept` is for a fix marked ready. It needs the `file` and `snapshot` of the code, as `return` and `ready` do. An agent can use `accept`, `return`, `resolve` and `reopen` on discussions it started.
 - A reply belongs to the current round. Local edits and new commits do not get in its way. A new reply on an older round is refused with `conflict`. Repeat the same reply with its original `key` to recover its receipt without saving it twice.

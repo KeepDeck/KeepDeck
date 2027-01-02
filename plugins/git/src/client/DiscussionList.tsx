@@ -1,15 +1,15 @@
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { PaneSnapshot, ReviewRecipient } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
-import { BranchPost, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchPost, commentDeleted, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
 import { authorName, reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import type { BranchDiscussions, DiscussionListView, ListedThread, ReadThread, ReviewChoice } from "./discussionStore";
 import { gitName } from "./names";
 import { ThreadRun } from "./BranchReviewThread";
-import type { ThreadKey, ThreadLayout } from "./branchReviewThreads";
+import { lastReplyOf, type DeleteComment, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
 
-type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[] };
+type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; remove?: DeleteComment };
 /** What holds the thread read here in its place, as in the diff. */
 type Quotation = {
   panel: RefObject<HTMLElement | null>;
@@ -60,7 +60,8 @@ function Place({ item: { span, round, snapshot }, current }: { item: ListedThrea
 }
 
 /** The first line of a comment, which shows when there is more of it. */
-function preview({ preview, cut }: ListedThread) {
+function preview({ preview, cut, deleted }: ListedThread) {
+  if (deleted) return commentDeleted;
   const [line, ...others] = preview.split("\n");
   return cut && !others.length ? line + "…" : line;
 }
@@ -132,7 +133,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
       {items.map(item => <button key={item.key} type="button" className="kdg-listed" data-listed={item.key} onClick={() => {
         if (openThread(item.key)) return;
         pick(item.key);
-        if (item.replies && !view.replies(item.key)?.rows.length) store.openReplies(item.key);
+        if (lastReplyOf(item) > 0 && !view.replies(item.key)?.rows.length) store.openReplies(item.key);
       }}>
         <span className="kdg-review-row"><Place item={item} current={snapshot} />
           <small className="kdg-listed-status">{threadStatus(item)}</small></span>
@@ -147,7 +148,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
 
 /** A thread with no line in the diff: its own lines stand as a quotation, and
  * nothing here points at the code of another version. */
-function QuotedThread({ view, item, snapshot, copy, actions, answer, layout, room, keepLayout, load, seats, panes }: People & Omit<Quotation, "panel" | "onScroll"> &
+function QuotedThread({ view, item, snapshot, copy, actions, answer, layout, room, keepLayout, load, seats, panes, remove }: People & Omit<Quotation, "panel" | "onScroll"> &
   Pick<Props, "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ReadThread }) {
   const picked = item.key;
   const replies = view.replies(picked);
@@ -162,10 +163,10 @@ function QuotedThread({ view, item, snapshot, copy, actions, answer, layout, roo
       <div><bdi dir="ltr">{gitName(anchor.path)}</bdi> · {reviewLineLabel({ side: anchor.side, first: anchor.lines.start, end: anchor.lines.end })}</div>
       <pre className="kd-selectable">{anchor.quote}</pre>
     </div>}
-    <BranchPost post={root} seats={seats} panes={panes} copy={copy} />
+    <BranchPost post={root} seats={seats} panes={panes} copy={copy} remove={remove} />
     <div className="kdg-review-row">{actions(item)}</div>
-    {item.replies > 0 && <ThreadRun total={item.replies} replies={replies} seen={Infinity} layout={layout} room={room}
-      keepLayout={layout => keepLayout(picked, layout)} load={where => load(picked, where)} seats={seats} panes={panes} copy={copy} />}
+    {lastReplyOf(item) > 0 && <ThreadRun total={lastReplyOf(item)} replies={replies} seen={Infinity} layout={layout} room={room}
+      keepLayout={layout => keepLayout(picked, layout)} load={where => load(picked, where)} seats={seats} panes={panes} copy={copy} remove={remove} />}
     {answer(item)}
   </article>;
 }

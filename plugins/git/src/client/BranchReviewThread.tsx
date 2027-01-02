@@ -5,10 +5,10 @@ import { BranchEditor, BranchPost, type CopyReviewText } from "./BranchReviewNot
 import { reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import { sameRound, type BranchReplyInput, type BranchReviewModel } from "./branchReviewModel";
-import type { DiscussedThread, ThreadLayout, ThreadReplies } from "./branchReviewThreads";
+import { lastReplyOf, type DeleteComment, type DiscussedThread, type ThreadLayout, type ThreadReplies } from "./branchReviewThreads";
 import { repliesLayout } from "./useHeldReply";
 
-type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText };
+type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText; remove?: DeleteComment };
 
 function counted(count: number, one: string, many: string) {
   return count + " " + (count === 1 ? one : many);
@@ -16,7 +16,7 @@ function counted(count: number, one: string, many: string) {
 
 /** Apart from the controls around it, so that a key pressed in the reply or
  * a scroll of the diff renders none of the messages again. */
-const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, copy }: Pick<ThreadReplies, "rows" | "first"> & People & {
+const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, copy, remove }: Pick<ThreadReplies, "rows" | "first"> & People & {
   total: number; seen: number;
 }) {
   return rows.map((post, index) => {
@@ -24,7 +24,7 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
     return <Fragment key={post.revision.message.messageId}>
       {number === seen + 1 && <div className="kdg-thread-new">{counted(total - seen, "new reply", "new replies")}</div>}
       <article className="kdg-thread-reply" tabIndex={-1} data-reply={number} aria-label={`Reply ${number} of ${total}`}>
-        <BranchPost post={post} seats={seats} panes={panes} copy={copy} />
+        <BranchPost post={post} seats={seats} panes={panes} copy={copy} remove={remove} />
       </article>
     </Fragment>;
   });
@@ -64,6 +64,7 @@ export function ThreadAnswer({ input, review, model, copy, focusInput, focused, 
 /** The replies of a thread that are read, and the ways to the others. Under a
  * line and beside a quotation it is marked alike, for the one hold on it. */
 export function ThreadRun({ total, replies, seen, layout, room, keepLayout, load, ...people }: People & {
+  /** The number of the last reply, deleted or not. */
   total: number;
   replies?: ThreadReplies;
   seen: number;
@@ -136,11 +137,11 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   children?: ReactNode;
 }) {
   const { thread, review } = item;
-  const total = item.replies;
+  const total = lastReplyOf(item);
   const loaded = !!replies?.rows.length;
   const status = threadStatus(thread);
   const fresh = total - seen;
-  const label = counted(total, "reply", "replies");
+  const label = counted(item.replies, "reply", "replies");
   const answer = !model.recorded && !input && thread.status !== "closed" &&
     <Button size="sm" disabled={!model.canReply()} onClick={reply}>Reply</Button>;
 
@@ -161,7 +162,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
       {answer}
       {children}
     </div>
-    <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
+    <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} remove={people.remove} />
     {steps}
     {open && <>
       {total > 0 && <ThreadRun total={total} replies={replies} seen={seen} layout={layout} room={room} keepLayout={keepLayout} load={load} {...people} />}

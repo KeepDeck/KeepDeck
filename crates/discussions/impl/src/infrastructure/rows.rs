@@ -7,6 +7,8 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod deletion;
+pub(super) use deletion::Counts;
 mod discussions;
 mod history;
 pub(super) use history::index_drafts;
@@ -111,6 +113,7 @@ pub(super) fn inspect(
     author: &str,
     presenter: Option<&crate::domain::Subject>,
     provenance: Option<&GitProvenance>,
+    counts: &std::sync::Mutex<Counts>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -220,6 +223,7 @@ pub(super) fn inspect(
             &publication::Scope { target, source: &source, presentation: &presentation, author },
             &talk::Ask { review: review_uid, slice, after: *after, until: *until, room: *room },
             presenter,
+            counts,
         ).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
@@ -377,6 +381,9 @@ pub(super) fn inspect(
                 }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
+        Request::DeleteComment { message } => deletion::inspect(
+            tx, &super::input::Scope { workspace: &resource.workspace, source: &source, author }, message,
+        ).map_err(unavailable),
         Request::Publish {
             review_uid,
             round,
@@ -486,6 +493,22 @@ pub(super) fn apply(
             )
             .map_err(unavailable)?;
             Ok(Reply::DraftDiscarded)
+        }
+        (
+            Operation::Draft {
+                target,
+                request: Request::DeleteComment { message },
+            },
+            Some(Effect::DeleteComment),
+        ) => {
+            let source = serialized(serde_json::to_string(&target.resource.source))?;
+            let scope = super::input::Scope {
+                workspace: &target.resource.workspace,
+                source: &source,
+                author,
+            };
+            deletion::erase(tx, &scope, message)?;
+            Ok(Reply::CommentDeleted)
         }
         (
             Operation::Draft {

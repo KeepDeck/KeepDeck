@@ -1422,6 +1422,13 @@ describe("Git commit changes and file versions", () => {
       owner: "owner", key: "first", query: { selection: null, snapshot: null, action: revoke },
     });
     expect(await gitOperations.reviewAccess("owner", "first", revoke)).toEqual({ ok: false, error: "conflict" });
+    const remove = { kind: "deleteComment", message: { reviewUid: "uid", messageId: "message" } } as const;
+    const removed = { result: { kind: "commentDeleted" }, recipients: [] };
+    bridge.mockResolvedValueOnce(removed);
+    expect(await gitOperations.reviewAccess("owner", "first", remove)).toEqual({ ok: true, ...removed });
+    expect(bridge).toHaveBeenLastCalledWith("review_git", {
+      owner: "owner", key: "first", query: { selection: null, snapshot: null, action: remove },
+    });
   });
 
   it("drops review access when the scope or its team assignment retires", async () => {

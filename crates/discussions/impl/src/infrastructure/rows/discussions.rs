@@ -193,6 +193,7 @@ fn listed(row: &Row<'_>) -> Result<Pending> {
                 .get::<_, Option<String>>("place")?
                 .map(|value| serde_json::from_str(&value).map_err(|_| damaged(0)))
                 .transpose()?,
+            deleted: row.get("deleted")?,
             preview: row.get("preview")?,
             cut: row.get("cut")?,
         },
@@ -239,7 +240,7 @@ pub(super) fn page(
         "{} LIMIT ?5",
         merged(
             "rank,at,review,thread,author,round,presentation,place,version,closure,ready,
-             replies,last_reply,preview,cut",
+             replies,last_reply,deleted,preview,cut",
             "discussion_threads",
             "closed",
             range,
@@ -457,7 +458,7 @@ pub(super) fn at(
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                t.closure,t.ready,t.version AS decided,t.replies,t.last_reply
+                d.discarded,t.closure,t.ready,t.version AS decided,t.replies,t.last_reply
            FROM json_each(?3) named
           CROSS JOIN public_reviews n ON n.review=json_extract(named.value,'$[0]')
           CROSS JOIN reviews r ON r.uid=n.review
