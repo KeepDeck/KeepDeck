@@ -28,6 +28,10 @@ const type = (label: string, value: string) => act(async () => {
 /** The row of the directory at `path`. */
 const rowOf = (path: string) => [...document.querySelectorAll<HTMLButtonElement>(".team-place__row--choice")]
   .find((row) => row.querySelector(".team-place__where-path")?.textContent === path);
+/** The check's word said for the row at `path`. The row itself also holds every
+ * word it could say, hidden, to keep its height. */
+const saidOf = (path: string) =>
+  rowOf(path)?.closest(".team-place__group")?.querySelector('[role="status"]')?.textContent;
 const pick = (path: string) => act(async () => {
   const row = rowOf(path);
   if (!row) throw new Error(`no row ${path}`);
@@ -224,7 +228,8 @@ describe("the new team form, on the host", () => {
     // The project has no repository this worktree belongs to.
     chosen = uart;
     await press("Choose folder…");
-    await h.until("the worktree is refused", () => document.querySelector('form [role="alert"]')?.textContent?.includes("is a linked worktree") === true);
+    await h.until("the worktree is refused", () => saidOf(uart)?.includes("is a linked worktree") === true);
+    expect(rowOf(uart)?.getAttribute("aria-pressed")).toBe("true");
     expect(ready("Create team")()).toBe(false);
 
     // Closed before the word on its folder came: the next form has no part in it.
@@ -244,7 +249,7 @@ describe("the new team form, on the host", () => {
     await type("Team name", "k0");
     await press("Choose folder…");
     await h.until("the folder is checked", ready("Create team"));
-    expect(text()).toContain("KeepDeck will add it when the team is created.");
+    expect(saidOf(kernel)).toBe("KeepDeck will add it when the team is created.");
     expect(d.project().folders).toEqual([]);
     expect(d.intents()).toHaveLength(asked);
     await press("Create team");
