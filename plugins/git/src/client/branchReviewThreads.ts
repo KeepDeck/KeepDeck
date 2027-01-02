@@ -49,10 +49,10 @@ export type InlineDiscussions = {
   /** A new object after every change, the same one in between. */
   getSnapshot(): DiscussionsView;
   /** The threads whose replies must stay, the most needed first. It reads
-   * nothing: a thread that lost its replies waits for `openReplies`. Its
-   * `near` is the number of the reply last read there. A source that cannot
-   * start at it reads from the first one. */
+   * nothing: a thread that lost its replies waits for `openReplies`. */
   retainReplies(keys: readonly ThreadKey[]): void;
+  /** Read the run with reply number `near` in place of the one held, or the
+   * end of the thread when that is not asked for or cannot be found. */
   openReplies(key: ThreadKey, near?: number): void;
   moreReplies(key: ThreadKey, where: "earlier" | "later"): void;
   /** Read the end of a thread alone. Absent while the host cannot. */
@@ -84,12 +84,30 @@ export function withOpen(open: ReadonlySet<ThreadKey>, key: ThreadKey) {
   return next;
 }
 
+/** Where the replies of a thread stood before they were let go. */
+export type ThreadLayout = { height: number; first: number; tops: readonly number[] };
+/** A reply and where it stood in the list, or the top of the thread itself. */
+export type ReplyStop = { number?: number; top: number };
+
+/** Keep a value, and let go of the one kept longest ago past the limit. That
+ * a thread is not loaded does not mean it is gone, so nothing else ends it. */
+export function keepRecent<T>(kept: Map<ThreadKey, T>, key: ThreadKey, value: T, limit = openLimit) {
+  kept.delete(key);
+  kept.set(key, value);
+  if (kept.size <= limit) return;
+  const oldest = kept.keys().next();
+  if (!oldest.done) kept.delete(oldest.value);
+}
+
 export function readThread(seen: ThreadReading["seen"], key: ThreadKey, replies: number) {
-  seen.delete(key);
-  seen.set(key, replies);
-  if (seen.size <= seenLimit) return;
-  const oldest = seen.keys().next();
-  if (!oldest.done) seen.delete(oldest.value);
+  keepRecent(seen, key, replies, seenLimit);
+}
+
+/** The reply that stood `inside` the room kept for the replies. */
+export function stopInside({ first, tops }: ThreadLayout, inside: number): ReplyStop {
+  let index = tops.length - 1;
+  while (index > 0 && tops[index] > inside) index--;
+  return { number: first + index, top: tops[index] - inside };
 }
 
 /** Take the replies a thread has when it first appears as read: nothing

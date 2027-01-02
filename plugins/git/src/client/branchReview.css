@@ -165,6 +165,8 @@
   border-block-end: 1px solid var(--kd-seam);
 }
 .kdg-thread-replies { padding-inline-start: 12px; }
+/* In reach wherever the room kept for the replies is looked at. */
+.kdg-thread-replies[data-replies="away"] > button { position: sticky; top: 40px; }
 .kdg-thread-reply { padding-block: 6px; border-block-start: 1px solid var(--kd-seam); }
 .kdg-thread-new { color: var(--kd-warn-strong); font-size: 12px; }
 .kdg-thread-source { color: var(--kd-text-2); font-variant-numeric: tabular-nums; }

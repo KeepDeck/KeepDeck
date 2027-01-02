@@ -601,7 +601,7 @@ export function createBranchReview(
     }
     const { input } = source;
     return state.inputsReadable && hasInput(input) && input.round?.reviewUid === current.reviewUid &&
-      input.round.number < current.number && !input.discardRequested && !attempts.drafts.has(input.id);
+      input.round.number < current.number && !input.discardRequested && !input.posting && !attempts.drafts.has(input.id);
   }
 
   function transferDestination(

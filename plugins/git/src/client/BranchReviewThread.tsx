@@ -5,7 +5,7 @@ import { BranchEditor, BranchPost, type CopyReviewText } from "./BranchReviewNot
 import { reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import { sameRound, type BranchReplyInput, type BranchReviewModel } from "./branchReviewModel";
-import type { DiscussedThread, ThreadReplies } from "./branchReviewThreads";
+import type { DiscussedThread, ThreadLayout, ThreadReplies } from "./branchReviewThreads";
 
 type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText };
 
@@ -32,7 +32,7 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
 /** A published thread under its line: the first comment, and once opened
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
-export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, height, keepHeight, canReadEnd, model, toggle, load, go, reply, posted,
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, layout, keepLayout, canReadEnd, model, toggle, load, go, reply, posted,
   children, ...people }: People & {
   item: DiscussedThread;
   replies?: ThreadReplies;
@@ -43,9 +43,8 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
    * the row would take the focus again on coming back into the list. */
   focusInput: boolean;
   focused(): void;
-  /** How high the replies stood before they were let go. */
-  height?: number;
-  keepHeight(height: number): void;
+  layout?: ThreadLayout;
+  keepLayout(layout: ThreadLayout): void;
   /** The end can be read without what stands before it. */
   canReadEnd: boolean;
   model: BranchReviewModel;
@@ -66,13 +65,20 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   const last = replies ? replies.first + replies.rows.length - 1 : 0;
   const moved = input && !sameRound(input.round, review.current);
   const label = counted(total, "reply", "replies");
-  const remember = useRef(keepHeight);
-  remember.current = keepHeight;
+  const remember = useRef(keepLayout);
+  remember.current = keepLayout;
   const request = useRef(focused);
   request.current = focused;
   useLayoutEffect(() => {
     const node = list.current;
-    if (loaded && node) return () => remember.current(node.offsetHeight);
+    if (!loaded || !node) return;
+    // The list lets the row go. Its replies may be let go after it.
+    return () => {
+      const replies = node.isConnected ? [...node.querySelectorAll<HTMLElement>("[data-reply]")] : [];
+      if (!replies.length) return;
+      const { top, height } = node.getBoundingClientRect();
+      remember.current({ height, first: Number(replies[0].dataset.reply), tops: replies.map(reply => reply.getBoundingClientRect().top - top) });
+    };
   }, [loaded, open]);
   useLayoutEffect(() => {
     const node = editor.current;
@@ -110,7 +116,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
     </div>
     <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
     {open && <>
-      {total > 0 && <div ref={list} className="kdg-thread-replies" style={loaded ? undefined : { minHeight: height }}>
+      {total > 0 && <div ref={list} className="kdg-thread-replies" data-replies={loaded ? "" : "away"} style={loaded ? undefined : { minHeight: layout?.height }}>
         {loaded ? <>
           {replies.first > 1 && loading("earlier", `Load earlier replies · ${replies.first - 1}`)}
           <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
