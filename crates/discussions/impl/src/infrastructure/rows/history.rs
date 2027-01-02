@@ -1,7 +1,8 @@
+use super::super::notices::author;
 use super::publication::{published, Scope};
 use super::thread::{decision, last_decision};
 use super::{damaged, Facts};
-use crate::domain::thread::describe;
+use crate::domain::thread::{describe, Role};
 use keepdeck_discussions_api::{Presentation, Review, ReviewItems, ReviewPage, ReviewRound};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
@@ -307,6 +308,8 @@ pub(super) fn read(
                   ORDER BY m.visible_at LIMIT ?3"
             ))?;
             let mut rows = query.query(params![uid, after, PAGE + 1, thread])?;
+            let actor = author(scope.author).ok_or(rusqlite::Error::InvalidQuery)?;
+            let exact = scope.target.presentation == snapshot;
             let mut roots = Vec::new();
             let mut replies = Vec::new();
             let mut seen = *after;
@@ -326,13 +329,22 @@ pub(super) fn read(
                 if thread.is_some() {
                     replies.push(message);
                 } else {
-                    let exact = scope.target.presentation == snapshot;
-                    let owns = row.get::<_, String>("message_author")? == scope.author;
+                    let role = if exact {
+                        let owns = row.get::<_, String>("message_author")? == scope.author;
+                        Role::for_thread(
+                            &scope.target.resource.source,
+                            &actor,
+                            &message.author,
+                            owns,
+                        )
+                    } else {
+                        Role::Reader
+                    };
                     roots.push(describe(
                         message,
                         &current,
                         last_decision(row)?,
-                        owns && exact,
+                        role,
                         can_present && exact,
                     ));
                 }

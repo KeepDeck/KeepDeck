@@ -115,7 +115,7 @@ pub enum ThreadStatus {
     Closed,
 }
 
-/// What closed a thread: its author alone, or a fix the author accepted.
+/// What closed a thread: its author's resolution or an accepted fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Closure {
