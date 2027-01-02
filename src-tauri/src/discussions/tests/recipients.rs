@@ -163,24 +163,20 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     });
 
     // A role is refused when its holder is withdrawn, is in another team or
-    // is not the only one, and so are two names for one agent.
+    // is not the only one.
     let next = draft("And this");
     let again = publish(&next, holder.clone(), "again");
     let owner = &bridge.native.owner;
     let mut sequence = 1;
-    let mut refused = |seats: Vec<Seat>, who: &Value| {
+    let mut refused = |seats: Vec<Seat>| {
         sequence += 1;
         assert!(owner.replace(host.page(), sequence, seats));
-        let request = line("publish", publish(&next, who.clone(), "again")).to_string();
+        let request = line("publish", again.clone()).to_string();
         let answer = bridge.review_test_line(request, || panic!("asked the page"));
         assert_eq!(answer["error"]["message"], "denied", "{answer}");
     };
-    refused(vec![reviewer()], &holder);
+    refused(vec![reviewer()]);
     assert_eq!(call(&bridge, "deliveries", lookup.clone()), receipt);
-    assert_eq!(
-        code(&bridge, "deliveries", json!({"review":uid,"key":"again"})),
-        "missing"
-    );
     assert_eq!(
         code(
             &bridge,
@@ -190,15 +186,27 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
         "missing"
     );
     let stranger = seat(3, 9, "team-x", "impl-1", LATER);
-    refused(vec![reviewer(), stranger], &holder);
+    refused(vec![reviewer(), stranger]);
     let second = seat(3, 9, "team-r", "impl-1", LATER);
-    refused(vec![reviewer(), implementer(OTHER), second], &holder);
+    refused(vec![reviewer(), implementer(OTHER), second]);
+
     let both = json!({"kind":"agent","role":"impl-1","assignmentUuid":OTHER});
-    let twice = vec![reviewer(), implementer(OTHER), implementer(OTHER)];
-    refused(twice, &both);
+    let request = line("publish", publish(&next, both, "again")).to_string();
+    let answer = bridge.review_test_line(request, || panic!("asked the page"));
+    assert_eq!(
+        answer["error"],
+        json!({"code":-32602,"message":"invalid arguments"}),
+        "{answer}"
+    );
+    assert_eq!(
+        code(&bridge, "deliveries", json!({"review":uid,"key":"again"})),
+        "missing"
+    );
 
     // One pane listed twice is still one holder. It is replaced once the
     // role has been resolved.
+    let twice = vec![reviewer(), implementer(OTHER), implementer(OTHER)];
+    assert!(owner.replace(host.page(), sequence + 1, twice));
     let late = bridge.review_test_line(line("publish", again.clone()).to_string(), || {
         host.lifecycle.send_modify(|at| {
             let facts = at.value.starts.facts.as_mut().unwrap();
