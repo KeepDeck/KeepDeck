@@ -540,6 +540,13 @@ mod tests {
         assert_eq!(page(&moved, &tips), Err(GitFailure::Stale));
         run(&["update-ref", "refs/heads/solo", &tip]);
 
+        let linked = Walk::default();
+        assert!(page(&linked, &tips).unwrap().next.is_some());
+        run(&["update-ref", "refs/heads/alias-target", &tip]);
+        run(&["symbolic-ref", "refs/heads/solo", "refs/heads/alias-target"]);
+        assert_eq!(page(&linked, &tips), Err(GitFailure::Stale));
+        run(&["update-ref", "--no-deref", "refs/heads/solo", &tip]);
+
         std::fs::write(dir.join(".git/shallow"), format!("{merge}\n")).unwrap();
         let shallow = Walk::default();
         let (rows, more) = batch(&shallow, &observe());
