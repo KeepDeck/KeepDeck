@@ -302,10 +302,13 @@ export function createVoiceController(
       return rows.find((w) => w.name === name) ?? null;
     };
     const activeWs = () => rows.find((w) => w.active) ?? null;
-    // A project called "Project X" takes the noun as part of its name, ahead
-    // of a project called "X".
+    // A project called "Project X", or "Project X Server", takes the noun as
+    // part of its name, ahead of a project called "X".
     const nameSaid = (name: string, withNoun?: string): string =>
-      withNoun && wsNames.some((known) => saysNameAlone(known, withNoun)) ? withNoun : name;
+      withNoun &&
+      wsNames.some((known) => saysNameAlone(known, withNoun) || normalize(known).startsWith(`${withNoun} `))
+        ? withNoun
+        : name;
 
     switch (intent.kind) {
       case "switch": {
