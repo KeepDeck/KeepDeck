@@ -315,6 +315,8 @@ export interface PlaceCheck {
 /** The lifecycle's word on a folder from the system's dialog. */
 export interface ChosenCheck {
   ask: number;
+  /** The folder that was asked about. */
+  path: string;
   answer: TeamTargetPreview;
 }
 
@@ -474,7 +476,11 @@ export function placeView(
   // A directory the team is tied to already is no change to save. One that was
   // never confirmed is: the lifecycle then says whether it can be.
   const stays = (path: string) => moving !== null && moving.confirmed && moving.from !== null && sameDirectory(path, moving.from);
-  const answer = picked?.kind === "chosen" && read.chosen?.ask === picked.ask ? read.chosen.answer : null;
+  // While the same folder is checked again its last answer is still shown, so
+  // nothing moves. It is never sent.
+  const again = picked?.kind === "chosen" && read.chosen !== null && read.chosen.ask !== picked.ask
+    && sameDirectory(read.chosen.path, picked.path);
+  const answer = picked?.kind === "chosen" && (again || read.chosen?.ask === picked.ask) ? read.chosen?.answer ?? null : null;
   const ready = answer?.kind === "ready" ? answer : null;
   // The attach preview gives the folder the id it will have in the project.
   const attach = ready?.checked.attach;
@@ -597,7 +603,10 @@ export function placeView(
         const asked = said(folders.length ? PLACE_WORDS.unpicked : empty);
         return { ...view, checking: PLACE_WORDS.checkingFolder(picked.path), note: picked.fromNone ? { ...asked, unseen: true } : null };
       }
-      if (answer.kind !== "ready") return { ...view, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
+      if (answer.kind !== "ready") {
+        const checking = again ? PLACE_WORDS.checkingFolder(picked.path) : null;
+        return { ...view, checking, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
+      }
       const { checked, users } = answer;
       const listed = groups.some(({ folder, trees }) => folder.picked || trees.some((row) => row.picked));
       if (!listed) {
@@ -621,8 +630,9 @@ export function placeView(
       }
       return {
         ...view,
+        checking: again ? PLACE_WORDS.checkingFolder(picked.path) : null,
         note: attach && (sending || !addedFolder) ? { ...said(PLACE_WORDS.attaches), unseen: sending } : null,
-        location: stays(checked.cwd) ? null : { kind: "checked", checked, users },
+        location: again || stays(checked.cwd) ? null : { kind: "checked", checked, users },
       };
     }
     case "new": {

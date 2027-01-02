@@ -117,15 +117,18 @@ it("sends a chosen folder as it was checked, says what it adds to the project, a
   const draft = (ask: number): PlaceDraft => ({ ...openPlace([], undefined, false), picked: { kind: "chosen", path: "/work/notes", ask } });
   const attach = checked("/work/notes", { attach: { id: "new", path: "/work/notes" } });
   const answer: TeamTargetPreview = { kind: "ready", checked: attach, users: [], requiresShare: false };
-  const view = (ask: number) => placeView([], draft(ask), read({}, { chosen: { ask: 1, answer } }));
+  const view = (ask: number, path = "/work/notes") => placeView([], draft(ask), read({}, { chosen: { ask: 1, path, answer } }));
   expect(view(1)).toMatchObject({
     groups: [{ folder: { path: "/work/notes", picked: true } }], note: { text: PLACE_WORDS.attaches }, location: { kind: "checked", checked: attach, users: [] },
   });
-  expect(view(2)).toMatchObject({ groups: [], location: null });
+  // Checked again, the same folder keeps its row and is not sent; another's
+  // answer is nobody's.
+  expect(view(2)).toMatchObject({ groups: [{ folder: { path: "/work/notes" } }], location: null });
+  expect(view(2, "/work/other")).toMatchObject({ groups: [], location: null });
 
   // One the project lists already is that row, and adds nothing.
   const held = checked(UART, { source: { folderId: "k0", registration: KEY } });
-  const listed = placeView(FOLDERS, draft(1), read({ k0: { trees: [tree(UART)] } }, { chosen: { ask: 1, answer: { ...answer, checked: held } } }));
+  const listed = placeView(FOLDERS, draft(1), read({ k0: { trees: [tree(UART)] } }, { chosen: { ask: 1, path: "/work/notes", answer: { ...answer, checked: held } } }));
   expect(listed).toMatchObject({ note: null, location: { kind: "checked", checked: held } });
   expect(listed.groups).toHaveLength(FOLDERS.length);
   expect(listed.groups[1].trees[0].picked).toBe(true);

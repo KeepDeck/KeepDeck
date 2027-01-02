@@ -163,9 +163,10 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
     if (ask === null || directory === null) return;
     let current = true;
     const told = (answer: TeamTargetPreview) => {
-      if (current) setChosen({ ask, answer });
+      if (current) setChosen({ ask, path: directory, answer });
     };
-    setChosen(null);
+    // Read again, an answer is dropped. An earlier choice's stays to be shown.
+    setChosen((last) => (last?.ask === ask ? null : last));
     deps.current.reads.directory(directory).then(told, () => told(NOT_CHECKED));
     return () => {
       current = false;
