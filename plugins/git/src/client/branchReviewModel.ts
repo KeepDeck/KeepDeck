@@ -204,16 +204,26 @@ const withoutReceipt = {
   deliveryUpdate: undefined, discussionUpdate: undefined,
 };
 
-export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
-  if (!anchor) return;
-  const path = reviewPathKey(anchor.path);
-  let file: ReviewFile | undefined;
-  for (const item of files) {
-    if (reviewPathKey(item.change[anchor.side]?.path) !== path) continue;
-    if (file) return;
-    file = item;
+type PathIndex = Record<ReviewAnchor["side"], Map<string, string | undefined>>;
+const pathIndexes = new WeakMap<readonly ReviewFile[], PathIndex>();
+
+/** The file with this path on this side. Undefined when several have it. */
+export function fileOnPath(files: readonly ReviewFile[], side: ReviewAnchor["side"], path: ReviewAnchor["path"]) {
+  let index = pathIndexes.get(files);
+  if (!index) {
+    index = { before: new Map(), after: new Map() };
+    for (const { key, change } of files) for (const side of ["before", "after"] as const) {
+      const path = change[side] && reviewPathKey(change[side].path);
+      if (path) index[side].set(path, index[side].has(path) ? undefined : key);
+    }
+    pathIndexes.set(files, index);
   }
-  if (file) return { file: file.key, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
+  return index[side].get(reviewPathKey(path));
+}
+
+export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
+  const file = anchor && fileOnPath(files, anchor.side, anchor.path);
+  if (file) return { file, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
 }
 
 export function publicationDrafts(state: Pick<ReviewState, "current" | "drafts" | "inputFailure">, inputs: readonly BranchInput[]) {

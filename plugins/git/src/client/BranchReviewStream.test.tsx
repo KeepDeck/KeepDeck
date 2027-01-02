@@ -2,7 +2,7 @@
 import { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitOperations, GitReviewAccessAction, GitReviewAction, GitReviewAnswer, GitReviewInput, GitReviewResult, GitSnapshot, ReviewAssignment, ReviewDraft, ReviewPost, ReviewThread } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { BranchReviewStream } from "./BranchReviewStream";
@@ -10,6 +10,7 @@ import { NextReviewRound } from "./NextReviewRound";
 import { createBranchReviewFiles } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview } from "./branchReviewModel";
 import { BranchReview, BranchReviewMemory } from "./BranchReview";
+import { threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadReplies } from "./branchReviewThreadRows";
 import type { BranchHistoryState } from "./branchHistory";
 import { referenceIndex } from "./navigationModel";
 
@@ -869,6 +870,114 @@ it("opens a draft from folded context and keeps the unsent edit focused across l
       expect([current.selectionStart, current.selectionEnd]).toEqual([2, 7]);
     }
     expect(model.getSnapshot().drafts[0].body).toBe("Saved draft");
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    restore();
+    stopModel();
+    stopFiles();
+  }
+});
+
+it("opens one of two discussions on a line and keeps its place over loading, layouts and folding", async () => {
+  const path = "source.txt";
+  const side = { path, mode: 0o100644 };
+  const source = Array.from({ length: 60 }, (_, line) => `source line ${line + 1}\n`);
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+    async range() {
+      return { ok: true, value: { scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
+        next: null, changes: [{ index: 0, kind: "modified", score: null, before: { ...side, oid: "before" }, after: { ...side, oid: "after" } }] } };
+    },
+    async compareCommit() {
+      return { ok: true, value: { scope: "scope", version: "version",
+        before: { ...side, oid: "before", content: { kind: "text", text: source.join("") } },
+        after: { ...side, oid: "after", content: { kind: "text", text: source.map((text, line) => line === 20 ? "updated\n" : text).join("") } },
+        edits: [{ before: 20, after: 20, removed: 1, added: 1 }] } };
+    },
+    async review(_file, _snapshot, action) {
+      if (action.kind === "list") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "drafts", items: [], before: null } };
+      if (action.kind === "reviews") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "reviews", items: [], before: null } };
+      return { ok: false, error: "invalid" };
+    },
+  };
+  // Two reviews may give their threads the same id.
+  const post = (reviewUid: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
+    message: { reviewUid, messageId }, threadId: "thread", anchor: null, version: 1, round: 1, body: `${reviewUid} ${messageId}` } });
+  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, review: { number, current: { reviewUid, number: 1 } },
+    thread: { root: post(reviewUid, "root"), status: "open", version: 1,
+      canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } });
+  const threads = new Map([1, 2].map(number => [threadKey(`review-${number}`, "thread"), discussed(`review-${number}`, number)]));
+  const [firstKey, secondKey] = [...threads.keys()];
+  const run = (first: number, last: number): ThreadReplies => ({ first, more: last < 40,
+    rows: Array.from({ length: last - first + 1 }, (_, index) => post("review-2", `reply-${first + index}`)) });
+  let replies = new Map<string, ThreadReplies>();
+  const view = (): DiscussionsView => ({ places, thread: key => threads.get(key), replies: key => replies.get(key) });
+  const places = [...threads.keys()].map(key => ({ key, path, side: "after" as const, first: 20, end: 21, snapshot: "tip" }));
+  let current = view();
+  const listeners = new Set<() => void>();
+  const discussions: InlineDiscussions = {
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    getSnapshot: () => current,
+    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(),
+  };
+  const arrive = (next: ThreadReplies) => act(async () => {
+    replies = new Map([[secondKey, next]]);
+    current = view();
+    for (const listener of listeners) listener();
+  });
+  const files = createBranchReviewFiles(git, "scope", "version",
+    { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } }, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(files, "comparison", inputs, undefined, { drafts: new Map(), locations: new Map() }, "checkout");
+  installResizeObserver();
+  const restore = pinListViewport("kdg-stream-scroll", 300, 800, 28);
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const stopFiles = files.start();
+  const stopModel = model.start();
+  const click = (label: string, scope: ParentNode = host) => act(async () => present([...scope.querySelectorAll("button")]
+    .find(button => button.textContent === label || button.getAttribute("aria-label") === label), label).click());
+  try {
+    await act(async () => root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
+      discussions={discussions} view={{ mode: "inline", filter: "", viewed: new Set(), closed: new Set(), collapseAll: false, hideViewed: false }}
+      panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
+    await act(async () => { await model.refresh(); });
+    const diff = present(host.querySelector<HTMLElement>('[aria-label="Branch changes"]'), "branch changes");
+    const top = (text: string) => {
+      const row = [...diff.querySelectorAll<HTMLElement>(".kdg-stream-row")].find(node => node.textContent?.includes(text));
+      return Number.parseFloat(present(row, text).style.top) - diff.scrollTop;
+    };
+    expect(discussions.openReplies).not.toHaveBeenCalled();
+    await click("Show 40 replies", present(diff.querySelector('[aria-label="Discussion in review #2, Open"]'), "second discussion"));
+    expect(discussions.openReplies).toHaveBeenCalledExactlyOnceWith(secondKey);
+    expect(discussions.retainReplies).toHaveBeenLastCalledWith([secondKey]);
+
+    await arrive(run(17, 32));
+    expect(diff.textContent).toContain("review-2 reply-17");
+    expect(diff.querySelectorAll('[aria-label^="Reply "]').length).toBeLessThan(16);
+    const before = top("review-2 reply-17");
+    await click("Load earlier replies · 16");
+    expect(discussions.moreReplies).toHaveBeenLastCalledWith(secondKey, "earlier");
+    await arrive({ ...run(17, 32), reading: true });
+    await arrive(run(1, 32));
+    expect(top("review-2 reply-17")).toBe(before);
+
+    await act(async () => {
+      diff.scrollTop += 200;
+      diff.dispatchEvent(new Event("scroll"));
+    });
+    const read = present(/review-2 reply-\d+/.exec(present(diff.querySelector('[aria-label^="Reply "]'), "reply").textContent ?? ""), "reply")[0];
+    const stood = top(read);
+    await click("Split");
+    expect(top(read)).toBe(stood);
+
+    await click("Hide 40 replies", present(diff.querySelector('[aria-label="Discussion being read"]'), "pinned discussion"));
+    expect(diff.querySelector('[aria-label^="Reply "]')).toBeNull();
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Discussion in review #2, Open");
+    await click("Show 40 replies", document.activeElement ?? undefined);
+    expect(top(read)).toBe(stood);
+    expect(discussions.openReplies).toHaveBeenCalledTimes(1);
+    expect(discussions.openReplies).not.toHaveBeenCalledWith(firstKey);
   } finally {
     act(() => root.unmount());
     host.remove();
