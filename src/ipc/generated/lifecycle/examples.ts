@@ -12,61 +12,61 @@ export const forgotten: Forgotten = {
   "panes": [
     "pane-9"
   ],
+  "projects": [
+    "ws-gone"
+  ],
   "teams": [
     "team-gone"
-  ],
-  "workspaces": [
-    "ws-gone"
   ]
 };
 
-export const verdicts: { source: { workspaceId: string; team: string | null; pane: string | null }; forgotten: boolean }[] = [
+export const verdicts: { source: { projectId: string; team: string | null; pane: string | null }; forgotten: boolean }[] = [
   {
     "forgotten": true,
     "source": {
       "pane": null,
-      "team": null,
-      "workspaceId": "ws-gone"
+      "projectId": "ws-gone",
+      "team": null
     }
   },
   {
     "forgotten": true,
     "source": {
       "pane": null,
-      "team": "team-gone",
-      "workspaceId": "ws-a"
+      "projectId": "ws-a",
+      "team": "team-gone"
     }
   },
   {
     "forgotten": true,
     "source": {
       "pane": "pane-9",
-      "team": "team-1",
-      "workspaceId": "ws-a"
+      "projectId": "ws-a",
+      "team": "team-1"
     }
   },
   {
     "forgotten": false,
     "source": {
       "pane": "pane-1",
-      "team": "team-1",
-      "workspaceId": "ws-a"
+      "projectId": "ws-a",
+      "team": "team-1"
     }
   },
   {
     "forgotten": false,
     "source": {
       "pane": "pane-1",
-      "team": null,
-      "workspaceId": "ws-a"
+      "projectId": "ws-a",
+      "team": null
     }
   },
   {
     "forgotten": false,
     "source": {
       "pane": null,
-      "team": null,
-      "workspaceId": "ws-a"
+      "projectId": "ws-a",
+      "team": null
     }
   }
 ];
@@ -115,7 +115,7 @@ export const refusals: Refusal[] = [
     "path": "/linked"
   },
   {
-    "kind": "workspaceChanged"
+    "kind": "projectChanged"
   },
   {
     "kind": "blankCwd"
@@ -190,8 +190,8 @@ export const replies: Reply[] = [
         "panes": [
           "pane-4"
         ],
-        "team": "team-n",
-        "workspace": null
+        "project": null,
+        "team": "team-n"
       },
       "op": 9
     },
@@ -366,7 +366,7 @@ export const replies: Reply[] = [
     "answer": {
       "kind": "refused",
       "refusal": {
-        "kind": "workspaceChanged"
+        "kind": "projectChanged"
       }
     },
     "kind": "answered"
@@ -697,8 +697,8 @@ export const dues: Due[] = [
         "name": "app",
         "worktreeBaseDir": null
       },
-      "kind": "addWorkspace",
-      "workspace": "ws-a"
+      "kind": "addProject",
+      "project": "ws-a"
     },
     "id": {
       "index": 0,
@@ -714,13 +714,13 @@ export const dues: Due[] = [
         "worktreeBaseDir": null
       },
       "instance": "i",
-      "kind": "applyWorkspaceEdit",
+      "kind": "applyProjectEdit",
+      "project": "ws-a",
       "target": {
         "mark": null,
         "name": "",
         "worktreeBaseDir": null
-      },
-      "workspace": "ws-a"
+      }
     },
     "id": {
       "index": 1,
@@ -751,8 +751,8 @@ export const dues: Due[] = [
           "folderId": "root"
         }
       },
-      "team": "team-n",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-n"
     },
     "id": {
       "index": 2,
@@ -763,8 +763,8 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "retryTeam",
-      "team": "team-n",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-n"
     },
     "id": {
       "index": 3,
@@ -777,8 +777,8 @@ export const dues: Due[] = [
       "branch": "kd/app/2",
       "cwd": "/wt/kd-app-2",
       "kind": "settleTeam",
-      "team": "team-n",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-n"
     },
     "id": {
       "index": 4,
@@ -789,9 +789,9 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "failTeam",
+      "project": "ws-a",
       "reason": "no space",
-      "team": "team-n",
-      "workspace": "ws-a"
+      "team": "team-n"
     },
     "id": {
       "index": 5,
@@ -806,8 +806,8 @@ export const dues: Due[] = [
       },
       "kind": "addPane",
       "pane": "pane-5",
-      "team": "team-1",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-1"
     },
     "id": {
       "index": 6,
@@ -827,7 +827,7 @@ export const dues: Due[] = [
       },
       "kind": "assignSeat",
       "pane": "pane-5",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 7,
@@ -839,9 +839,9 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "movePane",
       "pane": "pane-5",
+      "project": "ws-a",
       "role": "reviewer",
-      "to": "team-r",
-      "workspace": "ws-a"
+      "to": "team-r"
     },
     "id": {
       "index": 8,
@@ -853,7 +853,7 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "removePane",
       "pane": "pane-5",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 9,
@@ -864,8 +864,8 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "removeTeam",
-      "team": "team-n",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-n"
     },
     "id": {
       "index": 10,
@@ -875,8 +875,8 @@ export const dues: Due[] = [
   },
   {
     "cmd": {
-      "kind": "removeWorkspace",
-      "workspace": "ws-a"
+      "kind": "removeProject",
+      "project": "ws-a"
     },
     "id": {
       "index": 11,
@@ -891,7 +891,7 @@ export const dues: Due[] = [
         "pane-1"
       ],
       "park": [],
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 12,
@@ -903,7 +903,7 @@ export const dues: Due[] = [
     "cmd": {
       "disarmOwed": true,
       "kind": "settleArchive",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 13,
@@ -914,7 +914,7 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "clearArchived",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 14,
@@ -927,7 +927,7 @@ export const dues: Due[] = [
       "instance": "ws-a#1",
       "kind": "markStopped",
       "pane": "pane-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 15,
@@ -939,7 +939,7 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "markSuspended",
       "pane": "pane-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 16,
@@ -951,8 +951,8 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "markSuspended",
       "pane": "pane-1",
-      "putBack": true,
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "putBack": true
     },
     "id": {
       "index": 17,
@@ -964,7 +964,7 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "clearSuspended",
       "pane": "pane-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 18,
@@ -987,8 +987,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1000,8 +1000,8 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "deleteTeamTasks",
-      "team": "team-n",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-n"
     },
     "id": {
       "index": 20,
@@ -1012,7 +1012,7 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "forgetBoards",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 21,
@@ -1038,7 +1038,7 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "forgetPaneMail",
       "pane": "pane-5",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 23,
@@ -1064,7 +1064,7 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "retire",
       "pane": "pane-2",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 25,
@@ -1097,8 +1097,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1124,8 +1124,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1150,8 +1150,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1184,8 +1184,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1199,7 +1199,7 @@ export const dues: Due[] = [
       "inPlace": true,
       "kind": "release",
       "pane": "pane-2",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 31,
@@ -1215,7 +1215,7 @@ export const dues: Due[] = [
       },
       "kind": "retire",
       "pane": "pane-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 32,
@@ -1232,7 +1232,7 @@ export const dues: Due[] = [
       "inPlace": true,
       "kind": "release",
       "pane": "pane-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 33,
@@ -1255,8 +1255,8 @@ export const dues: Due[] = [
         "input": 3,
         "instance": "ws-a#1",
         "pane": "pane-1",
-        "run": 2,
-        "workspace": "ws-a"
+        "project": "ws-a",
+        "run": 2
       }
     },
     "id": {
@@ -1272,11 +1272,11 @@ export const dues: Due[] = [
       },
       "kind": "prepareResume",
       "pane": "pane-2",
+      "project": "ws-a",
       "source": {
         "agent": "cli-a",
         "session": "s-1"
-      },
-      "workspace": "ws-a"
+      }
     },
     "id": {
       "index": 35,
@@ -1300,7 +1300,7 @@ export const dues: Due[] = [
       "kind": "reportBinding",
       "op": 3,
       "pane": "pane-6",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 37,
@@ -1312,8 +1312,8 @@ export const dues: Due[] = [
     "cmd": {
       "kind": "worktreeNotDeleted",
       "path": "/wt/kd-app-1",
-      "reason": "busy",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "reason": "busy"
     },
     "id": {
       "index": 38,
@@ -1326,7 +1326,7 @@ export const dues: Due[] = [
       "kind": "worktreeRecovery",
       "partial": false,
       "path": "/wt/kd-app-1",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 39,
@@ -1342,11 +1342,11 @@ export const dues: Due[] = [
       },
       "kind": "fork",
       "pane": "pane-1",
+      "project": "ws-a",
       "source": {
         "agent": "cli-a",
         "session": "s-1"
-      },
-      "workspace": "ws-a"
+      }
     },
     "id": {
       "index": 40,
@@ -1357,7 +1357,7 @@ export const dues: Due[] = [
   {
     "cmd": {
       "kind": "releasePlugins",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 41,
@@ -1396,8 +1396,8 @@ export const dues: Due[] = [
           "input": 3,
           "instance": "ws-a#1",
           "pane": "pane-1",
-          "run": 2,
-          "workspace": "ws-a"
+          "project": "ws-a",
+          "run": 2
         },
         "team": "team-1"
       },
@@ -1420,13 +1420,13 @@ export const dues: Due[] = [
       "folderId": "root",
       "instance": "i",
       "kind": "changeFolder",
+      "project": "ws-a",
       "target": [
         {
           "id": "replacement",
           "path": "/replacement"
         }
-      ],
-      "workspace": "ws-a"
+      ]
     },
     "id": {
       "index": 44,
@@ -1449,7 +1449,7 @@ export const dues: Due[] = [
       "folderId": "notes",
       "instance": "i",
       "kind": "detachFolder",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 45,
@@ -1471,7 +1471,7 @@ export const dues: Due[] = [
       },
       "instance": "i",
       "kind": "addFolder",
-      "workspace": "ws-a"
+      "project": "ws-a"
     },
     "id": {
       "index": 46,
@@ -1493,8 +1493,8 @@ export const dues: Due[] = [
         "cwd": "/wt/kd-app-1",
         "generation": 1
       },
-      "team": "team-1",
-      "workspace": "ws-a"
+      "project": "ws-a",
+      "team": "team-1"
     },
     "id": {
       "index": 47,
@@ -1512,6 +1512,7 @@ export const dues: Due[] = [
         }
       },
       "kind": "moveTeam",
+      "project": "ws-a",
       "team": "team-1",
       "to": {
         "branch": "review",
@@ -1523,8 +1524,7 @@ export const dues: Due[] = [
             "checkout": "1:3"
           }
         }
-      },
-      "workspace": "ws-a"
+      }
     },
     "id": {
       "index": 48,
@@ -1541,7 +1541,7 @@ export const versioned: Versioned = {
         "cmd": {
           "kind": "removePane",
           "pane": "pane-2",
-          "workspace": "ws-a"
+          "project": "ws-a"
         },
         "id": {
           "index": 1,
@@ -1554,8 +1554,8 @@ export const versioned: Versioned = {
       "panes": [
         "pane-2"
       ],
-      "teams": [],
-      "workspaces": []
+      "projects": [],
+      "teams": []
     },
     "gates": {
       "team-1": {
@@ -1586,14 +1586,14 @@ export const versioned: Versioned = {
       "pane-2": "leaving",
       "pane-3": "live"
     },
+    "projects": {
+      "ws-a": "live"
+    },
     "sessionsDown": false,
     "starts": null,
     "teams": {
       "team-1": "live",
       "team-r": "live"
-    },
-    "workspaces": {
-      "ws-a": "live"
     }
   },
   "version": 7
@@ -1616,7 +1616,7 @@ export const starts: StartProjection = {
       "permit": null,
       "run": null,
       "status": {
-        "kind": "workspace-closed"
+        "kind": "project-closed"
       },
       "wakeFailed": null
     },
@@ -1652,7 +1652,7 @@ export const starts: StartProjection = {
       "permit": null,
       "run": null,
       "status": {
-        "kind": "workspace-closed"
+        "kind": "project-closed"
       },
       "wakeFailed": null
     }

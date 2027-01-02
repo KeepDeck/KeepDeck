@@ -3,7 +3,7 @@
 /**
  * A session bound to a pane.
  */
-export type SessionBinding = { agent: string, session: string, workspaceId: string, branch: string | null, 
+export type SessionBinding = { agent: string, session: string, projectId: string, branch: string | null, 
 /**
  * Unix ms; none when its time cannot be read.
  */

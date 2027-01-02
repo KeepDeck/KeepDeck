@@ -2,9 +2,9 @@
 import type { Dir } from "./Dir";
 import type { LaunchOwner } from "./LaunchOwner";
 import type { LaunchPlace } from "./LaunchPlace";
-import type { WorkspaceId } from "./WorkspaceId";
+import type { ProjectId } from "./ProjectId";
 
 /**
  * A lease asked for.
  */
-export type LeaseAsk = { "kind": "launch", workspace: WorkspaceId, owner: LaunchOwner, dir: Dir | null, } | { "kind": "project", workspace: WorkspaceId, plugin: string, place: LaunchPlace, dir: Dir, } | { "kind": "arm", workspace: WorkspaceId, dir: Dir, };
+export type LeaseAsk = { "kind": "launch", project: ProjectId, owner: LaunchOwner, dir: Dir | null, } | { "kind": "project", project: ProjectId, plugin: string, place: LaunchPlace, dir: Dir, } | { "kind": "arm", project: ProjectId, dir: Dir, };

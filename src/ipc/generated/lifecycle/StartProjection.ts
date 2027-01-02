@@ -15,6 +15,6 @@ export type StartProjection = {
 page: number, seq: number, teams: { [key in TeamId]: TeamControls }, 
 /**
  * Teams with a member confirmed running in this snapshot, including
- * workspaces off screen. Activity and previous turns have no say.
+ * projects off screen. Activity and previous turns have no say.
  */
 runningTeams: { [key in TeamId]: Array<PaneId> }, panes: { [key in PaneId]: StartView }, };

@@ -7,12 +7,12 @@ import type { MissingBinding } from "./MissingBinding";
 import type { Operations } from "./Operations";
 import type { PaneId } from "./PaneId";
 import type { PanePhase } from "./PanePhase";
+import type { ProjectId } from "./ProjectId";
+import type { ProjectPhase } from "./ProjectPhase";
 import type { StartProjection } from "./StartProjection";
 import type { TeamGates } from "./TeamGates";
 import type { TeamId } from "./TeamId";
 import type { TeamPhase } from "./TeamPhase";
-import type { WorkspaceId } from "./WorkspaceId";
-import type { WorkspacePhase } from "./WorkspacePhase";
 
 export type Snapshot = { 
 /**
@@ -24,9 +24,9 @@ page: number,
  */
 open: boolean, migration?: DeckMigration, missingBindings?: Array<MissingBinding>, 
 /**
- * These operations outlive the workspace rows.
+ * These operations outlive the project rows.
  */
-closeFailures?: Array<CloseFailure>, sessionsDown: boolean, forgotten: Forgotten, workspaces: { [key in WorkspaceId]: WorkspacePhase }, teams: { [key in TeamId]: TeamPhase }, gates: { [key in TeamId]: TeamGates }, panes: { [key in PaneId]: PanePhase }, 
+closeFailures?: Array<CloseFailure>, sessionsDown: boolean, forgotten: Forgotten, projects: { [key in ProjectId]: ProjectPhase }, teams: { [key in TeamId]: TeamPhase }, gates: { [key in TeamId]: TeamGates }, panes: { [key in PaneId]: PanePhase }, 
 /**
  * Commands owed to owners, in order.
  */

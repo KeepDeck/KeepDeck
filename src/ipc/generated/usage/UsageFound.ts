@@ -19,4 +19,4 @@ comparisonOfAll: UsageComparison | null, } | { "kind": "groups", groups: Array<U
  * Whether the ledger holds a time before this one to compare with.
  * A single group may have nothing to be compared with even so.
  */
-comparable: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "window", step: UsageStepLength, steps: Array<UsageWindowStep>, } | { "kind": "menu", workspaces: Array<UsageMenuLine>, sum: UsageSum, } | { "kind": "streak", days: number | null, } | { "kind": "awards", awards: UsageAwards | null, };
+comparable: boolean, } | { "kind": "timeline", steps: Array<UsageStep>, } | { "kind": "rhythm" } & UsageRhythm | { "kind": "window", step: UsageStepLength, steps: Array<UsageWindowStep>, } | { "kind": "menu", projects: Array<UsageMenuLine>, sum: UsageSum, } | { "kind": "streak", days: number | null, } | { "kind": "awards", awards: UsageAwards | null, };

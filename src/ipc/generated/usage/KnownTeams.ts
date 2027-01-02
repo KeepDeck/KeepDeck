@@ -8,9 +8,9 @@ import type { ReadSessionJournal } from "./ReadSessionJournal";
  */
 export type KnownTeams = { deck: DeckRead, 
 /**
- * The name each of its workspaces has now, by id.
+ * The name each of its projects has now, by id.
  */
-workspaces: { [key in string]: string }, 
+projects: { [key in string]: string }, 
 /**
  * None when the file could not be read.
  */

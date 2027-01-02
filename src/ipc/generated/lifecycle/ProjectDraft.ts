@@ -5,4 +5,4 @@ import type { ProjectFolder } from "./ProjectFolder";
 /**
  * One complete project.
  */
-export type WorkspaceDraft = { name: string, worktreeBaseDir: Dir | null, folders: Array<ProjectFolder>, };
+export type ProjectDraft = { name: string, worktreeBaseDir: Dir | null, folders: Array<ProjectFolder>, };

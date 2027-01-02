@@ -3,7 +3,7 @@
 /**
  * The assignment seen at the gesture can only narrow the native grant.
  */
-export type PreviewTarget = { workspace: string, instance: string, team: string | null, assignedAt: number, 
+export type PreviewTarget = { project: string, instance: string, team: string | null, assignedAt: number, 
 /**
  * The directory of a pane whose team has moved on. Absent for project
  * folders and for teams, and in requests written before it existed.

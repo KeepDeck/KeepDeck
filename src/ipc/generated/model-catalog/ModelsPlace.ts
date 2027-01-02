@@ -3,4 +3,4 @@
 /**
  * Where the models are asked for.
  */
-export type ModelsPlace = { agent: string, workspace: { id: string, instance: string, }, cwd: string, };
+export type ModelsPlace = { agent: string, project: { id: string, instance: string, }, cwd: string, };

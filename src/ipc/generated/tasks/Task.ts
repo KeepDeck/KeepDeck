@@ -47,7 +47,7 @@ assignee: string | null,
  */
 author: string,
 /**
- * Artifact ids of this workspace.
+ * Artifact ids of this project.
  */
 artifacts: Array<string>,
 /**

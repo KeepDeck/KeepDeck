@@ -5,9 +5,9 @@ import type { FolderChangeSource } from "./FolderChangeSource";
 import type { FolderUser } from "./FolderUser";
 import type { LinkedKey } from "./LinkedKey";
 import type { ProjectFolder } from "./ProjectFolder";
-import type { WorkspaceId } from "./WorkspaceId";
+import type { ProjectId } from "./ProjectId";
 
-export type FolderChangePlan = { page: number, seq: number, workspace: WorkspaceId, instance: string, from: ProjectFolder, 
+export type FolderChangePlan = { page: number, seq: number, project: ProjectId, instance: string, from: ProjectFolder, 
 /**
  * Legacy bindings may have neither directory nor repository stamps.
  */

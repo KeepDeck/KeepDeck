@@ -3,4 +3,4 @@
 /**
  * How far an address may reach.
  */
-export type Reach = "workspace" | "deck";
+export type Reach = "project" | "deck";

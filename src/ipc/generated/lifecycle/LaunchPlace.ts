@@ -7,6 +7,6 @@ import type { PlaceAt } from "./PlaceAt";
  */
 export type LaunchPlace = { 
 /**
- * The workspace's lifetime on the page.
+ * The project's lifetime on the page.
  */
 instance: string, at: PlaceAt, };

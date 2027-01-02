@@ -10,7 +10,7 @@ import type { PaneId } from "./PaneId";
  */
 export type Consent = { 
 /**
- * The agents the dialog showed it ends. A disband or a workspace close
+ * The agents the dialog showed it ends. A disband or a project close
  * that would now end one more is asked again.
  */
 stops: Array<PaneId>, 

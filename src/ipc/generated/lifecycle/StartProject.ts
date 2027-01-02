@@ -5,10 +5,10 @@ import type { StartFolder } from "./StartFolder";
 import type { TeamId } from "./TeamId";
 
 /**
- * Identity of one stay of a workspace on the page. Kept only for this page
+ * Identity of one stay of a project on the page. Kept only for this page
  * lifetime, including when two moves are sent as one update.
  */
-export type StartWorkspace = { archived?: boolean, instance: string, 
+export type StartProject = { archived?: boolean, instance: string, 
 /**
  * Moves when it is opened, archived or restored, never with a folder.
  */

@@ -2,6 +2,6 @@
 import type { Member } from "./Member";
 
 /**
- * One workspace's teams and the members who sit on them.
+ * One project's teams and the members who sit on them.
  */
 export type Bench = { id: string, teams: Array<string>, members: Array<Member>, };

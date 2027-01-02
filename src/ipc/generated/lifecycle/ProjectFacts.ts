@@ -2,10 +2,10 @@
 import type { Dir } from "./Dir";
 import type { PaneFacts } from "./PaneFacts";
 import type { ProjectFolder } from "./ProjectFolder";
+import type { ProjectId } from "./ProjectId";
 import type { TeamFacts } from "./TeamFacts";
-import type { WorkspaceId } from "./WorkspaceId";
 
-export type WorkspaceFacts = { id: WorkspaceId, name: string, mark: string | null, 
+export type ProjectFacts = { id: ProjectId, name: string, mark: string | null, 
 /**
  * The folders attached to the project, possibly none. Each is found by
  * its id or its path: no place in the list means anything.

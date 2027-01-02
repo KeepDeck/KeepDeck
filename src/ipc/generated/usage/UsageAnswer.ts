@@ -14,7 +14,7 @@ first: CalendarDate, last: CalendarDate,
  */
 week: UsageWeek | null, 
 /**
- * Whether there was any usage then, in the workspace asked for: one that
+ * Whether there was any usage then, in the project asked for: one that
  * counted no tokens is some.
  */
 used: boolean, found: UsageFound, };

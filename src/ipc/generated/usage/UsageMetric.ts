@@ -3,4 +3,4 @@
 /**
  * What a ladder counts.
  */
-export type UsageMetric = "tokens" | "outputTokens" | "cacheTokens" | "sessions" | "spendUsd" | "dayTokens" | "daySessions" | "dayProviders" | "sessionTokens" | "sessionTurns" | "sessionHours" | "sessionSpendUsd" | "streakDays" | "providers" | "models" | "workspaces";
+export type UsageMetric = "tokens" | "outputTokens" | "cacheTokens" | "sessions" | "spendUsd" | "dayTokens" | "daySessions" | "dayProviders" | "sessionTokens" | "sessionTurns" | "sessionHours" | "sessionSpendUsd" | "streakDays" | "providers" | "models" | "projects";
