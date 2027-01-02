@@ -180,29 +180,38 @@
   max-width: 44%;
 }
 
-/* A fixed share, so the path beside it wraps alike before and after. */
-.team-place__git {
-  position: relative;
-  align-self: stretch;
+/* Its one-line words must not widen the form that cuts them. */
+.team-place__head {
+  contain: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-place__title,
+.team-place__head .team-place__holders,
+.team-place__head .team-place__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status keeps its words the longest; the branch has what is left. */
+.team-place__head .team-place__holders {
   flex: none;
-  width: 40%;
+  max-width: 65%;
 }
 
-/* Out of the flow: it never makes the row taller, and scrolls instead. */
-.team-place__git-scroll {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
+.team-place__head .team-place__branch {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: 4em;
 }
 
-.team-place__git-facts {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  margin-block: auto;
+.team-place__unseen {
+  visibility: hidden;
 }
 
 .team-place__labelled {
@@ -217,6 +226,18 @@
   flex: none;
   width: 13px;
   height: 13px;
+}
+
+/* Over the button's own words, which keep its size and its name. */
+.team-place__busy {
+  position: relative;
+  color: transparent;
+}
+
+.team-place__busy .team-place__spinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 
 .team-place__labelled .team-place__spinner {

@@ -74,9 +74,16 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
       )}
       {view.note && <Note note={view.note} />}
       <div className="team-place__acts">
-        <button type="button" ref={chooseRef} className="form__dir-btn" onClick={() => void place.chooseFolder()}>
+        <button
+          type="button"
+          ref={chooseRef}
+          className={`form__dir-btn${view.checking ? " team-place__busy" : ""}`}
+          onClick={() => void place.chooseFolder()}
+        >
           {PLACE_WORDS.chooseFolder}
+          {view.checking && <span className="team-place__spinner" aria-hidden />}
         </button>
+        {view.checking && <Said words={view.checking} />}
         {view.repositories.length > 0 && (
           <button type="button" className="form__dir-btn" aria-pressed={view.making} onClick={place.createTree}>
             {PLACE_WORDS.createWorktree}
@@ -157,7 +164,10 @@ function Said({ words }: { words: string }) {
 
 function Note({ note }: { note: PlaceNote }) {
   return (
-    <p className={note.alert ? "team-place__error" : "team-place__note"} role={note.alert ? "alert" : "status"}>
+    <p
+      className={`${note.alert ? "team-place__error" : "team-place__note"}${note.unseen ? " team-place__unseen" : ""}`}
+      role={note.unseen ? undefined : note.alert ? "alert" : "status"}
+    >
       {note.text}
     </p>
   );
@@ -189,28 +199,23 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
   );
 }
 
-/** The branch and the holders have a column of their own, there from the start
- * and as tall as what stands beside it: what arrives later moves nothing. */
+/** The branch and the holders share the name's line, which is there from the
+ * start, so what arrives later changes neither the row's height nor how its
+ * path wraps. What is cut there is whole on hover and to a screen reader. */
 function PlaceSummary({ row }: { row: PlaceRow }) {
+  const title = row.of ? `${row.name} · ${row.of}` : row.name;
   return (
-    <>
-      <span className="team-place__where">
-        <span>
+    <span className="team-place__where">
+      <span className="team-place__head">
+        <span className="team-place__title" title={title}>
           {row.name}
           {row.of && <span className="team-place__of"> · {row.of}</span>}
         </span>
-        <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
+        {row.holders && <span className="team-place__holders" title={row.holders}>{row.holders}</span>}
+        {(row.reading || row.branch) && <Branch name={row.branch} reading={row.reading !== null} />}
       </span>
-      {/* Said in full on hover, when a narrow form has to scroll it. */}
-      <span className="team-place__git" title={[row.branch, row.holders].filter(Boolean).join("\n") || undefined}>
-        <span className="team-place__git-scroll">
-          <span className="team-place__git-facts">
-            {row.reading ? <Branch name={row.branch} reading /> : row.branch && <Branch name={row.branch} />}
-            {row.holders && <span className="team-place__holders">{row.holders}</span>}
-          </span>
-        </span>
-      </span>
-    </>
+      <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
+    </span>
   );
 }
 
@@ -219,7 +224,7 @@ function Branch({ name, reading = false }: { name: string | null; reading?: bool
   return (
     <span className="team-place__branch">
       {reading ? <span className="team-place__spinner" aria-hidden /> : <GitBranchIcon />}
-      {name}
+      <span className="team-place__name" title={name ?? undefined}>{name}</span>
     </span>
   );
 }

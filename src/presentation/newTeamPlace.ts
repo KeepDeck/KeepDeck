@@ -215,7 +215,7 @@ export type Picked =
    * repository list the same worktree. */
   | { kind: "tree"; folderId: string; tree: PickedTree }
   /** From the system's dialog. `ask` tells it from an earlier choice. */
-  | { kind: "chosen"; path: string; ask: number }
+  | { kind: "chosen"; path: string; ask: number; fromNone?: boolean }
   /** The worktree described by [`TreeDraft`]. */
   | { kind: "new" };
 
@@ -415,6 +415,8 @@ export interface PlaceRow {
 export interface PlaceNote {
   text: string;
   alert: boolean;
+  /** No longer said: it only keeps its place, so nothing below moves. */
+  unseen?: boolean;
 }
 
 export interface PlaceGroup {
@@ -427,6 +429,9 @@ export interface PlaceView {
   groups: PlaceGroup[];
   /** About the choice as a whole. */
   note: PlaceNote | null;
+  /** Said while the folder from the system's dialog is checked: it has no row
+   * to show it yet. */
+  checking: string | null;
   /** The project folder the picked directory belongs to. */
   pickedIn: string | null;
   /** The folders a worktree can be made from. `current` names one by itself,
@@ -557,6 +562,7 @@ export function placeView(
   const view: PlaceView = {
     groups,
     note: null,
+    checking: null,
     pickedIn: picked && "folderId" in picked ? picked.folderId : found?.folderId ?? null,
     repositories,
     making: picked?.kind === "new",
@@ -584,7 +590,13 @@ export function placeView(
       return { ...view, location: sendable ? { kind: "existing", folderId: picked.folderId, ...picked.tree } : null };
     }
     case "chosen": {
-      if (!answer) return { ...view, note: said(PLACE_WORDS.checkingFolder(picked.path)) };
+      if (!answer) {
+        // With nothing picked before, the line asking for a choice keeps its
+        // place until the chosen folder has its row.
+        const empty = moving ? PLACE_WORDS.noFoldersToMove : PLACE_WORDS.noFolders;
+        const asked = said(folders.length ? PLACE_WORDS.unpicked : empty);
+        return { ...view, checking: PLACE_WORDS.checkingFolder(picked.path), note: picked.fromNone ? { ...asked, unseen: true } : null };
+      }
       if (answer.kind !== "ready") return { ...view, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
       const { checked, users } = answer;
       const listed = groups.some(({ folder, trees }) => folder.picked || trees.some((row) => row.picked));
@@ -609,7 +621,7 @@ export function placeView(
       }
       return {
         ...view,
-        note: attach && !addedFolder && !sending ? said(PLACE_WORDS.attaches) : null,
+        note: attach && (sending || !addedFolder) ? { ...said(PLACE_WORDS.attaches), unseen: sending } : null,
         location: stays(checked.cwd) ? null : { kind: "checked", checked, users },
       };
     }
