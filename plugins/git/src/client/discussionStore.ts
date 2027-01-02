@@ -270,8 +270,8 @@ export function createBranchDiscussions(
     kept = next;
   }
 
-  async function read(from: Pick<List, "of" | "openOnly">, page?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace }) {
-    const answer = await ask({ kind: "discussions", of: from.of, openOnly: from.openOnly, ...page });
+  async function read({ of, openOnly }: Pick<List, "of" | "openOnly">, from?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace }) {
+    const answer = await ask({ kind: "discussions", of, openOnly, from });
     if (!answer) return;
     if (!answer.ok) return { failure: answer.error };
     const { result } = answer;

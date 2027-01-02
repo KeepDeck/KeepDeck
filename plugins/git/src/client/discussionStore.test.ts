@@ -22,7 +22,9 @@ function host(threads: number, replies: number) {
     const totals = { open: state.threads, revision: state.revision };
     if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...totals } };
     if (action.kind === "discussions") {
-      const { of, after, before } = action;
+      const { of, from } = action;
+      const after = from && "after" in from ? from.after : undefined;
+      const before = from && "before" in from ? from.before : undefined;
       const place = after ?? before;
       if (place && place.revision !== state.revision) return { ok: false, error: "conflict" };
       const all = of.kind === "threads" ? of.threads.map(({ at }) => at) : Array.from({ length: state.threads }, (_, index) => index + 1);

@@ -135,7 +135,11 @@ function QuotedThread({ store, view, item, snapshot, copy, actions, answer, seat
   const { root } = item.thread;
   const { anchor } = root.revision;
   const shown = replies ? replies.first + replies.rows.length - 1 : 0;
-  const load = (text: string, read: () => void) => <Button size="sm" variant="ghost" onClick={() => { if (!replies?.reading) read(); }}>
+  // No room beside what the diff shows: these replies can only be replaced.
+  const load = (side: "earlier" | "later", count: number) => replies?.full === side
+    ? press(`Go to ${side} replies`, () => store.openReplies(picked, side === "earlier" ? replies.first - 1 : shown + 1))
+    : press(`Load ${side} replies · ${count}`, () => store.moreReplies(picked, side));
+  const press = (text: string, read: () => void) => <Button size="sm" variant="ghost" onClick={() => { if (!replies?.reading) read(); }}>
     {replies?.reading ? "Loading replies…" : text}</Button>;
   return <article className="kdg-stream-discussion">
     <div className="kdg-review-row">
@@ -149,10 +153,10 @@ function QuotedThread({ store, view, item, snapshot, copy, actions, answer, seat
     <BranchPost post={root} seats={seats} panes={panes} copy={copy} />
     <div className="kdg-review-row">{actions(item)}</div>
     {replies?.rows.length ? <>
-      {replies.first > 1 && load(`Load earlier replies · ${replies.first - 1}`, () => store.moreReplies(picked, "earlier"))}
+      {replies.first > 1 && load("earlier", replies.first - 1)}
       {replies.rows.map(post => <BranchPost key={post.revision.message.messageId} post={post} seats={seats} panes={panes} copy={copy} />)}
-      {replies.more && load(`Load later replies · ${Math.max(item.replies - shown, 1)}`, () => store.moreReplies(picked, "later"))}
-    </> : item.replies > 0 && load("Load replies", () => store.openReplies(picked))}
+      {replies.more && load("later", Math.max(item.replies - shown, 1))}
+    </> : item.replies > 0 && press("Load replies", () => store.openReplies(picked))}
     {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
     {answer(item)}
   </article>;
