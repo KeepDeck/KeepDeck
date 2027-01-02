@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
+import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewRound, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
@@ -103,7 +103,7 @@ function rememberCaret(input: BranchInput, node: HTMLTextAreaElement) {
 export function BranchEditor({ input, model, copy, done, post }: {
   input: BranchInput; model: BranchReviewModel; copy: CopyReviewText; done(draft?: ReviewDraft): void;
   /** Publish the reply at once in place of saving a draft. */
-  post?: { enabled: boolean; done(): void };
+  post?: { latest: ReviewRound; done(): void };
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState(input.body);
@@ -131,12 +131,12 @@ export function BranchEditor({ input, model, copy, done, post }: {
     };
   }, [input]);
 
-  const ready = (post ? post.enabled : canSave) && !!body.trim() && !tooLong;
+  const ready = (post ? model.canPost(input, post.latest) : canSave) && !!body.trim() && !tooLong;
   const sending = state.savingInput === input.id;
   const failure = post && state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
   function submit() {
     if (!ready) return;
-    if (post) void model.post(input)?.then(sent => { if (sent) post.done(); });
+    if (post) void model.post(input, post.latest)?.then(sent => { if (sent) post.done(); });
     else void model.save(input)?.then(draft => { if (draft) done(draft); });
   }
 
@@ -165,7 +165,7 @@ export function BranchEditor({ input, model, copy, done, post }: {
       <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
       <Button size="sm" variant="ghost" disabled={state.loading || pending || discarding}
         onClick={() => { void model.discard(input).then(discarded => { if (discarded) done(); }); }}>
-        {input.posting ? "Keep as draft" : input.edit ? "Cancel edit" : "Discard input"}
+        {input.posting && input.edit ? "Keep as draft" : input.edit ? "Cancel edit" : "Discard input"}
       </Button>
     </div>
   </fieldset>;

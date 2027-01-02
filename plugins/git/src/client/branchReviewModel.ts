@@ -24,7 +24,9 @@ type Input = {
   restored?: boolean;
   repositioned?: true;
   discardRequested?: true;
-  /** A reply saved as the draft in `edit` and not known to be published. */
+  /** Post reply was asked for and its outcome is not known yet. The reply
+   * stays here, with its keys, whatever the recovery on disk says. Once
+   * `edit` is set the host holds it as that draft. */
   posting?: true;
   /** Its field had the focus when the list let it go. */
   focused?: boolean;
@@ -115,7 +117,7 @@ export class BranchReviewInputs {
     const disk = new Map(items.map(item => [item.id, item]));
     const retired: string[] = [];
     const retained = this.entries.filter(input => {
-      if (input.checkout !== checkout || (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id)) return true;
+      if (input.checkout !== checkout || input.posting || (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id)) return true;
       retired.push(input.id);
       return false;
     });
@@ -520,8 +522,12 @@ export function createBranchReview(
     return !input.location && input.checkout === checkout && input.comparison === comparison && input.snapshot === state.snapshot;
   }
 
-  function canPost(input: BranchInput) {
-    return canReply() && replyHere(input) && hasInput(input) && !input.discardRequested && (!input.edit || !!input.posting);
+  /** `round` is the review's latest. Once sent, a reply may be asked about
+   * after that changed: the host answers for the same keys first, and never
+   * takes a new reply for an old round. */
+  function canPost(input: BranchInput, round: ReviewRound) {
+    return canReply() && replyHere(input) && hasInput(input) && !input.discardRequested &&
+      (!!input.posting || (!input.edit && sameRound(input.round, round)));
   }
 
   function canRetryPublication() {
@@ -707,25 +713,28 @@ export function createBranchReview(
   /** Publish one reply in its own review and round. The host takes a saved
    * draft, so this is two steps with keys of their own: a retry after either
    * repeats it, and a reply is never published twice. */
-  function post(input: BranchInput) {
-    if (!canPost(input) || !replyHere(input) || !input.body.trim() || new TextEncoder().encode(input.body).length > 64 * 1024) return;
+  function post(input: BranchInput, latest: ReviewRound) {
+    if (!canPost(input, latest) || !replyHere(input) || !input.body.trim() || new TextEncoder().encode(input.body).length > 64 * 1024) return;
     const { id, round, threadId, body } = input;
     return run(epoch => {
       set({ savingInput: id });
       return store.save(async () => {
-        if (!input.posting) {
+        if (!input.edit) {
+          input.posting = true;
           const action = attempts.drafts.get(id) ?? { kind: "replyDraft", current: round, threadId, body, key: "branch-input/" + id } as const;
           const result = await request(epoch, action, undefined, input);
           if (active !== epoch) return;
           if (result?.kind !== "draft") {
             const error = state.draftFailure?.error;
-            if (error && error !== "unavailable" && error !== "denied") attempts.drafts.delete(id);
+            if (error && error !== "unavailable" && error !== "denied") {
+              attempts.drafts.delete(id);
+              input.posting = undefined;
+            }
             return;
           }
           const { message, version } = result.draft;
           attempts.drafts.delete(id);
           // The text is in the draft now and no longer in the recovery.
-          input.posting = true;
           input.edit = { message, version };
           input.storage = undefined;
         }
@@ -1042,7 +1051,7 @@ export function createBranchReview(
   }
 
   async function discard(input: BranchInput) {
-    if (input.posting) {
+    if (input.posting && input.edit) {
       // Its text stays in the saved draft, which the next reading lists.
       if (!hasInput(input) || state.loading) return false;
       inputs.forget(input.id);
