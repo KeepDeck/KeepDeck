@@ -57,12 +57,29 @@ pub(super) fn read(
     counts: &Mutex<Counts>,
 ) -> Result<Facts> {
     let uid = ask.review;
+    // A link to one thread reads that thread and nothing beside it. Ask for
+    // the exact recipient again on every page. Its decisions are numbered by
+    // the thread's version, so that is where they end, not at their count in
+    // the whole review.
+    let linked_thread = match ask.slice {
+        Slice::Publication { publication_id } => tx
+            .query_row(
+                "SELECT b.thread FROM notices n JOIN notice_batches b ON b.id=n.publication
+                  WHERE n.recipient=?1 AND b.id=?2 AND b.review=?3 AND b.thread IS NOT NULL",
+                params![scope.author, publication_id, uid],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?,
+        _ => None,
+    };
     let header = tx
         .query_row(
             "SELECT n.number,(SELECT max(number) FROM rounds WHERE review=r.uid),
                     a.assignment_uuid,a.epoch,
                     (SELECT max(visible_at) FROM messages WHERE review=r.uid AND visible_at IS NOT NULL),
-                    coalesce(?4,(SELECT count(*) FROM decisions WHERE review=r.uid)),
+                    CASE WHEN ?4 IS NOT NULL THEN ?4
+                    WHEN ?5 IS NULL THEN (SELECT count(*) FROM decisions WHERE review=r.uid)
+                    ELSE (SELECT coalesce(max(version),0) FROM decisions WHERE review=r.uid AND thread=?5) END,
                     n.pair
                FROM public_reviews n JOIN reviews r ON r.uid=n.review
                LEFT JOIN review_assignments a ON a.review=n.review
@@ -71,7 +88,8 @@ pub(super) fn read(
                 scope.target.resource.workspace,
                 scope.source,
                 uid,
-                ask.until.map(|mark| mark.decision)
+                ask.until.map(|mark| mark.decision),
+                linked_thread
             ],
             |row| {
                 let assignment_uuid = row.get(2)?;
@@ -96,19 +114,6 @@ pub(super) fn read(
         .optional()?;
     let Some((number, home, assignment, now)) = header else {
         return Ok(Facts::Missing);
-    };
-    // A link to one thread reads that thread and nothing beside it. Ask for
-    // the exact recipient again on every page.
-    let linked_thread = match ask.slice {
-        Slice::Publication { publication_id } => tx
-            .query_row(
-                "SELECT b.thread FROM notices n JOIN notice_batches b ON b.id=n.publication
-                  WHERE n.recipient=?1 AND b.id=?2 AND b.review=?3 AND b.thread IS NOT NULL",
-                params![scope.author, publication_id, uid],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?,
-        _ => None,
     };
     let asked_thread = linked_thread
         .clone()

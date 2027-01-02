@@ -1056,14 +1056,19 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
     const round = { reviewUid: "review-2", number: 1 };
     const panel = () => present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "question to an agent");
     const question = () => present(panel().querySelector("textarea"), "question");
-    await click("Ask agent…", second());
-    await act(async () => {
+    const typeQuestion = () => act(async () => {
       setValue.call(question(), "Is this enough?");
       question().dispatchEvent(new Event("input", { bubbles: true }));
     });
+    await click("Ask agent…", second());
+    await typeQuestion();
     await click("Close notification", panel());
     await click("Ask agent…", second());
     expect(question().value).toBe("Is this enough?");
+    await click("Cancel", panel());
+    await click("Ask agent…", second());
+    expect(question().value).toBe("");
+    await typeQuestion();
     for (const name of ["lead · Artem · Git plugin", "reviewer · Mira · Git plugin"]) {
       await click("Find people", panel());
       await click(name, panel());

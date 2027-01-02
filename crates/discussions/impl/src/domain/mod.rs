@@ -592,7 +592,8 @@ fn valid(operation: &Operation) -> bool {
             } => {
                 matches!(target.presentation, Presentation::Unavailable)
                     && valid_round(current)
-                    && thread_id.as_ref().is_none_or(|id| !id.is_empty())
+                    // A question about one thread is for one agent.
+                    && thread_id.as_ref().is_none_or(|id| !id.is_empty() && recipients.len() == 1)
                     && !key.is_empty()
                     && !recipients.is_empty()
                     && storage::bounded(request)

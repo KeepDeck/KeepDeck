@@ -55,8 +55,8 @@ export type ReviewView = {
   threads?: ThreadReading;
   /** Reasons for a return begun and not sent. */
   reasons?: Map<ThreadKey, string>;
-  /** Questions to an agent not sent yet. */
-  questions?: Map<ThreadKey, string>;
+  /** Questions to an agent not sent yet, by review, round and thread. */
+  questions?: Map<string, string>;
   arrive?: Arrival;
 };
 /** A discussion to open in another comparison: one to decide on there, or
@@ -178,7 +178,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const threadStops = useRef(new Map<ThreadKey, ReplyStop>());
   // The list takes rows off the page, and another comparison all of it.
   const [returnReasons] = useState(() => view.reasons ?? new Map<ThreadKey, string>());
-  const [questions] = useState(() => view.questions ?? new Map<ThreadKey, string>());
+  const [questions] = useState(() => view.questions ?? new Map<string, string>());
   const retained = useRef("[]");
   const openKeys = useRef<ThreadKey[]>([]);
   // The replies asked for, and whether the keyboard is at the button for them.
@@ -961,8 +961,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   function askButton(thread: ReviewThread, of?: ReviewSummary) {
     if (recorded || !of) return null;
     const { threadId } = thread.root.revision;
-    const key = threadKey(of.current.reviewUid, threadId);
-    return <BranchReviewNotify key={"ask/" + key} round={of.current} current={thread.status === "closed" ? undefined : of} threadId={threadId}
+    // A question is not carried over to another round.
+    const key = JSON.stringify([of.current.reviewUid, of.current.number, threadId]);
+    return <BranchReviewNotify key={"ask/" + threadKey(of.current.reviewUid, threadId)} round={of.current} current={thread.status === "closed" ? undefined : of} threadId={threadId}
       kept={() => questions.get(key)} keep={text => { if (text) keepRecent(questions, key, text); else questions.delete(key); }}
       notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />;
   }

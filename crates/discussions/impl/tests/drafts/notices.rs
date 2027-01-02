@@ -675,8 +675,8 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
 fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_later() {
     use super::anchors::{anchored, git, selection};
     use super::publication::{publish, receipt};
-    use super::rounds::reply;
-    use keepdeck_discussions_api::{Given, Mark, ReviewRound, Slice, Talk};
+    use super::rounds::{reply, transition};
+    use keepdeck_discussions_api::{Given, Mark, ReviewRound, Slice, Talk, ThreadAction};
 
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -724,6 +724,11 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
         run(Subject::User, &stored, ask(&private)),
         Err(Failure::Missing)
     );
+    let mut both = ask(&asked);
+    if let Request::Notify { recipients, .. } = &mut both {
+        recipients.push(member(SECOND));
+    }
+    assert_eq!(run(Subject::User, &stored, both), Err(Failure::Invalid));
     let Reply::Notification { id } = run(Subject::User, &stored, ask(&asked)).unwrap() else {
         panic!()
     };
@@ -763,6 +768,18 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
         until,
         room: 1,
     };
+    // The decisions of the other thread say nothing of where this one ends.
+    let decide = |root, key| {
+        let mut request = transition(root, 1, 0, key, ThreadAction::Ready, "");
+        if let Request::Transition {
+            assignment_epoch, ..
+        } = &mut request
+        {
+            *assignment_epoch = None;
+        }
+        request
+    };
+    run(Subject::User, &git(), decide(&beside, "beside-ready")).unwrap();
     let mut read: Vec<Talk> = Vec::new();
     loop {
         let (after, until) = read.last().map_or((Given::default(), None), |part: &Talk| {
@@ -782,7 +799,20 @@ fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_
         if !more {
             break;
         }
+        if read.len() == 1 {
+            run(Subject::User, &git(), decide(&asked, "asked-ready")).unwrap();
+        }
     }
+    // A decision made while it was read waits for the link to be opened again.
+    assert!(read.iter().all(|part| part.decisions.is_empty()));
+    let mut again = open(Given::default(), None);
+    if let Request::Talk { room, .. } = &mut again {
+        *room = 1000;
+    }
+    let Reply::Talk(again) = run(agent(FIRST), &stored, again).unwrap() else {
+        panic!()
+    };
+    assert_eq!(again.decisions.len(), 1);
     let said: Vec<_> = read.iter().flat_map(|part| &part.messages).collect();
     assert_eq!(
         said.iter().map(|s| &s.message.revision).collect::<Vec<_>>(),
