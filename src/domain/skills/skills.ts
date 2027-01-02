@@ -77,7 +77,7 @@ export const skillScopeKey = (scope: SkillScope): string =>
     ? "global"
     : scope.kind === "bundled"
       ? "bundled"
-      : `ws:${scope.projectId}`;
+      : `project:${scope.projectId}`;
 
 /** The naming rule in words, for whoever has to explain a refusal. Here beside
  * the regex because three surfaces were each describing it from memory and all

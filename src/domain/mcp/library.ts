@@ -41,7 +41,7 @@ export function mcpScopeOf(stored: {
 
 /** A scope as a stable string — for a React key, a map key, a log line. */
 export const mcpScopeKey = (scope: McpScope): string =>
-  scope.kind === "global" ? "global" : `ws:${scope.projectId}`;
+  scope.kind === "global" ? "global" : `project:${scope.projectId}`;
 
 /** Which server a caller means: a library, and a name within it. */
 export interface McpServerRef {
