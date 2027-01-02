@@ -80,14 +80,12 @@ export interface RowContext {
   shown: readonly ShownTeam[];
 }
 
-/** How far the tasks right under one have come, as a count and a bar: done of
- * the work it counts (cancelled work is not counted). It is the one sign that
- * a task has others under it. */
+/** The completion count and status breakdown of direct subtasks.
+ * Both exclude cancelled work. */
 export interface SubtasksProgress {
   /** `2/5`. */
   count: string;
-  /** The bar: what is done, its share of the counted work, as the count
-   * says it; nothing done, no part. */
+  /** Each coloured status takes its share. Unstarted work leaves the track bare. */
   parts: StatusBarPart[];
   /** `2 of 5 tasks done — 1 review, 1 to do`, for a reader. */
   label: string;
@@ -102,21 +100,27 @@ export interface SubtasksProgress {
  * listed on its card: what is under way first, the closest to done at the
  * head of it, and what is stuck before what is not begun. */
 export const SUBTASKS_ORDER: readonly TaskStatus[] = ["review", "in-progress", "blocked", "todo", "backlog"];
+const BAR_ORDER: readonly TaskStatus[] = ["done", ...SUBTASKS_ORDER];
 
-/** That of one task, as the board publishes how its subtasks stand; null for
- * one that has none: the one place that says which has, and that adds up the
- * work it counts, done and open. The bar paints
- * what is done and nothing else; where the rest stands is said in words. */
+/** The card and compact bars share the same order and denominator. */
 export function progressOf({ epicTasks }: { epicTasks: Pick<EpicTasks, "counts" | "progress"> | null }): SubtasksProgress | null {
   if (epicTasks === null) return null;
   const { counts, progress: { done, open } } = epicTasks;
   const counted = done + open;
-  const rest = SUBTASKS_ORDER.filter((status) => counts[status] > 0).map((status) => `${counts[status]} ${statusInSentence(status)}`);
+  const parts: StatusBarPart[] = [];
+  const rest: string[] = [];
+  for (const status of BAR_ORDER) {
+    const count = counts[status];
+    if (count === 0) continue;
+    const tone = statusTone(status);
+    if (tone !== "none") parts.push({ tone, share: (count * 100) / counted });
+    if (status !== "done") rest.push(`${count} ${statusInSentence(status)}`);
+  }
   const composition = rest.length === 0 ? null : rest.join(", ");
   const head = `${done} of ${counted} tasks done`;
   return {
     count: `${done}/${counted}`,
-    parts: done === 0 ? [] : [{ tone: "done", share: (done * 100) / counted }],
+    parts,
     label: composition === null ? head : `${head} — ${composition}`,
     summary: `${done} of ${counted} done`,
     composition,
