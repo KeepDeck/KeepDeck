@@ -206,6 +206,28 @@ To remove one of your saved drafts, choose **Discard saved draft** and **Confirm
 
 To let an agent present new rounds and mark fixes ready for review, use **Choose agent…** and **Assign** under **Implementer** in the published review. A notification alone grants no role. Use **Reassign** or **Revoke** to change access. **Review access** in the toolbar also lets you revoke an assignment without reopening the diff.
 
+### Delete a published comment
+
+To delete a comment or a reply of yours, open its discussion, choose **Delete** beside your name and confirm **Delete comment**. Its text is removed for good, and **Comment deleted** stands in its place for everyone, agents included. The other replies, the decisions and the status of the discussion stay. An agent that has already read the text may still have it in its conversation.
+
+### Ask an agent about one discussion
+
+Open a published discussion and choose **Ask agent…**. Pick one agent, add a question if you need to, and choose **Ask agent**. Only that agent gets the question, with a link that opens this discussion and its quoted lines, not the rest of the review. Its published reply appears in the discussion for everyone who can read the review.
+
+Asking does not change the implementer, the round or the status, and it sends none of your drafts or unsent replies. **Delivered to inbox** means the question is waiting for the agent, not that the agent has read it. If delivery stopped, choose **Retry**. If another agent has taken the place of the one you asked, the question does not pass to it, so ask the new agent yourself.
+
+### Decide on a discussion
+
+Open the comparison for the review's current round. In **Discussions**, choose a thread to act under its line or beside its quotation. If **Choose review #… to decide** appears, use it to load the actions for that review.
+
+With access to the review, you can accept a fix, request changes or reopen a discussion an agent started, even while that agent is active or after it leaves. KeepDeck records the decision under your name and keeps the original comment's author.
+
+- For a fix marked **Ready for review**, choose **Accept**, or give a reason and choose **Request changes**. Accepting closes the discussion with **Closed, fix accepted**.
+- **Reopen** brings back a closed discussion and keeps its replies and earlier decisions.
+- **Resolve thread** is available to the author of an open discussion. Use it when the question has been answered or needs no change. The discussion shows **Closed without checking a fix**.
+
+If someone changes the discussion before your action is applied, choose **Refresh** and check its status before trying again.
+
 ### How agents read changes
 
 An agent on the team reads staged and working changes, or the commits of a branch, with the Git tools of KeepDeck. It gets the changed lines with up to three lines around them, not whole files, and asks for more when it needs them.
@@ -225,7 +247,8 @@ An agent on the team reads staged and working changes, or the commits of a branc
 - A path that takes more than 4 KiB in the answer is shortened, and `pathCut` gives its full length in bytes. The file still opens by its `index`.
 - Lines count from zero, and the end of a range is not included.
 - `coarse` means that the lines were too many or too different to match, so one block covers everything between the equal start and end. `same` means equal text. `notText` means that a side is binary, a link, a submodule or larger than 1 MiB, as its `kind` says.
-- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. KeepDeck keeps up to 4 MiB of opened diffs, 1 MiB of lists and 1 MiB of comparisons for each agent session, or a single larger one. What no longer fits is read again when it is needed.
+- Later parts and other lines show the code as it was when the diff was opened, even if the files have changed since. Each session keeps up to 4 MiB of file text and 1 MiB of reading data in memory. An evicted reading can be opened again when it still matches the original snapshot.
+- Local changes and commit comparisons use one list of changed files across their pages. Separately from opened readings, KeepDeck keeps up to 1 MiB of list data and file records in memory for each session and puts longer lists in unnamed temporary files, up to 32 MiB for a session and 128 MiB in all. These files hold names, status codes, modes and object IDs and are gone when the session ends. KeepDeck writes no code, diffs or comments to these temporary files. If a local list is evicted or storage is full, its cursor can read on from a fresh observation of the same version. A commit comparison can report `unavailable` when storage is full or the disk fails. Try again later or start a new comparison with `keepdeck_git_compare`.
 - `conflict` means that the local code has changed: the earlier text is no longer kept, or a comment was written on it. Start again from `keepdeck_git_changes`. `denied` for a key means that it has expired or belongs to another session. Open the diff again.
 
 ### How agents answer a review
@@ -239,13 +262,21 @@ The link in a review mail is enough to read the comments and answer them. The ag
 | `keepdeck_git_updates` | `review`, `since` | Reads what others have added since then |
 | `keepdeck_git_reply` | `review`, `round`, `thread`, `body`, `key` | Saves a private reply and returns its `messageId` and `version` |
 | `keepdeck_git_publish` | `review`, `round`, `selected`, `key` | Publishes the replies in `selected`, a JSON array of what `keepdeck_git_reply` returned |
+| `keepdeck_git_transition` | `review`, `round`, `thread`, `version`, `action`, `key` | With `resolve` or `reopen`, closes or reopens a discussion the agent started |
 | `keepdeck_git_drafts` | `review` | Lists the agent's own drafts left from earlier rounds |
+| `keepdeck_git_deliveries` | `review`, `publication`, optional `after` | Checks the author's notices without opening code |
+| `keepdeck_git_deliveries` | `review`, `key` | Recovers the author's receipt and first page of notices after a lost response |
 | `keepdeck_git_discard` | `review`, `message`, `version` | Deletes one of its own unpublished drafts |
 
 - Each comment has the IDs of its `thread` and `message`, so equal comments in different files are told apart. `path`, `side`, `lines` and `quote` are from the code of `placeRound`, the round in which the thread was opened. `outdated` means that the review has a newer round, and the code there may differ. `round` is the one the message itself was written in.
+- `deleted` means that the author deleted this message after publishing it. Its `body` is empty, `replies` does not count it, and the rest of the discussion stays. A text that was being read in parts ends there. `keepdeck_git_updates` does not report the deletion of a message that was already read: read the discussion again to see it.
 - `keepdeck_git_updates` returns messages and decisions of others only. `newRound` is set when the review has moved to a newer `round`, even with no new message. Threads that were ready are then open again. Each complete answer gives the `since` for the next one. It stays valid after a restart.
-- A reply belongs to the current round. Local edits and new commits do not get in its way. After a newer round it is refused with `conflict`.
-- Repeat a call with the same `key` after a lost answer. It returns the same receipt and saves nothing twice, even after a newer round.
+- `resolve` closes an open discussion without judging a fix, and the history says `resolve`. `accept` is for a fix marked ready. It needs the `file` and `snapshot` of the code, as `return` and `ready` do. An agent can use `accept`, `return`, `resolve` and `reopen` on discussions it started.
+- A reply belongs to the current round. Local edits and new commits do not get in its way. A new reply on an older round is refused with `conflict`. Repeat the same reply with its original `key` to recover its receipt without saving it twice.
+- After losing a publish response, use `keepdeck_git_deliveries` with `review` and the original `key`. This reads the receipt even if the role has changed hands. `missing` means there is no matching receipt available to you. Repeating `publish` matches the original revisions and exact recipients. If a role is now unoccupied, ambiguous, or held by a different agent, the repeat can fail without sending a second notice.
+- `recipients` is an optional JSON array such as `[{"kind":"user"},{"kind":"agent","role":"impl-1"}]`. A role must identify exactly one eligible teammate. With zero or multiple matches, or if the assignment changes before the save, the call is `denied` and nothing is published. If a recipient's terminal stops after selection and the assignment still holds, the publication can succeed with a `stopped` notice. A list with a role holds at most 256 recipients.
+- Publish and either lookup return `notices` alongside the publication receipt. The first page includes `counts`. All zeros means there were no recipients. The last recorded status is `pending` for queued, `stopped` for a stopped agent, `refused` for a failed attempt, or `delivered` for acknowledgement by the receiving channel. Acknowledgement does not establish that the recipient read it. Each row identifies the original recipient as a user or by the agent's `assignmentUuid` and gives the status observed on that page.
+- Continue with `review`, `publication` and `after` set to `notices.next` until it is null. A continuation has no totals. The legacy lookup takes only `file`, `snapshot` and `publication` and returns the original delivery list.
 - Only replies can be published this way. A comment on lines also needs the `file` and `snapshot` of its code.
 - A notice gives no rights to the work. `assignmentEpoch` appears only for the agent chosen under **Implementer**, and is needed to present a round or mark a thread ready. It changes with every assignment.
 - One answer holds up to 16 KiB. A longer text is divided: `cut` marks the item that goes on, and the next part gives the byte `offset` in that text.

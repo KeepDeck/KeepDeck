@@ -1,6 +1,9 @@
 //! Decode only the original scalar MCP arguments. The main page can admit
 //! a pending request, never replace its operation or its arguments.
-use keepdeck_discussions_api::{Message, Request, ReviewPage, ReviewRound, Slice, ThreadAction};
+use keepdeck_discussions::recipients::{Addressee, Addressees, Holder, Place, Team};
+use keepdeck_discussions_api::{
+    Message, PublicationLookup, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
+};
 use keepdeck_git_operations::{
     domain::{
         talk::marked,
@@ -9,7 +12,10 @@ use keepdeck_git_operations::{
     infrastructure::review::{Action, Pane, ReviewRequest},
 };
 use keepdeck_mcp_connections::ProtectedTools;
-use serde::de::DeserializeOwned;
+use serde::{
+    de::{DeserializeOwned, Error, SeqAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use serde_json::{Map, Value};
 
 /// Where the two commits of a comparison come from.
@@ -47,7 +53,7 @@ pub(crate) enum Intent {
     PastDrafts {
         review_uid: String,
     },
-    /// A write about what a published round has recorded, or a discard.
+    /// An operation on stored review data, without opening code.
     Stored(Request),
     Review {
         file: String,
@@ -56,8 +62,127 @@ pub(crate) enum Intent {
     },
 }
 
-pub(super) fn routes() -> ProtectedTools<Intent> {
-    let mut routes = ProtectedTools::<Intent>::new();
+/// What a call asks for, before the owner of the seats has said who it names.
+pub(crate) enum Ask {
+    Ready(Intent),
+    Publish(Publish),
+}
+
+impl From<Intent> for Ask {
+    fn from(intent: Intent) -> Self {
+        Self::Ready(intent)
+    }
+}
+
+/// A publication whose recipients are still as the agent wrote them.
+pub(crate) struct Publish {
+    to: Addressees,
+    code: Option<(String, String)>,
+    review_uid: String,
+    round: u32,
+    selected: Vec<Revision>,
+    key: String,
+}
+
+impl Publish {
+    pub(crate) fn addressed<'a>(
+        self,
+        team: &Team,
+        holder: impl Fn(&Place) -> Option<&'a Holder>,
+    ) -> Option<Intent> {
+        let recipients = self.to.resolve(team, holder)?;
+        let (review_uid, round, selected, key) =
+            (self.review_uid, self.round, self.selected, self.key);
+        Some(match self.code {
+            Some((file, snapshot)) => Intent::Review {
+                file,
+                snapshot: Some(snapshot),
+                action: Action::Publish {
+                    review_uid,
+                    round,
+                    selected,
+                    recipients,
+                    key,
+                    notification_message: None,
+                }
+                .prepare(),
+            },
+            None => Intent::Stored(Request::Publish {
+                review_uid,
+                round,
+                selected,
+                recipients,
+                key,
+                message: None,
+            }),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all_fields = "camelCase",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+enum Recipient {
+    User,
+    Agent {
+        assignment_uuid: Option<String>,
+        role: Option<String>,
+    },
+}
+
+impl Recipient {
+    fn addressee(self) -> Option<Addressee> {
+        match self {
+            Self::User => Some(Addressee::User),
+            Self::Agent {
+                assignment_uuid: Some(uuid),
+                role: None,
+            } => Some(Addressee::Assignment(uuid)),
+            Self::Agent {
+                assignment_uuid: None,
+                role: Some(role),
+            } => Some(Addressee::Role(role)),
+            Self::Agent { .. } => None,
+        }
+    }
+}
+
+/// Read one by one, to stop at the entry with which the list is refused.
+struct Recipients(Addressees);
+
+impl<'de> Deserialize<'de> for Recipients {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        struct List;
+        impl<'de> Visitor<'de> for List {
+            type Value = Recipients;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a list of recipients")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Recipients, A::Error> {
+                let mut to = Addressees::default();
+                while let Some(next) = seq.next_element::<Recipient>()? {
+                    let who = next
+                        .addressee()
+                        .ok_or_else(|| A::Error::custom("either role or assignmentUuid"))?;
+                    if !to.add(who) {
+                        return Err(A::Error::custom("too many recipients"));
+                    }
+                }
+                Ok(Recipients(to))
+            }
+        }
+        from.deserialize_seq(List)
+    }
+}
+
+pub(super) fn routes() -> ProtectedTools<Ask> {
+    let mut routes = ProtectedTools::<Ask>::new();
     for tool in [
         "changes",
         "compare",
@@ -177,17 +302,6 @@ impl Args {
                 body: self.take("body")?,
                 key: self.take("key")?,
             },
-            "publish" => Action::Publish {
-                review_uid: self.take("review")?,
-                round: self.take("round")?,
-                selected: self.json("selected")?,
-                recipients: if self.0.contains_key("recipients") {
-                    self.json("recipients")?
-                } else {
-                    vec![]
-                },
-                key: self.take("key")?,
-            },
             "present" => Action::Present {
                 current: self.round()?,
                 assignment_epoch: Some(self.take("assignmentEpoch")?),
@@ -205,6 +319,7 @@ impl Args {
                 action: match self.take::<String>("action")?.as_str() {
                     "ready" => ThreadAction::Ready,
                     "accept" => ThreadAction::Accept,
+                    "resolve" => ThreadAction::Resolve,
                     "reopen" => ThreadAction::Reopen,
                     "return" => ThreadAction::Return {
                         explanation: self.take("explanation")?,
@@ -220,7 +335,30 @@ impl Args {
         })
     }
 
-    fn decode(mut self, tool: &str) -> Option<Intent> {
+    fn publish(&mut self) -> Option<Publish> {
+        Some(Publish {
+            to: if self.0.contains_key("recipients") {
+                self.json::<Recipients>("recipients")?.0
+            } else {
+                Addressees::default()
+            },
+            code: if self.0.contains_key("file") {
+                Some((self.take("file")?, self.take("snapshot")?))
+            } else {
+                None
+            },
+            review_uid: self.take("review")?,
+            round: self.take("round")?,
+            selected: self.json("selected")?,
+            key: self.take("key")?,
+        })
+    }
+
+    fn decode(mut self, tool: &str) -> Option<Ask> {
+        if tool == "publish" {
+            let publish = self.publish()?;
+            return self.0.is_empty().then_some(Ask::Publish(publish));
+        }
         let call = match tool {
             "changes" => Intent::Changes,
             "compare" => Intent::Compare(if self.0.contains_key("comparison") {
@@ -272,6 +410,23 @@ impl Args {
             "drafts" if self.0.contains_key("review") => Intent::PastDrafts {
                 review_uid: self.take("review")?,
             },
+            "deliveries" if self.0.contains_key("review") => {
+                Intent::Stored(Request::PublicationReceipt {
+                    review_uid: self.take("review")?,
+                    lookup: if self.0.contains_key("key") {
+                        PublicationLookup::Key(self.take("key")?)
+                    } else {
+                        PublicationLookup::Id {
+                            id: self.take("publication")?,
+                            after: if self.0.contains_key("after") {
+                                Some(self.take("after")?)
+                            } else {
+                                None
+                            },
+                        }
+                    },
+                })
+            }
             "discard" => Intent::Stored(Request::DiscardDraft {
                 message: Message {
                     review_uid: self.take("review")?,
@@ -279,8 +434,13 @@ impl Args {
                 },
                 expected_version: self.take("version")?,
             }),
-            "reply" | "publish" if !self.0.contains_key("file") => {
-                Intent::Stored(self.action(tool)?.prepare().operation().clone())
+            "reply" | "transition" if !self.0.contains_key("file") => {
+                let supplied = self.0.contains_key("assignmentEpoch");
+                let request = self.action(tool)?.prepare().operation().clone();
+                if supplied || !keepdeck_discussions::supports_stored_review(&request) {
+                    return None;
+                }
+                Intent::Stored(request)
             }
             _ => Intent::Review {
                 file: self.take("file")?,
@@ -301,7 +461,7 @@ impl Args {
                 },
             },
         };
-        self.0.is_empty().then_some(call)
+        self.0.is_empty().then(|| call.into())
     }
 }
 
@@ -318,8 +478,25 @@ mod tests {
         assert!(decode(json!({"file":"f","before":8})).is_none());
         assert!(
             matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
-            Some(Intent::Review {snapshot: Some(id), action, ..}) if id=="s" &&
+            Some(Ask::Ready(Intent::Review {snapshot: Some(id), action, ..})) if id=="s" &&
                 matches!(action.operation(), Request::List { before: Some(8) }))
+        );
+    }
+
+    #[test]
+    fn delivery_lookups_require_one_form_and_only_publication_pages_take_after() {
+        let routes = routes();
+        let decode = |args: Value| routes["keepdeck_git_deliveries"]("pane", false, &args);
+        assert!(matches!(
+            decode(json!({"review":"r","publication":"p","after":"p/next"})),
+            Some(Ask::Ready(Intent::Stored(Request::PublicationReceipt {
+                lookup: PublicationLookup::Id { after: Some(cursor), .. },
+                ..
+            }))) if cursor == "p/next"
+        ));
+        assert!(decode(json!({"review":"r","key":"k","after":"p/next"})).is_none());
+        assert!(
+            decode(json!({"review":"r","publication":"p","file":"f","snapshot":"s"})).is_none()
         );
     }
 
@@ -331,7 +508,7 @@ mod tests {
         assert!(decode("keepdeck_git_present", &args).is_none());
         args["assignmentEpoch"] = json!("one");
         assert!(
-            matches!(decode("keepdeck_git_present",&args),Some(Intent::Review{action,..})
+            matches!(decode("keepdeck_git_present",&args),Some(Ask::Ready(Intent::Review{action,..}))
                 if keepdeck_discussions::implementer(action.operation()) == Some(("r", Some("one"))))
         );
         args["thread"] = json!("t");
@@ -343,6 +520,40 @@ mod tests {
         args.as_object_mut().unwrap().remove("assignmentEpoch");
         assert!(decode("keepdeck_git_transition", &args).is_some());
         args["action"] = json!("ready");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+
+        // Only the steps that judge no code go without it. Given code is
+        // still checked, and a snapshot alone is not passed over.
+        for action in ["resolve", "reopen"] {
+            args["action"] = json!(action);
+            assert!(matches!(
+                decode("keepdeck_git_transition", &args),
+                Some(Ask::Ready(Intent::Review {
+                    snapshot: Some(_),
+                    ..
+                }))
+            ));
+        }
+        args.as_object_mut().unwrap().remove("file");
+        assert!(decode("keepdeck_git_transition", &args).is_none());
+        args.as_object_mut().unwrap().remove("snapshot");
+        for (action, stored) in [
+            ("resolve", true),
+            ("reopen", true),
+            ("accept", false),
+            ("ready", false),
+        ] {
+            args["action"] = json!(action);
+            let call = decode("keepdeck_git_transition", &args);
+            assert_eq!(
+                matches!(call, Some(Ask::Ready(Intent::Stored(_)))),
+                stored,
+                "{action}"
+            );
+            assert_eq!(call.is_some(), stored, "{action}");
+        }
+        args["action"] = json!("resolve");
+        args["assignmentEpoch"] = json!("one");
         assert!(decode("keepdeck_git_transition", &args).is_none());
     }
 

@@ -2,6 +2,7 @@
 //! in a real repository that goes on changing under it.
 use super::mcp::{call, line, setup};
 use super::*;
+use crate::discussions::mcp::fixture::Session;
 use crate::mcp::bridge::McpBridge;
 use serde_json::{json, Value};
 
@@ -115,6 +116,19 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
     assert_ne!(repo.commit("rewritten"), after);
     repo.write("local again\n");
 
+    // Other comparisons take the place of this one. Its list still reads on,
+    // and what it gives opens the files of the same two commits.
+    let key = first["comparison"].as_str().unwrap();
+    let session = Session::of(&bridge.native.owner);
+    session.crowd_out(key);
+    assert_eq!(code(&bridge, "diff", open.clone()), "denied");
+    let rest = call(&bridge, "more", json!({"cursor":first["next"]}));
+    let same = call(&bridge, "diff", json!({"comparison":rest["comparison"],"index":0}));
+    assert_eq!(
+        (&same["blocks"], &same["snapshot"]),
+        (&shown["blocks"], &shown["snapshot"])
+    );
+
     let (mut part, mut files) = (first.clone(), vec![]);
     loop {
         assert!(part.to_string().len() <= 16 * 1024);
@@ -145,8 +159,12 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
 
     let note = json!({"side":"after","first":0,"end":1,"body":"why?","key":"note"});
     assert_eq!(code(&bridge, "create", with(&first, note.clone())), "invalid");
-    let draft = call(&bridge, "create", with(&again, note))["result"]["draft"].clone();
+    // A shown file needs its list no more, for the comment or for a retry.
+    session.list_no_more();
+    let draft = call(&bridge, "create", with(&again, note.clone()))["result"]["draft"].clone();
     assert_eq!(draft["anchor"]["quote"], "after\n");
+    let retry = call(&bridge, "create", with(&again, note));
+    assert_eq!(retry["result"]["draft"]["message"], draft["message"]);
     let uid = &draft["message"]["reviewUid"];
     let listed = call(&bridge, "drafts", json!({"file":first["comparison"]}));
     assert_eq!(listed["result"]["items"][0]["message"], draft["message"]);
@@ -206,6 +224,19 @@ fn two_commits_stay_the_same_when_the_branch_and_the_files_move_on() {
 }
 
 #[test]
+fn a_session_without_its_seat_can_list_nothing_more() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = Repo::new(temp.path(), 0);
+    let (host, bridge) = setup(temp.path(), &repo.dir, FIRST);
+    let first = call(&bridge, "compare", json!({"base":"refs/heads/base"}));
+    assert_eq!(first["total"], 1);
+    // As a call that still runs would hold it.
+    let session = Session::of(&bridge.native.owner);
+    assert!(bridge.native.owner.replace(host.page(), 2, vec![]));
+    assert!(session.lists_no_more());
+}
+
+#[test]
 fn a_base_or_a_source_that_cannot_be_compared_is_named() {
     let temp = tempfile::tempdir().unwrap();
     let repo = Repo::new(temp.path(), 0);
@@ -255,14 +286,13 @@ async fn an_implementer_presents_a_committed_fix_from_a_clean_checkout() {
     let first = call(&bridge, "compare", json!({"base":"refs/heads/base"}));
     assert_eq!(first["snapshot"], start["snapshot"], "one comparison for the page and the agent");
 
-    let user = scope().await.unwrap();
-    let note = json!({"kind":"create","side":"after","first":0,"end":1,"body":"fix this","key":"n"});
-    let draft = page(user, &start["snapshot"], note)["result"]["draft"].clone();
+    let file = call(&bridge, "diff", json!({"comparison":first["comparison"],"index":0}));
+    let note = json!({"side":"after","first":0,"end":1,"body":"fix this","key":"n"});
+    let draft = call(&bridge, "create", with(&file, note))["result"]["draft"].clone();
     let uid = &draft["message"]["reviewUid"];
-    let user = scope().await.unwrap();
-    let publish = json!({"kind":"publish","reviewUid":uid,"round":1,"recipients":[],"key":"p",
-        "selected":[{"messageId":draft["message"]["messageId"],"version":1}]});
-    page(user, &start["snapshot"], publish);
+    let publish = json!({"review":uid,"round":1,"key":"p","selected":one(&draft["message"])});
+    let sent = call(&bridge, "publish", with(&first, publish));
+    assert_eq!(sent["result"]["kind"], "publication");
     let assign = |epoch: &Value, who: Value| {
         json!({"kind":"assign","current":{"reviewUid":uid,"number":1},
             "expectedEpoch":epoch,"assignmentUuid":who})
@@ -309,4 +339,61 @@ async fn an_implementer_presents_a_committed_fix_from_a_clean_checkout() {
     let thread = &seen["result"]["items"]["rows"][0];
     assert_eq!(thread["status"], "ready", "{seen}");
     assert_eq!(thread["root"]["revision"]["anchor"]["quote"], "after\n");
+
+    // Both refs move. The page can still open and decide on the exact
+    // published code, with the original writer preserved.
+    repo.write("later\n");
+    let head = repo.commit("another change");
+    repo.git(&["branch", "-f", "base", &head]);
+    let recorded = review::recorded::run;
+    let deliver = review::recorded::deliver;
+    let user = scope().await.unwrap();
+    let run = |query| {
+        let query = serde_json::from_value(query).unwrap();
+        recorded(&host.db, &user, key.clone(), host.page(), deadline(), query)
+    };
+    let ask = |query| {
+        let completion = run(query)?;
+        deliver(&host.db, &user, host.page(), deadline(), completion)
+            .map(|body| serde_json::to_value(body).unwrap())
+    };
+    let current = &shown["result"]["current"];
+    let open = |current: &Value, attempt| json!({"kind":"open","version":"later",
+        "current":current,"attempt":attempt});
+    assert_eq!(
+        ask(open(&json!({"reviewUid":uid,"number":1}), 1)),
+        Err(Failure::Conflict)
+    );
+    let opened = ask(open(current, 2)).unwrap();
+    assert_eq!(opened["snapshot"], next["snapshot"]);
+    assert_eq!(opened["range"]["parent"], next["source"]["before"]);
+    assert_eq!(opened["range"]["commit"], next["source"]["after"]);
+    let compare = |attempt| json!({"kind":"compare","version":"later",
+        "selection":opened["selection"],"index":0,"attempt":attempt});
+    assert_eq!(ask(compare(3)).unwrap()["after"]["content"]["text"], "fixed again\n");
+    let review = |action| json!({"kind":"review","version":"later",
+        "selection":opened["selection"],"snapshot":opened["snapshot"],"action":action});
+    let threads = review(json!({"kind":"review","reviewUid":uid,"page":{"kind":"threads","after":0}}));
+    let ready = ask(threads.clone()).unwrap();
+    let thread = &ready["result"]["items"]["rows"][0];
+    assert_eq!(thread["canDecide"], true);
+    assert_eq!(thread["root"]["author"]["kind"], "agent");
+    assert_eq!(ask(review(json!({"kind":"list"}))), Err(Failure::Denied));
+    assert_eq!(ask(review(json!({"kind":"present","current":current,"key":"forbidden"}))),
+        Err(Failure::Denied));
+    let accept = review(json!({"kind":"transition","current":current,"threadId":draft["threadId"],
+        "expectedVersion":thread["version"],"action":{"kind":"accept"},"key":"accept"}));
+    let accepted = ask(accept.clone()).unwrap();
+    assert_eq!(accepted["result"]["decision"]["author"]["kind"], "user");
+    assert_eq!(accepted["result"]["decision"]["current"], *current);
+    assert_eq!(accepted, ask(accept).unwrap());
+    assert_eq!(repo.git(&["rev-parse","HEAD"]), head);
+
+    let pending = run(threads).unwrap();
+    let old = next["source"]["after"].as_str().unwrap();
+    let (fanout, name) = old.split_at(2);
+    fs::remove_file(repo.dir.join(".git/objects").join(fanout).join(name)).unwrap();
+    assert_eq!(ask(open(current, 4)), Err(Failure::Missing));
+    git.revoke(owner);
+    assert!(matches!(deliver(&host.db, &user, host.page(), deadline(), pending), Err(Failure::Denied)));
 }

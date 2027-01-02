@@ -7,6 +7,12 @@
  * meeting it finds out why.
  *
  * Revision history:
+ *   110 — Pane snapshots may include the member’s team role. Git can notify
+ *        exact recipients about a published round, check or retry delivery,
+ *        and include an optional private message when publishing or notifying.
+ *        It can open the recorded comparison of a published current round,
+ *        read its files and decide on its threads.
+ *        Git can walk the first-parent history of a selected branch.
  *   109 — Built-in Git can use a branch comparison for review actions that
  *        require no file, including replies when the current diff is empty.
  *   108 — Status decoders may checkpoint observed reports at receipt and
@@ -73,7 +79,7 @@
  * pane.write now require `agent`, a pane id: a title or the selected pane no
  * longer stands in for it.
  */
-export const API_VERSION = 109;
+export const API_VERSION = 110;
 
 /** Oldest contract the current host can execute. Raise only for a breaking change. */
 export const MIN_COMPATIBLE_API_VERSION = 100;

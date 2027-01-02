@@ -49,6 +49,7 @@ fn recount(db: &Connection) -> i64 {
         "public_reviews",
         "publications",
         "published_versions",
+        "notice_batches",
         "notices",
         "review_inputs",
     ] {
@@ -56,6 +57,12 @@ fn recount(db: &Connection) -> i64 {
         let columns = query.column_count();
         let mut rows = query.query([]).unwrap();
         while let Some(row) = rows.next().unwrap() {
+            if table == "notice_batches" && row.get_ref("publication").unwrap() != ValueRef::Null {
+                if let ValueRef::Text(bytes) = row.get_ref("message").unwrap() {
+                    total += bytes.len() as i64;
+                }
+                continue;
+            }
             total += 128;
             for i in 0..columns {
                 if let ValueRef::Text(bytes) = row.get_ref(i).unwrap() {
@@ -310,7 +317,8 @@ fn the_notice_that_crosses_the_limit_rolls_back_the_whole_publication() {
         panic!()
     };
     assert_eq!(list.len(), 2);
-    let Reply::Publication(batch) = run(notices::send(&saved, vec![])).unwrap() else {
+    let Reply::Publication { receipt: batch, .. } = run(notices::send(&saved, vec![])).unwrap()
+    else {
         panic!()
     };
     assert_eq!(batch.number, 1);

@@ -199,8 +199,10 @@ pub(crate) fn starts_empty(load: Load, document: bool) -> bool {
 }
 
 /// The places and ids that decks have given to seats. A pane never leaves
-/// its workspace, and a page that cannot know which numbers are taken gives
-/// them again in another one. Only both together name a place.
+/// its workspace. Earlier builds numbered panes in sequence, so a page that
+/// started with an empty layout could give the same number again in another
+/// workspace. Only the pair of workspace and pane names a place, which old
+/// rows still need. The host now draws pane numbers at random.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 struct Claims {
     places: BTreeSet<(WorkspaceId, PaneId)>,

@@ -5,7 +5,7 @@ use crate::{Decision, PublishedMessage, ThreadStatus};
 /// Which part of a public review to read.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Slice {
-    /// One batch, for a recipient of its notice only.
+    /// One publication or linked round, for the addressed recipient only.
     Publication { publication_id: String },
     /// One discussion from its first comment, with every decision on it.
     Thread { thread_id: String },
@@ -35,7 +35,7 @@ pub struct Said {
     pub status: ThreadStatus,
     /// The thread's version, for a decision on it.
     pub version: u32,
-    /// Published replies in the thread.
+    /// Published replies in the thread that are not deleted.
     pub replies: u32,
     /// The first message of its thread in this slice that owes the quotation.
     pub quoted: bool,
@@ -55,6 +55,9 @@ pub struct Decided {
 pub struct Talk {
     pub number: u32,
     pub round: u32,
+    pub linked_round: Option<u32>,
+    /// The link was to this thread alone, so it tells nothing of the others.
+    pub linked_thread: Option<String>,
     /// Only for the reader who implements this review now.
     pub assignment_epoch: Option<String>,
     pub messages: Vec<Said>,

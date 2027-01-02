@@ -2,19 +2,34 @@
 //! files do meanwhile. A lost object is an answer, never another version.
 use super::*;
 use crate::domain::pair::{self, Closed, Entry};
+use crate::domain::reading::Name;
 use crate::infrastructure::content;
 use keepdeck_git::compare::{
-    range::{self, Choice},
-    Change, Kind as Changed,
+    list::{List, Listing},
+    shelf::Shelf,
+    Change, Kind as Changed, Side,
 };
-use std::mem::size_of;
 
+/// Two recorded commits. The same record always makes the same snapshot.
 pub struct Pair {
-    source: Source,
-    provenance: Arc<GitProvenance>,
+    source: Arc<GitProvenance>,
     comparison: Comparison,
     snapshot: [u8; 32],
-    prepared: range::Prepared,
+}
+
+/// The changed files of one pair.
+pub struct Files {
+    snapshot: [u8; 32],
+    list: Arc<List>,
+}
+
+/// One of them, with the objects on its two sides. It opens only in the pair
+/// that listed it, and needs the list no more.
+#[derive(Debug)]
+pub struct Listed {
+    snapshot: [u8; 32],
+    index: u32,
+    change: Change,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,149 +111,113 @@ pub fn branch(
     })
 }
 
-/// Whether a branch comparison is still what the page would show for it.
-fn stands(state: &GitSnapshot, source: &GitProvenance) -> bool {
+/// Whether a branch comparison is still what the page would show for it. Two
+/// commits recorded in any other way do not depend on HEAD.
+fn stands(
+    checkout: &Checkout,
+    source: &GitProvenance,
+    cancel: &AtomicBool,
+) -> Result<bool, GitFailure> {
     if source.kind != GitComparisonKind::Branch {
-        return true;
+        return Ok(true);
     }
-    let (tip, branch) = match &state.head {
-        GitHead::Branch { oid, branch } => (oid, Some(branch.bytes())),
-        GitHead::Detached { oid } => (oid, None),
-        GitHead::Unborn { .. } => return false,
+    let (Some(head), Some(base)) = (&source.after, &source.base) else {
+        return Ok(false);
     };
-    let refs = state.repository.iter().flat_map(|r| &r.refs);
-    source.after.as_ref() == Some(tip)
-        && source.branch.as_deref() == branch
-        && source.base.as_ref().is_some_and(|base| {
-            base.reference.as_ref().is_none_or(|name| {
-                let mut refs = refs;
-                refs.any(|r| r.name.bytes() == name.as_slice() && r.oid == base.oid)
-            })
-        })
+    refs_stand(checkout, source.branch.as_deref(), head, Some(base), cancel)
 }
 
-/// What the recorded commits are and which snapshot they make. Both are still
-/// in the object store, but the files they change are not looked for.
-fn recorded(
+/// Whether HEAD is on this branch, or detached, at this commit, and a named
+/// base where it was. No other ref is read.
+pub(super) fn refs_stand(
     checkout: &Checkout,
-    provenance: &GitProvenance,
+    branch: Option<&[u8]>,
+    head: &str,
+    base: Option<&GitReviewBase>,
     cancel: &AtomicBool,
-) -> Result<(Comparison, [u8; 32]), Unopened> {
-    let comparison = pair::comparison(provenance).ok_or(Closed::NotCommits)?;
-    let after = provenance.after.as_deref().ok_or(Closed::NotCommits)?;
-    for id in provenance.before.as_deref().into_iter().chain([after]) {
-        if !range::present(checkout, id, cancel)? {
-            return Err(Closed::CommitMissing.into());
+) -> Result<bool, GitFailure> {
+    use keepdeck_git::{refs, repo};
+    let mut named = vec![(b"HEAD".as_slice(), head)];
+    if let Some((name, oid)) = base.and_then(|base| Some((base.reference.as_ref()?, &base.oid))) {
+        if !(name.starts_with(b"refs/heads/") || name.starts_with(b"refs/remotes/")) {
+            return Ok(false);
+        }
+        named.push((name, oid));
+    }
+    let dir = checkout.selected();
+    let current = repo::current_branch_with_cancel(dir, Some(cancel))
+        .map_err(|_| GitFailure::Unavailable)?;
+    Ok(current.as_deref() == branch
+        && refs::matches(dir, named, cancel).map_err(|_| GitFailure::Unavailable)?)
+}
+
+/// The commits are still in the object store. The files they change are not
+/// looked for.
+fn present(
+    checkout: &Checkout,
+    source: &GitProvenance,
+    cancel: &AtomicBool,
+) -> Result<bool, GitFailure> {
+    for id in source.before.iter().chain(&source.after) {
+        if !range::present(checkout, id, cancel).map_err(revision::failure)? {
+            return Ok(false);
         }
     }
-    let snapshot = seal(&comparison, provenance)?;
-    Ok((comparison, snapshot))
+    Ok(true)
+}
+
+/// Open what a review is about from what was recorded of it: a file that was
+/// listed, or the comparison itself without any text.
+pub(super) fn reopen(
+    checkout: &Checkout,
+    source: Arc<GitProvenance>,
+    file: Option<&Listed>,
+    latest: bool,
+    cancel: &AtomicBool,
+) -> Result<ReviewFile, GitFailure> {
+    let pair = Pair::new(source).map_err(|_| GitFailure::Unavailable)?;
+    content::checked(checkout, cancel, || {
+        if latest && !stands(checkout, &pair.source, cancel)? {
+            return Err(GitFailure::Stale);
+        }
+        if !present(checkout, &pair.source, cancel)? {
+            return Err(GitFailure::Unavailable);
+        }
+        pair.review(checkout, file, cancel)
+    })
+}
+
+/// Whether an open file is still what `reopen` would give. Its text belongs
+/// to exact objects, so it is not read again.
+pub(super) fn renews(
+    checkout: &Checkout,
+    file: &ReviewFile,
+    source: &GitProvenance,
+    latest: bool,
+    cancel: &AtomicBool,
+) -> Result<bool, GitFailure> {
+    content::checked(checkout, cancel, || {
+        Ok(file.provenance == *source
+            && identify(checkout)? == file.source
+            && (!latest || stands(checkout, source, cancel)?)
+            && present(checkout, source, cancel)?)
+    })
 }
 
 impl Pair {
-    pub fn open(
-        checkout: &Checkout,
-        provenance: Arc<GitProvenance>,
-        cancel: &AtomicBool,
-    ) -> Result<Self, Unopened> {
-        let (comparison, snapshot) = recorded(checkout, &provenance, cancel)?;
-        let after = provenance.after.as_deref().ok_or(Closed::NotCommits)?;
-        let before = provenance.before.as_deref();
-        let choice = match (&comparison, before) {
-            (Comparison::Commit { .. }, parent) => Choice::Parent {
-                commit: after,
-                parent,
-            },
-            (_, Some(base)) => Choice::Recorded {
-                base,
-                target: after,
-            },
-            _ => return Err(Closed::NotCommits.into()),
-        };
-        // Neither choice looks at the refs, so there is no graph to name.
-        let prepared = content::checked(checkout, cancel, || {
-            range::prepare(checkout, "", choice, cancel).map_err(revision::failure)
-        })?;
+    /// Known by what was recorded alone. Git is not asked.
+    pub fn new(source: Arc<GitProvenance>) -> Result<Self, Closed> {
+        let comparison = pair::comparison(&source).ok_or(Closed::NotCommits)?;
+        let snapshot = seal(&comparison, &source).map_err(|_| Closed::NotCommits)?;
         Ok(Self {
-            source: identify(checkout)?,
-            snapshot,
+            source,
             comparison,
-            provenance,
-            prepared,
-        })
-    }
-
-    pub(super) fn reopen(
-        checkout: &Checkout,
-        source: Arc<GitProvenance>,
-        index: Option<u32>,
-        latest: bool,
-        cancel: &AtomicBool,
-    ) -> Result<ReviewFile, GitFailure> {
-        if latest {
-            let again = Checkout::open(checkout.selected()).map_err(|_| GitFailure::Stale)?;
-            if !stands(&changes(again)?, &source) {
-                return Err(GitFailure::Stale);
-            }
-        }
-        let opened = match index {
-            Some(index) => Self::open(checkout, source, cancel)
-                .and_then(|pair| Ok(pair.file(checkout, index, cancel)?)),
-            None => Self::whole(checkout, &source, cancel),
-        };
-        opened.map_err(|why| match why {
-            Unopened::Closed(_) => GitFailure::Unavailable,
-            Unopened::Git(why) => why,
-        })
-    }
-
-    /// The comparison itself, without any text. Reviews ask for it around each
-    /// read and write, so it must not cost a look through all changed files.
-    fn whole(
-        checkout: &Checkout,
-        provenance: &GitProvenance,
-        cancel: &AtomicBool,
-    ) -> Result<ReviewFile, Unopened> {
-        let (comparison, snapshot) = content::checked(checkout, cancel, || {
-            Ok(recorded(checkout, provenance, cancel))
-        })??;
-        Ok(ReviewFile {
-            source: identify(checkout)?,
-            comparison,
-            provenance: provenance.clone(),
             snapshot,
-            pair: GitComparison {
-                scope: String::new(),
-                version: String::new(),
-                before: None,
-                after: None,
-                edits: None,
-            },
-            contents: Default::default(),
-            renamed: false,
         })
     }
 
-    pub fn file(
-        &self,
-        checkout: &Checkout,
-        index: u32,
-        cancel: &AtomicBool,
-    ) -> Result<ReviewFile, GitFailure> {
-        let pair = content::checked(checkout, cancel, || {
-            let (scope, version) = Default::default();
-            revision::file(checkout, &self.prepared, index, scope, version, cancel)
-        })?;
-        let change = self.prepared.entries().get(index as usize);
-        Ok(ReviewFile {
-            source: self.source.clone(),
-            comparison: self.comparison.clone(),
-            provenance: (*self.provenance).clone(),
-            snapshot: self.snapshot,
-            pair,
-            contents: Default::default(),
-            renamed: change.is_some_and(|change| change.kind == Changed::Renamed),
-        })
+    pub fn source(&self) -> &Arc<GitProvenance> {
+        &self.source
     }
 
     pub fn presentation(&self) -> Presentation {
@@ -247,44 +226,159 @@ impl Pair {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.prepared.entries().len()
+    /// Name a lost commit, whether or not its files are still listed.
+    pub fn check(&self, checkout: &Checkout, cancel: &AtomicBool) -> Result<(), Unopened> {
+        let found = content::checked(checkout, cancel, || present(checkout, &self.source, cancel))?;
+        found.then_some(()).ok_or(Closed::CommitMissing.into())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-
-    pub fn entries(&self, from: usize) -> impl Iterator<Item = Entry> + '_ {
-        let changes = self.prepared.entries().iter().enumerate().skip(from);
-        changes.filter_map(|(index, change)| {
-            let path = |side: &keepdeck_git::compare::Side| GitName::from(side.path.clone());
-            let name = change.after.as_ref().or(change.before.as_ref()).map(path)?;
-            let from = match change.kind {
-                Changed::Renamed | Changed::Copied => change.before.as_ref().map(path),
-                _ => None,
-            };
-            Some(Entry {
-                index: index as u32,
-                change: change.kind.into(),
-                name: (&name).into(),
-                from: from.as_ref().map(Into::into),
-            })
+    /// The changed files, from the shelf or from Git. `make` is called before
+    /// Git is asked, and can refuse that.
+    pub fn files(
+        &self,
+        shelf: &Shelf,
+        stop: &dyn Fn() -> bool,
+        cancel: &AtomicBool,
+        make: impl FnOnce() -> Result<Checkout, Unopened>,
+    ) -> Result<Files, Unopened> {
+        let list = shelf.read(self.snapshot, stop, || {
+            let checkout = make()?;
+            self.check(&checkout, cancel)?;
+            content::checked(&checkout, cancel, || Ok(self.listing(&checkout, cancel)))?
+        })?;
+        Ok(Files {
+            snapshot: self.snapshot,
+            list,
         })
     }
 
+    /// Neither kind looks at the refs.
+    fn listing(&self, checkout: &Checkout, cancel: &AtomicBool) -> Result<Listing, Unopened> {
+        let (before, after) = (self.source.before.as_deref(), self.source.after.as_deref());
+        let after = after.ok_or(Closed::NotCommits)?;
+        Ok(match (&self.comparison, before) {
+            (Comparison::Commit { .. }, parent) => {
+                Listing::commit(checkout, after, parent, cancel)?
+            }
+            (_, Some(base)) => Listing::between(checkout, base, after, cancel)?,
+            _ => return Err(Closed::NotCommits.into()),
+        })
+    }
+
+    /// For an explicit request: try again what the disk has failed to keep.
+    pub fn start_anew(&self, shelf: &Shelf) {
+        shelf.start_anew(&self.snapshot);
+    }
+
+    /// Read both sides of a file from the objects that the list names.
+    pub fn file(
+        &self,
+        checkout: &Checkout,
+        file: &Listed,
+        cancel: &AtomicBool,
+    ) -> Result<ReviewFile, GitFailure> {
+        content::checked(checkout, cancel, || {
+            self.review(checkout, Some(file), cancel)
+        })
+    }
+
+    fn review(
+        &self,
+        checkout: &Checkout,
+        file: Option<&Listed>,
+        cancel: &AtomicBool,
+    ) -> Result<ReviewFile, GitFailure> {
+        if file.is_some_and(|file| file.snapshot != self.snapshot) {
+            return Err(GitFailure::Stale);
+        }
+        let pair = match file {
+            Some(Listed { change, .. }) => {
+                let read = |side: &Option<Side>| {
+                    let side = side.as_ref().map(revision::side);
+                    side.map(|side| revision::load(checkout, side, cancel))
+                        .transpose()
+                };
+                let (before, after) = (read(&change.before)?, read(&change.after)?);
+                let (scope, version) = Default::default();
+                GitComparison::new(scope, version, before, after, || {
+                    !cancel.load(Ordering::Acquire)
+                })
+            }
+            None => no_file(String::new()),
+        };
+        Ok(ReviewFile {
+            source: identify(checkout)?,
+            comparison: self.comparison.clone(),
+            provenance: (*self.source).clone(),
+            snapshot: self.snapshot,
+            pair,
+            contents: Default::default(),
+            renamed: file.is_some_and(|file| file.change.kind == Changed::Renamed),
+            fixed: None,
+        })
+    }
+}
+
+impl Files {
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// None past the last file.
+    pub fn get(&self, index: u32) -> Result<Option<Listed>, GitFailure> {
+        self.rows(index, 1).next().transpose()
+    }
+
+    pub fn page(&self, from: u32) -> Result<Vec<GitCommitChange>, GitFailure> {
+        revision::change_page(self.rows(from, crate::domain::GRAPH_PAGE_SIZE).map(|row| {
+            row.map(|file| revision::commit_change(file.index, &file.change))
+        }))
+    }
+
+    /// At most `count` files, each read only when it is asked for.
+    pub fn rows(
+        &self,
+        from: u32,
+        count: usize,
+    ) -> impl Iterator<Item = Result<Listed, GitFailure>> + '_ {
+        let rows = self.list.rows(from as usize, count);
+        (from..).zip(rows).map(|(index, change)| {
+            Ok(Listed {
+                snapshot: self.snapshot,
+                index,
+                change: change.map_err(revision::failure)?,
+            })
+        })
+    }
+}
+
+impl Listed {
     /// The bytes it keeps in memory.
     pub fn size(&self) -> usize {
-        let sides = |change: &Change| {
-            let sides = change.before.iter().chain(&change.after);
-            sides
-                .map(|side| side.path.capacity() + side.oid.capacity())
-                .sum::<usize>()
-        };
-        let entries = self.prepared.entries().iter();
-        size_of::<Self>()
-            + entries
-                .map(|change| size_of::<Change>() + sides(change))
-                .sum::<usize>()
+        let sides = self.change.before.iter().chain(&self.change.after);
+        let kept = sides.map(|side| side.path.capacity() + side.oid.capacity());
+        size_of::<Self>() + kept.sum::<usize>()
+    }
+
+    pub fn entry(&self) -> Entry {
+        let Change {
+            kind,
+            before,
+            after,
+            ..
+        } = &self.change;
+        let path = |side: &Side| Name::from(&GitName::from(side.path.clone()));
+        let moved = matches!(kind, Changed::Renamed | Changed::Copied);
+        let name = after.as_ref().or(before.as_ref());
+        Entry {
+            index: self.index,
+            change: (*kind).into(),
+            name: name.map(path).expect("a change has a side"),
+            from: before.as_ref().filter(|_| moved).map(path),
+        }
     }
 }

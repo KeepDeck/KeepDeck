@@ -7,11 +7,17 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod deletion;
+pub(super) use deletion::Counts;
+mod discussions;
 mod history;
 pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod talk;
 mod thread;
+mod threads;
+mod totals;
+pub(super) use totals::index_pairs;
 
 // The workspace instance lives in the grant. A null presentation is reserved
 // for operations that explicitly read or discard stored private drafts.
@@ -23,6 +29,8 @@ const OWNED: &str =
 const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
+const EDITING: &str = "EXISTS(SELECT 1 FROM review_inputs i
+     WHERE i.workspace=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
 
 fn damaged(column: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
@@ -105,6 +113,7 @@ pub(super) fn inspect(
     author: &str,
     presenter: Option<&crate::domain::Subject>,
     provenance: Option<&GitProvenance>,
+    counts: &std::sync::Mutex<Counts>,
 ) -> Result<Facts, Failure> {
     if matches!(operation, Operation::Storage(_)) {
         return super::storage::inspect(tx)
@@ -117,12 +126,25 @@ pub(super) fn inspect(
     let resource = &target.resource;
     let source = serde_json::to_string(&resource.source).map_err(unavailable)?;
     let mut presentation = serde_json::to_string(&target.presentation).map_err(unavailable)?;
-    // With no comparison open, a reply is about what its round has recorded.
+    // With no comparison open, a reply or a step that judges no code is about
+    // what its round has recorded.
     // Everything below then checks that round, as if its code were open.
     if let (
         Presentation::Unavailable,
         Request::ReplyDraft {
-            current: ReviewRound { review_uid, number: round },
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
+            ..
+        }
+        | Request::Transition {
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
             ..
         }
         | Request::Publish {
@@ -176,6 +198,23 @@ pub(super) fn inspect(
             workspace: &resource.workspace, source: &source, author,
         }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
+        Request::Discussions { of, open_only, page } => {
+            discussions::page(tx, &resource.workspace, &source, of, *open_only, *page)
+                .map_err(unavailable)
+        }
+        Request::DiscussionsAt { threads } => {
+            discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
+        }
+        Request::DiscussionPlaces { of, since, after } => {
+            discussions::places(tx, &resource.workspace, &source, of, *since, *after)
+                .map_err(unavailable)
+        }
+        Request::OpenDiscussions { of } => {
+            discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
+        }
+        Request::DiscussedReviews { of, after } => {
+            discussions::reviews(tx, &resource.workspace, &source, of, *after).map_err(unavailable)
+        }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),
@@ -184,6 +223,7 @@ pub(super) fn inspect(
             &publication::Scope { target, source: &source, presentation: &presentation, author },
             &talk::Ask { review: review_uid, slice, after: *after, until: *until, room: *room },
             presenter,
+            counts,
         ).map_err(unavailable),
         Request::Transition {current,thread_id,key,..} => thread::inspect(tx, &publication::Scope {
             target, source:&source, presentation:&presentation, author
@@ -242,6 +282,19 @@ pub(super) fn inspect(
                 WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
                 params![resource.workspace,source,current.review_uid,current.number],
                 |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::CurrentRoundSource { current } => {
+            tx.query_row("SELECT t.number,t.presentation,t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace,source,current.review_uid],
+                |row| Ok(Facts::CurrentRoundSource {
+                    latest: row.get(0)?,
+                    presentation: history::presentation(row)?,
+                    provenance: git_provenance(row, 2)?,
+                }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
@@ -312,22 +365,25 @@ pub(super) fn inspect(
             Ok(found.unwrap_or(Facts::Missing))
         }
         Request::DiscardDraft { message, .. } => {
-            let inputs = super::input::Scope { workspace: &resource.workspace, source: &source, author };
             let bound = match &target.presentation {
                 Presentation::Unavailable => None,
                 _ => Some(&presentation),
             };
             tx.query_row(
-                &format!("{OWNED} AND review=?5 AND message=?6 AND {LATEST}"),
+                &format!("SELECT d.*, {EDITING} AS editing
+                          FROM ({OWNED} AND review=?5 AND message=?6 AND {LATEST}) d"),
                 params![resource.workspace, source, bound, author, message.review_uid, message.message_id],
                 |row| Ok(Facts::Removal {
                     version: row.get("version")?,
                     discarded: row.get("discarded")?,
                     published: row.get(9)?,
-                    editing: inputs.holds(tx, &message.message_id)?,
+                    editing: row.get("editing")?,
                 }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
+        Request::DeleteComment { message } => deletion::inspect(
+            tx, &super::input::Scope { workspace: &resource.workspace, source: &source, author }, message,
+        ).map_err(unavailable),
         Request::Publish {
             review_uid,
             round,
@@ -349,6 +405,10 @@ pub(super) fn inspect(
             storage::bounded(request),
         )
         .map_err(unavailable),
+        Request::PublicationReceipt { review_uid, lookup } => {
+            publication::receipt(tx, &resource.workspace, &source, author, review_uid, lookup)
+                .map_err(unavailable)
+        }
         Request::Published { review_uid } => {
             publication::read(tx, target, &source, &presentation, review_uid, None)
                 .map_err(unavailable)
@@ -362,7 +422,14 @@ pub(super) fn inspect(
             tx, &publication::Scope { target, source: &source, presentation: &presentation, author },
             link, thread_id, *after,
         ).map_err(unavailable),
+        Request::Notify { current, thread_id, key, .. } => super::notices::notify_request(
+            tx, &resource.workspace, &source, author, current, thread_id.as_deref(), key,
+        ).map_err(unavailable),
         Request::Inbox
+        | Request::MailInbox
+        | Request::DeliveredNoticeIds
+        | Request::NotificationDeliveries { .. }
+        | Request::RetryNotification { .. }
         | Request::Deliveries { .. }
         | Request::Deliver { .. }
         | Request::Open { .. } => {
@@ -429,6 +496,22 @@ pub(super) fn apply(
         (
             Operation::Draft {
                 target,
+                request: Request::DeleteComment { message },
+            },
+            Some(Effect::DeleteComment),
+        ) => {
+            let source = serialized(serde_json::to_string(&target.resource.source))?;
+            let scope = super::input::Scope {
+                workspace: &target.resource.workspace,
+                source: &source,
+                author,
+            };
+            deletion::erase(tx, &scope, message)?;
+            Ok(Reply::CommentDeleted)
+        }
+        (
+            Operation::Draft {
+                target,
                 request: Request::Input(request),
             },
             Some(Effect::WriteInput),
@@ -479,6 +562,7 @@ pub(super) fn apply(
                  ON CONFLICT(review) DO UPDATE SET assignment_uuid=excluded.assignment_uuid,epoch=excluded.epoch",
                 params![current.review_uid,assignment_uuid,epoch],
             ).map_err(unavailable)?;
+            totals::changed(tx, &current.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Assignment(Assignment {
                 assignment_uuid: assignment_uuid.clone(),
                 epoch,
@@ -524,9 +608,31 @@ pub(super) fn apply(
                 params![round.review_uid, round.number, author, key],
             )
             .map_err(unavailable)?;
+            totals::changed(tx, &round.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Round(round))
         }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
+        (
+            Operation::Draft {
+                request:
+                    Request::Notify {
+                        current,
+                        thread_id,
+                        key,
+                        message,
+                        ..
+                    },
+                ..
+            },
+            Some(Effect::EnqueueNotification),
+        ) => super::notices::create_notification(
+            tx,
+            author,
+            current,
+            thread_id.as_deref(),
+            key,
+            message.as_deref(),
+        ),
         (
             Operation::Draft {
                 target,
@@ -549,7 +655,10 @@ pub(super) fn apply(
             selected,
             key,
         )
-        .map(Reply::Publication)
+        .map(|receipt| Reply::Publication {
+            receipt,
+            notices: Default::default(),
+        })
         .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
             tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace])
@@ -561,6 +670,18 @@ pub(super) fn apply(
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
+            for table in [
+                "review_pairs",
+                "discussion_reviews",
+                "discussion_threads",
+                "discussion_departures",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE workspace=?1"),
+                    [workspace],
+                )
+                .map_err(unavailable)?;
+            }
             Ok(Reply::Forgotten)
         }
         (
@@ -587,8 +708,7 @@ pub(super) fn apply(
                     version,
                 } => {
                     let source = serialized(serde_json::to_string(&target.resource.source))?;
-                    let mut presentation =
-                        serialized(serde_json::to_string(&target.presentation))?;
+                    let mut presentation = serialized(serde_json::to_string(&target.presentation))?;
                     let review_uid = if let Some(existing) = review_uid {
                         // The checks above have matched this round already.
                         presentation = tx

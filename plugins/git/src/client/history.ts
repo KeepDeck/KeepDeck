@@ -65,7 +65,8 @@ const prependPages = 8;
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
 
-export function createHistory(git: GitOperations, session: Session, pages: FirstPages, isNewTip?: (oid: string) => boolean) {
+export function createHistory(git: GitOperations, session: Session, pages: FirstPages,
+  isNewTip?: (oid: string) => boolean, retainMatch?: () => boolean) {
   const key = Symbol();
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
@@ -116,10 +117,11 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     return active?.anchor ?? { top, oid: top ? state.rows.at(Math.floor(top / commitHeight))?.oid : undefined };
   }
 
-  function holdRows() {
+  function holdRows(keepSelected = false) {
     if (!state.replacing || (!active && state.selected)) publish({
       ...empty, rows: state.rows, rowsVersion: state.rowsVersion,
-      loading: true, replacing: true, selectedOid: state.selected?.oid,
+      loading: true, replacing: true,
+      selected: keepSelected ? state.selected : null, selectedOid: keepSelected ? undefined : state.selected?.oid,
     });
   }
 
@@ -130,7 +132,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       holdRows();
     } else if (preview) {
       const rows = createGraphWalk(true).append({ scope, version, rows: preview, next: null });
-      if (!rows || typeof rows === "string") return read(walk);
+      if (!rows || typeof rows === "string" || "index" in rows) return read(walk);
       publish({
         rows, rowsVersion: version, selected: restored(preview, null),
         preview, loading: true, more: false,
@@ -140,8 +142,49 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     }
     if (active !== walk) return;
     walk.pending = Symbol();
-    const request = next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
+    const request = git.graphWindow ? git.graph(scope, version, next, walk.cursor.record())
+      : next === undefined ? git.graph(scope, version) : git.graph(scope, version, next);
     void receive(walk.pending, request, background);
+  }
+
+  function readWindow(walk: Walk, index: number) {
+    if (!git.graphWindow) return;
+    const token = walk.pending = Symbol();
+    const reply = git.graphWindow(walk.scope, walk.version, "history", index);
+    if (!state.loading) publish({ ...state, loading: true });
+    void receiveWindow(token, index, reply);
+  }
+
+  async function receiveWindow(token: symbol, index: number, reply: ReturnType<NonNullable<GitOperations["graphWindow"]>>) {
+    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (active?.pending !== token) return;
+    const walk = active;
+    walk.pending = undefined;
+    if (!result.ok) {
+      if (result.error === "changed" || result.error === "revoked") return session.invalidate(walk.scope, result.error);
+      if (result.error !== "unavailable") {
+        publish({ ...state, loading: false, more: false, failure: result.error });
+        return;
+      }
+    }
+    const page = result.ok ? result.value : null;
+    if (page && (page.scope !== walk.scope || page.version !== walk.version ||
+        index < page.start || index >= page.start + page.rows.length)) {
+      publish({ ...state, loading: false, more: false, failure: "stale" });
+      return;
+    }
+    const rows = page ? walk.cursor.restore(page) : walk.cursor.missingWindow();
+    if (!rows) return read(walk);
+    if (typeof rows === "string") {
+      publish({ ...state, loading: false, more: false, failure: rows });
+    } else if ("index" in rows) {
+      readWindow(walk, rows.index);
+    } else {
+      const selected = selections.get(walk.target);
+      const at = selected ? rows.locate(selected) : undefined;
+      const match = state.selected ?? (at === undefined ? null : rows.at(at) ?? null);
+      publish({ ...state, rows, selected: match, loading: false, more: walk.cursor.more() });
+    }
   }
 
   // A pending request must not pin the preview or an abandoned walk.
@@ -180,6 +223,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (!walk.pages) remember(pages, key, walk, page.rows);
     walk.pages++;
     if (!rows) return read(walk);
+    if ("index" in rows) return readWindow(walk, rows.index);
     let prepend: HistoryState["prepend"];
     if (walk.prependCandidate) {
       const { from, oid } = walk.prependCandidate;
@@ -236,7 +280,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   function resumeCursor() {
     // At zero we need no synthetic scroll extent. A shorter replay may
     // finish normally even when the previous selection is missing.
-    return createGraphWalk(true, position?.top ? position : undefined);
+    return createGraphWalk(true, position?.top ? position : undefined, !!git.graphWindow);
   }
 
   function sync() {
@@ -285,7 +329,8 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (refreshing && (refreshing.starting || loading)) return;
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
-    if (!sameGraph) explicitSelection = false;
+    const keepMatch = active?.scope === scope.scope && active.target === target && explicitSelection && retainMatch?.();
+    if (!sameGraph) explicitSelection = !!keepMatch;
     let anchor: Anchor | undefined;
     if (interrupted?.target === target && interrupted.checkoutId === scope.checkoutId) {
       anchor = interrupted.anchor;
@@ -303,6 +348,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
     };
     refreshing = undefined;
+    if (anchor && keepMatch) holdRows(true);
     read(active, preview);
   }
 
@@ -341,13 +387,17 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     },
     select,
     place: () => active?.anchor?.top ?? interrupted?.anchor.top ?? (active && position?.top),
-    scrolled(top: number) {
+    scrolled(top: number, height = 0) {
       const index = Math.floor(top / commitHeight);
       if (!active || state.replacing || !(index >= 0 && index < state.rows.length)) return;
       position = { target: active.target, version: active.version, top, length: state.rows.length };
       if (top) active.prependCandidate = undefined;
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
-      if (!state.failure && !state.preview && !refreshing && active.cursor.seek(index, state.loading || !!active.pending)) read(active);
+      if (state.failure || state.preview || refreshing) return;
+      const move = active.cursor.seek(index, state.loading || !!active.pending, Math.ceil((top + height) / commitHeight));
+      if (move === true) read(active);
+      else if (move && "index" in move) readWindow(active, move.index);
+      else if (move) publish({ ...state, rows: move, more: active.cursor.more() });
     },
     requireMatch() {
       if (!active) return;

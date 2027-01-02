@@ -37,9 +37,9 @@ describe("toWorkspaceSnapshot", () => {
       name: "Deck",
       cwd: "/repo",
       panes: [
-        { id: "p1", name: "p1", cwd: "/repo/wt", branch: "kd/x", agentType: "claude", team: "team-1" },
-        { id: "p2", name: "vitest --watch", agentType: "codex", team: "team-r" },
-        { id: "p3", name: "Named", agentType: "kimi", team: "team-r" },
+        { id: "p1", name: "p1", cwd: "/repo/wt", branch: "kd/x", agentType: "claude", team: "team-1", role: "lead" },
+        { id: "p2", name: "vitest --watch", agentType: "codex", team: "team-r", role: "lead" },
+        { id: "p3", name: "Named", agentType: "kimi", team: "team-r", role: "impl-1" },
       ],
       teams: [
         { id: "team-1", name: "x", cwd: "/repo/wt", branch: "kd/x" },

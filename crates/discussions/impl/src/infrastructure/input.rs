@@ -48,6 +48,22 @@ impl Scope<'_> {
         Ok(revision)
     }
 
+    /// Drop the editors of a comment that is deleted. One of them may be on its
+    /// way to another place without its comment, so an earlier list of them
+    /// gives no right to write.
+    pub(super) fn forget(&self, tx: &Transaction<'_>, message: &str) -> Result<(), Failure> {
+        let dropped = tx
+            .execute(
+                "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND message=?4",
+                params![self.workspace, self.source, self.author, message],
+            )
+            .map_err(unavailable)?;
+        if dropped > 0 {
+            self.advance(tx)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn inspect(
         &self,
         tx: &Transaction<'_>,
@@ -156,15 +172,6 @@ impl Scope<'_> {
         Ok(Reply::Input(InputAnswer::InputChanged {
             revision: self.advance(tx)?,
         }))
-    }
-
-    pub(super) fn holds(&self, tx: &Transaction<'_>, message: &str) -> rusqlite::Result<bool> {
-        tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM review_inputs
-             WHERE workspace=?1 AND source=?2 AND author=?3 AND message=?4)",
-            params![self.workspace, self.source, self.author, message],
-            |row| row.get(0),
-        )
     }
 }
 

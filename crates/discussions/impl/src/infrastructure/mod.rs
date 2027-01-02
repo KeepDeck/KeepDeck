@@ -1,5 +1,5 @@
 use crate::domain::{update, Authority, Effect, Event, State, Subject};
-use keepdeck_discussions_api::{Failure, Operation, Reply};
+use keepdeck_discussions_api::{Failure, Operation, Reply, Request};
 use keepdeck_fsm_runtime::step;
 use rusqlite::{Connection, TransactionBehavior};
 use std::path::Path;
@@ -14,6 +14,8 @@ mod storage;
 
 pub struct Store<A> {
     db: Mutex<Connection>,
+    /// Taken only while `db` is held.
+    counts: Mutex<rows::Counts>,
     authority: A,
     profile: String,
 }
@@ -40,6 +42,11 @@ fn unavailable<T>(_: T) -> Failure {
     Failure::Unavailable
 }
 
+fn count(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
+    let n: i64 = row.get(index)?;
+    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, n))
+}
+
 impl<A: Authority> Store<A> {
     /// Open under exclusive ownership of the KeepDeck home. The profile is
     /// minted only with the first schema, never to repair missing identity.
@@ -62,7 +69,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=15 => {}
+            1..=21 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -116,10 +123,34 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("discarded.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 16 {
+            tx.execute_batch(include_str!("reply_numbers.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 17 {
+            tx.execute_batch(include_str!("notice_batches.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 18 {
+            tx.execute_batch(include_str!("resolved.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 19 {
+            rows::index_pairs(&tx).map_err(unavailable)?;
+        }
+        if version < 20 {
+            tx.execute_batch(include_str!("deleted.sql"))
+                .map_err(unavailable)?;
+        }
+        if version < 21 {
+            // Older notices are about a round or a publication, never a thread.
+            tx.execute_batch("ALTER TABLE notice_batches ADD COLUMN thread TEXT;")
+                .map_err(unavailable)?;
+        }
         input::install(&tx).map_err(unavailable)?;
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 15 {
-            tx.pragma_update(None, "user_version", 15)
+        if version < 21 {
+            tx.pragma_update(None, "user_version", 21)
                 .map_err(unavailable)?;
         }
         let profile: String = tx
@@ -133,6 +164,7 @@ impl<A: Authority> Store<A> {
         tx.commit().map_err(unavailable)?;
         Ok(Self {
             db: Mutex::new(db),
+            counts: Mutex::default(),
             authority,
             profile,
         })
@@ -265,6 +297,7 @@ impl<A: Authority> Store<A> {
                             &author,
                             can_present.then_some(&subject),
                             provenance.as_ref(),
+                            &self.counts,
                         )?;
                         let mut guard = Some(guard);
                         if let crate::domain::Facts::Presentation(candidate) = &mut facts {
@@ -285,25 +318,33 @@ impl<A: Authority> Store<A> {
                             tx.rollback().map_err(unavailable)?;
                             return reply;
                         }
-                        let publishing = matches!(plan, Some(Effect::Publish));
-                        let result = if let Some(Effect::Notify(item)) = plan {
-                            drop(guard);
-                            let (now, send_guard) = lock(&tx)?;
-                            if now != subject {
-                                return Err(Failure::Denied);
+                        let (result, retry) = match plan {
+                            Some(Effect::ReportPublication { receipt, after }) => {
+                                drop(guard);
+                                let notices = notices::publication_report(&tx, &receipt.id, after.as_deref())?;
+                                tx.rollback().map_err(unavailable)?;
+                                return Ok(Reply::Publication { receipt, notices });
                             }
-                            let ack = self
-                                .authority
-                                .notify(grant, &send_guard, &item.notice)
-                                .ok_or(Failure::Denied)?;
-                            let plan =
-                                step(&mut state, Event::Acknowledged(item, ack), update).pop();
-                            rows::apply(&tx, operation, &author, plan, provenance.as_ref())?
-                        } else {
-                            let reply =
-                                rows::apply(&tx, operation, &author, plan, provenance.as_ref())?;
-                            drop(guard);
-                            reply
+                            Some(Effect::Notify(item)) => {
+                                drop(guard);
+                                let (now, send_guard) = lock(&tx)?;
+                                if now != subject {
+                                    return Err(Failure::Denied);
+                                }
+                                let ack = self.authority.notify(grant, &send_guard, &item.notice)
+                                    .ok_or(Failure::Denied)?;
+                                let plan = step(&mut state, Event::Acknowledged(item, ack), update).pop();
+                                (Some(rows::apply(&tx, operation, &author, plan, provenance.as_ref())?), None)
+                            }
+                            Some(Effect::RetryNotification(item)) => {
+                                drop(guard);
+                                (None, Some(item))
+                            }
+                            plan => {
+                                let reply = rows::apply(&tx, operation, &author, plan, provenance.as_ref())?;
+                                drop(guard);
+                                (Some(reply), None)
+                            }
                         };
                         let (now, commit_guard) = lock(&tx)?;
                         if now != subject
@@ -311,16 +352,48 @@ impl<A: Authority> Store<A> {
                         {
                             return Err(Failure::Denied);
                         }
-                        if publishing {
-                            notices::enqueue(
-                                &tx,
-                                operation,
-                                &result,
-                                &self.profile,
-                                |target, recipient| {
-                                    self.authority.presence(&commit_guard, target, recipient)
-                                },
-                            )?;
+                        let mut result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
+                            let presence = self.authority
+                                .recipient_presence(&commit_guard, target, std::slice::from_ref(&item.recipient));
+                            match presence.as_slice() {
+                                [(recipient, Some(presence))] if *recipient == &item.recipient => {
+                                    notices::retry(&tx, &item, *presence)?
+                                }
+                                _ => return Err(Failure::Denied),
+                            }
+                        } else {
+                            result.ok_or(Failure::Unavailable)?
+                        };
+                        if let Operation::Draft { target, request } = operation {
+                            let batch = match (request, &result) {
+                                (
+                                    Request::Publish { recipients, message, .. },
+                                    Reply::Publication { receipt: batch, .. },
+                                ) if !recipients.is_empty() => {
+                                    tx.execute(
+                                        "INSERT INTO notice_batches(id,review,round,author,publication,message)
+                                         VALUES(?1,?2,?3,?4,?1,?5)",
+                                        rusqlite::params![
+                                            batch.id,
+                                            batch.review_uid,
+                                            batch.round,
+                                            author,
+                                            message,
+                                        ],
+                                    ).map_err(unavailable)?;
+                                    Some((&batch.id, recipients))
+                                }
+                                (Request::Notify { recipients, .. }, Reply::Notification { id }) => Some((id, recipients)),
+                                _ => None,
+                            };
+                            if let Some((id, recipients)) = batch {
+                                let presence = self.authority
+                                    .recipient_presence(&commit_guard, target, recipients);
+                                notices::enqueue(&tx, id, recipients, &self.profile, &presence)?;
+                            }
+                        }
+                        if let Reply::Publication { receipt, notices } = &mut result {
+                            *notices = notices::publication_report(&tx, &receipt.id, None)?;
                         }
                         let growth = storage::measure(&tx, operation).map_err(unavailable)?;
                         match step(&mut state, Event::Commit(now, operation, growth), update).pop()

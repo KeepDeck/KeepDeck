@@ -80,7 +80,7 @@
 .kdg-stash-entry:hover { background: var(--kd-hover); }
 .kdg-tag-message { white-space: pre-wrap; }
 .kdg-tag-form textarea { resize: vertical; }
-.kdg-plan-form input:not([type="checkbox"]), .kdg-worktree-form select, .kdg-tag-form textarea {
+.kdg-plan-form input:not([type="checkbox"]), .kdg-tag-form textarea {
   min-width: 0;
   padding: 6px 8px;
   font: inherit;
@@ -92,6 +92,13 @@
 .kdg-plan-form p { margin: 0; line-height: 1.5; }
 .kdg-plan-form [role="alert"] { color: var(--kd-warn-strong); }
 .kdg-plan-form > button { justify-self: start; max-width: 100%; white-space: normal; }
+.kdg-worktree-branch {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+}
+.kdg-worktree-branch-picker { min-width: 0; }
 .kdg-reflog > .kdg-plan-source {
   padding-block-start: 10px;
   border-block-start: 1px solid var(--kd-seam-strong);

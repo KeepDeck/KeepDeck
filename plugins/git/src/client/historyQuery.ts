@@ -1,6 +1,6 @@
 import type { GitBranchTarget, GitSearch } from "@keepdeck/plugin-api";
 
-type Search = Extract<GitSearch, { kind: "text" | "tip" | "sha" | "path" | "tagRange" | "branchRange" }>;
+type Search = Extract<GitSearch, { kind: "text" | "tip" | "sha" | "path" | "tagRange" | "branchRange" | "branchSolo" }>;
 
 export interface HistoryQuery {
   text: string;

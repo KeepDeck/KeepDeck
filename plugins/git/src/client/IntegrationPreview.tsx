@@ -1,5 +1,5 @@
 import type { GitIntegrationPlan, GitOperations, GitResult, GitRewriteRequest, GitSnapshot } from "@keepdeck/plugin-api";
-import { Button } from "@keepdeck/ui-kit";
+import { Button, Dropdown } from "@keepdeck/ui-kit";
 import { useLayoutEffect, useState } from "react";
 import type { PlanTarget } from "./objectMenu";
 import { reasons } from "./GitActivity";
@@ -127,13 +127,14 @@ export function IntegrationPreview({ preview, busy, close, start, replan, edit, 
             data-git-plan={plan.token} onClick={event => start(plan, event.nativeEvent)}>{name}</button>}
       </header>
       {single && target.parents && target.parents.length > 1 && (
-        <label>Mainline parent · compare the merge against
-          <select className="kdg-mainline" aria-label="Mainline parent" disabled={busy} value={target.mainline ?? ""}
-            onChange={event => replan({ ...target, mainline: event.target.value })}>
-            <option value="" disabled>Choose a parent</option>
-            {target.parents.map((oid, i) => <option key={oid} value={oid} title={oid}>{i + 1} · {oid.slice(0, 12)}</option>)}
-          </select>
-        </label>
+        <div>
+          <span>Mainline parent · compare the merge against</span>
+          <Dropdown ariaLabel="Mainline parent" className="kdg-mainline" size="sm" disabled={busy}
+            value={target.mainline ?? ""}
+            options={[{ value: "", label: "Choose a parent", disabled: true },
+              ...target.parents.map((oid, i) => ({ value: oid, label: <span title={oid}>{i + 1} · {oid.slice(0, 12)}</span> }))]}
+            onChange={mainline => { if (mainline !== target.mainline) replan({ ...target, mainline }); }} />
+        </div>
       )}
       {single && plan?.mainline &&
         <span>Selected base <bdi title={plan.mainline}>{plan.mainline}</bdi></span>}

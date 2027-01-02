@@ -81,7 +81,7 @@ function Discussion({ review, choice, deny, doors }: {
       {[data.root, ...data.replies].map((post, index) => (
         <article key={post.id}>
           <small>{index ? "Reply" : "Comment"} · Round {post.round}</small>
-          <p>{post.body}</p>
+          <p>{post.deleted ? "Comment deleted" : post.body}</p>
         </article>
       ))}
       {data.next !== null && (

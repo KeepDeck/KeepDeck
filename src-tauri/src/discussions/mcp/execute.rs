@@ -4,14 +4,18 @@
 use super::*;
 use crate::mcp::git::Origin;
 use keepdeck_discussions_api::{Draft, Given, Mark, Revision, Slice};
+use keepdeck_git::compare::{
+    list::{List, StatusListing},
+    range::Error as ListError,
+};
 use keepdeck_git_operations::{
     domain::{
         pair::{Closed, Ends},
-        reading::{At, Name, Reading},
+        reading::{At, Facts, Name, Reading},
         talk::{self, Cut, Resume},
         wire::{GitFailure, GitName},
     },
-    infrastructure::review::{branch, changes, Pane, Unopened},
+    infrastructure::review::{branch, changes, Files, Listed, Pane, Unopened},
 };
 use serde_json::{json, Value};
 use std::ops::Range;
@@ -22,25 +26,58 @@ const ANSWER: usize = 16 * 1024;
 const KEYS: usize = 64;
 const CHANGES: usize = 100;
 
-/// Bytes of the comparisons and of the lists that a session keeps, so that
-/// reading on does not read the checkout again. One file always fits.
-pub(super) const READINGS: usize = 4 * 1024 * 1024;
-pub(super) const LISTS: usize = 1024 * 1024;
+/// Bytes of what one key remembers of a listed file, and of all keys. A file
+/// with a longer name is looked up in its list instead.
+const RECORD: usize = 4096;
+pub(super) const RECORDS: usize = 64 * RECORD;
+
+/// What a key of an open file stands for.
+#[derive(Clone)]
+pub(super) enum Known {
+    Local(Selection, Presentation),
+    Listed {
+        pair: Arc<Pair>,
+        index: u32,
+        file: Option<Arc<Listed>>,
+    },
+}
+
+impl Known {
+    fn presentation(&self) -> Presentation {
+        match self {
+            Self::Local(_, presentation) => presentation.clone(),
+            Self::Listed { pair, .. } => pair.presentation(),
+        }
+    }
+
+    fn size(&self) -> usize {
+        match self {
+            Self::Listed {
+                file: Some(file), ..
+            } => file.size(),
+            _ => 0,
+        }
+    }
+}
+
+fn recorded(pair: &Pair, file: Option<Arc<Listed>>) -> Selection {
+    Selection::Recorded {
+        source: pair.source().clone(),
+        file,
+        latest: false,
+    }
+}
 
 /// Where the rest of an answer starts. It names what the first part was read
 /// from. That stays as it was, or is read again and must be the same version,
 /// so the parts never mix two.
 #[derive(Clone)]
 pub(super) enum More {
-    Changes {
-        list: String,
-        version: String,
-        from: usize,
-    },
+    Changes(LocalPage),
     Files {
         comparison: String,
-        source: Arc<GitProvenance>,
-        from: usize,
+        pair: Arc<Pair>,
+        from: u32,
     },
     Diff {
         file: String,
@@ -67,18 +104,26 @@ pub(super) enum More {
     },
 }
 
-struct Change {
-    path: GitName,
-    staged: char,
-    unstaged: char,
+#[derive(Clone)]
+pub(super) struct LocalPage {
+    key: [u8; 32],
+    version: String,
+    from: usize,
 }
 
-/// The changed files of one version, or as many of them as may be kept.
-pub(super) struct List {
-    version: String,
-    total: usize,
-    from: usize,
-    rows: Vec<Change>,
+fn change_row(index: usize, path: &GitName, staged: char, unstaged: char) -> Value {
+    let mut row = json!(Name::from(path));
+    row["index"] = json!(index);
+    row["staged"] = json!(staged);
+    row["unstaged"] = json!(unstaged);
+    row
+}
+
+fn local_failure(error: ListError) -> Failure {
+    match error {
+        ListError::Stale => Failure::Conflict,
+        _ => Failure::Unavailable,
+    }
 }
 
 #[derive(Default)]
@@ -131,9 +176,13 @@ fn encoded(item: &talk::Item) -> usize {
 }
 
 /// As many rows as fit into `room` bytes of JSON. The first always does.
-fn fill(mut room: usize, rows: impl Iterator<Item = Value>) -> Vec<Value> {
+fn fill(
+    mut room: usize,
+    rows: impl Iterator<Item = Result<Value, Failure>>,
+) -> Result<Vec<Value>, Failure> {
     let mut taken = Vec::new();
     for row in rows.take(CHANGES) {
+        let row = row?;
         let size = row.to_string().len() + 1;
         if !taken.is_empty() && size > room {
             break;
@@ -141,7 +190,7 @@ fn fill(mut room: usize, rows: impl Iterator<Item = Value>) -> Vec<Value> {
         room = room.saturating_sub(size);
         taken.push(row);
     }
-    taken
+    Ok(taken)
 }
 
 impl Mount {
@@ -228,11 +277,15 @@ impl Work<'_> {
         };
         let mark = part.mark;
         let mut head = json!({"number":part.number,"round":part.round});
+        if let Some(round) = part.linked_round {
+            head["linkedRound"] = json!(round);
+        }
         if let Some(epoch) = &part.assignment_epoch {
             head["assignmentEpoch"] = json!(epoch);
         }
         match &slice {
             Slice::Thread { .. } => {}
+            _ if part.linked_thread.is_some() => head["linkedThread"] = json!(part.linked_thread),
             Slice::Since(seen) if seen.round != part.round => {
                 head["newRound"] = json!(true);
                 head["since"] = json!(talk::mark(mark));
@@ -304,8 +357,28 @@ impl Work<'_> {
 
     /// The file behind a key, only while it is still the one that was shown.
     fn reopen(&self, key: &str) -> Result<(ReviewFile, Selection, Presentation), Failure> {
-        let (selection, presentation) = self.lease.files.find(key)?.ok_or(Failure::Denied)?;
+        let known = self.lease.files.find(key)?.ok_or(Failure::Denied)?;
+        let (selection, presentation) = self.selection(known)?;
         self.unchanged(selection, presentation)
+    }
+
+    fn selection(&self, known: Known) -> Result<(Selection, Presentation), Failure> {
+        let presentation = known.presentation();
+        let selection = match known {
+            Known::Local(selection, _) => selection,
+            Known::Listed { pair, index, file } => {
+                let file = match file {
+                    Some(file) => file,
+                    None => {
+                        let files = self.files(&pair, false).map_err(unopened)?;
+                        let file = files.get(index).map_err(failure)?;
+                        Arc::new(file.ok_or(Failure::Conflict)?)
+                    }
+                };
+                recorded(&pair, Some(file))
+            }
+        };
+        Ok((selection, presentation))
     }
 
     fn unchanged(
@@ -327,16 +400,10 @@ impl Work<'_> {
         request: &Request,
     ) -> Result<(ReviewFile, Selection, Presentation), Failure> {
         let (mut selection, presentation) = match self.lease.files.find(key)? {
-            Some(known) => known,
+            Some(known) => self.selection(known)?,
             None => {
-                let (source, presentation) =
-                    self.lease.comparisons.find(key)?.ok_or(Failure::Denied)?;
-                let selection = Selection::Recorded {
-                    source,
-                    index: None,
-                    latest: false,
-                };
-                (selection, presentation)
+                let pair = self.lease.comparisons.find(key)?.ok_or(Failure::Denied)?;
+                (recorded(&pair, None), pair.presentation())
             }
         };
         if let Selection::Recorded { latest, .. } = &mut selection {
@@ -347,21 +414,30 @@ impl Work<'_> {
 
     /// What the agent was shown under a key. It owes nothing to the files of
     /// today: a write checks them by itself, in `reopen`.
-    fn reading(&self, key: &str) -> Result<(Presentation, Arc<Reading>), Failure> {
+    fn reading<T>(
+        &self,
+        key: &str,
+        read: impl Fn(Presentation, &Reading) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         let known = self.lease.files.find(key)?.ok_or(Failure::Denied)?;
-        if let Some(reading) = self.lease.readings.find(key)? {
-            return Ok((known.1, reading));
+        if let Some(answer) = self
+            .lease
+            .readings
+            .visit(key, |reading| read(known.presentation(), reading))?
+        {
+            return answer;
         }
         let (file, _, presentation) = self.reopen(key)?;
-        Ok((presentation, self.hold(key, file)?))
+        let reading = Reading::new(file.into_comparison());
+        let answer = read(presentation, &reading)?;
+        self.hold(key, reading)?;
+        Ok(answer)
     }
 
-    fn hold(&self, key: &str, file: ReviewFile) -> Result<Arc<Reading>, Failure> {
-        let reading = Arc::new(Reading::new(file.into_comparison()));
-        self.lease
-            .readings
-            .keep(key.to_owned(), reading.size(), reading.clone())?;
-        Ok(reading)
+    fn hold(&self, key: &str, reading: Reading) -> Result<(), Failure> {
+        let key = key.to_owned();
+        let size = [reading.text_bytes(), reading.run_bytes() + key.capacity()];
+        self.lease.readings.keep_sized(key, size, reading)
     }
 
     /// Fill `head` with what fits beside it, and a cursor to the rest.
@@ -382,84 +458,123 @@ impl Work<'_> {
         Ok(head)
     }
 
-    /// Observe the changed files, and keep those from `from` on.
-    fn list(&self, key: &str, version: Option<&str>, from: usize) -> Result<Arc<List>, Failure> {
+    /// Opening observes the checkout again. Reading on can use the list the
+    /// cursor names, or recover it only from the same observation.
+    fn changes(&self, next: Option<LocalPage>) -> Result<Value, Failure> {
+        let stop =
+            || self.cancel.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline;
+        let shelf = &self.lease.shelf;
+        let kept = || {
+            let page = next.as_ref()?;
+            let list = shelf.local(page.key)?;
+            Some(self.local_page(page.clone(), &list))
+        };
+        if let Some(answer) = kept() {
+            return answer;
+        }
+        let observation = shelf.observe_local(&stop).map_err(local_failure)?;
+        // A concurrent request may have made this list while we waited.
+        if let Some(answer) = kept() {
+            return answer;
+        }
         let state = changes(self.mount.checkout()?).map_err(failure)?;
-        if version.is_some_and(|version| version != state.version) {
+        if next
+            .as_ref()
+            .is_some_and(|page| page.version != state.version)
+        {
             return Err(Failure::Conflict);
         }
-        let mut size = 0;
-        let mut rows = Vec::new();
-        for c in state.changes.iter().skip(from) {
-            let path = match &c.path {
-                GitName::Text(text) => text.len(),
-                GitName::Raw { bytes } => bytes.len(),
+        let rows = state.changes.iter().map(|change| {
+            let path = match &change.path {
+                GitName::Text(text) => text.as_bytes(),
+                GitName::Raw { bytes } => bytes.as_slice(),
             };
-            size += size_of::<Change>() + path;
-            if !rows.is_empty() && size > LISTS {
-                break;
-            }
-            rows.push(Change {
-                path: c.path.clone(),
-                staged: c.staged,
-                unstaged: c.unstaged,
-            });
-        }
-        rows.shrink_to_fit();
-        let list = Arc::new(List {
-            total: state.changes.len(),
-            version: state.version,
-            from,
-            rows,
+            (path, change.staged, change.unstaged)
         });
-        self.lease
-            .lists
-            .keep(key.to_owned(), size.min(LISTS), list.clone())?;
-        Ok(list)
+        let status = StatusListing::measure(&state.version, rows, &stop).map_err(local_failure)?;
+        let key = status.key();
+        if next.as_ref().is_some_and(|page| page.key != key) {
+            return Err(Failure::Conflict);
+        }
+        let page = LocalPage {
+            key,
+            version: state.version,
+            from: next.map_or(0, |page| page.from),
+        };
+        let list = observation.save(status, &stop).map_err(local_failure)?;
+        if let Some(list) = list {
+            return self.local_page(page, &list);
+        }
+        // The observation is already available. Only project the rows this
+        // answer can use, and leave the cursor independent of storage.
+        let rows = state
+            .changes
+            .iter()
+            .enumerate()
+            .skip(page.from)
+            .take(CHANGES);
+        self.changes_page(
+            page,
+            state.changes.len(),
+            rows.map(|(index, row)| Ok(change_row(index, &row.path, row.staged, row.unstaged))),
+        )
     }
 
-    fn changes(&self, key: String, list: &List, from: usize) -> Result<Value, Failure> {
-        let head = json!({"version":list.version,"total":list.total});
+    fn local_page(&self, page: LocalPage, list: &List) -> Result<Value, Failure> {
+        let rows = (page.from..).zip(list.local_rows(page.from, CHANGES));
+        self.changes_page(
+            page,
+            list.len(),
+            rows.map(|(index, row)| {
+                let row = row.map_err(local_failure)?;
+                Ok(change_row(
+                    index,
+                    &GitName::from(row.path),
+                    row.staged,
+                    row.unstaged,
+                ))
+            }),
+        )
+    }
+
+    fn changes_page(
+        &self,
+        mut page: LocalPage,
+        total: usize,
+        rows: impl Iterator<Item = Result<Value, Failure>>,
+    ) -> Result<Value, Failure> {
+        let head = json!({"version":page.version,"total":total});
         self.answer(head, |head, room| {
-            let kept = (from..).zip(&list.rows[from - list.from..]);
-            let rows = fill(
-                room,
-                kept.map(|(index, c)| {
-                    let mut row = json!(Name::from(&c.path));
-                    row["index"] = json!(index);
-                    row["staged"] = json!(c.staged);
-                    row["unstaged"] = json!(c.unstaged);
-                    row
-                }),
-            );
-            let end = from + rows.len();
+            let rows = fill(room, rows)?;
+            page.from += rows.len();
             head["changes"] = json!(rows);
-            Ok((end < list.total).then(|| More::Changes {
-                list: key,
-                version: list.version.clone(),
-                from: end,
-            }))
+            Ok((page.from < total).then_some(More::Changes(page)))
         })
     }
 
-    /// The changed files of two commits. The same commits give the same list,
-    /// so it can be read again at any time.
-    fn pair(&self, key: &str, source: &Arc<GitProvenance>) -> Result<Arc<Pair>, Unopened> {
-        let lost = |_| GitFailure::Unavailable;
-        if let Some(pair) = self.lease.pairs.find(key).map_err(lost)? {
-            return Ok(pair);
+    /// The changed files of two commits. Git lists them once for as long as
+    /// the session has room for the list. Only a `fresh` request names a lost
+    /// commit while the list is there, and tries a failed disk again.
+    fn files(&self, pair: &Pair, fresh: bool) -> Result<Files, Unopened> {
+        let shelf = &self.lease.shelf;
+        let cancel = &self.cancel.cancelled;
+        let stop = || cancel.load(Ordering::Acquire) || Instant::now() >= self.deadline;
+        let checkout = || {
+            let checkout = self.mount.checkout();
+            checkout.map_err(|_| Unopened::Git(GitFailure::Unavailable))
+        };
+        if fresh {
+            pair.start_anew(shelf);
         }
-        let checkout = self.mount.checkout().map_err(lost)?;
-        let pair = Arc::new(Pair::open(
-            &checkout,
-            source.clone(),
-            &self.cancel.cancelled,
-        )?);
-        self.lease
-            .pairs
-            .keep(key.to_owned(), pair.size(), pair.clone())
-            .map_err(lost)?;
-        Ok(pair)
+        let mut listed = false;
+        let files = pair.files(shelf, &stop, cancel, || {
+            listed = true;
+            checkout()
+        })?;
+        if fresh && !listed {
+            pair.check(&checkout()?, cancel)?;
+        }
+        Ok(files)
     }
 
     fn compare(&self, origin: Origin) -> Result<Value, Failure> {
@@ -470,7 +585,7 @@ impl Work<'_> {
         let (key, source) = match origin {
             Origin::Opened(key) => {
                 let known = self.lease.comparisons.find(&key)?;
-                (key, known.ok_or(Failure::Denied)?.0)
+                (key, known.ok_or(Failure::Denied)?.source().clone())
             }
             Origin::Base(base) => {
                 let now = branch(self.mount.checkout()?, &base, &self.cancel.cancelled);
@@ -487,76 +602,85 @@ impl Work<'_> {
             },
         };
         let ends = Ends::from(&*source);
-        let pair = match self.pair(&key, &source) {
-            Ok(pair) => pair,
-            Err(Unopened::Closed(why)) => return closed(Some(ends), why),
-            Err(Unopened::Git(why)) => return Err(failure(why)),
-        };
-        let presentation = pair.presentation();
-        self.lease
-            .comparisons
-            .keep(key.clone(), 0, (source.clone(), presentation))?;
-        self.files(key, source, &pair, Some(ends), 0)
+        let opened = Pair::new(source).map_err(Unopened::from);
+        let opened = opened.and_then(|pair| Ok((self.files(&pair, true)?, pair)));
+        match opened {
+            Ok((files, pair)) => self.page(key, Arc::new(pair), &files, Some(ends), 0),
+            Err(Unopened::Closed(why)) => closed(Some(ends), why),
+            Err(Unopened::Git(why)) => Err(failure(why)),
+        }
     }
 
-    fn files(
+    /// One part of the list. Its key opens these files even when others have
+    /// taken its place since the part before.
+    fn page(
         &self,
         key: String,
-        source: Arc<GitProvenance>,
-        pair: &Pair,
+        pair: Arc<Pair>,
+        files: &Files,
         ends: Option<Ends>,
-        from: usize,
+        from: u32,
     ) -> Result<Value, Failure> {
         let Presentation::Git { snapshot } = pair.presentation() else {
             return Err(Failure::Invalid);
         };
-        let mut head = json!({"comparison":key,"snapshot":snapshot,"total":pair.len()});
+        let mut head = json!({"comparison":key,"snapshot":snapshot,"total":files.len()});
         if let Some(ends) = ends {
             head["source"] = json!(ends);
         }
+        self.lease.comparisons.keep(key.clone(), 0, pair.clone())?;
         self.answer(head, |head, room| {
-            let rows = fill(room, pair.entries(from).map(|entry| json!(entry)));
-            let end = from + rows.len();
+            let rows = files
+                .rows(from, CHANGES)
+                .map(|file| file.map(|file| json!(file.entry())).map_err(failure));
+            let rows = fill(room, rows)?;
+            let end = from + rows.len() as u32;
             head["files"] = json!(rows);
-            Ok((end < pair.len()).then_some(More::Files {
+            Ok(((end as usize) < files.len()).then_some(More::Files {
                 comparison: key,
-                source,
+                pair,
                 from: end,
             }))
         })
     }
 
     /// Open one file under a new key and give its first part.
-    fn show(&self, file: ReviewFile, selection: Selection) -> Result<Value, Failure> {
+    fn show(&self, file: ReviewFile, known: Known) -> Result<Value, Failure> {
         let presentation = file.presentation();
         let key = uuid::Uuid::new_v4().to_string();
-        self.lease
-            .files
-            .keep(key.clone(), 0, (selection, presentation.clone()))?;
-        let reading = self.hold(&key, file)?;
-        self.diff(key, presentation, &reading, None)
+        self.lease.files.keep(key.clone(), known.size(), known)?;
+        let pair = file.into_comparison();
+        let facts = Reading::facts(&pair);
+        let reading = Reading::new(pair);
+        let answer = self.diff(&key, presentation, &reading, None, Some(facts))?;
+        self.hold(&key, reading)?;
+        Ok(answer)
     }
 
     fn diff(
         &self,
-        key: String,
+        key: &str,
         presentation: Presentation,
         reading: &Reading,
         at: Option<At>,
+        facts: Option<[Option<Facts>; 2]>,
     ) -> Result<Value, Failure> {
         let Presentation::Git { snapshot } = presentation else {
             return Err(Failure::Invalid);
         };
         let mut head = json!({"file":key,"snapshot":snapshot});
-        if at.is_none() {
-            head["before"] = json!(reading.before());
-            head["after"] = json!(reading.after());
+        if let Some([before, after]) = facts {
+            head["before"] = json!(before);
+            head["after"] = json!(after);
         }
         self.answer(head, |head, room| {
             let (outcome, blocks, next) = reading.blocks(at, room);
             head["diff"] = json!(outcome);
             head["blocks"] = json!(blocks);
-            Ok(next.map(|at| More::Diff { file: key, at }))
+            Ok(next.map(|at| More::Diff {
+                file: key.to_owned(),
+                at,
+            }))
         })
     }
 
@@ -567,18 +691,19 @@ impl Work<'_> {
         range: Range<u32>,
         at: Option<At>,
     ) -> Result<Value, Failure> {
-        let (_, reading) = self.reading(&key)?;
-        self.answer(json!({"file":key,"side":side}), |head, room| {
-            let (part, next) = reading
-                .passage(side, range.clone(), at, room)
-                .ok_or(Failure::Invalid)?;
-            head["part"] = json!(part);
-            Ok(next.map(|at| More::Lines {
-                file: key,
-                side,
-                range,
-                at,
-            }))
+        self.reading(&key, |_, reading| {
+            self.answer(json!({"file":key,"side":side}), |head, room| {
+                let (part, next) = reading
+                    .passage(side, range.clone(), at, room)
+                    .ok_or(Failure::Invalid)?;
+                head["part"] = json!(part);
+                Ok(next.map(|at| More::Lines {
+                    file: key.clone(),
+                    side,
+                    range: range.clone(),
+                    at,
+                }))
+            })
         })
     }
 
@@ -587,33 +712,31 @@ impl Work<'_> {
             return Err(Failure::Denied);
         }
         match intent {
-            Intent::Changes => {
-                let key = uuid::Uuid::new_v4().to_string();
-                let list = self.list(&key, None, 0)?;
-                self.changes(key, &list, 0)
-            }
+            Intent::Changes => self.changes(None),
             Intent::Diff(req) => {
                 let selection = Selection::Local(req);
-                self.show(self.file(&selection)?, selection)
+                let file = self.file(&selection)?;
+                let presentation = file.presentation();
+                self.show(file, Known::Local(selection, presentation))
             }
             Intent::Compare(origin) => self.compare(origin),
             Intent::File { comparison, index } => {
                 let known = self.lease.comparisons.find(&comparison)?;
-                let (source, _) = known.ok_or(Failure::Denied)?;
-                let pair = self.pair(&comparison, &source).map_err(unopened)?;
-                if index as usize >= pair.len() {
-                    return Err(Failure::Invalid);
-                }
+                let pair = known.ok_or(Failure::Denied)?;
+                let files = self.files(&pair, false).map_err(unopened)?;
+                let listed = files.get(index).map_err(failure)?;
+                let listed = listed.ok_or(Failure::Invalid)?;
                 let checkout = self.mount.checkout()?;
                 let file = pair
-                    .file(&checkout, index, &self.cancel.cancelled)
+                    .file(&checkout, &listed, &self.cancel.cancelled)
                     .map_err(failure)?;
-                let selection = Selection::Recorded {
-                    source,
-                    index: Some(index),
-                    latest: false,
+                let fits = listed.size() <= RECORD;
+                let known = Known::Listed {
+                    pair,
+                    index,
+                    file: fits.then(|| Arc::new(listed)),
                 };
-                self.show(file, selection)
+                self.show(file, known)
             }
             Intent::Lines {
                 file,
@@ -623,32 +746,18 @@ impl Work<'_> {
             } => self.lines(file, side, first..end, None),
             Intent::More { cursor } => {
                 match self.lease.cursors.find(&cursor)?.ok_or(Failure::Denied)? {
-                    More::Changes {
-                        list: key,
-                        version,
-                        from,
-                    } => {
-                        let kept = self.lease.lists.find(&key)?.filter(|list| {
-                            (list.from..list.from + list.rows.len()).contains(&from)
-                        });
-                        let list = match kept {
-                            Some(list) => list,
-                            None => self.list(&key, Some(&version), from)?,
-                        };
-                        self.changes(key, &list, from)
-                    }
+                    More::Changes(page) => self.changes(Some(page)),
                     More::Files {
                         comparison,
-                        source,
+                        pair,
                         from,
                     } => {
-                        let pair = self.pair(&comparison, &source).map_err(unopened)?;
-                        self.files(comparison, source, &pair, None, from)
+                        let files = self.files(&pair, false).map_err(unopened)?;
+                        self.page(comparison, pair, &files, None, from)
                     }
-                    More::Diff { file: key, at } => {
-                        let (presentation, reading) = self.reading(&key)?;
-                        self.diff(key, presentation, &reading, Some(at))
-                    }
+                    More::Diff { file: key, at } => self.reading(&key, |presentation, reading| {
+                        self.diff(&key, presentation, reading, Some(at), None)
+                    }),
                     More::Lines {
                         file,
                         side,
@@ -682,10 +791,12 @@ impl Work<'_> {
             Intent::PastDrafts { review_uid } => self.past_drafts(review_uid, None, None),
             Intent::Stored(request) => match self.stored(request)? {
                 Reply::Draft(draft) => Ok(receipt(draft)),
-                Reply::Publication(sent) => {
-                    Ok(json!({"publication":sent.id,"number":sent.number,"round":sent.round}))
-                }
+                Reply::Publication { receipt, notices } => Ok(json!({
+                    "publication":receipt.id, "number":receipt.number, "round":receipt.round,
+                    "notices":notices,
+                })),
                 Reply::DraftDiscarded => Ok(json!({"discarded":true})),
+                Reply::Decision(decision) => Ok(json!({"decision":decision})),
                 _ => Err(Failure::Unavailable),
             },
             Intent::Review {
@@ -696,9 +807,9 @@ impl Work<'_> {
                 let (file, mut selection, presentation) = self.subject(&key, action.operation())?;
                 let request = file.request(snapshot.as_deref(), action)?;
                 // Only a new comment has a line for the store to check again.
-                if let Selection::Recorded { index, .. } = &mut selection {
+                if let Selection::Recorded { file, .. } = &mut selection {
                     if !matches!(request, Request::Create { .. }) {
-                        *index = None;
+                        *file = None;
                     }
                 }
                 let replying = matches!(request, Request::ReplyDraft { .. });
@@ -706,9 +817,18 @@ impl Work<'_> {
                 let checkout = self.mount.checkout()?;
                 self.mount.verify()?;
                 let mut reply = Err(Failure::Unavailable);
+                let file = Rc::new(file);
+                let opened = Some(file.clone());
                 self.service
-                    .execute_git(ticket, checkout, selection, |answer| reply = answer)?;
-                match reply? {
+                    .execute_git(ticket, checkout, selection, opened, |answer| reply = answer)?;
+                let mut reply = reply?;
+                if let Reply::Publication { notices, .. } = &mut reply {
+                    let notices = std::mem::take(notices);
+                    let mut answer = json!(file.answer(reply, &self.reader())?);
+                    answer["notices"] = json!(notices);
+                    return Ok(answer);
+                }
+                match reply {
                     Reply::Draft(draft) if replying => Ok(receipt(draft)),
                     reply => Ok(json!(file.answer(reply, &self.reader())?)),
                 }
@@ -744,6 +864,7 @@ impl Call {
         };
         if mount.verify().is_err() {
             lease.revoke();
+            lease.close();
             return false;
         }
         if lease
@@ -776,6 +897,7 @@ impl Call {
         let bytes = encode(answer);
         if mount.verify().is_err() {
             lease.revoke();
+            lease.close();
             return false;
         }
         let finish = || {

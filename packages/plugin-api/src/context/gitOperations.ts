@@ -1,4 +1,7 @@
-import type { GitReviewAccessAction, GitReviewAccessAnswer, GitReviewAction, GitReviewAnswer } from "./gitReview.ts";
+import type {
+  GitReviewAccessAction, GitReviewAccessAnswer, GitReviewAction, GitReviewAnswer, GitReviewFailure,
+  GitReviewRoundAction, ReviewRound,
+} from "./gitReview.ts";
 import type { GitReviewInputAction, GitReviewInputAnswer } from "./gitReviewInput.ts";
 import type { WorkspaceRef } from "./snapshots.ts";
 
@@ -483,6 +486,12 @@ export type GitSearch =
   | { kind: "tagRange"; to: GitTagRef; from: GitTagFrom }
   /** Walk base..head. A non-null filter applies the text query within that range. */
   | { kind: "branchRange"; target: GitBranchTarget; filter: string | null }
+  /** Follow the first-parent history of a direct branch ref from the current snapshot. */
+  | {
+      kind: "branchSolo"; name: GitName; oid: string;
+      /** On a new request, confirm an issued page end and return a fresh continuation without rows. */
+      after?: string;
+    }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
@@ -494,6 +503,29 @@ export interface GitGraphPage {
   tagRange?: GitTagRange;
   /** Single-use continuation. Only null marks the end of history. */
   next: string | null;
+}
+
+/** Lane state before the first row of a recorded graph page. */
+export interface GitLaneFrontier {
+  waiting: [string, number][];
+  holes: number[];
+  columns: number;
+  occupied: (number | null)[];
+}
+
+export interface GitGraphRecord {
+  start: number;
+  lanes: GitLaneFrontier | null;
+}
+
+export type GitGraphSource = "history" | "search";
+
+export interface GitGraphWindowPage {
+  scope: string;
+  version: string;
+  start: number;
+  lanes: GitLaneFrontier | null;
+  rows: GitGraphRow[];
 }
 
 export interface GitGraphRow {
@@ -574,6 +606,17 @@ export interface GitCommitPage {
   changes: GitCommitChange[];
   next: string | null;
 }
+
+export interface GitReviewRoundPage extends GitCommitPage {
+  /** The published presentation. Every page of this selection has the same snapshot. */
+  snapshot: string;
+}
+
+/**
+ * For an open round, missing means its recorded comparison is unavailable,
+ * conflict means the round has advanced, and unavailable includes a replaced selection.
+ */
+export type GitReviewRoundResult<T> = { ok: true; value: T } | { ok: false; error: GitReviewFailure };
 
 export type GitTraceMode = "history" | "blame";
 
@@ -875,6 +918,16 @@ export interface GitOperations {
   reviewAccess(scope: string, action: GitReviewAccessAction): Promise<GitReviewAccessAnswer>;
   /** Review the selected branch comparison without opening any changed file. */
   reviewBranch?(scope: string, version: string, selection: string, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
+  /** Read the published current round in this checkout, using the host's recorded comparison.
+   * version correlates the response with the page. It does not choose the commits. */
+  openReviewRound?(scope: string, version: string, current: ReviewRound, cursor?: string, signal?: AbortSignal):
+    Promise<GitReviewRoundResult<GitReviewRoundPage>>;
+  /** Compare a changed file by its index within the latest recorded-round selection. */
+  compareReviewRound?(scope: string, version: string, selection: string, index: number, signal: AbortSignal):
+    Promise<GitReviewRoundResult<GitComparison>>;
+  /** Read public thread history or decide on a thread at this recorded snapshot. */
+  reviewRound?(scope: string, version: string, selection: string, snapshot: string, action: GitReviewRoundAction):
+    Promise<GitReviewAnswer>;
   /** Private editor recovery for this live checkout, available in newer hosts. */
   reviewInputs?(scope: string, action: GitReviewInputAction): Promise<GitReviewInputAnswer>;
   /** Abort pending discovery to release its selection before a scope is
@@ -920,12 +973,19 @@ export interface GitOperations {
   cancelCommit(scope: string, token: string): Promise<void>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
-  graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  graph(scope: string, version: string, next?: string, record?: GitGraphRecord): Promise<GitResult<GitGraphPage>>;
+  /** Read an already delivered page in the active walk without consuming next.
+   * Null means the page was not recorded or could not be retained. */
+  graphWindow?(scope: string, version: string, source: GitGraphSource, index: number):
+    Promise<GitResult<GitGraphWindowPage | null>>;
   /** Read divergence at repository.graphVersion. Only replaces the previous summary. */
   branchSummary(scope: string, version: string, target: GitBranchTarget): Promise<GitResult<GitBranchSummary>>;
   /** Search independently of graph at repository.graphVersion. Repeat the
    * query with next. Starting a new query or clear replaces the last search. */
-  search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;
+  search(scope: string, version: string, query: GitSearch, next?: string, record?: GitGraphRecord):
+    Promise<GitResult<GitGraphPage>>;
+  /** Present when search accepts branchSolo. */
+  readonly supportsBranchSolo?: true;
   /** One directory at repository.graphVersion. Pass the same directory
    * with its single-use continuation. A new directory leaves graph intact. */
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;

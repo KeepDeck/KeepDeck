@@ -37,6 +37,7 @@ mod compare;
 mod mcp;
 mod notices;
 mod pinned;
+mod recipients;
 mod talk;
 
 const FIRST: &str = "11111111-1111-4111-8111-111111111111";
@@ -58,10 +59,13 @@ impl Host {
     }
 
     fn with_root(path: &Path, uuid: &str, gate: Gate, id: u64, root: &str) -> Self {
-        let pane = PaneId(1);
+        Self::with_members(path, gate, root, &[(1, id, uuid)])
+    }
+
+    /// Live members of one team, each a pane, its session and its assignment.
+    fn with_members(path: &Path, gate: Gate, root: &str, members: &[(u64, u64, &str)]) -> Self {
         let team = TeamId("team-r".into());
         let instance = "ws-a#1".to_string();
-        let session = SessionId(id);
         let starts = StartFacts {
             seq: 1,
             deck_rev: Revision(1),
@@ -85,35 +89,37 @@ impl Host {
                 },
             )]
             .into(),
-            panes: [(
-                pane,
-                StartPane {
-                    choice: None,
-                    assignment_uuid: Some(uuid.into()),
-                    workspace: ws(),
-                    instance,
-                    team,
-                    agent: "cli-a".into(),
-                    available: true,
-                    supports_resume: true,
-                    remote: false,
-                    cwd: Some(Dir::new(root)),
-                    idle: StartIdle::Ready,
-                    conversation: None,
-                    bound: false,
-                    input: 1,
-                    size_epoch: 1,
-                    plan: None,
-                    slot: Slot::Live {
-                        open: CommandId {
-                            op: OpId(3),
-                            index: 0,
+            panes: members
+                .iter()
+                .map(|&(pane, session, uuid)| {
+                    let seat = StartPane {
+                        choice: None,
+                        assignment_uuid: Some(uuid.into()),
+                        workspace: ws(),
+                        instance: instance.clone(),
+                        team: team.clone(),
+                        agent: "cli-a".into(),
+                        available: true,
+                        supports_resume: true,
+                        remote: false,
+                        cwd: Some(Dir::new(root)),
+                        idle: StartIdle::Ready,
+                        conversation: None,
+                        bound: false,
+                        input: 1,
+                        size_epoch: 1,
+                        plan: None,
+                        slot: Slot::Live {
+                            open: CommandId {
+                                op: OpId(3),
+                                index: 0,
+                            },
+                            session: SessionId(session),
                         },
-                        session,
-                    },
-                },
-            )]
-            .into(),
+                    };
+                    (PaneId(pane), seat)
+                })
+                .collect(),
         };
         let mut workspace = deck();
         workspace.workspaces[0].cwd = Dir::new(root);
@@ -132,42 +138,44 @@ impl Host {
             },
             update,
         );
-        let attempt = AttemptId(8);
-        let owner = LaunchOwner::Pane { pane };
-        state.attempts.insert(
-            attempt,
-            Attempt {
-                workspace: ws(),
-                owner: owner.clone(),
-                dir: None,
-                by: None,
-            },
-        );
-        let _session_effects = step(
-            &mut state,
-            Event::SessionAppeared {
-                session,
-                attempt: Some(attempt),
-                owner: owner.clone(),
-                dir: None,
-            },
-            update,
-        );
         let mut rows = Sessions::new(Duration::ZERO);
-        rows.rows.insert(
-            session.0,
-            Row {
-                tag: Tag {
-                    owner,
+        for &(pane, session, _) in members {
+            let attempt = AttemptId(session + 1);
+            let owner = LaunchOwner::Pane { pane: PaneId(pane) };
+            state.attempts.insert(
+                attempt,
+                Attempt {
+                    workspace: ws(),
+                    owner: owner.clone(),
                     dir: None,
-                    attempt,
+                    by: None,
                 },
-                phase: Phase::Live,
-                secret: None,
-                mode: SessionMode::Pane,
-                served_on: false,
-            },
-        );
+            );
+            let _session_effects = step(
+                &mut state,
+                Event::SessionAppeared {
+                    session: SessionId(session),
+                    attempt: Some(attempt),
+                    owner: owner.clone(),
+                    dir: None,
+                },
+                update,
+            );
+            rows.rows.insert(
+                session,
+                Row {
+                    tag: Tag {
+                        owner,
+                        dir: None,
+                        attempt,
+                    },
+                    phase: Phase::Live,
+                    secret: None,
+                    mode: SessionMode::Pane,
+                    served_on: false,
+                },
+            );
+        }
         let (lifecycle, states) = watch::channel(At {
             version: 1,
             value: state,
@@ -510,14 +518,15 @@ fn git_rechecks_the_file_and_selection_before_writing() {
     let (bad, _held) = approve(false_anchor);
     let (checkout, selection) = working(&repo);
     assert_eq!(
-        host.db.execute_git(bad, checkout, selection, |_| panic!()),
+        host.db
+            .execute_git(bad, checkout, selection, None, |_| panic!()),
         Err(Failure::Denied)
     );
     let (valid, _held) = approve(anchor.clone());
     let (checkout, selection) = working(&repo);
     let mut delivered = false;
     host.db
-        .execute_git(valid, checkout, selection, |answer| {
+        .execute_git(valid, checkout, selection, None, |answer| {
             delivered = matches!(answer, Ok(Reply::Draft(_)))
         })
         .unwrap();
@@ -527,9 +536,71 @@ fn git_rechecks_the_file_and_selection_before_writing() {
     let (checkout, selection) = working(&repo);
     assert_eq!(
         host.db
-            .execute_git(stale, checkout, selection, |_| panic!()),
+            .execute_git(stale, checkout, selection, None, |_| panic!()),
         Err(Failure::Denied)
     );
+}
+
+#[test]
+fn an_open_file_does_not_let_a_revoked_agent_save() {
+    use keepdeck_git::compare::shelf::Shelf;
+    use keepdeck_git_operations::infrastructure::review::{branch, Pair};
+
+    let dir = tempfile::tempdir().unwrap();
+    let repo = compare::Repo::new(dir.path(), 0);
+    let host = Host::open(dir.path(), FIRST, Forget::default().gate());
+    // A file of two exact commits, which each gate renews without its list.
+    let active = AtomicBool::new(false);
+    let checkout = || Checkout::open(&repo.dir).unwrap();
+    let source = branch(checkout(), "refs/heads/base", &active).unwrap();
+    let pair = Pair::new(Arc::new(source)).unwrap();
+    let shelf = Shelf::new(Arc::default());
+    let files = pair.files(&shelf, &|| false, &active, || Ok(checkout()));
+    let listed = Arc::new(files.unwrap().get(0).unwrap().unwrap());
+    let file = Rc::new(pair.file(&checkout(), &listed, &active).unwrap());
+    shelf.close();
+    let mut target = target();
+    target.resource.source = file.source().clone();
+    target.presentation = file.presentation();
+    let anchor = file
+        .capture(&target.presentation, Side::After, 0..1)
+        .unwrap();
+    let save = |key: &str, revoke: bool| {
+        let current = current();
+        let request = Request::Create {
+            review: None,
+            anchor: Some(anchor.clone()),
+            key: key.into(),
+            body: "comment".into(),
+        };
+        let agent = host.db.agent(
+            grant(),
+            current.clone(),
+            target.clone(),
+            request,
+            deadline(),
+        );
+        let (ticket, _held) = agent.unwrap();
+        if revoke {
+            current.lock().unwrap().take();
+        }
+        let selection = Selection::Recorded {
+            source: pair.source().clone(),
+            file: Some(listed.clone()),
+            latest: false,
+        };
+        let mut reply = None;
+        host.db.execute_git(
+            ticket,
+            checkout(),
+            selection,
+            Some(file.clone()),
+            |answer| reply = Some(answer),
+        )?;
+        reply.unwrap()
+    };
+    assert!(matches!(save("live", false), Ok(Reply::Draft(_))));
+    assert_eq!(save("revoked", true), Err(Failure::Denied));
 }
 
 #[test]
@@ -581,6 +652,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
             review_uid: uid.clone(),
             round: saved.round,
             key: "publish".into(),
+            message: None,
             recipients: vec![],
             selected: vec![keepdeck_discussions_api::Revision {
                 message_id: saved.message.message_id,
@@ -592,7 +664,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         after.store(before_read, Ordering::SeqCst);
         assert_eq!(
             host.db
-                .execute_git(ticket, checkout, selection, |_| panic!()),
+                .execute_git(ticket, checkout, selection, None, |_| panic!()),
             Err(Failure::Denied)
         );
 
@@ -618,18 +690,18 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
         let (checkout, selection) = working(&repo);
         let mut receipt = None;
         host.db
-            .execute_git(ticket, checkout, selection, |reply| {
+            .execute_git(ticket, checkout, selection, None, |reply| {
                 receipt = Some(reply.unwrap())
             })
             .unwrap();
-        let Some(Reply::Publication(receipt)) = receipt else {
+        let Some(Reply::Publication { receipt, .. }) = receipt else {
             panic!()
         };
         let (ticket, _held) = read();
         let (checkout, selection) = working(&repo);
         let mut reply = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| {
+            .execute_git(ticket, checkout, selection, None, |answer| {
                 reply = Some(answer.unwrap())
             })
             .unwrap();

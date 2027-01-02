@@ -24,7 +24,7 @@ const opened = [
   text("snapshot", "Required with file.", false),
 ];
 const current = [...change, review, round];
-const epoch = "Current assignment.epoch from the published review.";
+const epoch = "Use assignmentEpoch from the latest keepdeck_git_open, keepdeck_git_thread or keepdeck_git_updates response for this review.";
 
 // Said by every tool that answers in parts. A long line can be divided too.
 const parts = " Pass next to keepdeck_git_more until it is null. cut: the last line goes on in the next part, at byte offset.";
@@ -32,7 +32,9 @@ const parts = " Pass next to keepdeck_git_more until it is null. cut: the last l
 // Said by every tool that reads a discussion by its IDs.
 const talk = " Pass next to keepdeck_git_more until it is null. path, side, lines [first, end), zero based, and quote are from the code of placeRound, not of round."
   + " outdated: that is an earlier round than the current one, so the code there may differ now. version is for keepdeck_git_transition."
-  + " cut: the last text goes on in the next part, where offset is its byte. assignmentEpoch is there only while you implement this review. A notice alone does not assign you.";
+  + " cut: the last text goes on in the next part, where offset is its byte."
+  + " If assignmentEpoch is present, you are assigned and can use it with keepdeck_git_present."
+  + " If absent, ask the user to assign you from the published review. Notices and replies do not grant this permission.";
 
 function tool(name: string, title: string, ...args: CommandArgSpec[]): BuiltinTool {
   return {
@@ -85,22 +87,36 @@ export const gitTools = [
   tool("reply", "Draft a reply to a published thread by its ID. No code has to be open. Returns messageId and version to publish."
     + " conflict: the review has a newer round, see keepdeck_git_updates.",
     review, round, thread, body, key, ...opened),
-  tool("publish", "Publish exact revisions of your drafts together. Replies need no open code. Other comments need file and snapshot.",
+  tool("publish", "Publish exact drafts. Comments on lines require file and snapshot. The receipt includes separate notice statuses."
+    + " After a lost answer use keepdeck_git_deliveries with review and key.",
     review, round,
     text("selected", 'JSON array of {"messageId":"…","version":1}.'),
-    text("recipients", 'Optional JSON array of {"kind":"user"} or {"kind":"agent","assignmentUuid":"…"}.', false), key, ...opened),
+    text("recipients", 'JSON array of {"kind":"user"} or {"kind":"agent","role":"impl-1"}. denied if the role has zero or multiple eligible holders. If the selected agent stops and keeps its assignment, the notice can have status stopped.', false),
+    text("key", "Unique publication key."), ...opened),
   tool("present", "Present this snapshot as a new round if assigned to implement this review."
     + " After a commit, open keepdeck_git_compare with the base of the previous round and present that."
     + " conflict: the round or the branch has moved on, or the user has to confirm a changed base or history.", ...current, text("assignmentEpoch", epoch), key),
-  tool("transition", "Change a thread status within your permissions.", ...current, thread, version,
-    text("action", "ready, accept, return or reopen."), text("explanation", "Required for return.", false),
-    text("assignmentEpoch", "Required only for ready. " + epoch, false), key),
-  tool("deliveries", "Check delivery of your publication.", ...change, text("publication", "Publication ID.")),
-  tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply."
-    + talk + " Keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
+  tool("transition", "Change a thread status within your permissions. ready is for the implementer, the rest for the author of the first comment."
+    + " accept and return judge a fix marked ready. resolve closes an open thread without judging any fix. reopen opens a closed one."
+    + " resolve and reopen need no open code. conflict: the thread or the round has changed, read the thread again.",
+    review, round, thread, version,
+    text("action", "ready, accept, return, resolve or reopen."), text("explanation", "Required for return.", false),
+    text("assignmentEpoch", "Required only for ready. " + epoch, false), key,
+    text("file", "Required for ready, accept and return: key of the open code.", false), text("snapshot", "Required with file.", false)),
+  tool("deliveries", "Check notices with review and publication, or recover a lost receipt with review and key."
+    + " Last recorded status: pending is queued, stopped is an inactive agent, refused is a failed attempt, and delivered is acknowledged receipt."
+    + " The legacy form takes file, snapshot and publication.",
+    text("review", "Review UID for a lookup without open code.", false),
+    text("publication", "Publication ID.", false),
+    text("key", "Original publication key. Use with review alone.", false),
+    text("after", "notices.next from the previous page. Use with review and publication.", false),
+    text("file", "File or comparison key for the legacy form.", false),
+    text("snapshot", "Required with file.", false)),
+  tool("open", "Read the comments linked in your review mail, each with its thread ID, place, status and quote. That is enough to answer with keepdeck_git_reply. For a review link, linkedRound identifies the round it opens. linkedThread: you are asked about that discussion alone, so answer there. There is no since then."
+    + talk + " since is null until the last part: read on with keepdeck_git_more, then keep since for keepdeck_git_updates. If you already had one for this review, keep the older.",
     review, text("publication", "Publication ID.")),
   tool("thread", "Read one published thread: its first comment with the quote, then replies and decisions." + talk, review, thread),
   tool("updates", "Read what others have added to a review since you last read it: comments, replies and decisions. Yours are left out."
     + " newRound: round is newer than the one you knew, and threads that were ready are open again." + talk,
-    review, text("since", "since from keepdeck_git_open or from the last part of the previous updates.")),
+    review, text("since", "since from the last part, where next is null, of keepdeck_git_open or of the previous updates.")),
 ];

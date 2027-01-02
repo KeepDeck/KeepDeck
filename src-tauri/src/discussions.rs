@@ -15,7 +15,10 @@ use keepdeck_lifecycle::domain::machine::{start::Slot, LaunchOwner, SessionState
 use keepdeck_lifecycle_api::{PaneId, SessionId, TeamId, WorkspaceId};
 use keepdeck_mcp_connections::ResourceGrant;
 use keepdeck_pty_sessions::domain::sessions::Sessions;
+use std::cell::OnceCell;
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
@@ -51,7 +54,17 @@ struct Identity {
     page: u64,
     root: u64,
     team: Option<u64>,
-    recipients: Vec<(PaneId, u64)>,
+    recipients: review::Membership,
+}
+
+impl Identity {
+    fn matches(&self, approved: &Self, request: &Request) -> bool {
+        self.subject == approved.subject
+            && self.page == approved.page
+            && self.root == approved.root
+            && self.team == approved.team
+            && (matches!(request, Request::Notify { .. }) || self.recipients == approved.recipients)
+    }
 }
 
 #[derive(Default)]
@@ -87,19 +100,28 @@ type Verify = Box<dyn Fn(&Target, &Request, &AtomicBool) -> Option<()>>;
 struct GitAccess {
     checkout: Checkout,
     selection: Selection,
+    /// What the request has open, renewed at each gate.
+    opened: OnceCell<Rc<ReviewFile>>,
 }
 
 impl GitAccess {
+    fn file(&self, cancel: &AtomicBool) -> Option<Rc<ReviewFile>> {
+        if let Some(file) = self.opened.get() {
+            let file = file.clone();
+            return file.renew(&self.checkout, &self.selection, cancel).ok();
+        }
+        let file = ReviewFile::reopen(&self.checkout, &self.selection, cancel).ok()?;
+        let _ = self.opened.set(file.clone());
+        Some(file)
+    }
+
     fn verify(
         &self,
         target: &Target,
         request: &Request,
         cancel: &AtomicBool,
     ) -> Option<GitProvenance> {
-        self.checkout.verify().ok()?;
-        let fresh = Checkout::open(self.checkout.selected()).ok()?;
-        let file = ReviewFile::open(fresh, self.selection.clone(), cancel).ok()?;
-        self.checkout.verify().ok()?;
+        let file = self.file(cancel)?;
         if &target.resource.source != file.source() || target.presentation != file.presentation() {
             return None;
         }
@@ -166,6 +188,7 @@ struct Live<'a> {
     sessions: Option<watch::Ref<'a, At<Sessions<Tag>>>>,
     grant: Option<MutexGuard<'a, Option<ResourceGrant>>>,
     git: Option<GitProvenance>,
+    recipients: Option<review::Membership>,
 }
 
 fn live_session(
@@ -189,6 +212,16 @@ fn live_session(
         .then_some(id)
 }
 
+fn notice_recipients(request: &Request) -> Option<&[Author]> {
+    match request {
+        Request::Publish { recipients, .. } | Request::Notify { recipients, .. } => {
+            Some(recipients)
+        }
+        Request::RetryNotification { recipient, .. } => Some(std::slice::from_ref(recipient)),
+        _ => None,
+    }
+}
+
 impl Access {
     fn live<'a>(&'a self, caller: &'a Caller, target: &Target) -> Option<(Identity, Live<'a>)> {
         self.live_scope(
@@ -205,12 +238,27 @@ impl Access {
         request: &Request,
     ) -> Option<(Identity, Live<'a>)> {
         let (mut identity, live) = self.live(caller, target)?;
+        if matches!(request, Request::CurrentRoundSource { .. })
+            && (!matches!(caller, Caller::User { scope: Some(_), .. }) || live._checkout.is_none())
+        {
+            return None;
+        }
         if live._checkout.is_none()
             && (matches!(request, Request::LinkTask { .. } | Request::Input(_))
                 || (matches!(caller, Caller::User { .. })
                     && matches!(
                         request,
-                        Request::PastDrafts { .. } | Request::DiscardDraft { .. }
+                        Request::PastDrafts { .. }
+                            | Request::Discussions { .. }
+                            | Request::DiscussionsAt { .. }
+                            | Request::DiscussionPlaces { .. }
+                            | Request::OpenDiscussions { .. }
+                            | Request::DiscussedReviews { .. }
+                            | Request::DiscardDraft { .. }
+                            | Request::DeleteComment { .. }
+                            | Request::Notify { .. }
+                            | Request::RetryNotification { .. }
+                            | Request::NotificationDeliveries { .. }
                     )))
         {
             return None;
@@ -233,17 +281,20 @@ impl Access {
                 identity.team = Some(generation);
             }
         }
-        if let (
-            Caller::User {
-                scope: Some(scope), ..
-            },
-            Request::Publish { recipients, .. },
-        ) = (caller, request)
+        if let Caller::User {
+            scope: Some(scope), ..
+        } = caller
         {
-            // Validate against the same checkout as the picker at approval
-            // and again under the transaction guard. Even a move away and
-            // back changes the directory generation of that recipient.
-            identity.recipients = review::membership(scope, &live.state.value, recipients)?;
+            if let Some(recipients) = notice_recipients(request) {
+                // Pin the exact assignment and directory generation at admission
+                // for a new outbox entry. A receipt can outlive its recipient.
+                identity.recipients = review::membership(
+                    scope,
+                    &live.state.value,
+                    recipients,
+                    matches!(request, Request::Notify { .. }),
+                )?;
+            }
         }
         Some((identity, live))
     }
@@ -358,7 +409,7 @@ impl Access {
             page: machine.page,
             root: root.directory.generation,
             team: generation,
-            recipients: Vec::new(),
+            recipients: HashMap::new(),
         };
         Some((
             identity,
@@ -369,6 +420,7 @@ impl Access {
                 sessions,
                 grant,
                 git: None,
+                recipients: None,
             },
         ))
     }
@@ -416,47 +468,60 @@ impl Authority for Access {
         })
     }
 
-    fn presence(
+    fn recipient_presence<'r>(
         &self,
         guard: &Self::Guard<'_>,
         target: &Target,
-        recipient: &Author,
-    ) -> Option<Presence> {
-        let live = guard.as_ref()?;
-        let Author::Agent { assignment_uuid } = recipient else {
-            return Some(Presence::Ready);
+        recipients: &'r [Author],
+    ) -> Vec<(&'r Author, Option<Presence>)> {
+        let Some(live) = guard else {
+            return recipients
+                .iter()
+                .map(|recipient| (recipient, None))
+                .collect();
         };
         let machine = &live.state.value;
         let workspace = WorkspaceId(target.resource.workspace.clone());
-        let root = machine.live_roots().0.get(&workspace)?;
-        let (&pane, fact) = machine
-            .starts
-            .facts
-            .as_ref()?
-            .panes
+        let unscoped = live.recipients.is_none().then(|| {
+            machine.assignment_panes(recipients.iter().filter_map(review::recipient_uuid))
+        });
+        let resolve = |recipient: &Author| {
+            let Some(uuid) = review::recipient_uuid(recipient) else {
+                return Some(Presence::Ready);
+            };
+            let pane = if let Some(members) = &live.recipients {
+                members.get(uuid)?.0
+            } else {
+                let pane = unscoped.as_ref()?.get(uuid).copied().flatten()?;
+                let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
+                let root = machine.live_roots().0.get(&workspace)?;
+                if fact.workspace != workspace
+                    || fact.instance != root.instance
+                    || !root.teams.contains_key(&fact.team)
+                    || machine
+                        .forgotten
+                        .source(&workspace, Some(&fact.team), Some(&pane))
+                {
+                    return None;
+                }
+                if let Some(grant) = &live.grant {
+                    if grant.as_ref()?.team != fact.team.0 {
+                        return None;
+                    }
+                }
+                pane
+            };
+            let rows = &live.sessions.as_ref()?.value;
+            Some(if live_session(machine, rows, &workspace, pane).is_some() {
+                Presence::Ready
+            } else {
+                Presence::Stopped
+            })
+        };
+        recipients
             .iter()
-            .find(|(_, fact)| fact.assignment_uuid.as_ref() == Some(assignment_uuid))?;
-        if fact.workspace != workspace
-            || fact.instance != root.instance
-            || !root.teams.contains_key(&fact.team)
-            || machine.assignment_uuid(pane)? != assignment_uuid
-            || machine
-                .forgotten
-                .source(&workspace, Some(&fact.team), Some(&pane))
-        {
-            return None;
-        }
-        if let Some(grant) = &live.grant {
-            if grant.as_ref()?.team != fact.team.0 {
-                return None;
-            }
-        }
-        let rows = &live.sessions.as_ref()?.value;
-        Some(if live_session(machine, rows, &workspace, pane).is_some() {
-            Presence::Ready
-        } else {
-            Presence::Stopped
-        })
+            .map(|recipient| (recipient, resolve(recipient)))
+            .collect()
     }
 
     fn notify(&self, grant: &Grant, guard: &Self::Guard<'_>, notice: &Notice) -> Option<Ack> {
@@ -514,6 +579,7 @@ impl Authority for Access {
                         sessions: None,
                         grant: None,
                         git: None,
+                        recipients: None,
                     }),
                 ))
             }
@@ -527,7 +593,10 @@ impl Authority for Access {
                 let cancelled = &ticket.active.cancelled;
                 if cancelled.load(Ordering::Acquire)
                     || Instant::now() >= ticket.deadline
-                    || self.live_request(&ticket.caller, target, request)?.0 != ticket.identity
+                    || !self
+                        .live_request(&ticket.caller, target, request)?
+                        .0
+                        .matches(&ticket.identity, request)
                 {
                     return None;
                 }
@@ -543,18 +612,31 @@ impl Authority for Access {
                 if cancelled.load(Ordering::Acquire) {
                     return None;
                 }
-                let (now, mut live) = self.live_request(&ticket.caller, target, request)?;
+                let (mut now, mut live) = self.live_request(&ticket.caller, target, request)?;
                 if live.sessions.is_none()
-                    && matches!(request,Request::Publish{recipients,..} if recipients.iter().any(|who|matches!(who,Author::Agent{..})))
+                    && notice_recipients(request).is_some_and(|recipients| {
+                        recipients
+                            .iter()
+                            .any(|who| matches!(who, Author::Agent { .. }))
+                    })
                 {
                     live.sessions = Some(self.sessions.borrow());
                     self.sessions.has_changed().ok()?;
                 }
-                if now != ticket.identity || Instant::now() >= ticket.deadline {
+                if !now.matches(&ticket.identity, request) || Instant::now() >= ticket.deadline {
                     return None;
                 }
                 live._activation = Some(active);
                 live.git = git;
+                if matches!(ticket.caller, Caller::User { scope: Some(_), .. })
+                    && notice_recipients(request).is_some()
+                {
+                    // Outbox writes still require the recipient pinned at approval.
+                    now.recipients.retain(|uuid, member| {
+                        ticket.identity.recipients.get(uuid) == Some(&*member)
+                    });
+                    live.recipients = Some(now.recipients);
+                }
                 Some((now.subject, Some(live)))
             }
             _ => None,
@@ -646,6 +728,11 @@ impl Discussions {
         request: Request,
         deadline: Instant,
     ) -> Result<(Ticket, Revocation), Failure> {
+        if matches!(request, Request::Notify { .. })
+            && !keepdeck_discussions::request_within_storage_limits(&request)
+        {
+            return Err(Failure::Invalid);
+        }
         let identity = self
             .access
             .live_request(&caller, &target, &request)
@@ -670,13 +757,15 @@ impl Discussions {
     }
 
     /// On the database worker. Keep the authorized checkout pinned while
-    /// reopening its selection at each gate. Deliver must not block, reenter
+    /// checking its selection at each gate. `file` is that selection, if the
+    /// caller has opened it already. Deliver must not block, reenter
     /// the authority or drop the revocation handle inside the sink.
     pub fn execute_git(
         &self,
         ticket: Ticket,
         checkout: Checkout,
         selection: Selection,
+        file: Option<Rc<ReviewFile>>,
         deliver: impl FnOnce(Result<Reply, Failure>),
     ) -> Result<(), Failure> {
         self.execute(
@@ -685,6 +774,7 @@ impl Discussions {
                 GitAccess {
                     checkout,
                     selection,
+                    opened: file.map_or_else(OnceCell::new, OnceCell::from),
                 },
             ),
             deliver,
@@ -735,7 +825,8 @@ impl Discussions {
         // A committed batch may have lost its response. Wake outside every
         // guard, without carrying data or treating the event as a receipt.
         if let Operation::Draft {
-            request: Request::Publish { .. },
+            request:
+                Request::Publish { .. } | Request::Notify { .. } | Request::RetryNotification { .. },
             ..
         } = op
         {

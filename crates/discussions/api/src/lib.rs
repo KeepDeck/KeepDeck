@@ -1,10 +1,12 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod discussions;
 mod input;
 mod round;
 mod talk;
 use anchor::Anchor;
+pub use discussions::*;
 pub use input::*;
 pub use round::*;
 use serde::Serialize;
@@ -75,7 +77,11 @@ pub struct ReviewRound {
 pub enum ThreadAction {
     Ready,
     Accept,
-    Return { explanation: String },
+    Return {
+        explanation: String,
+    },
+    /// Close an open thread without judging any fix.
+    Resolve,
     Reopen,
 }
 
@@ -97,10 +103,26 @@ pub struct Decision {
     deny_unknown_fields
 )]
 pub enum ReviewPage {
-    Threads { after: i64 },
-    Replies { thread_id: String, after: i64 },
-    Decisions { thread_id: String, after: u32 },
-    Rounds { after: u32 },
+    Threads {
+        after: i64,
+    },
+    Replies {
+        thread_id: String,
+        after: i64,
+    },
+    /// The replies right before a place, or the last ones, still in order. The
+    /// span says whether there are earlier ones, so no page follows it.
+    EarlierReplies {
+        thread_id: String,
+        before: Option<i64>,
+    },
+    Decisions {
+        thread_id: String,
+        after: u32,
+    },
+    Rounds {
+        after: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -111,13 +133,24 @@ pub enum ThreadStatus {
     Closed,
 }
 
+/// What closed a thread: its author's resolution or an accepted fix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Closure {
+    Resolved,
+    Accepted,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Thread {
     pub root: PublishedMessage,
     pub status: ThreadStatus,
+    /// Present exactly while the thread is closed.
+    pub closure: Option<Closure>,
     pub version: u32,
     pub can_mark_ready: bool,
     pub can_decide: bool,
+    pub can_resolve: bool,
     pub can_reopen: bool,
 }
 
@@ -144,7 +177,19 @@ pub struct Review {
     pub current: ReviewRound,
     pub presentation: Presentation,
     pub items: ReviewItems,
+    /// Where a page of replies stands in its thread. None for no replies.
+    pub span: Option<ReplySpan>,
     pub next: Option<ReviewPage>,
+}
+
+/// A page can be read on from either end: replies after `end`, or before
+/// `start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplySpan {
+    /// The number of its first reply in the thread, from 1.
+    pub first: u32,
+    pub start: i64,
+    pub end: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -161,6 +206,34 @@ pub enum Request {
     /// Public reviews for this work, newest number first.
     Reviews {
         before: Option<u32>,
+    },
+    /// Published threads of those reviews. Only for the local author, with no
+    /// comparison open.
+    Discussions {
+        of: DiscussionScope,
+        /// Leave out the closed ones.
+        open_only: bool,
+        page: DiscussionPage,
+    },
+    /// A few threads met before.
+    DiscussionsAt {
+        threads: Vec<DiscussionAt>,
+    },
+    /// Where all of them stand, with no text.
+    DiscussionPlaces {
+        of: DiscussionScope,
+        /// Only what has changed since this state. None reads everything.
+        since: Option<i64>,
+        /// Where the page before ended.
+        after: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        of: DiscussionScope,
+    },
+    /// The reviews those threads are in, without reading a thread.
+    DiscussedReviews {
+        of: DiscussionScope,
+        after: Option<DiscussedReviewPlace>,
     },
     /// Public history across snapshots of this authorized work.
     Review {
@@ -193,6 +266,10 @@ pub enum Request {
     },
     /// Read the exact Git inputs recorded for a public round in this checkout.
     RoundSource {
+        current: ReviewRound,
+    },
+    /// The published current round and its recorded comparison for the selected checkout.
+    CurrentRoundSource {
         current: ReviewRound,
     },
     ReplyDraft {
@@ -243,6 +320,11 @@ pub enum Request {
         message: Message,
         expected_version: u32,
     },
+    /// Remove the text of the caller's own published comment for good. The
+    /// thread, its replies and its decisions stay.
+    DeleteComment {
+        message: Message,
+    },
     /// An unordered set of exact revisions from one presentation and round.
     Publish {
         review_uid: String,
@@ -251,6 +333,29 @@ pub enum Request {
         /// A set of identities, never transient addresses or session IDs.
         recipients: Vec<Author>,
         key: String,
+        /// Private text for the recipients of this publication.
+        message: Option<String>,
+    },
+    /// The author's committed publication, even when its response was lost.
+    PublicationReceipt {
+        review_uid: String,
+        lookup: PublicationLookup,
+    },
+    /// Notify exact recipients about an existing public round, or ask them
+    /// about one published thread of it.
+    Notify {
+        current: ReviewRound,
+        thread_id: Option<String>,
+        recipients: Vec<Author>,
+        key: String,
+        message: Option<String>,
+    },
+    NotificationDeliveries {
+        notification_id: String,
+    },
+    RetryNotification {
+        notification_id: String,
+        recipient: Author,
     },
     /// Public messages on the authorized presentation only.
     Published {
@@ -262,6 +367,10 @@ pub enum Request {
     },
     /// This recipient's links for the authorized work, across snapshots.
     Inbox,
+    /// Links awaiting mail delivery and the recent delivered links.
+    MailInbox,
+    /// IDs of this recipient's delivered notices on the authorized work.
+    DeliveredNoticeIds,
     /// A receipt applies only to this recipient's notice in this publication.
     Deliver {
         publication_id: String,
@@ -300,7 +409,36 @@ pub struct Publication {
     pub number: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PublicationLookup {
+    Key(String),
+    Id { id: String, after: Option<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PublicationNotices {
+    /// The status of the whole publication, at the time of its first page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<DeliveryCounts>,
+    pub items: Vec<DeliveryReceipt>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DeliveryCounts {
+    pub pending: u64,
+    pub stopped: u64,
+    pub refused: u64,
+    pub delivered: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeliveryReceipt {
+    pub recipient: Author,
+    pub status: DeliveryStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(
     tag = "kind",
     rename_all_fields = "camelCase",
@@ -327,6 +465,10 @@ pub struct Notice {
     pub link: ReviewLink,
     pub number: u32,
     pub round: u32,
+    pub review_link_only: bool,
+    /// The only thread this link opens.
+    pub thread_id: Option<String>,
+    pub message: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -350,6 +492,8 @@ pub struct Delivery {
 pub struct PublishedMessage {
     pub publication_id: String,
     pub author: Author,
+    /// Its author deleted it. The body is empty, the place and number remain.
+    pub deleted: bool,
     pub revision: Draft,
 }
 
@@ -386,6 +530,11 @@ pub enum Reply {
         items: Vec<ReviewSummary>,
         before: Option<u32>,
     },
+    Discussions(Discussions),
+    DiscussionsAt(DiscussionsAt),
+    DiscussionPlaces(DiscussionPlaces),
+    OpenDiscussions(DiscussionTotals),
+    DiscussedReviews(DiscussedReviews),
     Review(Review),
     Talk(Talk),
     Storage(StorageReport),
@@ -393,18 +542,35 @@ pub enum Reply {
     Round(ReviewRound),
     RoundPreview(Box<RoundPreview>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        presentation: Presentation,
+        provenance: GitProvenance,
+    },
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,
         before: Option<u32>,
     },
     DraftDiscarded,
-    Publication(Publication),
+    CommentDeleted,
+    Publication {
+        receipt: Publication,
+        notices: PublicationNotices,
+    },
+    Notification {
+        id: String,
+    },
+    NotificationDelivery {
+        id: String,
+        recipient: Author,
+        status: DeliveryStatus,
+    },
     Published {
         number: u32,
         messages: Vec<PublishedMessage>,
     },
     Deliveries(Vec<Delivery>),
+    DeliveredNoticeIds(Vec<String>),
     Delivery(Delivery),
     Linked {
         changed: bool,

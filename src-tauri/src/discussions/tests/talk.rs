@@ -35,6 +35,14 @@ impl User {
         let snapshot = self.snapshot(host, repo).await;
         page(host, repo, self.scope().await, index, &snapshot, action)["result"].clone()
     }
+
+    /// Act on the checkout, with none of its code open.
+    async fn stored(&self, host: &Host, action: Value) -> Result<Value, Failure> {
+        let query = json!({"selection":null,"snapshot":null,"action":action});
+        let query = serde_json::from_value(query).unwrap();
+        review::run(&host.db, self.scope().await, host.page(), query, deadline())
+            .map(|answer| serde_json::to_value(answer).unwrap()["result"].clone())
+    }
 }
 
 fn note(review: Value, body: &str, key: &str) -> Value {
@@ -162,6 +170,26 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
     }
     // A notice is not an assignment.
     assert_eq!(opened.get("assignmentEpoch"), None, "{opened}");
+
+    // Asked about one discussion, the agent gets that one and nothing private.
+    let asked = json!({"kind":"notify","current":round,"threadId":second["threadId"],
+        "recipients":[{"kind":"agent","assignmentUuid":FIRST}],"key":"question",
+        "notificationMessage":"Is 40 enough?"});
+    let asked = user.stored(&host, asked).await.unwrap();
+    let mail = recipients::waiting(&host, FIRST);
+    let mail = mail.iter().find(|item| item["publication"] == asked["id"]);
+    let mail = mail.unwrap();
+    assert_eq!(
+        (&mail["thread"], &mail["message"]),
+        (&second["threadId"], &json!("Is 40 enough?"))
+    );
+    let question = json!({"review":uid,"publication":asked["id"]});
+    let alone = call(&bridge, "open", question.clone());
+    assert_eq!(alone["linkedThread"], second["threadId"]);
+    assert_eq!(alone["items"].as_array().unwrap().len(), 1, "{alone}");
+    assert_eq!(alone["items"][0]["message"], second["message"]["messageId"]);
+    assert_eq!(alone.get("since"), None);
+    assert_eq!(alone.get("assignmentEpoch"), None);
 
     let about = |round: u32, key: &str| {
         json!({"review":uid,"round":round,"thread":items[1]["thread"],
@@ -331,10 +359,59 @@ async fn an_agent_answers_the_second_of_two_equal_comments_by_its_thread() {
     }
     assert_ne!(seen[0], seen[2]);
 
+    // A long reply is deleted when the agent has read a part of it.
+    let say = |body: &str, key: &str| {
+        json!({"kind":"replyDraft","current":{"reviewUid":uid,"number":2},
+            "threadId":second["threadId"],"body":body,"key":key})
+    };
+    let long = say(&"long reply ".repeat(3000), "long");
+    let long = user.act(&host, &repo, 0, long).await["draft"].clone();
+    let last = user.act(&host, &repo, 0, say("The end.", "last")).await["draft"].clone();
+    let both = send(uid, 2, &[&long, &last], json!([]), "both");
+    user.act(&host, &repo, 0, both).await;
+    let long = &long["message"];
+    let mut part = call(
+        &bridge,
+        "thread",
+        json!({"review":uid,"thread":second["threadId"]}),
+    );
+    loop {
+        let item = part["items"].as_array().unwrap().last().unwrap();
+        if item["message"] == long["messageId"] && item.get("cut").is_some() {
+            break;
+        }
+        part = call(&bridge, "more", json!({"cursor":part["next"]}));
+    }
+    let delete = |message: &Value| json!({"kind":"deleteComment","message":message});
+    let theirs = json!({"reviewUid":uid,"messageId":answered[1]["message"]});
+    assert_eq!(
+        user.stored(&host, delete(&theirs)).await,
+        Err(Failure::Denied)
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            user.stored(&host, delete(long)).await,
+            Ok(json!({"kind":"commentDeleted"}))
+        );
+    }
+    // The next part does not pass for the end of the text, and loses nothing.
+    let rest = call(&bridge, "more", json!({"cursor":part["next"]}));
+    let rest = rest["items"].as_array().unwrap();
+    assert_eq!(
+        (&rest[0]["message"], &rest[0]["deleted"], &rest[0]["body"]),
+        (&long["messageId"], &json!(true), &json!(""))
+    );
+    assert_eq!(rest[1]["body"], "The end.");
+    let again = read(&second);
+    assert!(!json!(again).to_string().contains("long reply"));
+    assert_eq!(again[0]["items"][0]["replies"], 3);
+    assert_eq!(again[0]["items"][3]["deleted"], true);
+
     // Another agent of the checkout reads public threads, not this mail.
     drop((user, host, bridge));
     let (_host, bridge) = setup(temp.path(), &repo.dir, OTHER);
     assert_eq!(code(&bridge, "open", link), "missing");
+    assert_eq!(code(&bridge, "open", question), "missing");
     let thread = call(
         &bridge,
         "thread",

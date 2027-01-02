@@ -1,10 +1,11 @@
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { GitReviewFailure, ReviewDraft, ReviewPost, ReviewRecipient, ReviewRound, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { authorName, reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
+import type { DeleteComment } from "./branchReviewThreads";
 import { gitName } from "./names";
 import { transferThread, type BranchInput, type BranchReviewModel, type ReviewLocation, type TransferDestination, type TransferSource } from "./branchReviewModel";
 
@@ -59,11 +60,11 @@ export function BranchDraftTransfer({ source, destination, thread, round, enable
     aria-label="Transfer to the current round">
     <div><strong>Original · Round {draft?.round ?? input?.round?.number}</strong> · <bdi dir="ltr">{label}</bdi></div>
     {quote && <div className="kdg-quote"><pre className="kd-selectable">{quote}</pre></div>}
-    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus[thread.status]}`
+    <div><strong>Destination · Round {round}</strong> · {reply ? thread ? `Same discussion · ${threadStatus(thread)}`
       : busy ? "Loading discussion…" : "Discussion unavailable" : destination
       ? <bdi dir="ltr">{destination.path} · {reviewLineLabel(destination.location)}</bdi>
       : "Choose lines with the comment buttons. Shift-click to extend the selection."}</div>
-    {thread && <div className="kd-selectable">{thread.root.revision.body}</div>}
+    {thread && <div className="kd-selectable">{thread.root.deleted ? commentDeleted : thread.root.revision.body}</div>}
     {selectedQuote && (!reply || selectedQuote !== quote) && <div className="kdg-quote">
       <pre className="kd-selectable">{selectedQuote}</pre>
     </div>}
@@ -100,8 +101,10 @@ function rememberCaret(input: BranchInput, node: HTMLTextAreaElement) {
   input.caret = { start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection };
 }
 
-export function BranchEditor({ input, model, copy, done }: {
+export function BranchEditor({ input, model, copy, done, post }: {
   input: BranchInput; model: BranchReviewModel; copy: CopyReviewText; done(draft?: ReviewDraft): void;
+  /** Publish the reply at once in place of saving a draft. */
+  post?: { latest: ReviewRound; done(): void };
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState(input.body);
@@ -109,41 +112,61 @@ export function BranchEditor({ input, model, copy, done }: {
   const state = model.getSnapshot();
   const pending = model.pendingDraft(input.id);
   const discarding = input.storage === "discarding";
-  const canWrite = model.canWrite() && model.inputHere(input) && !input.discardRequested &&
-    (!input.repositioned || input.storage === "stored");
-  const error = state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
+  const file = input.location?.file;
+  const subscribeFile = useCallback((listener: () => void) => file ? model.subscribeFile(file, listener) : () => {}, [file, model]);
+  const canSave = useSyncExternalStore(subscribeFile, () => model.canSave(input));
 
   useLayoutEffect(() => {
     const node = field.current;
     if (!node) return;
     const caret = input.caret ?? { start: input.body.length, end: input.body.length, direction: "none" };
     node.setSelectionRange(caret.start, caret.end, caret.direction);
-    return () => { if (node.ownerDocument.activeElement === node) rememberCaret(input, node); };
+    const { ownerDocument } = node;
+    // The list let the field go while it was written in. Nothing else took
+    // the focus since.
+    if (input.focused && ownerDocument.activeElement === ownerDocument.body) node.focus({ preventScroll: true });
+    input.focused = false;
+    return () => {
+      input.focused = ownerDocument.activeElement === node;
+      if (input.focused) rememberCaret(input, node);
+    };
   }, [input]);
 
-  return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
+  const ready = (post ? model.canPost(input, post.latest) : canSave) && !!body.trim() && !tooLong;
+  const sending = state.savingInput === input.id;
+  const failure = post && state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
+  function submit() {
+    if (!ready) return;
+    if (post) void model.post(input, post.latest)?.then(sent => { if (sent) post.done(); });
+    else void model.save(input)?.then(draft => { if (draft) done(draft); });
+  }
+
+  return <fieldset className="kdg-compose kdg-stream-editor" onKeyDown={event => {
+    if (!post || event.key !== "Enter" || !event.metaKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  }} onSelect={event => {
     if (event.target === field.current && field.current) rememberCaret(input, field.current);
   }}>
     <legend>{reviewInputLabel(input)} · {input.restored ? "Recovered unsaved input" : "Unsaved"}</legend>
     {input.storage === "stored" && <span>Stored privately</span>}
     <InputStorageStatus input={input} model={model} />
-    {error && <div role="alert">{reviewErrors[error]}</div>}
+    {failure && <div role="alert">Couldn’t confirm the reply. {reviewErrors[failure]} Your text is kept.</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
-    <fieldset disabled={pending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
-      value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
+    <fieldset disabled={pending || input.posting || sending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+      value={body} placeholder={post ? "Write a reply…" : "Write a private draft…"} preview={<ReviewText text={body} copy={copy} />}
       onChange={value => {
         if (field.current) rememberCaret(input, field.current);
         model.change(input, value);
         setBody(value);
       }} /></fieldset>
     <div className="kdg-review-row">
-      <Button size="sm" variant="primary" disabled={!canWrite || !body.trim() || tooLong} onClick={() => {
-        void model.save(input)?.then(draft => { if (draft) done(draft); });
-      }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
+      <Button size="sm" variant="primary" disabled={!ready} onClick={submit}>
+        {post ? sending ? "Posting…" : pending || input.posting ? "Try again" : "Post reply" : pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
       <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
       <Button size="sm" variant="ghost" disabled={state.loading || pending || discarding}
         onClick={() => { void model.discard(input).then(discarded => { if (discarded) done(); }); }}>
-        {input.edit ? "Cancel edit" : "Discard input"}
+        {input.posting && input.edit ? "Keep as draft" : input.edit ? "Cancel edit" : "Discard input"}
       </Button>
     </div>
   </fieldset>;
@@ -161,11 +184,46 @@ export function SavedBranchDraft({ item, location, copy, edit, enabled }: {
   </article>;
 }
 
-export function BranchPost({ post, seats, panes, copy }: {
-  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText;
+export const commentDeleted = "Comment deleted";
+
+export function BranchPost({ post, seats, panes, copy, remove }: {
+  post: ReviewPost; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText; remove?: DeleteComment;
 }) {
-  return <div className="kdg-post">
-    <strong>{authorName(post.author, seats, panes)}</strong>
-    <ReviewText text={post.revision.body} copy={copy} />
+  const place = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [asking, setAsking] = useState(false);
+  const own = !!remove && !post.deleted && post.author.kind === "user";
+  const what = post.revision.isReply ? "reply" : "comment";
+  return <div ref={place} className="kdg-post" tabIndex={-1}>
+    <div className="kdg-review-row">
+      <strong>{authorName(post.author, seats, panes)}</strong>
+      {own && <Button ref={opener} size="sm" variant="ghost" className="kdg-post-delete" label={`Delete your ${what}`} expanded={asking}
+        onClick={() => setAsking(!asking)}>Delete</Button>}
+    </div>
+    {post.deleted ? <small>{commentDeleted}</small> : <ReviewText text={post.revision.body} copy={copy} />}
+    {own && asking && <ConfirmDelete what={what} cancel={() => {
+      opener.current?.focus({ preventScroll: true });
+      setAsking(false);
+    }} confirm={() => {
+      // The question goes with the text, and the focus must not go with it.
+      place.current?.focus({ preventScroll: true });
+      return remove(post);
+    }} />}
+  </div>;
+}
+
+function ConfirmDelete({ what, cancel, confirm }: { what: string; cancel(): void; confirm(): ReturnType<DeleteComment> }) {
+  const safe = useRef<HTMLButtonElement>(null);
+  const [state, setState] = useState<{ deleting?: boolean; failure?: GitReviewFailure }>({});
+  useLayoutEffect(() => { safe.current?.focus({ preventScroll: true }); }, []);
+  return <div className="kdg-review-row" role="alert">
+    <strong>Delete your {what}?</strong>
+    <small>Other replies will stay.</small>
+    <Button ref={safe} size="sm" disabled={state.deleting} onClick={cancel}>Cancel</Button>
+    <Button size="sm" className="kdg-post-confirm" disabled={state.deleting} onClick={() => {
+      setState({ deleting: true });
+      void confirm().then(failure => setState({ failure }));
+    }}>{state.deleting ? "Deleting…" : "Delete comment"}</Button>
+    {state.failure && <span>{reviewErrors[state.failure]}</span>}
   </div>;
 }

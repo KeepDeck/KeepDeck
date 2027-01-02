@@ -40,6 +40,7 @@ function toPaneSnapshot(ws: Workspace, pane: Pane) {
     ...(branch !== undefined && { branch }),
     agentType: pane.agentType,
     team: pane.team.teamId,
+    role: pane.team.role,
   };
 }
 

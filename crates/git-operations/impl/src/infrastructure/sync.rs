@@ -8,11 +8,16 @@ use crate::domain::{
 };
 use keepdeck_git::{
     checkout::Checkout,
-    operation::remote::{
-        connection::{Access, Available, Contact, Direction},
-        upstream,
+    operation::{
+        self,
+        remote::{
+            connection::{Access, Available, Contact, Direction},
+            upstream,
+        },
+        Operation,
     },
     refs::Reference,
+    repo,
     snapshot::{self, Snapshot},
 };
 use std::collections::BTreeMap;
@@ -97,6 +102,100 @@ pub(super) struct Prepared {
     previous: Option<(Snapshot, Arc<GitFetchPlan>)>,
 }
 
+// One display source per pin. The worktree paths, file stamps, and ref
+// listing are consumed by the ordinary snapshot readers.
+pub(super) struct Source {
+    version: String,
+    facts: Result<Facts, GitFailure>,
+}
+
+struct Facts {
+    head: GitHead,
+    upstream: Option<upstream::Target>,
+    configuration: u64,
+}
+
+pub(super) fn configuration(checkout: &Checkout) -> Result<u64, GitFailure> {
+    Available::configuration(checkout).map_err(contact::failure)
+}
+
+impl Source {
+    pub(super) fn capture(
+        checkout: &Checkout,
+        snap: &Snapshot,
+        head: &GitHead,
+        before: Result<u64, GitFailure>,
+    ) -> Self {
+        let facts = (|| {
+            if snap.operation != Some(Operation::None) {
+                return Err(GitFailure::Busy);
+            }
+            let before = before?;
+            let upstream = match head {
+                GitHead::Branch {
+                    branch: GitName::Text(_),
+                    ..
+                } => upstream::from_snapshot(checkout, snap)
+                    .map_err(super::remote::failure)?
+                    .map(|current| current.target),
+                _ => None,
+            };
+            if configuration(checkout)? != before {
+                return Err(Stale);
+            }
+            Ok(Facts {
+                head: head.clone(),
+                upstream,
+                configuration: before,
+            })
+        })();
+        Self {
+            version: snap.version.clone(),
+            facts,
+        }
+    }
+}
+
+impl Facts {
+    fn available(&self, checkout: &Checkout, cancelled: &AtomicBool) -> Result<Available, GitFailure> {
+        let (branch, head) = match &self.head {
+            GitHead::Branch { branch, oid } => (Some(branch), Some(oid)),
+            GitHead::Unborn { branch } => (Some(branch), None),
+            GitHead::Detached { oid } => (None, Some(oid)),
+        };
+        if configuration(checkout)? != self.configuration {
+            return Err(Stale);
+        }
+        let available = Available::read(
+            checkout,
+            branch.and_then(|name| std::str::from_utf8(name.bytes()).ok()),
+            cancelled,
+        )
+        .map_err(contact::failure)?;
+        let branch_now = repo::current_branch_with_cancel(checkout.selected(), Some(cancelled))
+            .map_err(|_| Stale)?;
+        if available.configuration != self.configuration
+            || branch_now.as_deref() != branch.map(GitName::bytes)
+            || repo::head_commit(checkout.selected())
+                .map_err(|_| Stale)?
+                .as_ref()
+                != head
+            || operation::read(checkout).map_err(|_| Stale)? != Operation::None
+        {
+            return Err(Stale);
+        }
+        if let Some(upstream) = &self.upstream {
+            upstream
+                .verify_tip(checkout, cancelled)
+                .map_err(|_| Stale)?;
+        }
+        if configuration(checkout)? != self.configuration {
+            return Err(Stale);
+        }
+        Ok(available)
+    }
+}
+
 fn read(checkout: &Checkout) -> Result<Snapshot, GitFailure> {
     snapshot::read_for_index(checkout)
         .map_err(|error| super::snapshot::failure(error, GitFailure::Stale))
@@ -123,38 +222,29 @@ pub(super) fn options(
     cancelled: &AtomicBool,
 ) -> Reply {
     let checkout = pin.checkout.get().ok_or(Revoked)?;
-    content::checked(checkout, cancelled, || {
-        let snap = read(checkout)?;
-        if snap.version != version {
-            return Err(Stale);
-        }
-        let branch = snap
-            .status
-            .branch
-            .as_deref()
-            .and_then(|b| std::str::from_utf8(b).ok());
-        let available = Available::read(checkout, branch, cancelled).map_err(contact::failure)?;
-        let current = branch
-            .zip(snap.status.oid.as_deref())
-            .filter(|_| snap.operation == Some(keepdeck_git::operation::Operation::None))
-            .map(|(name, head)| (name.to_owned(), head.to_owned()));
-        let branch = if let Some((name, head)) = current {
-            let upstream = upstream::from_snapshot(checkout, snap)
-                .map_err(super::remote::failure)?
-                .map(|u| Upstream {
-                    remote: u.target.remote,
-                    reference: u.target.merge,
-                    tracking: u.target.reference,
-                    present: u.target.oid.is_some(),
-                });
-            Some(Branch {
-                name,
-                head,
-                upstream,
+    let source = pin.sync_source.lock().unwrap().clone().ok_or(Stale)?;
+    if source.version != version {
+        return Err(Stale);
+    }
+    let facts = source.facts.as_ref().map_err(|error| *error)?;
+    let (offers, prepared) = content::checked(checkout, cancelled, || {
+        let available = facts.available(checkout, cancelled)?;
+        let branch = match &facts.head {
+            GitHead::Branch {
+                branch: GitName::Text(name),
+                oid,
+            } => Some(Branch {
+                name: name.clone(),
+                head: oid.clone(),
+                upstream: facts.upstream.as_ref().map(|u| Upstream {
+                    remote: u.remote.clone(),
+                    reference: u.merge.clone(),
+                    tracking: u.reference.clone(),
+                    present: u.oid.is_some(),
+                }),
                 push_remote: available.push_remote,
-            })
-        } else {
-            None
+            }),
+            _ => None,
         };
         let mut prepared = Prepared {
             configuration: available.configuration,
@@ -219,9 +309,28 @@ pub(super) fn options(
                 offers.push(&preferences, branch, push, same);
             }
         }
-        install(pin, prepared, cancelled)?;
-        Ok(Observed::SyncOptions(Arc::new(offers)))
-    })
+        Ok((offers, prepared))
+    })?;
+    install_options(pin, &source, prepared, cancelled)?;
+    Ok(Observed::SyncOptions(Arc::new(offers)))
+}
+
+fn install_options(
+    pin: &Pin,
+    source: &Arc<Source>,
+    prepared: Prepared,
+    cancelled: &AtomicBool,
+) -> Result<(), GitFailure> {
+    // A snapshot can finish while this catalog is reading its local
+    // contacts. Keep its source pinned until the matching offers install.
+    let current = pin.sync_source.lock().unwrap();
+    if !current
+        .as_ref()
+        .is_some_and(|latest| Arc::ptr_eq(latest, source))
+    {
+        return Err(Stale);
+    }
+    install(pin, prepared, cancelled)
 }
 
 // A previous Fetch may advance only the announced tracking refs (and the
@@ -355,7 +464,7 @@ pub(super) fn integrate(
     let fresh = read(checkout)?;
     follows(before, &fetch, &fresh)?;
     let version = fresh.version.clone();
-    let current = upstream::from_snapshot(checkout, fresh)
+    let current = upstream::from_snapshot(checkout, &fresh)
         .map_err(super::remote::failure)?
         .ok_or(Stale)?;
     if current.target.remote != plan.name

@@ -36,7 +36,7 @@ pub struct GitAnchor {
     pub excerpt: Excerpt,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Side {
     Before,
     After,

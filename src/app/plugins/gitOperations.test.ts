@@ -121,6 +121,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
+    graphWindow: vi.fn<typeof gitOperations.graphWindow>().mockResolvedValue(null),
     branchSummary: vi.fn<typeof gitOperations.branchSummary>(),
     syncOptions: vi.fn<typeof gitOperations.syncOptions>(),
     startSync: vi.fn<typeof gitOperations.startSync>(),
@@ -159,6 +160,9 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     review: vi.fn<typeof gitOperations.review>(),
     reviewAccess: vi.fn<typeof gitOperations.reviewAccess>(),
     reviewInputs: vi.fn<typeof gitOperations.reviewInputs>(),
+    openReviewRound: vi.fn<typeof gitOperations.openReviewRound>(),
+    compareReviewRound: vi.fn<typeof gitOperations.compareReviewRound>(),
+    reviewRound: vi.fn<typeof gitOperations.reviewRound>(),
     compareLocal: vi.fn<typeof gitOperations.compareLocal>(),
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
@@ -1419,6 +1423,13 @@ describe("Git commit changes and file versions", () => {
       owner: "owner", key: "first", query: { selection: null, snapshot: null, action: revoke },
     });
     expect(await gitOperations.reviewAccess("owner", "first", revoke)).toEqual({ ok: false, error: "conflict" });
+    const remove = { kind: "deleteComment", message: { reviewUid: "uid", messageId: "message" } } as const;
+    const removed = { result: { kind: "commentDeleted" }, recipients: [] };
+    bridge.mockResolvedValueOnce(removed);
+    expect(await gitOperations.reviewAccess("owner", "first", remove)).toEqual({ ok: true, ...removed });
+    expect(bridge).toHaveBeenLastCalledWith("review_git", {
+      owner: "owner", key: "first", query: { selection: null, snapshot: null, action: remove },
+    });
   });
 
   it("drops review access when the scope or its team assignment retires", async () => {

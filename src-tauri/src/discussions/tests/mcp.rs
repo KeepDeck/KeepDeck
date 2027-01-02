@@ -284,9 +284,18 @@ fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
     assert_eq!(code("create", note), "conflict");
 
     // Once it has to be read again, the change shows.
+    // Each new observation uses a list slot, and only the single-page ones
+    // leave the earlier cursor in place as their lists take its place.
+    for n in 0..250 {
+        fs::remove_file(repo.join(format!("new-{n:03}-{}", "x".repeat(180)))).unwrap();
+    }
     let mut version = Value::Null;
-    for _ in 0..20 {
-        version = call(&bridge, "changes", json!({}))["version"].clone();
+    for observation in 0..64 {
+        fs::write(repo.join("a"), format!("observation {observation}\n")).unwrap();
+        let fresh = call(&bridge, "changes", json!({}));
+        assert_eq!(fresh["total"], 6);
+        assert_eq!(fresh["next"], Value::Null);
+        version = fresh["version"].clone();
     }
     crowd(&version);
     assert_eq!(code("more", json!({"cursor":first["next"]})), "conflict");
@@ -304,6 +313,67 @@ fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
     owner.refresh();
     assert_eq!(code("more", json!({"cursor":kept["next"]})), "denied");
     assert_eq!(code("lines", json!({"file":kept["file"],"side":"after","first":0,"end":1})), "denied");
+}
+
+#[test]
+fn two_full_diffs_read_on_until_a_third_file_takes_their_space() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    let names = ["left", "right", "third"];
+    let contents = |fill: u8| {
+        let mut bytes = vec![fill; 1024 * 1024];
+        for line in bytes.as_chunks_mut::<8192>().0 {
+            line[8191] = b'\n';
+        }
+        bytes
+    };
+    let before = contents(b'a');
+    for name in names {
+        fs::write(repo.join(name), &before).unwrap();
+    }
+    assert!(Command::new("git")
+        .current_dir(&repo)
+        .env("HOME", temp.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["add", "--"])
+        .args(names)
+        .status()
+        .unwrap()
+        .success());
+    let after = contents(b'b');
+    for name in names {
+        fs::write(repo.join(name), &after).unwrap();
+    }
+    let (_host, bridge) = setup(temp.path(), &repo, FIRST);
+    let changes = call(&bridge, "changes", json!({}));
+    let open = |name| {
+        let row = changes["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["path"] == name)
+            .unwrap();
+        let reading = call(
+            &bridge,
+            "diff",
+            json!({"version":changes["version"],
+            "index":row["index"], "view":"working"}),
+        );
+        assert!(reading["next"].is_string());
+        reading
+    };
+    let more = |reply: &Value| call(&bridge, "more", json!({"cursor":reply["next"]}));
+    let first = open("left");
+    let second = open("right");
+    // Both full readings survive and the second is the more recently used.
+    let previous = more(&second)["blocks"].clone();
+    assert!(previous.as_array().is_some_and(|blocks| !blocks.is_empty()));
+    let third = open("third");
+    fs::write(repo.join("left"), "moved on\n").unwrap();
+    assert_eq!(more(&first)["code"], "conflict");
+    assert_eq!(more(&second)["blocks"], previous);
+    assert!(more(&third)["blocks"].is_array());
 }
 
 #[test]
@@ -471,7 +541,7 @@ async fn revoking_the_implementer_while_encoding_a_conflict_withholds_the_error(
         let (checkout, selection) = working(&repo);
         let mut out = None;
         host.db
-            .execute_git(ticket, checkout, selection, |answer| out = Some(answer))
+            .execute_git(ticket, checkout, selection, None, |answer| out = Some(answer))
             .unwrap();
         let Reply::Assignment(assignment) = out.unwrap().unwrap() else {
             panic!()

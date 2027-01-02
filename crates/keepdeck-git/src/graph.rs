@@ -10,6 +10,8 @@ mod text;
 #[cfg(unix)]
 pub mod trace;
 
+#[cfg(unix)]
+use crate::snapshot::Shallow;
 use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
@@ -21,10 +23,12 @@ pub(crate) use summary::{all_reachable, counts, merge_base};
 pub use summary::{branch_summary, contains_commit, BranchSummary, MergeBase};
 
 pub const MAX_ROWS: usize = 256;
+pub const FIRST_PARENT_BATCH: usize = 512;
 const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
 const FORMAT: &str = "--format=%H%x00%P%x00%an%x00%at%x00%s";
+const METADATA_FORMAT: &str = "--format=%H%x00%x00%an%x00%at%x00%s";
 const ARGS: &[&str] = &[
     "--literal-pathspecs",
     "log",
@@ -262,6 +266,45 @@ impl Cursor {
         Self::start(repo, args, input, width, selection)
     }
 
+    /// Read only metadata for previously observed commits, in their supplied
+    /// order. The caller verifies the boundary and supplies the saved parents.
+    pub fn ordered_metadata<'a>(
+        repo: &Path,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, Error> {
+        let mut input = Vec::new();
+        let mut width = None;
+        for (index, oid) in ids.into_iter().enumerate() {
+            if index >= MAX_ROWS
+                || !is_commit_sha(oid)
+                || oid.len() != *width.get_or_insert(oid.len())
+            {
+                return Err(Error::InvalidRecord);
+            }
+            input.extend_from_slice(oid.as_bytes());
+            input.push(b'\n');
+        }
+        let width = width.ok_or(Error::InvalidRecord)?;
+        // The archived page already owns its topology. Bypass the repository
+        // shallow file so this exact-object read stays bounded by the page.
+        let args = ["--shallow-file", ""]
+            .into_iter()
+            .chain(
+                ARGS.iter()
+                    .copied()
+                    .filter(|&arg| arg != "--topo-order" && arg != FORMAT),
+            )
+            .chain([
+                "--no-walk=unsorted",
+                "--no-mailmap",
+                "--stdin",
+                METADATA_FORMAT,
+            ])
+            .map(OsString::from)
+            .collect();
+        Self::start(repo, args, input, width, None)
+    }
+
     /// Walk commits reachable from `to` except those reachable from `from`.
     /// Only complete, same-format object IDs can become revision input.
     pub fn range(repo: &Path, to: &str, from: Option<&str>) -> Result<Self, Error> {
@@ -269,6 +312,33 @@ impl Cursor {
             return Self::open(repo, [to], None);
         };
         Self::range_with_text(repo, to, from, None)
+    }
+
+    /// Walk one bounded block of the first-parent chain, retaining the
+    /// complete parent list in each row. Resume at the last row's first parent.
+    #[cfg(unix)]
+    pub fn first_parent(repo: &Path, tip: &str, shallow: Shallow) -> Result<Self, Error> {
+        if !is_commit_sha(tip) {
+            return Err(Error::InvalidRecord);
+        }
+        // Git rereads the shallow file for each block. Allow at least as
+        // many commits as shallow entries, using the accepted file's size
+        // and the OID width. The queue and page limits still apply.
+        let boundaries = shallow.file_len().div_ceil((tip.len() + 1) as u64);
+        let batch =
+            i32::try_from(boundaries.max(FIRST_PARENT_BATCH as u64)).map_err(|_| Error::Limit)?;
+        let args = ARGS
+            .iter()
+            .copied()
+            .filter(|&arg| arg != "--topo-order")
+            .map(OsString::from)
+            .chain([
+                OsString::from("--first-parent"),
+                format!("--max-count={batch}").into(),
+                OsString::from("--stdin"),
+            ])
+            .collect();
+        Self::start(repo, args, format!("{tip}\n").into_bytes(), tip.len(), None)
     }
 
     /// Apply the regular text matcher to the fixed walk. Even a query

@@ -28,6 +28,9 @@ pub(super) fn read(
     preload: Option<&super::graph::Shared>,
 ) -> Result<GitSnapshot, GitFailure> {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    // Only the interactive checkout snapshot feeds the sync toolbar.
+    let configuration =
+        (include_shared && journal.is_some()).then(|| super::sync::configuration(checkout));
     let observation = snapshot::read_with_history(checkout, include_shared, |first| {
         if let Some(shared) = preload {
             shared.preload(checkout, first);
@@ -37,6 +40,12 @@ pub(super) fn read(
     if observation.refs.is_some() {
         super::graph::prepare(pin, &observation)?;
     }
+    let head = super::git_head(observation.status.branch.clone(), observation.status.oid.clone())?;
+    let sync_source = configuration.map(|configuration| {
+        Arc::new(super::sync::Source::capture(
+            checkout, &observation, &head, configuration,
+        ))
+    });
     let status = observation.status;
     let repository = match (
         include_shared,
@@ -80,7 +89,7 @@ pub(super) fn read(
     };
     let result = GitSnapshot {
         scope,
-        head: super::git_head(status.branch, status.oid)?,
+        head,
         version: observation.version,
         submodules_unchecked: status.submodules_unchecked,
         changes: Arc::new(
@@ -97,6 +106,7 @@ pub(super) fn read(
         changes: result.changes.clone(),
         files: observation.worktree,
     }));
+    *pin.sync_source.lock().unwrap() = sync_source;
     Ok(result)
 }
 

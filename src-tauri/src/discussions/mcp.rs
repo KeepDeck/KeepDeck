@@ -1,18 +1,22 @@
 //! Host projection of the built-in activation. Lifecycle owns placement,
 //! the PTY machine owns the live terminal, Discussions owns attribution.
 use super::*;
-use crate::mcp::git::Intent;
+use crate::mcp::git::{Ask, Intent};
+use keepdeck_discussions::recipients::{Holder, Place, Team};
 use keepdeck_discussions_api::Resource;
+use keepdeck_git::compare::shelf::{Shared, Shelf};
 use keepdeck_git_operations::domain::reading::Reading;
 use keepdeck_git_operations::infrastructure::review::Pair;
 use keepdeck_lifecycle_api::LiveDirectory;
 use keepdeck_mcp_connections::WorkerRequest;
 use serde::Deserialize;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 use std::sync::OnceLock;
 
 mod execute;
+#[cfg(test)]
+pub(super) mod fixture;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -37,6 +41,33 @@ pub(crate) struct Seat {
     epoch: String,
 }
 
+impl Seat {
+    fn team(&self) -> Team {
+        Team {
+            workspace: self.workspace.clone(),
+            instance: self.instance.clone(),
+            id: self.team.clone(),
+        }
+    }
+}
+
+type Teammates = HashMap<Place, Holder>;
+
+fn teammates<'a>(seats: impl Iterator<Item = &'a Seat>) -> Teammates {
+    let mut found = Teammates::new();
+    for seat in seats {
+        let place = Place {
+            team: seat.team(),
+            role: seat.role.clone(),
+        };
+        found
+            .entry(place)
+            .and_modify(Holder::joined)
+            .or_insert_with(|| Holder::new(seat.assignment.clone()));
+    }
+    found
+}
+
 struct Mount {
     checkout: Arc<Checkout>,
     resource: Resource,
@@ -51,53 +82,100 @@ struct Lease {
     directory: LiveDirectory,
     mount: OnceLock<Mount>,
     opening: Mutex<()>,
-    files: Keys<(Selection, Presentation)>,
+    files: Keys<execute::Known>,
     cursors: Keys<execute::More>,
-    readings: Keys<Arc<Reading>>,
-    lists: Keys<Arc<execute::List>>,
-    comparisons: Keys<(Arc<GitProvenance>, Presentation)>,
-    pairs: Keys<Arc<Pair>>,
+    readings: Keys<Reading, 2>,
+    comparisons: Keys<Arc<Pair>>,
+    /// The changed files of local observations and commit comparisons.
+    shelf: Shelf,
 }
+
+const MAX_KEYS: usize = 64;
+
+type Entry<T, const LIMITS: usize> = (String, [usize; LIMITS], T);
 
 /// What an agent can name again in this session, in a bounded number and
 /// size. The key unused for the longest time goes first, so a lost answer
 /// can still be asked for again.
-struct Keys<T> {
-    entries: Mutex<VecDeque<(String, usize, T)>>,
-    bytes: usize,
+struct Keys<T, const LIMITS: usize = 1> {
+    entries: Mutex<VecDeque<Entry<T, LIMITS>>>,
+    bytes: [usize; LIMITS],
+    closed: AtomicBool,
 }
 
-impl<T: Clone> Keys<T> {
+impl<T> Keys<T> {
     fn new(bytes: usize) -> Self {
-        Self {
-            entries: Mutex::default(),
-            bytes,
-        }
+        Self::bounded([bytes])
     }
 
     fn keep(&self, key: String, size: usize, value: T) -> Result<(), Failure> {
+        self.keep_sized(key, [size], value)
+    }
+
+    fn find(&self, key: &str) -> Result<Option<T>, Failure>
+    where
+        T: Clone,
+    {
+        self.visit(key, T::clone)
+    }
+}
+
+impl<T, const LIMITS: usize> Keys<T, LIMITS> {
+    fn bounded(bytes: [usize; LIMITS]) -> Self {
+        Self {
+            entries: Mutex::default(),
+            bytes,
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    fn keep_sized(&self, key: String, size: [usize; LIMITS], value: T) -> Result<(), Failure> {
         let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::Denied);
+        }
+        let exceeds = |size: &[usize; LIMITS]| size.iter().zip(self.bytes).any(|(&n, cap)| n > cap);
         entries.retain(|(k, ..)| k != &key);
-        let mut total = size + entries.iter().map(|(_, size, _)| size).sum::<usize>();
-        while entries.len() == 64 || total > self.bytes {
-            let Some((_, size, _)) = entries.pop_front() else {
-                break;
-            };
-            total -= size;
+        if exceeds(&size) {
+            return Ok(());
+        }
+        let mut total = std::array::from_fn(|i| {
+            size[i] + entries.iter().map(|(_, size, _)| size[i]).sum::<usize>()
+        });
+        while entries.len() == MAX_KEYS || exceeds(&total) {
+            let (_, size, _) = entries.pop_front().ok_or(Failure::Unavailable)?;
+            for (total, size) in total.iter_mut().zip(size) {
+                *total -= size;
+            }
         }
         entries.push_back((key, size, value));
         Ok(())
     }
 
-    fn find(&self, key: &str) -> Result<Option<T>, Failure> {
+    /// Keep a borrowed value charged to its budget until the caller has used it.
+    fn visit<U>(&self, key: &str, read: impl FnOnce(&T) -> U) -> Result<Option<U>, Failure> {
         let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::Denied);
+        }
         let at = entries.iter().position(|(k, ..)| k == key);
         let Some(entry) = at.and_then(|at| entries.remove(at)) else {
             return Ok(None);
         };
-        let value = entry.2.clone();
         entries.push_back(entry);
-        Ok(Some(value))
+        Ok(entries.back().map(|(_, _, value)| read(value)))
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.clear();
+    }
+
+    fn clear(&self) {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let gone = std::mem::take(&mut *entries);
+        drop(entries);
+        drop(gone);
     }
 }
 
@@ -110,7 +188,13 @@ impl Lease {
         }
     }
 
-    fn bind(service: &Discussions, seat: &Seat, page: u64, generation: u64) -> Option<Self> {
+    fn bind(
+        service: &Discussions,
+        seat: &Seat,
+        page: u64,
+        generation: u64,
+        shared: Arc<Shared>,
+    ) -> Option<Self> {
         let original = ResourceGrant {
             pane: seat.pane.clone(),
             session: seat.session,
@@ -146,12 +230,14 @@ impl Lease {
             directory,
             mount: OnceLock::new(),
             opening: Mutex::new(()),
-            files: Keys::new(0),
+            files: Keys::new(execute::RECORDS),
             cursors: Keys::new(0),
-            readings: Keys::new(execute::READINGS),
-            lists: Keys::new(execute::LISTS),
+            readings: Keys::bounded([
+                4 * 1024 * 1024,
+                1024 * 1024 - MAX_KEYS * size_of::<Entry<Reading, 2>>(),
+            ]),
             comparisons: Keys::new(0),
-            pairs: Keys::new(execute::LISTS),
+            shelf: Shelf::new(shared),
         })
     }
 
@@ -170,6 +256,17 @@ impl Lease {
             return None;
         }
         Some(check(live.grant.as_ref()?))
+    }
+
+    /// Free what the session has kept, once its grant is gone. A call that is
+    /// still running can list nothing more. Not under the registry lock: it
+    /// closes files and frees megabytes.
+    fn close(&self) {
+        self.shelf.close();
+        self.readings.close();
+        self.files.clear();
+        self.cursors.clear();
+        self.comparisons.clear();
     }
 
     fn revoke(&self) {
@@ -214,7 +311,12 @@ impl Lease {
                     if &lease.original != grant
                         || target.resource != expected
                         || target.presentation != Presentation::Unavailable
-                        || !matches!(request, Request::Inbox | Request::Deliver { .. })
+                        || !matches!(
+                            request,
+                            Request::MailInbox
+                                | Request::DeliveredNoticeIds
+                                | Request::Deliver { .. }
+                        )
                     {
                         return false;
                     }
@@ -254,11 +356,20 @@ struct Registry {
     sequence: u64,
     generation: u64,
     seats: BTreeMap<String, Seat>,
+    /// Who can be named by role among `seats`. The two change together.
+    teammates: Arc<Teammates>,
     leases: BTreeMap<String, Arc<Lease>>,
+    shared: Arc<Shared>,
 }
 
 impl Registry {
-    fn resolve(&mut self, service: &Discussions, pane: &str) -> Option<Arc<Lease>> {
+    /// `gone` is for the caller to close once the registry is unlocked.
+    fn resolve(
+        &mut self,
+        service: &Discussions,
+        pane: &str,
+        gone: &mut Option<Arc<Lease>>,
+    ) -> Option<Arc<Lease>> {
         let seat = self.seats.get(pane)?;
         if let Some(lease) = self.leases.get(pane) {
             // A busy cell is not a revocation. Only rotate the grant on
@@ -279,10 +390,12 @@ impl Registry {
                 return Some(lease.clone());
             }
             lease.revoke();
-            self.leases.remove(pane);
+            *gone = self.leases.remove(pane);
         }
         self.generation = self.generation.checked_add(1)?;
-        let lease = Arc::new(Lease::bind(service, seat, self.page, self.generation)?);
+        let shared = self.shared.clone();
+        let lease = Lease::bind(service, seat, self.page, self.generation, shared)?;
+        let lease = Arc::new(lease);
         self.leases.insert(pane.to_owned(), lease.clone());
         Some(lease)
     }
@@ -359,6 +472,10 @@ impl Owner {
         let Some(service) = self.service.get() else {
             return false;
         };
+        // Both are made before the lock is taken, and what they replace is
+        // freed after it is released, so no call waits for either.
+        let mut next: BTreeMap<_, _> = seats.into_iter().map(|s| (s.pane.clone(), s)).collect();
+        let mut teammates = Arc::new(teammates(next.values()));
         let Ok(mut registry) = self.registry.lock() else {
             return false;
         };
@@ -367,13 +484,14 @@ impl Owner {
         {
             return false;
         }
-        let next: BTreeMap<_, _> = seats.into_iter().map(|s| (s.pane.clone(), s)).collect();
         let same_page = registry.page == page;
+        let mut gone = Vec::new();
         registry.leases.retain(|pane, lease| {
             if same_page && next.get(pane) == Some(&lease.seat) {
                 return true;
             }
             lease.revoke();
+            gone.push(lease.clone());
             false
         });
         self.versions.send_replace(
@@ -381,10 +499,26 @@ impl Owner {
                 .map(|(pane, seat)| (pane.clone(), (seat.session, seat.epoch.clone())))
                 .collect(),
         );
-        registry.seats = next;
+        std::mem::swap(&mut registry.seats, &mut next);
+        std::mem::swap(&mut registry.teammates, &mut teammates);
         registry.page = page;
         registry.sequence = sequence;
+        drop(registry);
+        gone.iter().for_each(|lease| lease.close());
         true
+    }
+
+    fn resolve(&self, service: &Discussions, pane: &str) -> Option<(Arc<Lease>, Arc<Teammates>)> {
+        let mut gone = None;
+        let found = {
+            let mut registry = self.registry.lock().ok()?;
+            let lease = registry.resolve(service, pane, &mut gone);
+            lease.map(|lease| (lease, registry.teammates.clone()))
+        };
+        if let Some(lease) = gone {
+            lease.close();
+        }
+        found
     }
 
     pub(crate) fn versions(&self) -> watch::Receiver<BTreeMap<String, (u64, String)>> {
@@ -410,12 +544,7 @@ impl Owner {
             .collect::<Vec<_>>();
         drop(registry);
         for pane in panes {
-            let lease = self
-                .registry
-                .lock()
-                .ok()
-                .and_then(|mut r| r.resolve(service, &pane));
-            if let Some(lease) = lease {
+            if let Some((lease, _)) = self.resolve(service, &pane) {
                 lease.open(service);
             }
         }
@@ -426,14 +555,20 @@ impl Owner {
         pane: &str,
         session: Option<u64>,
         via_service: bool,
-        intent: Intent,
+        ask: impl Into<Ask>,
         deadline: Instant,
     ) -> Option<Call> {
         let service = self.service.get()?.clone();
-        let lease = self.registry.lock().ok()?.resolve(&service, pane)?;
+        let (lease, teammates) = self.resolve(&service, pane)?;
         if lease.seat.shared && !via_service {
             return None;
         }
+        let intent = match ask.into() {
+            Ask::Ready(intent) => intent,
+            Ask::Publish(publish) => {
+                publish.addressed(&lease.seat.team(), |place| teammates.get(place))?
+            }
+        };
         let request = lease.held(&service, None, |held| {
             WorkerRequest::begin(pane, session, deadline, held)
         })??;
@@ -476,7 +611,7 @@ impl Lease {
 impl Owner {
     pub(crate) fn panel(&self, pane: &str, session: u64, conversation: &str) -> Option<Panel> {
         let service = self.service.get()?.clone();
-        let lease = self.registry.lock().ok()?.resolve(&service, pane)?;
+        let (lease, _) = self.resolve(&service, pane)?;
         if lease.original.session != session {
             return None;
         }

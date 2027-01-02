@@ -236,6 +236,7 @@ export type {
 } from "./services.ts";
 export type {
   GitChange, GitCommitChange, GitCommitKind, GitCommitPage, GitCommitRange, GitRangeChoice, GitCommitRequirements, GitCommitResult, GitCommitSide,
+  GitReviewRoundPage, GitReviewRoundResult,
   GitRewriteRequest, GitRewritePlan, GitRewriteStep, GitRewriteStatus,
   GitConflictAction, GitConflictChoice, GitConflictOutcome, GitIntegrationKind, GitIntegrationPlan, GitBranchAction, GitBranchPlan,
   GitReflog, GitReflogReason, GitReflogEntry,
@@ -246,7 +247,7 @@ export type {
   GitStashAction, GitStashEntry, GitStashFile, GitStashKey, GitStashKind, GitStashPlan,
   GitTag, GitTagAction, GitTagPlan, GitTagRef, GitTagFrom, GitTagRange, GitAmend, GitCommitPlan, GitRemote, GitRemoteAction, GitRemotePlan, GitWorktree, GitWorktreeAction, GitWorktreePlan,
   GitComparison, GitConflictBlock, GitConflictFile, GitConflictSide, GitContent, GitDetail, GitExtent, GitFailure, GitFile, GitFileVersion,
-  GitGraphPage, GitGraphRow, GitHead, GitIndexAction, GitIndexChange, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
+  GitGraphPage, GitGraphRecord, GitGraphRow, GitGraphSource, GitGraphWindowPage, GitLaneFrontier, GitHead, GitIndexAction, GitIndexChange, GitIndexRecovery, GitIndexResult, GitIndexSelection, GitLineEdit, GitLineRange, GitLocalView, GitMovement, GitName, GitNotice,
   GitOperation, GitOperations, GitSetupAccess, GitRebaseBackend, GitReference, GitRepository,
   GitBranchCreation, GitHistoryBase, GitBranchTarget, GitMergeBase, GitBranchSummary,
   GitSyncStrategy, GitSyncReason, GitSyncAccess, GitSyncPreferences, GitSyncOption, GitSyncOptions, GitSyncResult,

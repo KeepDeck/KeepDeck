@@ -260,6 +260,55 @@ pub struct GitGraphRequest {
     pub next: Option<String>,
 }
 
+/// The plugin's lane frontier immediately before a page.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLaneFrontier {
+    pub waiting: Vec<(String, u16)>,
+    pub holes: Vec<u16>,
+    pub columns: u16,
+    pub occupied: Vec<Option<u32>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphRecord {
+    pub start: u32,
+    pub lanes: Option<GitLaneFrontier>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub enum GitGraphSource {
+    History,
+    Search,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphWindowRequest {
+    pub version: String,
+    #[ts(type = "number")]
+    pub attempt: u64,
+    pub source: GitGraphSource,
+    pub index: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitGraphWindowPage {
+    pub scope: String,
+    pub version: String,
+    pub start: u32,
+    pub lanes: Option<GitLaneFrontier>,
+    pub rows: Vec<GitGraphRow>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
@@ -286,6 +335,13 @@ pub enum GitSearch {
     BranchRange {
         target: GitBranchTarget,
         filter: Option<String>,
+    },
+    BranchSolo {
+        name: GitName,
+        oid: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        after: Option<String>,
     },
     Path {
         path: GitName,

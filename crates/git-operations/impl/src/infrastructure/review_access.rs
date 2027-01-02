@@ -1,24 +1,30 @@
 //! Borrow the existing selection, without binding or changing it. The machine
 //! admits the request. Synchronous revocation shares a lock with final use.
+mod recorded;
+pub use recorded::RecordedRound;
+
+use super::review::{ReviewFile, Selection};
 use super::{Event, GitFailure, GitOperations, GitTarget, Observed, Pin, Roots};
 use keepdeck_git::checkout::Checkout;
+use keepdeck_git::compare::shelf::Shared;
 use keepdeck_lifecycle_api::LiveRoots;
-use std::sync::{Arc, Mutex, MutexGuard, Weak};
+use std::sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, Weak};
 
 #[derive(Default)]
 struct Current {
     owner: Option<String>,
     selected: Option<(String, Weak<Pin>)>,
+    recorded: Option<recorded::Open>,
+    reading: recorded::Read,
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Registry(Arc<Mutex<Current>>);
+pub(super) struct Registry(Arc<Mutex<Current>>, Arc<Shared>);
 
 impl Registry {
     pub(super) fn bind(&self, owner: String) {
         let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        current.owner = Some(owner);
-        current.selected = None;
+        *current = Current { owner: Some(owner), ..Current::default() };
     }
 
     pub(super) fn revoke(&self, owner: Option<&str>) {
@@ -29,16 +35,22 @@ impl Registry {
     }
 
     pub(super) fn select(&self, key: String, pin: &Arc<Pin>) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).selected =
-            Some((key, Arc::downgrade(pin)));
+        let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        current.selected = Some((key, Arc::downgrade(pin)));
+        current.recorded = None;
+        current.reading = recorded::Read::default();
     }
 
     pub(super) fn release(&self, key: &str) {
         let mut current = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        current.selected.take_if(|(active, _)| active == key);
+        if current.selected.take_if(|(active, _)| active == key).is_some() {
+            current.recorded = None;
+            current.reading = recorded::Read::default();
+        }
     }
 }
 
+#[derive(Clone)]
 pub struct ReviewAccess {
     registry: Registry,
     owner: String,
@@ -46,6 +58,7 @@ pub struct ReviewAccess {
     target: GitTarget,
     requested: String,
     generation: u64,
+    recorded: Option<String>,
 }
 
 pub struct Held<'a> {
@@ -60,7 +73,10 @@ impl ReviewAccess {
     fn current(&self) -> Option<MutexGuard<'_, Current>> {
         let held = self.registry.0.lock().ok()?;
         let (key, pin) = held.selected.as_ref()?;
-        (held.owner.as_ref() == Some(&self.owner) && key == &self.key && pin.strong_count() != 0)
+        (held.owner.as_ref() == Some(&self.owner)
+            && key == &self.key
+            && pin.strong_count() != 0
+            && self.recorded.as_deref().is_none_or(|id| held.has_recorded(id)))
             .then_some(held)
     }
 
@@ -95,6 +111,31 @@ impl ReviewAccess {
         drop(self.current()?);
         Some(checkout)
     }
+
+    /// Open a selection in the checkout borrowed above. Files that the page
+    /// has listed come from that list, without comparing the commits again.
+    /// Whatever that list cannot vouch for is opened in full.
+    pub fn open(
+        &self,
+        checkout: &Checkout,
+        selection: &Selection,
+        cancel: &AtomicBool,
+    ) -> Result<ReviewFile, GitFailure> {
+        let pin = self
+            .current()
+            .and_then(|held| held.selected.as_ref()?.1.upgrade())
+            .ok_or(GitFailure::Revoked)?;
+        let table = pin.listed.lock().unwrap().upgrade();
+        // A read must not keep a released checkout open.
+        drop(pin);
+        if let Some(table) = table {
+            if let Some(file) = ReviewFile::listed(checkout, &table, selection, cancel) {
+                return Ok(file);
+            }
+        }
+        let fresh = self.checkout().ok_or(GitFailure::Revoked)?;
+        ReviewFile::open(fresh, selection.clone(), cancel)
+    }
 }
 
 impl GitOperations {
@@ -122,6 +163,7 @@ impl GitOperations {
             key,
             target,
             generation,
+            recorded: None,
         };
         access
             .hold(&roots.live)

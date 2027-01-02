@@ -6,6 +6,7 @@ import { composes } from "@keepdeck/ui-kit/composing";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { dismissLayers } from "@keepdeck/ui-kit/useAwayClose";
 import { dropBlocker } from "@keepdeck/ui-kit/dropBlocker";
+import { announceMove } from "@keepdeck/ui-kit/useRowWindow";
 
 /** One tab with its already-wired renderer. */
 export interface DockTabItem {
@@ -193,7 +194,9 @@ function PortableTab({ destination, children }: { destination?: HTMLElement; chi
     return node;
   });
   useLayoutEffect(() => {
+    const left = mount.ownerDocument;
     (destination ?? local.current)?.appendChild(mount);
+    if (mount.ownerDocument !== left) announceMove(mount);
     return () => {
       dismissLayers(mount);
       mount.remove();

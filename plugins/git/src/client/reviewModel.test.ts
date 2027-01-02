@@ -1,5 +1,7 @@
 import type { GitComparison, GitOperations, GitReviewResult, ReviewAssignment, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { expect, it, vi } from "vitest";
+import { createBranchReviewAssignment } from "./branchReviewAssignment";
+import type { BranchReviewFiles } from "./branchReviewFiles";
 import { createReview, createReviewAccess, AssignmentChanges, ReviewInputs } from "./reviewModel";
 
 const file: GitComparison = {
@@ -17,7 +19,7 @@ const draft: ReviewDraft = {
 };
 const root: ReviewThread = {
   root: { author: { kind: "user" }, revision: draft }, status: "open", version: 0,
-  canMarkReady: true, canDecide: false, canReopen: false,
+  canMarkReady: true, canDecide: false, canResolve: false, canReopen: false,
 };
 function reply(result: GitReviewResult) {
   return { ok: true as const, snapshot: "s", result, recipients: [{ pane: "p", assignmentUuid: "seat" }] };
@@ -503,4 +505,89 @@ it("does not let a late grant undo the revocation that followed it", async () =>
   await granting;
   expect(diff.getSnapshot().assignment).toEqual(vacant("fourth"));
   expect(access.getSnapshot().assignment).toEqual(vacant("fourth"));
+});
+
+
+it("shares an explicit branch grant with the diff for exactly one review on the same pair", async () => {
+  const other = { ...summary, number: 79, current: { ...current, reviewUid: "another" } };
+  const changes = new AssignmentChanges();
+  const prior = seat("prior");
+  const granted = seat("granted");
+  const removed = vacant("removed");
+  const page = (review: typeof summary, assignment: ReviewAssignment | null) =>
+    reply({ kind: "review", review, assignment, items: { kind: "rounds", rows: [] }, next: null });
+  const openedDiff = (review: typeof summary, assignment: ReviewAssignment | null) => createReview({
+    review: vi.fn<GitOperations["review"]>()
+      .mockResolvedValueOnce(reply({ kind: "drafts", before: null, items: [] }))
+      .mockResolvedValueOnce(reply({ kind: "reviews", before: null, items: [other, summary] }))
+      .mockResolvedValueOnce(page(review, assignment)),
+  }, file, new ReviewInputs(), changes);
+  const diff = openedDiff(summary, prior);
+  const assignedDiff = openedDiff(other, null);
+  const stop = diff.subscribe(() => {});
+  const stopAssigned = assignedDiff.subscribe(() => {});
+  const review = vi.fn<BranchReviewFiles["review"]>()
+    .mockResolvedValueOnce(page(other, null))
+    .mockResolvedValueOnce(reply({ kind: "assignment", assignment: granted }))
+    .mockResolvedValueOnce(reply({ kind: "assignment", assignment: removed }));
+  const branch = createBranchReviewAssignment({ review }, changes);
+
+  try {
+    await diff.refresh();
+    await diff.select(current);
+    await assignedDiff.refresh();
+    await assignedDiff.select(other.current);
+    expect(assignedDiff.getSnapshot().assignment).toBeNull();
+    // The discussion supplies its UID even if its summary is outside the visible catalog page.
+    const close = branch.open(other.current.reviewUid, "s");
+    try {
+      await vi.waitFor(() => expect(branch.getSnapshot().busy).toBe(false));
+      await branch.assign("seat");
+      expect(diff.getSnapshot().assignment).toEqual(prior);
+      expect(assignedDiff.getSnapshot().assignment).toEqual(granted);
+      await branch.assign(null);
+      expect(assignedDiff.getSnapshot().assignment).toEqual(removed);
+      expect(diff.getSnapshot().assignment).toEqual(prior);
+      expect(review.mock.calls.map(([, snapshot, action]) => [snapshot, action])).toEqual([
+        ["s", { kind: "review", reviewUid: other.current.reviewUid, page: { kind: "rounds", after: 0 } }],
+        ["s", { kind: "assign", current: other.current, expectedEpoch: null, assignmentUuid: "seat" }],
+        ["s", { kind: "assign", current: other.current, expectedEpoch: granted.epoch, assignmentUuid: null }],
+      ]);
+    } finally {
+      close();
+    }
+  } finally {
+    stop();
+    stopAssigned();
+  }
+  expect(changes.listeners.size).toBe(0);
+});
+
+it("drops a prior branch assignment read and requires a fresh read after a refusal", async () => {
+  const other = { ...summary, number: 79, current: { ...current, reviewUid: "another" } };
+  const page = (review: typeof summary, assignment: ReviewAssignment | null) =>
+    reply({ kind: "review", review, assignment, items: { kind: "rounds", rows: [] }, next: null });
+  let deliver!: (answer: ReturnType<typeof page>) => void;
+  const review = vi.fn<BranchReviewFiles["review"]>()
+    .mockImplementationOnce(() => new Promise(resolve => { deliver = resolve; }))
+    .mockResolvedValueOnce(page(other, null))
+    .mockResolvedValueOnce({ ok: false, error: "denied" })
+    .mockResolvedValueOnce(page(other, seat("fresh")));
+  const branch = createBranchReviewAssignment({ review });
+  branch.open(summary.current.reviewUid, "s", summary.current)();
+  const close = branch.open(other.current.reviewUid, "s", other.current);
+  try {
+    expect(review).toHaveBeenCalledTimes(1);
+    deliver(page(summary, seat("old")));
+    await vi.waitFor(() => expect(branch.getSnapshot()).toMatchObject({ busy: false, assignment: null }));
+    await branch.assign("seat");
+    expect(branch.getSnapshot()).toMatchObject({ busy: false, failure: "denied", assignment: undefined });
+    await branch.assign("seat");
+    expect(review).toHaveBeenCalledTimes(3);
+    await branch.refresh();
+    expect(branch.getSnapshot()).toMatchObject({ busy: false, failure: undefined, assignment: seat("fresh") });
+  } finally {
+    close();
+  }
+  expect(branch.getSnapshot()).toEqual({ busy: false, seats: [] });
 });

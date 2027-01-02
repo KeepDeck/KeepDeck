@@ -37,6 +37,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 pub(crate) use assignments::registry::{starts_empty, Limit, StoredLimit};
+pub(crate) use assignments::Claimants;
 pub use assignments::registry::{MembershipWrite, Roster, SavedSeat};
 pub use boot::Load;
 pub use page::PageEvent;

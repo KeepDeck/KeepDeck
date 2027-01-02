@@ -20,7 +20,7 @@ interface FixedListProps<T> {
   revealIndex?: number;
   /** When the selection clears, return focus once to the last revealed row. */
   focusOnClear?: boolean;
-  onScrollTop?(top: number): void;
+  onScrollTop?(top: number, height: number): void;
 }
 
 function rowWindow(top: number, height: number, spare: number, rowHeight: number) {
@@ -136,7 +136,7 @@ export function FixedList<T>({
     const target = list.querySelector<HTMLElement>('[data-index="' + next + '"] [tabindex]');
     if (target) target.focus({ ...BY_KEY, preventScroll: true });
     else pending.current = next;
-    onScrollTop?.(list.scrollTop);
+    onScrollTop?.(list.scrollTop, list.clientHeight);
   }
 
   const children = [];
@@ -159,7 +159,7 @@ export function FixedList<T>({
         const speed = scrolledTo(run.current, top, performance.now(), rowHeight);
         run.current = speed;
         flushSync(() => measure(top, clientHeight, speed.spare));
-        onScrollTop?.(top);
+        onScrollTop?.(top, clientHeight);
       }}>
       <ul ref={listRef} aria-label={ariaLabel} style={{ position: "relative", height: items.length * rowHeight, listStyle: "none", margin: 0, padding: 0 }}>
         {children}

@@ -50,6 +50,12 @@ pub(crate) struct Item {
     publication: String,
     review: String,
     number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    round: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
 }
 
 impl From<Notice> for Item {
@@ -59,6 +65,9 @@ impl From<Notice> for Item {
             publication: notice.link.publication_id,
             review: notice.link.review_uid,
             number: notice.number,
+            round: notice.review_link_only.then_some(notice.round),
+            thread: notice.thread_id,
+            message: notice.message,
         }
     }
 }
@@ -66,6 +75,8 @@ impl From<Notice> for Item {
 #[derive(Serialize)]
 pub(crate) struct Comment {
     body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
     quote: Option<String>,
 }
 
@@ -86,6 +97,8 @@ pub(crate) struct Choice {
 pub(crate) struct Post {
     id: String,
     body: String,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
     round: u32,
 }
 
@@ -94,6 +107,7 @@ fn post(message: PublishedMessage) -> Post {
     Post {
         id: draft.message.message_id,
         body: draft.body,
+        deleted: message.deleted,
         round: draft.round,
     }
 }
@@ -121,7 +135,10 @@ pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
     match reply {
         Reply::Deliveries(rows) => Ok(Answer::Inbox(
             rows.into_iter()
-                .filter(|row| row.status != DeliveryStatus::Delivered)
+                .filter(|row| {
+                    row.status != DeliveryStatus::Delivered
+                        && !(row.notice.review_link_only && row.status == DeliveryStatus::Refused)
+                })
                 .map(|row| Item::from(row.notice))
                 .collect(),
         )),
@@ -131,6 +148,7 @@ pub(crate) fn answer(reply: Reply) -> Result<Answer, ()> {
                 .into_iter()
                 .map(|message| Comment {
                     body: message.revision.body,
+                    deleted: message.deleted,
                     quote: message.revision.anchor.map(|anchor| match anchor {
                         Anchor::GitV1(lines) => lines.excerpt.quote,
                         Anchor::ArtifactV1(excerpt) => excerpt.quote,

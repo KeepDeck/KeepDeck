@@ -1,6 +1,9 @@
 //! Public inputs identify a visible span, never a stored anchor or actor.
 //! Resolve spans against the same snapshot used to authorize the operation.
-use super::{anchor::Position, wire::GitName};
+use super::{
+    anchor::Position,
+    wire::{GitHistoryBase, GitName},
+};
 use keepdeck_discussions_api::{
     anchor::{Anchor, Side},
     *,
@@ -43,8 +46,39 @@ pub enum Action {
         message: Message,
         expected_version: u32,
     },
+    /// The user's own published comment.
+    DeleteComment {
+        message: Message,
+    },
     Reviews {
         before: Option<u32>,
+    },
+    /// Published threads of this checkout's reviews.
+    Discussions {
+        of: Reviews,
+        #[serde(default)]
+        open_only: bool,
+        from: Option<Beside>,
+    },
+    /// A few of them in full, each by its place.
+    DiscussionsAt {
+        threads: Vec<DiscussionAt>,
+    },
+    /// Where they stand, all or those changed since a state.
+    DiscussionPlaces {
+        of: Reviews,
+        #[serde(default)]
+        since: Option<i64>,
+        #[serde(default)]
+        after: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        of: Reviews,
+    },
+    /// The reviews themselves, for choosing one of them.
+    DiscussedReviews {
+        of: Reviews,
+        after: Option<DiscussedReviewPlace>,
     },
     Review {
         review_uid: String,
@@ -101,10 +135,71 @@ pub enum Action {
         selected: Vec<Revision>,
         recipients: Vec<Author>,
         key: String,
+        notification_message: Option<String>,
     },
     Deliveries {
         publication_id: String,
     },
+    Notify {
+        current: ReviewRound,
+        thread_id: Option<String>,
+        recipients: Vec<Author>,
+        key: String,
+        notification_message: Option<String>,
+    },
+    NotificationDeliveries {
+        notification_id: String,
+    },
+    RetryNotification {
+        notification_id: String,
+        recipient: Author,
+    },
+}
+
+/// Whose threads the page asks for. A filter, not evidence: the commits need
+/// not exist, and the reader's rights come from the checkout alone.
+#[derive(Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Reviews {
+    Branch {
+        head: String,
+        /// None with a detached HEAD.
+        branch: Option<GitName>,
+        base: GitHistoryBase,
+    },
+    Unrecorded,
+    Review {
+        review_uid: String,
+    },
+}
+
+/// The side of a known thread to read on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Beside {
+    After(DiscussionPlace),
+    Before(DiscussionPlace),
+}
+
+impl From<Reviews> for DiscussionScope {
+    fn from(of: Reviews) -> Self {
+        match of {
+            Reviews::Branch { head, branch, base } => Self::Branch(Box::new(GitProvenance {
+                kind: GitComparisonKind::Branch,
+                before: None,
+                after: Some(head),
+                base: Some(base.into()),
+                branch: branch.map(|name| name.bytes().to_vec()),
+            })),
+            Reviews::Unrecorded => Self::Unrecorded,
+            Reviews::Review { review_uid } => Self::Review(review_uid),
+        }
+    }
 }
 
 /// Convert the caller's command before any I/O. Only the quotation itself
@@ -118,6 +213,22 @@ pub struct ReviewRequest {
 impl ReviewRequest {
     pub fn operation(&self) -> &Request {
         &self.request
+    }
+
+    pub fn bound_to_recorded_round(&self, round: &ReviewRound) -> Result<(), Failure> {
+        match &self.request {
+            Request::Review {
+                review_uid,
+                page: ReviewPage::Threads { .. } | ReviewPage::Replies { .. } | ReviewPage::Decisions { .. },
+            } if *review_uid == round.review_uid => Ok(()),
+            Request::Transition {
+                current,
+                assignment_epoch: None,
+                action: ThreadAction::Accept | ThreadAction::Return { .. } | ThreadAction::Reopen,
+                ..
+            } if current == round => Ok(()),
+            _ => Err(Failure::Denied),
+        }
     }
 
     pub(crate) fn resolve(
@@ -144,14 +255,55 @@ impl ReviewRequest {
 }
 
 impl Action {
-    /// The checkout route exposes the catalog, revocation and stored drafts.
+    pub fn is_notification(&self) -> bool {
+        matches!(
+            self,
+            Self::Notify { .. }
+                | Self::NotificationDeliveries { .. }
+                | Self::RetryNotification { .. }
+        )
+    }
+
+    /// Finding them walks every pane. Reading published text, with no
+    /// comparison to publish from, needs none.
+    pub fn needs_recipients(&self, comparing: bool) -> bool {
+        let reads = matches!(
+            self,
+            Self::Discussions { .. }
+                | Self::DiscussionsAt { .. }
+                | Self::DiscussionPlaces { .. }
+                | Self::OpenDiscussions { .. }
+                | Self::DiscussedReviews { .. }
+                | Self::Review {
+                    page: ReviewPage::Replies { .. } | ReviewPage::EarlierReplies { .. },
+                    ..
+                }
+        );
+        !self.is_notification() && (comparing || !reads)
+    }
+
+    /// The checkout route exposes the catalog, published threads and their
+    /// replies, revocation, stored drafts and the removal of a comment. It
+    /// reads no code.
     pub fn for_checkout(self) -> Result<Request, Failure> {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
+            | Request::Discussions { .. }
+            | Request::DiscussionsAt { .. }
+            | Request::DiscussionPlaces { .. }
+            | Request::OpenDiscussions { .. }
+            | Request::DiscussedReviews { .. }
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
+            | Request::DeleteComment { .. }
+            | Request::Notify { .. }
+            | Request::NotificationDeliveries { .. }
+            | Request::RetryNotification { .. }
             | Request::Review {
-                page: ReviewPage::Rounds { after: 0 },
+                page:
+                    ReviewPage::Rounds { after: 0 }
+                    | ReviewPage::Replies { .. }
+                    | ReviewPage::EarlierReplies { .. },
                 ..
             }
             | Request::Assign {
@@ -175,7 +327,32 @@ impl Action {
                 message,
                 expected_version,
             },
+            Self::DeleteComment { message } => Request::DeleteComment { message },
             Self::Reviews { before } => Request::Reviews { before },
+            Self::Discussions {
+                of,
+                open_only,
+                from,
+            } => Request::Discussions {
+                of: of.into(),
+                open_only,
+                page: match from {
+                    None => DiscussionPage::First,
+                    Some(Beside::After(place)) => DiscussionPage::After(place),
+                    Some(Beside::Before(place)) => DiscussionPage::Before(place),
+                },
+            },
+            Self::DiscussionsAt { threads } => Request::DiscussionsAt { threads },
+            Self::DiscussionPlaces { of, since, after } => Request::DiscussionPlaces {
+                of: of.into(),
+                since,
+                after,
+            },
+            Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
+            Self::DiscussedReviews { of, after } => Request::DiscussedReviews {
+                of: of.into(),
+                after,
+            },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
                 review,
@@ -265,14 +442,39 @@ impl Action {
                 selected,
                 recipients,
                 key,
+                notification_message,
             } => Request::Publish {
                 review_uid,
                 round,
                 selected,
                 recipients,
                 key,
+                message: notification_message,
             },
             Self::Deliveries { publication_id } => Request::Deliveries { publication_id },
+            Self::Notify {
+                current,
+                thread_id,
+                recipients,
+                key,
+                notification_message,
+            } => Request::Notify {
+                current,
+                thread_id,
+                recipients,
+                key,
+                message: notification_message,
+            },
+            Self::NotificationDeliveries { notification_id } => {
+                Request::NotificationDeliveries { notification_id }
+            }
+            Self::RetryNotification {
+                notification_id,
+                recipient,
+            } => Request::RetryNotification {
+                notification_id,
+                recipient,
+            },
         };
         ReviewRequest { request, span }
     }
@@ -296,9 +498,38 @@ enum Output {
         draft: Comment,
     },
     DraftDiscarded,
+    CommentDeleted,
     Reviews {
         items: Vec<Summary>,
         before: Option<u32>,
+    },
+    Discussions {
+        open: u32,
+        revision: i64,
+        reviews: Vec<Discussed>,
+        items: Vec<Listed>,
+        next: Option<DiscussionPlace>,
+    },
+    DiscussionsAt {
+        reviews: Vec<Discussed>,
+        items: Vec<Whole>,
+    },
+    DiscussionPlaces {
+        open: u32,
+        revision: i64,
+        left: Vec<u32>,
+        items: Vec<Placed>,
+        next: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        open: u32,
+        revision: i64,
+    },
+    DiscussedReviews {
+        open: u32,
+        revision: i64,
+        items: Vec<Discussed>,
+        next: Option<DiscussedReviewPlace>,
     },
     Assignment {
         assignment: Assignment,
@@ -307,10 +538,17 @@ enum Output {
         assignment: Option<Assignment>,
         review: Summary,
         items: Page,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        span: Option<ReplySpan>,
         next: Option<ReviewPage>,
     },
     Publication {
         publication: Publication,
+    },
+    Notification {
+        id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        delivery: Option<DeliveryReceipt>,
     },
     Decision {
         decision: Decision,
@@ -322,20 +560,98 @@ enum Output {
         preview: Box<RoundPreview>,
     },
     Deliveries {
-        items: Vec<Receipt>,
+        items: Vec<DeliveryReceipt>,
     },
-}
-
-#[derive(Serialize)]
-struct Receipt {
-    recipient: Author,
-    status: DeliveryStatus,
 }
 
 #[derive(Serialize)]
 struct Summary {
     number: u32,
     current: ReviewRound,
+    snapshot: String,
+}
+
+/// A review in a list of discussions, and what its latest round compares.
+#[derive(Serialize)]
+struct Discussed {
+    #[serde(flatten)]
+    review: Summary,
+    author: Author,
+    assignment: Option<Assignment>,
+    open: u32,
+    provenance: Option<GitProvenance>,
+}
+
+/// What a list shows of a thread, without its comment and quotation.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    review_uid: String,
+    thread_id: String,
+    at: i64,
+    author: Author,
+    round: u32,
+    status: ThreadStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closure: Option<Closure>,
+    version: u32,
+    replies: u32,
+    last_reply: u32,
+    /// The comparison the thread was started on, not the review's latest.
+    snapshot: String,
+    span: Option<Lines>,
+    deleted: bool,
+    preview: String,
+    cut: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Placed {
+    review_uid: String,
+    number: u32,
+    /// As in `Listed`.
+    snapshot: String,
+    threads: Vec<PlacedAt>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PlacedAt {
+    thread_id: String,
+    at: i64,
+    open: bool,
+    span: Lines,
+}
+
+impl From<DiscussionSpan> for Lines {
+    fn from(span: DiscussionSpan) -> Self {
+        Self {
+            path: span.path.into(),
+            side: match span.side {
+                Side::Before => Pane::Before,
+                Side::After => Pane::After,
+            },
+            lines: span.lines,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Lines {
+    path: GitName,
+    side: Pane,
+    lines: Range<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Whole {
+    thread: Discussion,
+    at: i64,
+    replies: u32,
+    last_reply: u32,
+    /// As in `Listed`.
     snapshot: String,
 }
 
@@ -353,9 +669,12 @@ enum Page {
 struct Discussion {
     root: Post,
     status: ThreadStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closure: Option<Closure>,
     version: u32,
     can_mark_ready: bool,
     can_decide: bool,
+    can_resolve: bool,
     can_reopen: bool,
 }
 
@@ -364,6 +683,9 @@ struct Post {
     #[serde(rename = "publicationId", skip_serializing_if = "Option::is_none")]
     publication_id: Option<String>,
     author: Author,
+    /// Its author deleted it, and the body is empty.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
     revision: Comment,
 }
 
@@ -401,10 +723,19 @@ impl Answer {
         if !matches!(
             &reply,
             Reply::Reviews { .. }
+                | Reply::Discussions(_)
+                | Reply::DiscussionsAt(_)
+                | Reply::DiscussionPlaces(_)
+                | Reply::OpenDiscussions { .. }
+                | Reply::DiscussedReviews(_)
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
+                | Reply::CommentDeleted
+                | Reply::Notification { .. }
+                | Reply::NotificationDelivery { .. }
+                | Reply::Deliveries(_)
                 | Reply::Review(Review {
-                    items: ReviewItems::Rounds(_),
+                    items: ReviewItems::Rounds(_) | ReviewItems::Replies(_),
                     ..
                 })
                 | Reply::Assignment(Assignment {
@@ -456,28 +787,143 @@ impl Answer {
             Ok(Post {
                 publication_id: (&p.author == reader).then_some(p.publication_id),
                 author: p.author,
+                deleted: p.deleted,
                 revision: comment(p.revision)?,
+            })
+        };
+        let summary = |review: ReviewSummary| -> Result<Summary, Failure> {
+            Ok(Summary {
+                number: review.number,
+                current: review.current,
+                snapshot: git(review.presentation)?,
+            })
+        };
+        let discussed = |r: DiscussedReview| -> Result<Discussed, Failure> {
+            Ok(Discussed {
+                review: summary(r.review)?,
+                author: r.author,
+                assignment: r.assignment,
+                open: r.open,
+                provenance: r.provenance,
+            })
+        };
+        let discussion = |t: Thread| -> Result<Discussion, Failure> {
+            Ok(Discussion {
+                root: post(t.root)?,
+                status: t.status,
+                closure: t.closure,
+                version: t.version,
+                can_mark_ready: t.can_mark_ready,
+                can_decide: t.can_decide,
+                can_resolve: t.can_resolve,
+                can_reopen: t.can_reopen,
             })
         };
         let result = match reply {
             Reply::Draft(d) => Output::Draft { draft: comment(d)? },
             Reply::DraftDiscarded => Output::DraftDiscarded,
+            Reply::CommentDeleted => Output::CommentDeleted,
             Reply::Drafts { items, before } => Output::Drafts {
                 items: items.into_iter().map(comment).collect::<Result<_, _>>()?,
                 before,
             },
             Reply::Reviews { items, before } => Output::Reviews {
-                items: items
+                items: items.into_iter().map(summary).collect::<Result<_, _>>()?,
+                before,
+            },
+            Reply::Discussions(page) => Output::Discussions {
+                open: page.totals.open,
+                revision: page.totals.revision,
+                reviews: page
+                    .reviews
                     .into_iter()
-                    .map(|r| {
-                        Ok(Summary {
-                            number: r.number,
-                            current: r.current,
-                            snapshot: git(r.presentation)?,
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
+                items: page
+                    .threads
+                    .into_iter()
+                    .map(|t| {
+                        Ok(Listed {
+                            review_uid: t.review_uid,
+                            thread_id: t.thread_id,
+                            at: t.at,
+                            author: t.author,
+                            round: t.round,
+                            status: t.status,
+                            closure: t.closure,
+                            version: t.version,
+                            replies: t.replies,
+                            last_reply: t.last_reply,
+                            snapshot: git(t.presentation)?,
+                            span: t.span.map(Lines::from),
+                            deleted: t.deleted,
+                            preview: t.preview,
+                            cut: t.cut,
                         })
                     })
                     .collect::<Result<_, Failure>>()?,
-                before,
+                next: page.next,
+            },
+            Reply::DiscussionsAt(found) => Output::DiscussionsAt {
+                reviews: found
+                    .reviews
+                    .into_iter()
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
+                items: found
+                    .threads
+                    .into_iter()
+                    .map(|t| {
+                        Ok(Whole {
+                            thread: discussion(t.thread)?,
+                            at: t.at,
+                            replies: t.replies,
+                            last_reply: t.last_reply,
+                            snapshot: git(t.presentation)?,
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+            },
+            Reply::DiscussionPlaces(page) => Output::DiscussionPlaces {
+                open: page.totals.open,
+                revision: page.totals.revision,
+                left: page.left,
+                items: page
+                    .reviews
+                    .into_iter()
+                    .map(|review| {
+                        Ok(Placed {
+                            review_uid: review.review_uid,
+                            number: review.number,
+                            snapshot: git(review.presentation)?,
+                            threads: review
+                                .threads
+                                .into_iter()
+                                .map(|thread| PlacedAt {
+                                    thread_id: thread.thread_id,
+                                    at: thread.at,
+                                    open: thread.open,
+                                    span: thread.span.into(),
+                                })
+                                .collect(),
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+                next: page.next,
+            },
+            Reply::OpenDiscussions(totals) => Output::OpenDiscussions {
+                open: totals.open,
+                revision: totals.revision,
+            },
+            Reply::DiscussedReviews(page) => Output::DiscussedReviews {
+                open: page.totals.open,
+                revision: page.totals.revision,
+                items: page
+                    .reviews
+                    .into_iter()
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
+                next: page.next,
             },
             Reply::Assignment(assignment) => Output::Assignment { assignment },
             Reply::Review(r) => Output::Review {
@@ -487,22 +933,12 @@ impl Answer {
                     current: r.current,
                     snapshot: git(r.presentation)?,
                 },
+                span: r.span,
                 next: r.next,
                 items: match r.items {
-                    ReviewItems::Threads(rows) => Page::Threads(
-                        rows.into_iter()
-                            .map(|t| {
-                                Ok(Discussion {
-                                    root: post(t.root)?,
-                                    status: t.status,
-                                    version: t.version,
-                                    can_mark_ready: t.can_mark_ready,
-                                    can_decide: t.can_decide,
-                                    can_reopen: t.can_reopen,
-                                })
-                            })
-                            .collect::<Result<_, Failure>>()?,
-                    ),
+                    ReviewItems::Threads(rows) => {
+                        Page::Threads(rows.into_iter().map(discussion).collect::<Result<_, _>>()?)
+                    }
                     ReviewItems::Replies(rows) => {
                         Page::Replies(rows.into_iter().map(post).collect::<Result<_, _>>()?)
                     }
@@ -514,14 +950,25 @@ impl Answer {
                     ),
                 },
             },
-            Reply::Publication(publication) => Output::Publication { publication },
+            Reply::Publication { receipt, .. } => Output::Publication {
+                publication: receipt,
+            },
+            Reply::Notification { id } => Output::Notification { id, delivery: None },
+            Reply::NotificationDelivery {
+                id,
+                recipient,
+                status,
+            } => Output::Notification {
+                id,
+                delivery: Some(DeliveryReceipt { recipient, status }),
+            },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
             Reply::RoundPreview(preview) => Output::RoundPreview { preview },
             Reply::Deliveries(rows) => Output::Deliveries {
                 items: rows
                     .into_iter()
-                    .map(|d| Receipt {
+                    .map(|d| DeliveryReceipt {
                         recipient: d.recipient,
                         status: d.status,
                     })

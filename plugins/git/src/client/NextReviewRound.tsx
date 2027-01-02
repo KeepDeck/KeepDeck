@@ -10,6 +10,7 @@ type Props = {
   snapshot: string;
   current: ReviewRound;
   request(snapshot: string, action: RoundAction): Promise<GitReviewAnswer>;
+  requestVersion?: string;
   disabled?: boolean;
   onPresented(current: ReviewRound): void;
   onNewReview(): void;
@@ -53,23 +54,25 @@ export function NextReviewRound(props: Props) {
   return <RoundChoice key={JSON.stringify([current.reviewUid, current.number, snapshot])} {...props} />;
 }
 
-function RoundChoice({ current, snapshot, request, disabled, onPresented, onNewReview }: Props) {
+function RoundChoice({ current, snapshot, request, requestVersion, disabled, onPresented, onNewReview }: Props) {
   const [preview, setPreview] = useState<ReviewRoundPreview>();
   const [pending, setPending] = useState(false);
   const [failure, setFailure] = useState<GitReviewFailure>();
   const key = useRef<string>(undefined);
-  const active = useRef(false);
+  const active = useRef<object>(undefined);
   useLayoutEffect(() => {
-    active.current = true;
-    return () => { active.current = false; };
-  }, []);
+    active.current = {};
+    setPending(false);
+    return () => { active.current = undefined; };
+  }, [requestVersion]);
 
   async function send(action: RoundAction) {
     if (pending || disabled) return;
+    const generation = active.current;
     setPending(true);
     setFailure(undefined);
     const result = await request(snapshot, action).catch(() => ({ ok: false, error: "unavailable" } as const));
-    if (!active.current) return;
+    if (active.current !== generation) return;
     setPending(false);
     if (!result.ok || result.snapshot !== snapshot) {
       const error = result.ok ? "conflict" : result.error;
@@ -114,6 +117,6 @@ function RoundChoice({ current, snapshot, request, disabled, onPresented, onNewR
         Compare for next round
       </Button>
     </div>}
-    {pending && <span role="status">Updating review…</span>}
+    <span role="status" className="kdg-review-busy">{pending && "Updating review…"}</span>
   </div>;
 }

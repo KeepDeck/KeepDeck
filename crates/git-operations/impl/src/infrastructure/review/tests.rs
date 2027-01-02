@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 #[test]
 fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
-    use keepdeck_discussions_api::Assignment;
+    use keepdeck_discussions_api::{Assignment, DiscussionPage, DiscussionScope};
     use serde_json::json;
     let read = |action| {
         serde_json::from_value::<Action>(action)
@@ -27,13 +27,53 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         Ok(Request::Review { .. })
     ));
     assert!(matches!(
+        read(json!({
+            "kind":"discussions",
+            "of":{"kind":"branch","head":"a","branch":"topic","base":{"kind":"ref","name":"main","oid":"b"}},
+            "from":{"after":{"revision":3,"review":2,"message":5}}
+        })),
+        Ok(Request::Discussions {
+            open_only: false,
+            page: DiscussionPage::After(_),
+            ..
+        })
+    ));
+    // Opening a few of them asks no pane who could be told.
+    let named = json!({"kind":"discussionsAt","threads":[{"reviewUid":"r","at":5}]});
+    let named: Action = serde_json::from_value(named).unwrap();
+    assert!(!named.needs_recipients(false));
+    assert!(matches!(
+        named.for_checkout(),
+        Ok(Request::DiscussionsAt { .. })
+    ));
+    assert!(matches!(
+        read(json!({"kind":"discussedReviews","of":{"kind":"unrecorded"}})),
+        Ok(Request::DiscussedReviews {
+            of: DiscussionScope::Unrecorded,
+            after: None
+        })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"replies","threadId":"t","after":4}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"earlierReplies","threadId":"t"}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
         read(change(None, Some("e"))),
         Ok(Request::Assign { .. })
+    ));
+    assert!(matches!(
+        read(json!({"kind":"deleteComment","message":{"reviewUid":"r","messageId":"m"}})),
+        Ok(Request::DeleteComment { .. })
     ));
     for action in [
         json!({"kind":"list"}),
         review(json!({"kind":"threads","after":0})),
         review(json!({"kind":"rounds","after":1})),
+        review(json!({"kind":"decisions","threadId":"t","after":0})),
         change(Some("agent"), Some("e")),
         change(None, None),
     ] {
@@ -67,6 +107,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
         let post = PublishedMessage {
             publication_id: "sent".into(),
             author: author.clone(),
+            deleted: author == &Author::User,
             revision: Draft {
                 message: Message {
                     review_uid: "r".into(),
@@ -83,9 +124,11 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
         let root = Thread {
             root: post.clone(),
             status: ThreadStatus::Open,
+            closure: None,
             version: 1,
             can_mark_ready: false,
             can_decide: false,
+            can_resolve: false,
             can_reopen: false,
         };
         for (items, path) in [
@@ -115,6 +158,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                     snapshot: "s".into(),
                 },
                 items,
+                span: None,
                 next: None,
             };
             for reader in [&Author::User, &first, &other] {
@@ -128,6 +172,10 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                 let data = serde_json::to_value(view).unwrap();
                 let message = data.pointer(path).unwrap();
                 assert_eq!(message["revision"]["body"], "note");
+                assert_eq!(
+                    message["deleted"].as_bool(),
+                    (author == &Author::User).then_some(true)
+                );
                 assert_eq!(
                     message["revision"]["isReply"].as_bool(),
                     matches!(&history.items, ReviewItems::Replies(_)).then_some(true)
@@ -705,4 +753,166 @@ fn range_identity_uses_the_actual_worktree_and_the_selected_base() {
         ),
         Err(Failure::Invalid)
     );
+}
+
+#[test]
+fn an_opened_comparison_stands_only_while_head_its_base_and_history_do() {
+    let temp = repo();
+    let dir = temp.path();
+    let run = |args: &[&str]| git(dir, args, b"");
+    let left = run(&["rev-parse", "HEAD"]);
+    run(&["branch", "review-base"]);
+    run(&["commit", "-qam", "next"]);
+    run(&["branch", "other"]);
+    let right = run(&["rev-parse", "HEAD"]);
+    let branch = run(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    let cancel = AtomicBool::new(false);
+    let ends = || (left.clone(), right.clone());
+    let forms = [
+        ChangeSource::Range({
+            let (left, right) = ends();
+            let base = GitHistoryBase::Ref {
+                name: GitName::Text("refs/heads/review-base".into()),
+                oid: left.clone(),
+            };
+            GitRangeChoice::Branch { left, right, base }
+        }),
+        ChangeSource::Range({
+            let (left, right) = ends();
+            GitRangeChoice::Direct { left, right }
+        }),
+        ChangeSource::Range({
+            let (left, right) = ends();
+            GitRangeChoice::MergeBase { left, right }
+        }),
+        ChangeSource::Parent(GitCommitRange {
+            commit: right.clone(),
+            parent: Some(left.clone()),
+        }),
+    ];
+
+    // Three ways for HEAD to be at the same commit.
+    let heads = [
+        vec!["switch", "-q", &branch],
+        vec!["switch", "-q", "--detach", &right],
+        vec!["switch", "-q", "other"],
+    ];
+    for (form, start) in forms.iter().flat_map(|form| [(form, &heads[0]), (form, &heads[1])]) {
+        run(start);
+        let graph = state(dir).graph_version.unwrap();
+        let selection = match form.clone() {
+            ChangeSource::Parent(range) => Selection::Commit {
+                graph,
+                range,
+                index: 0,
+            },
+            ChangeSource::Range(choice) => Selection::Range {
+                graph,
+                choice,
+                index: Some(0),
+            },
+        };
+        let (pin, _) = pinned(Checkout::open(dir).unwrap()).unwrap();
+        let tips = pin.prepared.lock().unwrap().clone().unwrap();
+        let table = revision::Table::default();
+        table
+            .page(&pin, String::new(), &tips, form.clone(), &cancel)
+            .unwrap();
+        let checkout = pin.checkout.get().unwrap();
+        let listed = || ReviewFile::listed(checkout, &table, &selection, &cancel);
+
+        // Drafts saved through either way belong to one comparison.
+        let file = listed().unwrap();
+        let full = read(dir, selection.clone());
+        assert_eq!(file.source(), full.source());
+        assert_eq!(file.provenance(), full.provenance());
+        assert_eq!(
+            file.capture(&full.presentation(), Side::After, 0..2)
+                .unwrap(),
+            full.capture(&file.presentation(), Side::After, 0..2)
+                .unwrap()
+        );
+
+        let holds = || {
+            let stands = file.stands(checkout, &cancel).unwrap();
+            assert_eq!(full.stands(checkout, &cancel), Ok(stands));
+            assert_eq!(listed().is_some(), stands);
+            stands
+        };
+        run(&["branch", "-f", "unrelated", &right]);
+        assert!(holds());
+        for head in heads.iter().filter(|head| *head != start) {
+            run(head);
+            assert!(!holds(), "{form:?} {start:?} {head:?}");
+            run(start);
+            assert!(holds());
+        }
+        run(&["commit", "--allow-empty", "-qm", "more"]);
+        assert!(!holds(), "{form:?} {start:?}");
+        run(&["reset", "-q", "--hard", &right]);
+        assert!(holds());
+        // Only a branch comparison names its base.
+        run(&["branch", "-f", "review-base", &right]);
+        let named = matches!(form, ChangeSource::Range(GitRangeChoice::Branch { .. }));
+        assert_eq!(holds(), !named, "{form:?}");
+        run(&["branch", "-f", "review-base", &left]);
+        let shallow = dir.join(".git/shallow");
+        fs::write(&shallow, format!("{left}\n")).unwrap();
+        assert!(!holds());
+        fs::remove_file(shallow).unwrap();
+        assert!(holds());
+    }
+}
+
+#[test]
+fn a_listed_file_opens_without_its_list_and_only_in_its_own_pair() {
+    use keepdeck_git::compare::shelf::Shelf;
+
+    let temp = repo();
+    let dir = temp.path();
+    let first = git(dir, &["rev-parse", "HEAD"], b"");
+    git(dir, &["commit", "-qam", "edit"], b"");
+    let second = git(dir, &["rev-parse", "HEAD"], b"");
+    fs::write(dir.join("a"), "later\n").unwrap();
+    git(dir, &["commit", "-qam", "later"], b"");
+    let third = git(dir, &["rev-parse", "HEAD"], b"");
+
+    let active = AtomicBool::new(false);
+    let checkout = Checkout::open(dir).unwrap();
+    let source = |before: &str, after: &str| {
+        Arc::new(GitProvenance {
+            kind: GitComparisonKind::Direct,
+            before: Some(before.to_owned()),
+            after: Some(after.to_owned()),
+            base: None,
+            branch: None,
+        })
+    };
+    let own = source(&first, &second);
+    let pair = Pair::new(own.clone()).unwrap();
+    let shelf = Shelf::new(Arc::default());
+    let open = || Ok(Checkout::open(dir).unwrap());
+    let files = pair.files(&shelf, &|| false, &active, open).unwrap();
+    let file = Arc::new(files.get(0).unwrap().unwrap());
+    assert!(files.get(1).unwrap().is_none());
+    shelf.close();
+
+    let select = |source| Selection::Recorded {
+        source,
+        file: Some(file.clone()),
+        latest: false,
+    };
+    let opened = Rc::new(read(dir, select(own.clone())));
+    let lines = opened.capture(&pair.presentation(), Side::After, 0..1);
+    let Anchor::GitV1(anchor) = lines.unwrap() else {
+        panic!("not of Git")
+    };
+    assert_eq!(anchor.excerpt.quote, "🦀\r\n");
+    let renewed = opened.clone().renew(&checkout, &select(own), &active);
+    assert!(Rc::ptr_eq(&renewed.ok().unwrap(), &opened));
+
+    let other = select(source(&second, &third));
+    assert!(opened.renew(&checkout, &other, &active).is_err());
+    let wrong = ReviewFile::open(checkout, other, &active);
+    assert_eq!(wrong.err(), Some(GitFailure::Stale));
 }

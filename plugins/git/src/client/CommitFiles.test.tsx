@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type {
-  GitChange, GitCommitChange, GitCommitPage, GitCommitRange, GitComparison, GitGraphPage, GitGraphRow, GitName, GitOperations, GitResult,
+  GitChange, GitCommitChange, GitCommitPage, GitCommitRange, GitComparison, GitGraphPage, GitGraphRow, GitName, GitOperations,
+  GitReference, GitResult,
 } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
@@ -268,19 +269,24 @@ const original: GitGraphRow = {
 };
 const origin = { ...original, oid: "e".repeat(40), parents: [], subject: "Original version", author: "Bob" };
 
-async function inspectView(change: GitCommitChange, local: GitChange[] = [], rows = [original]) {
-  const { git, changes } = fixture();
+async function inspectView(change: GitCommitChange, local: GitChange[] = [], rows = [original], solo?: GitReference) {
+  const { git: operations, changes } = fixture();
+  const git: GitOperations = { ...operations, ...(solo && { supportsBranchSolo: true as const }) };
+  vi.mocked(git.remotes).mockResolvedValue({ ok: true, value: [] });
+  vi.mocked(git.worktrees).mockResolvedValue({ ok: true, value: [] });
   const head = { kind: "detached" as const, oid: commit };
   let graphVersion = "refs";
   git.discover = async () => ({ ok: true, value: { scope: "scope", checkoutId: "checkout", head, extent: "checkout", linked: false } });
   git.snapshot = async () => ({ ok: true, value: {
     scope: "scope", version: "dirty", head, changes: local, submodulesUnchecked: false,
-    repository: { graphVersion, refs: graphVersion === "updated"
-      ? [{ name: "refs/tags/release", oid: commit, commit, upstream: null, symbolic: null }] : [],
+    repository: { graphVersion, refs: [
+      ...(solo ? [solo] : []),
+      ...(graphVersion === "updated" ? [{ name: "refs/tags/release", oid: commit, commit, upstream: null, symbolic: null }] : []),
+    ],
       upstream: null, ahead: null, behind: null, resolved: [], operation: { kind: "none" } },
   } });
   git.waitForChange = () => new Promise(() => {});
-  git.graph = async () => ({ ok: true, value: { scope: "scope", version: "refs", rows, next: null } });
+  git.graph = async (_scope, version) => ({ ok: true, value: { scope: "scope", version: solo ? version : "refs", rows, next: null } });
   changes.mockImplementation(async (_scope, _version, range) => page(range, [change]));
   vi.mocked(git.file).mockImplementation(async (scope, version, _commit, path) => ({
     ok: true, value: { scope, version, file: { ...side(path), content: { kind: "text", text: "first\nsecond\n" } } },
@@ -381,6 +387,81 @@ it.each(["restore", "refs reverted", "dismiss", "parent removed", "file removed"
   }
   expect(host.querySelector(".kdg-preview")?.hasAttribute("inert")).toBe(false);
   expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
+});
+
+it("keeps Solo's chosen merge parent and reopens its diff after confirming the reading window", async () => {
+  const tip = { ...origin, parents: [original.oid] };
+  const reference = { name: "refs/heads/feature", oid: tip.oid, commit: tip.oid, symbolic: null, upstream: null };
+  const unpin = pinListViewport("kdg-nav-list", 312, 240, 26);
+  const old = restore;
+  restore = () => { unpin(); old(); };
+  const { git, refresh } = await inspectView(added(0), [], [tip], reference);
+  const query = { kind: "branchSolo", name: reference.name, oid: tip.oid };
+  const comparison = vi.mocked(git.compareCommit);
+  const changes = vi.mocked(git.changes);
+  const search = vi.mocked(git.search);
+  changes.mockImplementation(async (scope, version, range) => ({ ok: true, value: {
+    scope, version, range, next: null, selection: version,
+    changes: version === "reordered" ? [{ ...added(1), index: 0 }, { ...added(0), index: 1 }] : [added(0)],
+  } }));
+  comparison.mockImplementation(async (scope, version) => ({ ok: true, value: {
+    scope, version, before: null, after: { ...side("file-0"), content: { kind: "text", text: "contents" } },
+    edits: [{ before: 0, after: 0, removed: 0, added: 1 }],
+  } }));
+  search.mockResolvedValueOnce({ ok: true, value: { scope: "scope", version: "refs", rows: [tip], next: "next" } })
+    .mockResolvedValueOnce({ ok: true, value: { scope: "scope", version: "refs", rows: [original], next: null } });
+  await click("Git navigation");
+  act(() => present(host.querySelector('button[aria-label="feature"]'), "branch")
+    .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+  await act(async () => present([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+    .find(button => button.textContent === "Solo branch"), "Solo command").click());
+  expect(search).toHaveBeenLastCalledWith("scope", "refs", query, "next");
+  await act(async () => present([...host.querySelectorAll<HTMLButtonElement>(".kdg-commit")]
+    .find(button => button.title.includes(original.oid)), "merge from the second page").click());
+  act(() => present(pickerNamed("Compare with", host), "parent picker").click());
+  await act(async () => present(document.querySelectorAll<HTMLButtonElement>('[role="option"]')[1], "second parent").click());
+
+  const range = { commit, parent: parents[1] };
+  const confirmation = { ...query, after: original.oid };
+  search.mockResolvedValueOnce({ ok: true, value: { scope: "scope", version: "updated", rows: [], next: null } });
+  await refresh("updated");
+  expect(changes).toHaveBeenLastCalledWith("scope", "updated", range);
+  await click("Added, file-0");
+  expect(comparison).toHaveBeenLastCalledWith("scope", "updated", "updated", 0, expect.any(AbortSignal));
+
+  async function revalidate(version: string) {
+    let finish!: (value: GitResult<GitGraphPage>) => void;
+    search.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await refresh(version);
+    expect(search).toHaveBeenLastCalledWith("scope", version, confirmation);
+    return (outcome: GitResult<GitGraphPage> = { ok: true, value: { scope: "scope", version, rows: [], next: null } }) =>
+      act(async () => finish(outcome));
+  }
+  const openDiff = present(host.querySelector(".kdg-preview"), "open comparison");
+  const confirm = await revalidate("reordered");
+  expect(openDiff.isConnected && openDiff.hasAttribute("inert")).toBe(true);
+  expect(comparison).toHaveBeenCalledOnce();
+  expect(changes).toHaveBeenLastCalledWith("scope", "updated", range);
+  await confirm();
+  expect(changes).toHaveBeenLastCalledWith("scope", "reordered", range);
+  expect(comparison).toHaveBeenLastCalledWith("scope", "reordered", "reordered", 1, expect.any(AbortSignal));
+  expect(host.querySelector(".kdg-preview .kdg-target")?.textContent).toBe("file-0");
+
+  const dismissed = await revalidate("dismissed");
+  await act(async () => present(host.querySelector(".kdg-panel"), "panel")
+    .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+  await dismissed();
+  expect(comparison).toHaveBeenCalledTimes(2);
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  await click("Added, file-0");
+  const revoked = await revalidate("revoked");
+  await revoked({ ok: false, error: "revoked" });
+  expect(comparison).toHaveBeenCalledTimes(3);
+  expect(host.querySelector(".kdg-preview")).toBeNull();
+  expect(search.mock.calls.slice(2)).toEqual([
+    ["scope", "updated", confirmation], ["scope", "reordered", confirmation],
+    ["scope", "dismissed", confirmation], ["scope", "revoked", confirmation],
+  ]);
 });
 
 async function commitAction(label: string, index = 0) {

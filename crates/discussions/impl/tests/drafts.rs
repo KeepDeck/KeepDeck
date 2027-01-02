@@ -1,7 +1,7 @@
-use keepdeck_discussions::{Authority, Store, Subject};
+use keepdeck_discussions::{Authority, Presence, Store, Subject};
 use keepdeck_discussions_api::{
-    Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request, Resource,
-    Source, Target,
+    Author, Draft, Failure, GitProvenance, Message, Operation, Presentation, Reply, Request,
+    Resource, Source, Target,
 };
 use rusqlite::Connection;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -9,6 +9,10 @@ use tempfile::tempdir;
 
 #[path = "drafts/anchors.rs"]
 mod anchors;
+#[path = "drafts/deletion.rs"]
+mod deletion;
+#[path = "drafts/discussions.rs"]
+mod discussions;
 #[path = "drafts/input.rs"]
 mod input;
 #[path = "drafts/notices.rs"]
@@ -74,13 +78,16 @@ impl Authority for Owner {
             .descends
     }
 
-    fn presence(
+    fn recipient_presence<'r>(
         &self,
         guard: &Self::Guard<'_>,
         _: &Target,
-        who: &keepdeck_discussions_api::Author,
-    ) -> Option<keepdeck_discussions::Presence> {
-        guard.receiver.presence(who)
+        recipients: &'r [Author],
+    ) -> Vec<(&'r Author, Option<Presence>)> {
+        recipients
+            .iter()
+            .map(|who| (who, guard.receiver.presence(who)))
+            .collect()
     }
 
     fn notify(
@@ -223,7 +230,78 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v20(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE notice_batches DROP COLUMN thread;
+         PRAGMA user_version=20;",
+    )
+    .unwrap();
+}
+
+fn restore_v19(db: &Connection) {
+    restore_v20(db);
+    db.execute_batch(
+        "DROP TABLE deleted_replies;
+         ALTER TABLE discussion_threads DROP COLUMN deleted;
+         PRAGMA user_version=19;",
+    )
+        .unwrap();
+}
+
+fn restore_v18(db: &Connection) {
+    restore_v19(db);
+    db.execute_batch(
+        "DROP TABLE discussion_departures;
+         DROP TABLE discussion_threads;
+         DROP TABLE discussion_reviews;
+         DROP TABLE review_pairs;
+         ALTER TABLE public_reviews DROP COLUMN pair;
+         ALTER TABLE review_counters DROP COLUMN revision;
+         PRAGMA user_version=18;",
+    )
+    .unwrap();
+}
+
+fn restore_v17(db: &Connection) {
+    restore_v18(db);
+    db.execute_batch(
+        "ALTER TABLE decisions DROP COLUMN unchecked;
+         PRAGMA user_version=17;",
+    )
+    .unwrap();
+}
+
+fn restore_v16(db: &Connection) {
+    restore_v17(db);
+    db.execute_batch(
+        "ALTER TABLE notices RENAME TO new_notices;
+         DROP INDEX notices_by_recipient;",
+    )
+    .unwrap();
+    db.execute_batch(include_str!("../src/infrastructure/notices.sql"))
+        .unwrap();
+    db.execute_batch(
+        "INSERT INTO notices(id,publication,recipient,status)
+         SELECT id,publication,recipient,status FROM new_notices ORDER BY rowid;
+         DROP TABLE new_notices;
+         DROP TABLE notice_batches;
+         PRAGMA user_version=16;",
+    )
+    .unwrap();
+}
+
+fn restore_v15(db: &Connection) {
+    restore_v16(db);
+    db.execute_batch(
+        "DROP INDEX thread_positions;
+         ALTER TABLE messages DROP COLUMN reply_number;
+         PRAGMA user_version=15;",
+    )
+    .unwrap();
+}
+
 fn restore_v14(db: &Connection) {
+    restore_v15(db);
     db.execute_batch(
         "DROP VIEW anchored_drafts;
          DROP INDEX private_positions;

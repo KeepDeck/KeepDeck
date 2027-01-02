@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import type { GitGraphPage, GitGraphRow, GitOperations, GitResult, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
+import type { GitGraphPage, GitGraphRow, GitGraphWindowPage, GitOperations, GitResult, GitSnapshot, VisibleView } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { Graph } from "./Graph";
@@ -24,20 +24,23 @@ const snapshot: GitSnapshot = {
 const ok = <T,>(value: T) => ({ ok: true, value } as const);
 const total = 4096;
 
-function row(index: number): GitGraphRow {
-  const parents = index === total - 1 ? [] : [oid(index + 1)];
+function row(index: number, extent = total): GitGraphRow {
+  const parents = index === extent - 1 ? [] : [oid(index + 1)];
   if (index === 127) parents.push(oid(132));
   return { oid: oid(index), parents, subject: "commit " + index, author: "A", timestamp: index,
     subjectTruncated: false, authorTruncated: false };
 }
 
-function page(next?: string): GitGraphPage {
+function page(next?: string, extent = total): GitGraphPage {
   const from = Number(next ?? 0);
-  return { scope: "repo", version: "g", rows: Array.from({ length: 128 }, (_, i) => row(from + i)),
-    next: from + 128 >= total ? null : String(from + 128) };
+  return { scope: "repo", version: "g", rows: Array.from({ length: 128 }, (_, i) => row(from + i, extent)),
+    next: from + 128 >= extent ? null : String(from + 128) };
 }
 
-async function fixture(checkoutId?: string) {
+async function fixture(checkoutId?: string, archiveExtent?: number) {
+  const saved = new Map<number, GitGraphWindowPage>();
+  const graphWindow = vi.fn<NonNullable<GitOperations["graphWindow"]>>()
+    .mockImplementation(async (_, __, source, index) => ok(source === "history" ? saved.get(index - index % 128) ?? null : null));
   const git = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
@@ -46,7 +49,12 @@ async function fixture(checkoutId?: string) {
     discover: vi.fn<GitOperations["discover"]>().mockResolvedValue(ok({ head, scope: "repo", checkoutId, linked: false, extent: "checkout" })),
     snapshot: vi.fn<GitOperations["snapshot"]>().mockResolvedValue(ok(snapshot)),
     waitForChange: vi.fn<GitOperations["waitForChange"]>().mockImplementation(() => new Promise(() => {})),
-    graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (_, __, next) => ok(page(next))),
+    ...(archiveExtent ? { graphWindow } : {}),
+    graph: vi.fn<GitOperations["graph"]>().mockImplementation(async (_, __, next, record) => {
+      const current = page(next, archiveExtent);
+      if (record) saved.set(record.start, { ...current, start: record.start, lanes: record.lanes });
+      return ok(current);
+    }),
     search: vi.fn<GitOperations["search"]>().mockImplementation(async (_, __, query, next) =>
       ok(query.kind === "clear" ? { scope: "repo", version: "g", rows: [], next: null } : page(next))),
     conflict: vi.fn(), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn(), pickWorktreeParent: vi.fn(), openWorktree: vi.fn(), planWorktree: vi.fn(),
@@ -74,7 +82,7 @@ async function fixture(checkoutId?: string) {
     });
   }
   await ready();
-  return { graph, history, session, pages, git, ready };
+  return { graph, history, session, pages, git, graphWindow, ready };
 }
 
 it.each(["new version", "same version", "replaced", "revoked"])("keeps the scroll frame on rediscovery of history (%s)", async mode => {
@@ -203,7 +211,9 @@ it("keeps IME edits private, submits once on Enter and cancels pending input on 
 });
 
 it("restores absolute scroll, selection and a merge crossing an evicted page in the mounted graph", async () => {
-  const { graph, history, session, git, ready } = await fixture();
+  const deep = 8192;
+  const extent = deep + 128;
+  const { graph, history, session, git, graphWindow, ready } = await fixture(undefined, extent);
   history.more();
   await ready();
   const selected = present(history.getSnapshot().rows.at(129), "selected");
@@ -215,12 +225,12 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
     await ready();
   }
   const rows = history.getSnapshot().rows;
-  expect(rows.length).toBe(total);
-  expect(rows.first).toBe(total - 2048);
+  expect(rows.length).toBe(extent);
+  expect(rows.first).toBe(extent - 2048);
   expect(rows.at(129)).toBeUndefined();
   expect(graph.line(selected)).toBeUndefined();
-  const top = 129 * commitHeight + 7;
-  graph.remember(false, 4000 * commitHeight);
+  const top = 127 * commitHeight + 7;
+  graph.remember(false, deep * commitHeight);
   installResizeObserver();
   const restore = pinListViewport("kdg-commits", 204, 640, commitHeight);
   const host = document.body.appendChild(document.createElement("div"));
@@ -233,10 +243,11 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
       list.dispatchEvent(new Event("scroll"));
       await ready();
     });
-    expect(list.scrollTop).toBe(4000 * commitHeight);
+    expect(list.scrollTop).toBe(deep * commitHeight);
+    const reads = git.graph.mock.calls.length;
     await scroll(top);
     expect(list.scrollTop).toBe(top);
-    expect(list.scrollHeight).toBe(total * commitHeight);
+    expect(list.scrollHeight).toBe(extent * commitHeight);
     expect(list.querySelector('[aria-pressed="true"] .kdg-subject')?.textContent).toBe("commit 129");
     const back = history.getSnapshot().rows;
     expect(graph.line(present(back.at(129), "restored"))).toEqual(line);
@@ -244,13 +255,34 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
     expect(Array.from({ length: 6 }, (_, i) => back.at(127 + i)?.oid))
       .toEqual(Array.from({ length: 6 }, (_, i) => oid(127 + i)));
     expect(history.getSnapshot().selected?.oid).toBe(oid(129));
-    await scroll(4000 * commitHeight);
-    expect(list.querySelector('[data-index="4000"] .kdg-subject')?.textContent).toBe("commit 4000");
+    expect(back.end).toBe(256);
+    graphWindow.mockClear();
+    await scroll(253 * commitHeight);
+    expect(list.scrollTop).toBe(253 * commitHeight);
+    expect(Array.from({ length: 6 }, (_, i) =>
+      list.querySelector(`[data-index="${253 + i}"] .kdg-subject`)?.textContent,
+    )).toEqual(Array.from({ length: 6 }, (_, i) => `commit ${253 + i}`));
+    expect(history.getSnapshot().selected?.oid).toBe(oid(129));
+    expect(graphWindow.mock.calls.map(call => call[3])).toEqual([256]);
+    await scroll(deep * commitHeight);
+    expect(list.querySelector(`[data-index="${deep}"] .kdg-subject`)?.textContent).toBe(`commit ${deep}`);
     const boundary = history.getSnapshot().rows.first;
-    await scroll((boundary + 8) * commitHeight);
-    const reads = git.graph.mock.calls.length;
-    for (let i = 0; i < 10; i++) await scroll((boundary - i) * commitHeight);
+    graphWindow.mockClear();
+    for (let i = 0; i < 5; i++) {
+      const index = boundary - 81;
+      await scroll(index * commitHeight);
+      expect(history.getSnapshot().rows.at(index)?.oid).toBe(oid(index));
+      await scroll(deep * commitHeight);
+      expect(history.getSnapshot().rows.at(deep)?.oid).toBe(oid(deep));
+    }
     expect(git.graph.mock.calls).toHaveLength(reads);
+    expect(graphWindow.mock.calls.map(call => call[3])).toEqual(Array<number>(5).fill(boundary - 81));
+
+    graphWindow.mockResolvedValueOnce(ok(null));
+    await scroll(top);
+    expect(list.scrollTop).toBe(top);
+    expect(history.getSnapshot().rows.at(129)?.oid).toBe(selected.oid);
+    expect(git.graph.mock.calls.slice(reads).filter(call => call[2] === undefined)).toHaveLength(1);
   } finally {
     act(() => root.unmount());
     host.remove();
@@ -439,7 +471,7 @@ it("bounds long subjects separately and refuses an unbounded live lane frontier"
     const reply = page(String(start));
     for (const row of reply.rows) row.subject = "x".repeat(3600);
     const rows = matches.append(reply);
-    if (!rows || typeof rows === "string") throw new Error("Missing page");
+    if (!rows || typeof rows === "string" || "index" in rows) throw new Error("Missing page");
     expect(rows.end - rows.first).toBeLessThanOrEqual(512);
   }
   const graph = createGraphWalk(true);

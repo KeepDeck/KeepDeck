@@ -63,6 +63,10 @@ impl Shallow {
         self.0.is_some()
     }
 
+    pub(crate) fn file_len(&self) -> u64 {
+        self.0.map_or(0, |stat| stat.len)
+    }
+
     fn read(checkout: &Checkout) -> Result<Self, SnapshotError> {
         let common = open_dir(&checkout.layout().common).map_err(|_| Unavailable)?;
         match stat_beneath(&common, Path::new("shallow")) {

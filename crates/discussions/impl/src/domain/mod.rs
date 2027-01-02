@@ -1,14 +1,18 @@
 //! One synchronous transaction. Its subject is fixed at admission. A new
 //! grant, even one for that same subject, cannot substitute for the original.
 pub(crate) mod input;
+pub(crate) mod pair;
+pub(crate) mod publication;
+pub mod recipients;
 pub(crate) mod round;
 pub(crate) mod storage;
 pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
-    Assignment, Author, Delivery, DeliveryStatus, Draft, Failure, GitProvenance, Message, Notice,
-    Operation, Presentation, Publication, PublishedMessage, Reply, Request, ReviewRound, Revision,
-    RoundChange, Slice, Source, Target,
+    Assignment, Author, Delivery, DeliveryStatus, DiscussionAt, DiscussionPage, DiscussionScope,
+    Draft, Failure, GitProvenance, Message, Notice, Operation, Presentation, Publication,
+    PublicationLookup, PublishedMessage, Reply, Request, ReviewRound, Revision, RoundChange, Slice,
+    Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -76,14 +80,18 @@ pub trait Authority {
         None
     }
 
-    /// Confirm membership under the commit guard. Missing means no route.
-    fn presence(
+    /// Resolve the requested recipients together under the commit guard.
+    /// Return one entry per input, in input order. None marks a recipient without a route.
+    fn recipient_presence<'r>(
         &self,
         _guard: &Self::Guard<'_>,
         _target: &Target,
-        _recipient: &Author,
-    ) -> Option<Presence> {
-        None
+        recipients: &'r [Author],
+    ) -> Vec<(&'r Author, Option<Presence>)> {
+        recipients
+            .iter()
+            .map(|recipient| (recipient, None))
+            .collect()
     }
 
     /// The caller is the recipient, authenticated at this gate. A channel
@@ -164,6 +172,13 @@ pub(crate) struct Candidate {
     pub editing: bool,
 }
 
+pub(crate) struct PublicationReplay {
+    pub publication: Publication,
+    pub selected: Vec<Revision>,
+    pub recipients: Vec<Author>,
+    pub message: Option<String>,
+}
+
 pub(crate) enum Facts {
     Input(input::Observed),
     Assignment {
@@ -172,6 +187,13 @@ pub(crate) enum Facts {
     },
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
+    Discussions(keepdeck_discussions_api::Discussions),
+    DiscussionsAt(keepdeck_discussions_api::DiscussionsAt),
+    DiscussionPlaces(keepdeck_discussions_api::DiscussionPlaces),
+    /// The page before was read from another state.
+    DiscussionsMoved,
+    OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
+    DiscussedReviews(keepdeck_discussions_api::DiscussedReviews),
     History(keepdeck_discussions_api::Review),
     Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
@@ -185,6 +207,11 @@ pub(crate) enum Facts {
     Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation(Box<round::Candidate>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        latest: u32,
+        presentation: Presentation,
+        provenance: Option<GitProvenance>,
+    },
     Presented(Option<u32>),
     Root {
         round: u32,
@@ -214,6 +241,11 @@ pub(crate) enum Facts {
         editing: bool,
     },
     Discarded,
+    Comment {
+        /// The caller wrote this very message.
+        own: bool,
+        deleted: bool,
+    },
     Published(Vec<PublishedMessage>, Option<u32>),
     Selection {
         /// The caller has the code of this round open.
@@ -221,8 +253,13 @@ pub(crate) enum Facts {
         current: Option<u32>,
         found: Vec<Candidate>,
     },
-    Replay(Option<(Publication, Vec<Revision>, Vec<Author>)>),
+    Replay(Option<PublicationReplay>),
+    PublicationReceipt(Publication),
+    NotificationReplay(Option<(String, Vec<Author>, Option<String>)>),
+    NotificationRound,
+    RetryNotice(Delivery),
     Deliveries(Vec<Delivery>),
+    DeliveredNoticeIds(Vec<String>),
     Linked {
         changed: bool,
         messages: Vec<PublishedMessage>,
@@ -250,6 +287,7 @@ pub(crate) enum Write {
 pub(crate) enum Effect {
     WriteInput,
     DiscardDraft,
+    DeleteComment,
     SetStorage(keepdeck_discussions_api::StorageReport),
     Inspect,
     Append {
@@ -263,6 +301,12 @@ pub(crate) enum Effect {
     LinkTask,
     Present(ReviewRound),
     Publish,
+    ReportPublication {
+        receipt: Publication,
+        after: Option<String>,
+    },
+    EnqueueNotification,
+    RetryNotification(Box<Delivery>),
     Notify(Box<Delivery>),
     Record(Box<Delivery>),
     Delete,
@@ -280,11 +324,19 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
                     Request::Input(_)
+                        | Request::Discussions { .. }
+                        | Request::DiscussionsAt { .. }
+                        | Request::DiscussionPlaces { .. }
+                        | Request::OpenDiscussions { .. }
+                        | Request::DiscussedReviews { .. }
                         | Request::Assign { .. }
                         | Request::Present {
                             confirmed: true,
                             ..
                         }
+                        | Request::Notify { .. }
+                        | Request::NotificationDeliveries { .. }
+                        | Request::RetryNotification { .. }
                         | Request::NoticeThread { .. }
                         | Request::LinkTask { .. }
                 ),
@@ -354,8 +406,36 @@ pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool
     }
 }
 
+fn valid_scope(of: &DiscussionScope) -> bool {
+    match of {
+        DiscussionScope::Branch(source) => pair::pair(source).is_some(),
+        DiscussionScope::Unrecorded => true,
+        DiscussionScope::Review(uid) => !uid.is_empty(),
+    }
+}
+
+/// As many as a page holds.
+const MAX_NAMED: usize = 16;
+
+/// Each once, and no more of them than that.
+fn valid_threads(threads: &[DiscussionAt]) -> bool {
+    (1..=MAX_NAMED).contains(&threads.len())
+        && threads
+            .iter()
+            .all(|thread| !thread.review_uid.is_empty() && thread.at > 0)
+        && threads
+            .iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == threads.len()
+}
+
 fn valid_round(review: &ReviewRound) -> bool {
     !review.review_uid.is_empty() && review.number > 0
+}
+
+fn valid_notice_text(message: Option<&str>, recipients: &[Author]) -> bool {
+    message.is_none_or(|text| !recipients.is_empty() && !text.trim().is_empty())
 }
 
 /// Operations that need the original checkout but no reproducible file. A
@@ -366,24 +446,37 @@ pub fn supports_stored_review(request: &Request) -> bool {
         Request::Input(_)
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
+            | Request::DeleteComment { .. }
             | Request::Deliveries { .. }
+            | Request::Notify { .. }
+            | Request::NotificationDeliveries { .. }
+            | Request::RetryNotification { .. }
             | Request::Inbox
+            | Request::MailInbox
+            | Request::DeliveredNoticeIds
             | Request::Deliver { .. }
             | Request::Open { .. }
             | Request::NoticeThread { .. }
             | Request::LinkTask { .. }
             | Request::Reviews { .. }
+            | Request::Discussions { .. }
+            | Request::DiscussionsAt { .. }
+            | Request::DiscussionPlaces { .. }
+            | Request::OpenDiscussions { .. }
+            | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
+            | Request::CurrentRoundSource { .. }
             | Request::Review { .. }
             | Request::Talk { .. }
             | Request::ReplyDraft { .. }
             | Request::Publish { .. }
+            | Request::PublicationReceipt { .. }
             | Request::Assign {
                 expected_epoch: Some(_),
                 assignment_uuid: None,
                 ..
             }
-    )
+    ) || matches!(request, Request::Transition { action, .. } if thread::needs_no_code(action))
 }
 
 fn valid(operation: &Operation) -> bool {
@@ -452,6 +545,9 @@ fn valid(operation: &Operation) -> bool {
             Request::PreviewRound { current, .. } | Request::RoundSource { current } => {
                 valid_round(current)
             }
+            Request::CurrentRoundSource { current } => {
+                target.presentation == Presentation::Unavailable && valid_round(current)
+            }
             Request::ReplyDraft {
                 current,
                 key,
@@ -484,7 +580,41 @@ fn valid(operation: &Operation) -> bool {
                     && !message.message_id.is_empty()
                     && *expected_version > 0
             }
-            Request::Inbox => true,
+            Request::DeleteComment { message } => {
+                !message.review_uid.is_empty() && !message.message_id.is_empty()
+            }
+            Request::Notify {
+                current,
+                thread_id,
+                recipients,
+                key,
+                message,
+            } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && valid_round(current)
+                    // A question about one thread is for one agent.
+                    && thread_id.as_ref().is_none_or(|id| !id.is_empty() && recipients.len() == 1)
+                    && !key.is_empty()
+                    && !recipients.is_empty()
+                    && storage::bounded(request)
+                    && recipients
+                        .iter()
+                        .all(|who| matches!(who, Author::Agent { .. }))
+                    && valid_notice_text(message.as_deref(), recipients)
+            }
+            Request::NotificationDeliveries { notification_id } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && !notification_id.is_empty()
+            }
+            Request::RetryNotification {
+                notification_id,
+                recipient,
+            } => {
+                matches!(target.presentation, Presentation::Unavailable)
+                    && !notification_id.is_empty()
+                    && matches!(recipient, Author::Agent { .. })
+            }
+            Request::Inbox | Request::MailInbox | Request::DeliveredNoticeIds => true,
             Request::Deliveries { publication_id } => !publication_id.is_empty(),
             Request::Deliver {
                 publication_id,
@@ -513,6 +643,34 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
+            Request::Discussions { of, page, .. } => {
+                target.presentation == Presentation::Unavailable
+                    && valid_scope(of)
+                    && match page {
+                        DiscussionPage::First => true,
+                        DiscussionPage::After(place) | DiscussionPage::Before(place) => {
+                            place.review > 0 && place.message >= 0
+                        }
+                    }
+            }
+            Request::DiscussionsAt { threads } => {
+                target.presentation == Presentation::Unavailable && valid_threads(threads)
+            }
+            Request::DiscussionPlaces { of, since, after } => {
+                target.presentation == Presentation::Unavailable
+                    && !matches!(of, DiscussionScope::Review(_))
+                    && valid_scope(of)
+                    && since.is_none_or(|revision| revision >= 0)
+                    && after.is_none_or(|place| place.review > 0 && place.message > 0)
+            }
+            Request::OpenDiscussions { of } => {
+                target.presentation == Presentation::Unavailable && valid_scope(of)
+            }
+            Request::DiscussedReviews { of, after } => {
+                target.presentation == Presentation::Unavailable
+                    && valid_scope(of)
+                    && after.is_none_or(|place| place.review > 0)
+            }
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
             }
@@ -527,11 +685,25 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Published { review_uid } => !review_uid.is_empty(),
+            Request::PublicationReceipt { review_uid, lookup } => {
+                !review_uid.is_empty()
+                    && match lookup {
+                        PublicationLookup::Key(key) => !key.is_empty(),
+                        PublicationLookup::Id { id, after } => {
+                            !id.is_empty()
+                                && after
+                                    .as_deref()
+                                    .is_none_or(|cursor| publication::after(id, cursor).is_some())
+                        }
+                    }
+            }
             Request::Publish {
                 review_uid,
                 round,
                 selected,
                 key,
+                recipients,
+                message,
                 ..
             } => {
                 let mut ids = std::collections::BTreeSet::new();
@@ -539,6 +711,7 @@ fn valid(operation: &Operation) -> bool {
                     && *round > 0
                     && !key.is_empty()
                     && !selected.is_empty()
+                    && valid_notice_text(message.as_deref(), recipients)
                     // Oversized legacy batches are compared to an existing
                     // receipt only. Never allocate a second unbounded set.
                     && (!storage::bounded(request) || selected.iter().all(|v| {
@@ -586,6 +759,27 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::Reviews { .. }, Facts::Catalog(items, before)) => {
             Answer(Ok(Reply::Reviews { items, before }))
         }
+        (Request::Discussions { .. }, Facts::Discussions(page)) => {
+            Answer(Ok(Reply::Discussions(page)))
+        }
+        (Request::DiscussionsAt { .. }, Facts::DiscussionsAt(found)) => {
+            Answer(Ok(Reply::DiscussionsAt(found)))
+        }
+        (Request::DiscussionPlaces { .. }, Facts::DiscussionPlaces(page)) => {
+            Answer(Ok(Reply::DiscussionPlaces(page)))
+        }
+        (Request::DiscussedReviews { .. }, Facts::DiscussedReviews(page)) => {
+            Answer(Ok(Reply::DiscussedReviews(page)))
+        }
+        (
+            Request::Discussions { .. }
+            | Request::DiscussionPlaces { .. }
+            | Request::DiscussedReviews { .. },
+            Facts::DiscussionsMoved,
+        ) => Answer(Err(Failure::Conflict)),
+        (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(totals)) => {
+            Answer(Ok(Reply::OpenDiscussions(totals)))
+        }
         (Request::Review { .. }, Facts::History(review)) => Answer(Ok(Reply::Review(review))),
         (Request::Talk { .. }, Facts::Talk(talk)) => Answer(Ok(Reply::Talk(talk))),
         (
@@ -632,6 +826,17 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (Request::RoundSource { .. }, Facts::RoundSource(provenance)) => {
             Answer(Ok(Reply::RoundSource(provenance)))
+        }
+        (
+            Request::CurrentRoundSource { current },
+            Facts::CurrentRoundSource { latest, presentation, provenance },
+        ) => {
+            if latest != current.number {
+                return Answer(Err(Failure::Conflict));
+            }
+            Answer(provenance.map(|provenance| Reply::CurrentRoundSource {
+                presentation, provenance,
+            }).ok_or(Failure::Missing))
         }
         (Request::PreviewRound { current, .. }, Facts::Presentation(candidate)) => {
             if candidate.latest != current.number {
@@ -840,14 +1045,64 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 Effect::DiscardDraft
             }
         }
-        (Request::Inbox | Request::Deliveries { .. }, Facts::Deliveries(rows)) => {
-            Answer(Ok(Reply::Deliveries(rows)))
+        // Only authorship counts. Deciding on a thread gives no right to its
+        // texts.
+        (Request::DeleteComment { .. }, Facts::Comment { own, deleted }) => {
+            if !own {
+                Answer(Err(Failure::Denied))
+            } else if deleted {
+                Answer(Ok(Reply::CommentDeleted))
+            } else {
+                Effect::DeleteComment
+            }
+        }
+        (
+            Request::Notify {
+                recipients,
+                message,
+                ..
+            },
+            Facts::NotificationReplay(replay),
+        ) => {
+            let Some((id, original, saved_message)) = replay else {
+                return Answer(Err(Failure::Conflict));
+            };
+            if message == &saved_message && same_members(recipients, &original) {
+                Answer(Ok(Reply::Notification { id }))
+            } else {
+                Answer(Err(Failure::Conflict))
+            }
+        }
+        (Request::Notify { .. }, Facts::NotificationRound) => Effect::EnqueueNotification,
+        (Request::RetryNotification { .. }, Facts::RetryNotice(item)) => match item.status {
+            DeliveryStatus::Pending | DeliveryStatus::Delivered => {
+                Answer(Ok(Reply::NotificationDelivery {
+                    id: item.notice.link.publication_id,
+                    recipient: item.recipient,
+                    status: item.status,
+                }))
+            }
+            DeliveryStatus::Stopped | DeliveryStatus::Refused => {
+                Effect::RetryNotification(Box::new(item))
+            }
+        },
+        (
+            Request::Inbox
+            | Request::MailInbox
+            | Request::Deliveries { .. }
+            | Request::NotificationDeliveries { .. },
+            Facts::Deliveries(rows),
+        ) => Answer(Ok(Reply::Deliveries(rows))),
+        (Request::DeliveredNoticeIds, Facts::DeliveredNoticeIds(ids)) => {
+            Answer(Ok(Reply::DeliveredNoticeIds(ids)))
         }
         (Request::Deliver { notice_id, .. }, Facts::Deliveries(mut rows))
             if rows.len() == 1 && rows[0].notice.id == *notice_id =>
         {
             let item = rows.remove(0);
-            if item.status == DeliveryStatus::Delivered {
+            if item.status == DeliveryStatus::Delivered
+                || (item.notice.review_link_only && item.status == DeliveryStatus::Refused)
+            {
                 Answer(Ok(Reply::Delivery(item)))
             } else {
                 Effect::Notify(Box::new(item))
@@ -857,23 +1112,35 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Answer(Ok(Reply::Linked { changed, messages }))
         }
         (_, Facts::Deliveries(_) | Facts::Linked { .. }) => Answer(Err(Failure::Missing)),
+        (Request::PublicationReceipt { lookup, .. }, Facts::PublicationReceipt(receipt)) => {
+            let after = match lookup {
+                PublicationLookup::Key(_) => None,
+                PublicationLookup::Id { after, .. } => after.clone(),
+            };
+            Effect::ReportPublication { receipt, after }
+        }
         (
             Request::Publish {
                 selected,
                 recipients,
+                message,
                 ..
             },
             Facts::Replay(replay),
         ) => {
-            let Some((receipt, saved, original)) = replay else {
+            let Some(saved) = replay else {
                 return Answer(Err(Failure::Conflict));
             };
             // Revisions are unique. Repeating an addressee is harmless.
-            if selected.len() == saved.len()
-                && same_members(selected, &saved)
-                && same_members(recipients, &original)
+            if selected.len() == saved.selected.len()
+                && same_members(selected, &saved.selected)
+                && same_members(recipients, &saved.recipients)
+                && message == &saved.message
             {
-                Answer(Ok(Reply::Publication(receipt)))
+                Effect::ReportPublication {
+                    receipt: saved.publication,
+                    after: None,
+                }
             } else {
                 Answer(Err(Failure::Conflict))
             }

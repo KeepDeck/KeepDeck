@@ -106,10 +106,19 @@ fn dropping_a_walk_interrupts_checkout_verification() {
                 text: "empty".into(),
             });
             let walk = graph::Walk::default();
-            let page = Reader::History(walk.shared.clone(), query.clone());
+            let page = Reader::History {
+                shared: walk.shared.clone(),
+                query: query.clone(),
+                record: None,
+            };
             interrupt(home, probe, walk, || read(page));
             let fresh = graph::Walk::default();
-            let result = read(Reader::History(fresh.shared.clone(), query)).unwrap();
+            let result = read(Reader::History {
+                shared: fresh.shared.clone(),
+                query,
+                record: None,
+            })
+            .unwrap();
             assert!(matches!(result, Observed::Page(page) if page.rows[0].oid == commit));
         }
         return;

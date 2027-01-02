@@ -26,6 +26,7 @@ type PageStream = "history" | "search" | "tree" | "changes";
 type Attempt = {
   attempt: number;
   next?: string;
+  restoring?: boolean;
   rows?: { selection: string; count: number; source: ReviewSource };
   planToken?: string;
   planKind?: "operation" | "commit" | "contact" | "diverged";
@@ -287,7 +288,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
     // Do not retain file text after the plugin releases a comparison.
     const compared = new WeakMap<GitComparison, Attempt>();
     const reviews = new WeakMap<GitComparison, { selection: ReviewSelection; valid(): boolean }>();
-    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0, sync: 0 };
+    const attempts = { history: 0, branchSummary: 0, search: 0, tree: 0, changes: 0, file: 0, local: 0, conflict: 0, plan: 0, sync: 0, recorded: 0 };
     let revoked = false;
 
     function current(selection: Selection) {
@@ -295,6 +296,16 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const { target } = selection;
       const now = targetOf(roots, { id: target.workspace, instance: target.instance }, target.team?.id);
       return now?.assignedAt === target.assignedAt && now.team?.assignedAt === target.team?.assignedAt;
+    }
+
+    async function withReviewScope<T>(scope: string, run: (owner: string) => Promise<T>) {
+      const selection = selected;
+      const denied = { ok: false, error: "denied" } as const;
+      if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
+        return denied;
+      }
+      const result = await run(owner);
+      return current(selection) && selection.scope === scope ? result : denied;
     }
 
     function retireOwner() {
@@ -461,6 +472,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const next = "next" in source ? source.next : undefined;
       const pending: Attempt | undefined = next === undefined ? { attempt: ++attempts[stream] } : selection[stream];
       if (!pending || pending.next !== next) return failure("stale");
+      if (pending.restoring) return failure("busy");
       pending.next = undefined;
       selection[stream] = pending;
       const latest = () => selection[stream] === pending && (!list || selection.changes === list);
@@ -827,11 +839,40 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             !intentId || selection.syncing !== intentId) return;
         await ipc.cancelSync(owner, scope, intentId);
       },
-      graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
+      graph: (scope, version, next, record) => page("history", scope, version, next, record
+        ? (key, selectedScope, request) => ipc.graph(key, selectedScope, request, record)
+        : ipc.graph),
+      async graphWindow(scope, version, source, index) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope) return failure("revoked");
+        if (selection.graphVersion !== version || (source !== "history" && source !== "search") ||
+            !validIndex(index, 2 ** 32)) return failure("stale");
+        const walk = selection[source];
+        if (!walk) return { ok: true, value: null };
+        if (walk.restoring) return failure("busy");
+        walk.restoring = true;
+        try {
+          const value = await ipc.graphWindow(owner, scope, { version, source, index, attempt: walk.attempt });
+          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+          if (selection[source] !== walk || (value && (value.scope !== scope || value.version !== version))) return failure("stale");
+          return { ok: true, value };
+        } catch (error) {
+          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+          if (selection[source] !== walk) return failure("stale");
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        } finally {
+          walk.restoring = false;
+        }
+      },
       branchSummary: (scope, version, target) => versioned({ stream: "branchSummary" }, scope, version,
         (key, attempt) => ipc.branchSummary(key, scope, { version, attempt, next: null }, target)),
-      search: (scope, version, query, next) => page("search", scope, version, next,
-        (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
+      search: (scope, version, query, next, record) => page("search", scope, version, next,
+        (key, selectedScope, request) => record
+          ? ipc.search(key, selectedScope, request, query, record)
+          : ipc.search(key, selectedScope, request, query)),
+      supportsBranchSolo: true,
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,
@@ -863,14 +904,13 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.file(key, scope, { version, attempt, commit, path })),
       fileTrace: (scope, version, commit, path, mode, offset) => versioned({ stream: "file" }, scope, version,
         (key, attempt) => ipc.fileTrace(key, scope, { version, attempt, commit, path, mode, offset })),
-      async reviewAccess(scope, action) {
-        const selection = selected;
-        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
-          return { ok: false, error: "denied" };
-        }
-        const result = await ipc.reviewAccess(owner, scope, action);
-        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
-      },
+      reviewAccess: (scope, action) => withReviewScope(scope, owner => ipc.reviewAccess(owner, scope, action)),
+      openReviewRound: (scope, version, current, cursor, signal) =>
+        withReviewScope(scope, owner => ipc.openReviewRound(owner, scope, version, current, ++attempts.recorded, cursor, signal)),
+      compareReviewRound: (scope, version, selection, index, signal) =>
+        withReviewScope(scope, owner => ipc.compareReviewRound(owner, scope, version, selection, index, ++attempts.recorded, signal)),
+      reviewRound: (scope, version, selection, snapshot, action) =>
+        withReviewScope(scope, owner => ipc.reviewRound(owner, scope, version, selection, snapshot, action)),
       async reviewBranch(scope, version, token, snapshot, action) {
         const selection = selected;
         if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
@@ -886,14 +926,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         if (!current(selection)) return { ok: false, error: "denied" };
         return valid() ? result : { ok: false, error: "conflict" };
       },
-      async reviewInputs(scope, action) {
-        const selection = selected;
-        if (!owner || !selection?.scope || scope !== selection.scope || selection.reviewScope !== scope || !current(selection)) {
-          return { ok: false, error: "denied" };
-        }
-        const result = await ipc.reviewInputs(owner, scope, action);
-        return current(selection) && selection.scope === scope ? result : { ok: false, error: "denied" };
-      },
+      reviewInputs: (scope, action) => withReviewScope(scope, owner => ipc.reviewInputs(owner, scope, action)),
       async review(file, snapshot, action) {
         const bound = reviews.get(file);
         if (!owner || !selected?.scope || !bound?.valid()) return { ok: false, error: "denied" };

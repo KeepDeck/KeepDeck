@@ -37,14 +37,14 @@ pub fn preview(
     merge: &str,
 ) -> Result<Plan, Error> {
     let snap = current(checkout, version)?;
-    let state = State::new(checkout, snap.refs.ok_or(Unsupported)?)?;
+    let state = State::new(checkout, snap.refs.as_deref().ok_or(Unsupported)?)?;
     let target = state.target(remote, merge)?;
     let oid = target.oid.as_deref().ok_or(Changed)?;
     fetch::check_removal(checkout, &state.settings, remote, &target.reference, oid)
         .map_err(local_error)?;
     control::check_symbolic_users(checkout, &target.reference)?;
     let mut branches = Vec::new();
-    for row in &state.refs {
+    for row in state.refs {
         if row.upstream.as_deref() != Some(target.reference.as_bytes()) {
             continue;
         }
@@ -92,7 +92,8 @@ pub fn run(
     })
     .map_err(local_error)?;
     let confirmed = || -> Result<(), Error> {
-        let state = State::new(checkout, refs::read(checkout.selected())?)?;
+        let listing = refs::read(checkout.selected())?;
+        let state = State::new(checkout, &listing)?;
         let mut gone = plan.target;
         gone.oid = None;
         if state.target(remote, merge)? != gone

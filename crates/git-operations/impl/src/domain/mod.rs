@@ -215,6 +215,7 @@ pub(crate) enum Observed {
     Worktrees(Vec<wire::GitWorktree>),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
+    Window(Option<wire::GitGraphWindowPage>),
     Summary(wire::GitBranchSummary),
     Tree(GitTreePage),
     Changes(wire::GitCommitPage),
@@ -460,7 +461,22 @@ pub(crate) enum Event {
         key: String,
         request: GitGraphRequest,
         listing: Listing,
+        record: Option<wire::GitGraphRecord>,
         roots: Roots,
+    },
+    GraphWindow {
+        ask: u64,
+        owner: String,
+        key: String,
+        request: wire::GitGraphWindowRequest,
+        roots: Roots,
+    },
+    GraphWindowFinished {
+        ask: u64,
+        key: String,
+        source: wire::GitGraphSource,
+        roots: Roots,
+        result: Reply,
     },
     Page {
         ask: u64,
@@ -568,6 +584,13 @@ pub(crate) enum Effect {
         generation: u64,
     },
     AcceptGraph(String),
+    RememberSoloPage {
+        key: String,
+        name: wire::GitName,
+        tip: String,
+        end: String,
+        parent: Option<String>,
+    },
     DropPreload,
     AcceptLocal(String),
     StopComparison,
@@ -599,7 +622,15 @@ pub(crate) enum Effect {
         attempt: u64,
         open: bool,
         listing: Listing,
+        record: Option<wire::GitGraphRecord>,
     },
+    ReadGraphWindow {
+        ask: u64,
+        key: String,
+        source: wire::GitGraphSource,
+        index: u32,
+    },
+    DropGraphArchive(wire::GitGraphSource),
     StopWalk(Stream),
     Probe {
         ask: u64,
@@ -1232,12 +1263,44 @@ impl State {
                 key,
                 request,
                 listing,
+                record,
                 roots,
             } => {
                 let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) else {
                     return;
                 };
-                current.graph.request(key, ask, request, listing, effects);
+                current.graph.request(key, ask, request, listing, record, effects);
+            }
+            Event::GraphWindow {
+                ask,
+                owner,
+                key,
+                request,
+                roots,
+            } => {
+                let Some(current) = self.reader(roots, &owner, &key, ask, true, effects) else {
+                    return;
+                };
+                current.graph.window(key, ask, request, effects);
+            }
+            Event::GraphWindowFinished {
+                ask,
+                key,
+                source,
+                roots,
+                result,
+            } => {
+                self.observe(roots, effects);
+                let Some(current) = self.selected.as_mut().filter(|s| s.key == key) else {
+                    return;
+                };
+                if !current.graph.finish_window(source, ask) {
+                    return;
+                }
+                if let Err(cause @ (GitFailure::Changed | GitFailure::Revoked)) = &result {
+                    self.clear(*cause, effects);
+                }
+                effects.push(Effect::Answer(ask, result));
             }
             Event::Page {
                 ask,

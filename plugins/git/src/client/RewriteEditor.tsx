@@ -1,5 +1,13 @@
 import type { GitIntegrationPlan, GitRewritePlan, GitRewriteRequest, GitRewriteStep } from "@keepdeck/plugin-api";
-import { Button } from "@keepdeck/ui-kit";
+import { Button, Dropdown } from "@keepdeck/ui-kit";
+
+const ACTIONS: { value: GitRewriteStep["action"]; label: string }[] = [
+  { value: "pick", label: "Pick" },
+  { value: "edit", label: "Edit" },
+  { value: "squash", label: "Squash" },
+  { value: "fixup", label: "Fixup" },
+  { value: "drop", label: "Drop" },
+];
 
 interface Editor {
   original: GitIntegrationPlan;
@@ -48,19 +56,12 @@ export function RewriteEditor({ original, request, edit }: Editor) {
         return <li key={step.oid}>
           <div className="kdg-rewrite-row">
             <span>{i + 1}.</span>
-            <select aria-label={"Action for " + short} value={step.action} onChange={event => {
-              const action = event.target.value;
-              if (action === "pick" || action === "edit" || action === "fixup" || action === "squash" || action === "drop") {
-                const keep = (step.action === "pick" || step.action === "edit") && (action === "pick" || action === "edit");
-                replace(i, { action, message: keep ? step.message : null });
-              }
-            }}>
-              <option value="pick">Pick</option>
-              <option value="edit">Edit</option>
-              <option value="squash">Squash</option>
-              <option value="fixup">Fixup</option>
-              <option value="drop">Drop</option>
-            </select>
+            <Dropdown ariaLabel={"Action for " + short} size="sm" value={step.action} options={ACTIONS} onChange={value => {
+              const action = ACTIONS.find(option => option.value === value)?.value;
+              if (!action || action === step.action) return;
+              const keep = (step.action === "pick" || step.action === "edit") && (action === "pick" || action === "edit");
+              replace(i, { action, message: keep ? step.message : null });
+            }} />
             <code title={step.oid}>{short}</code>
             <bdi>{row?.subject}</bdi>
             <Button size="sm" label={"Move " + short + " up"} disabled={!i} onClick={() => move(i, -1)}>↑</Button>

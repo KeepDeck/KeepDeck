@@ -1,4 +1,5 @@
 use super::GitName;
+use keepdeck_discussions_api::GitReviewBase;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -14,6 +15,21 @@ impl GitHistoryBase {
     pub(crate) fn oid(&self) -> &str {
         match self {
             Self::Ref { oid, .. } | Self::Commit { oid } => oid,
+        }
+    }
+}
+
+impl From<GitHistoryBase> for GitReviewBase {
+    fn from(base: GitHistoryBase) -> Self {
+        match base {
+            GitHistoryBase::Commit { oid } => Self {
+                oid,
+                reference: None,
+            },
+            GitHistoryBase::Ref { oid, name } => Self {
+                oid,
+                reference: Some(name.bytes().to_vec()),
+            },
         }
     }
 }

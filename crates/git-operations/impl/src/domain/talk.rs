@@ -35,6 +35,10 @@ pub struct Item {
     place_round: Option<u32>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     outdated: bool,
+    /// Its author deleted the message. Every part says so, or one that goes on
+    /// with a text deleted since would pass for its end.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
     /// Left out of a later part. The fields above say what goes on.
     #[serde(flatten)]
     facts: Option<Facts>,
@@ -211,6 +215,7 @@ fn said(said: Said, current: u32, reader: &Author) -> Result<Row, Failure> {
         version: said.version,
         place_round: placed,
         outdated: placed.is_some_and(|round| round < current),
+        deleted: said.message.deleted,
         facts: Some(Facts {
             author: Some(author(&said.message.author, reader)),
             round: draft.round,
@@ -235,6 +240,7 @@ fn decided(decided: Decided, reader: &Author) -> Row {
     let (action, why) = match made.action {
         ThreadAction::Ready => ("ready", None),
         ThreadAction::Accept => ("accept", None),
+        ThreadAction::Resolve => ("resolve", None),
         ThreadAction::Reopen => ("reopen", None),
         ThreadAction::Return { explanation } => ("return", Some(explanation)),
     };

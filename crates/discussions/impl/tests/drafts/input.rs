@@ -1,14 +1,20 @@
 use super::*;
 use keepdeck_discussions_api::{
     InputAnswer, InputEdit, InputPlacement, InputRequest, InputSide, ReviewInput, ReviewRound,
-    Revision, StorageRequest,
+    Revision, StorageReport, StorageRequest,
 };
 
 const A: &str = "4611dd0d-79ca-42aa-ad96-30158cf01daf";
 const B: &str = "93cae070-8dd3-4087-97a9-8c55655268fa";
 const C: &str = "41f2ca6f-b983-4ac7-a2ce-a1979f737c70";
 
-fn input(id: &str, body: &str, file: &str, side: InputSide, round: &ReviewRound) -> ReviewInput {
+pub(super) fn input(
+    id: &str,
+    body: &str,
+    file: &str,
+    side: InputSide,
+    round: &ReviewRound,
+) -> ReviewInput {
     ReviewInput {
         id: id.into(),
         body: body.into(),
@@ -33,7 +39,11 @@ fn private(target: &Target, action: InputRequest) -> Operation {
     on(&target, Request::Input(action))
 }
 
-fn list(owner: &Owner, store: &mut Store<Owner>, target: &Target) -> (String, Vec<ReviewInput>) {
+pub(super) fn list(
+    owner: &Owner,
+    store: &mut Store<Owner>,
+    target: &Target,
+) -> (String, Vec<ReviewInput>) {
     let Reply::Input(InputAnswer::PrivateInputs { revision, items }) = owner
         .run(
             store,
@@ -47,7 +57,7 @@ fn list(owner: &Owner, store: &mut Store<Owner>, target: &Target) -> (String, Ve
     (revision, items)
 }
 
-fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
+pub(super) fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
     private(
         target,
         InputRequest::RememberInput {
@@ -57,7 +67,7 @@ fn remember(target: &Target, revision: &str, input: &ReviewInput) -> Operation {
     )
 }
 
-fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
+pub(super) fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
     let Reply::Input(InputAnswer::InputChanged { revision }) =
         owner.run(store, Subject::User, op).unwrap()
     else {
@@ -66,7 +76,7 @@ fn write(owner: &Owner, store: &mut Store<Owner>, op: Operation) -> String {
     revision
 }
 
-fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
+fn report(owner: &Owner, store: &mut Store<Owner>) -> StorageReport {
     let Reply::Storage(report) = owner
         .run(
             store,
@@ -77,7 +87,25 @@ fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
     else {
         panic!("storage usage");
     };
-    report.profile.used
+    report
+}
+
+fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
+    report(owner, store).profile.used
+}
+
+/// The listed workspaces, which together must hold each stored byte once.
+fn listed(owner: &Owner, store: &mut Store<Owner>) -> Vec<String> {
+    let report = report(owner, store);
+    let total: u64 = report.workspaces.iter().map(|row| row.budget.used).sum();
+    assert_eq!(total, report.profile.used);
+    let mut names: Vec<_> = report
+        .workspaces
+        .into_iter()
+        .map(|row| row.workspace)
+        .collect();
+    names.sort();
+    names
 }
 
 #[test]
@@ -170,6 +198,7 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
                 }],
                 recipients: Vec::new(),
                 key: "chosen".into(),
+                message: None,
             },
         )
     };
@@ -179,6 +208,16 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
     ));
     assert_eq!(
         owner.run(&mut store, Subject::User, publish(1)),
+        Err(Failure::Conflict)
+    );
+    let unchanged = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&target, create(Some(&round.review_uid), "second", "B0")),
+    ));
+    let batch = super::publication::publish(&round.review_uid, "editing-batch", &[&unchanged, &saved]);
+    assert_eq!(
+        owner.run(&mut store, Subject::User, on(&target, batch)),
         Err(Failure::Conflict)
     );
     assert!(
@@ -262,7 +301,7 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
     );
     assert!(matches!(
         owner.run(&mut store, Subject::User, publish(2)),
-        Ok(Reply::Publication(_))
+        Ok(Reply::Publication { .. })
     ));
     assert_eq!(
         owner.run(
@@ -380,21 +419,39 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
     let path = temp.path().join("review.sqlite");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
-    let target = target();
+    let mut target = target();
+    target.presentation = Presentation::Git {
+        snapshot: "a".repeat(64),
+    };
+    let mut elsewhere = target.clone();
+    elsewhere.resource.workspace = "other".into();
     let round = ReviewRound {
         review_uid: FIRST.into(),
         number: 1,
     };
-    let mut a = input(A, "unpublished", "a.txt", InputSide::Before, &round);
+    let a = input(A, "unpublished", "a.txt", InputSide::Before, &round);
     let (initial, _) = list(&owner, &mut store, &target);
     let kept = write(&owner, &mut store, remember(&target, &initial, &a));
     let charge = used(&owner, &mut store);
-    a.body = "é".repeat(32 * 1024 + 1);
+    let mut oversized = a.clone();
+    oversized.body = "é".repeat(32 * 1024 + 1);
     assert_eq!(
-        owner.run(&mut store, Subject::User, remember(&target, &kept, &a)),
+        owner.run(
+            &mut store,
+            Subject::User,
+            remember(&target, &kept, &oversized)
+        ),
         Err(Failure::QuotaExceeded)
     );
     assert_eq!(used(&owner, &mut store), charge);
+    let (initial, _) = list(&owner, &mut store, &elsewhere);
+    write(&owner, &mut store, remember(&elsewhere, &initial, &a));
+    let mut both = [
+        target.resource.workspace.clone(),
+        elsewhere.resource.workspace.clone(),
+    ];
+    both.sort();
+    assert_eq!(listed(&owner, &mut store), both);
     drop(store);
 
     let db = Connection::open(&path).unwrap();
@@ -411,6 +468,19 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
 
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert_eq!(list(&owner, &mut store, &target).1[0].body, "unpublished");
+    assert_eq!(listed(&owner, &mut store), both);
+    let (revision, _) = list(&owner, &mut store, &elsewhere);
+    let discard = InputRequest::DiscardInput {
+        id: A.into(),
+        revision,
+    };
+    write(&owner, &mut store, private(&elsewhere, discard));
+    let only = [target.resource.workspace.clone()];
+    assert_eq!(listed(&owner, &mut store), only);
+    let save = create(None, &format!("branch-input/{A}"), "unpublished");
+    draft(owner.run(&mut store, Subject::User, on(&target, save)));
+    assert!(list(&owner, &mut store, &target).1.is_empty());
+    assert_eq!(listed(&owner, &mut store), only);
     let forget = Operation::ForgetWorkspace {
         workspace: target.resource.workspace.clone(),
     };

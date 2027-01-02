@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PaneSnapshot, ReviewDraft, ReviewThread } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import {
@@ -7,6 +7,7 @@ import {
 import { ReviewThreadActions, threadStatus } from "./ReviewThreadActions";
 import { gitName } from "./names";
 import { sameRound, type BranchInput, type BranchReviewModel } from "./branchReviewModel";
+import type { DeleteComment } from "./branchReviewThreads";
 
 type Props = {
   model: BranchReviewModel;
@@ -14,6 +15,9 @@ type Props = {
   focusInput?: string;
   panes: PaneSnapshot[];
   copy: CopyReviewText;
+  remove?: DeleteComment;
+  assign(reviewUid: string, origin: string): ReactNode;
+  ask(thread: ReviewThread): ReactNode;
 };
 
 function originalLocation(thread: ReviewThread) {
@@ -23,7 +27,7 @@ function originalLocation(thread: ReviewThread) {
   return <><bdi dir="ltr">{gitName(anchor.path)}</bdi> · {range}</>;
 }
 
-export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput }: Props) {
+export function BranchReviewDiscussions({ model, inputs, panes, copy, remove, focusInput, assign, ask }: Props) {
   const state = model.getSnapshot();
   const opened = state.openThread;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -36,18 +40,23 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput
     <h2 ref={heading} tabIndex={-1}>{opened ? "Discussion" : "Published discussions"}</h2>
     {opened ? <>
       <Button size="sm" disabled={state.loading} onClick={() => void model.openThread()}>All discussions</Button>
-      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} />
+      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} remove={remove} assign={assign} ask={ask} />
     </> : <>
-      {!state.loading && !state.threads.length && <p>No published discussions.</p>}
-      {state.threads.map(thread => {
-        const { threadId, round } = thread.root.revision;
+      {!state.loading && !state.roots.length && <p>No published discussions.</p>}
+      {state.roots.map(root => {
+        const { threadId, round, message } = root.revision;
+        const thread = model.thread(threadId);
+        if (!thread) return;
         return <article className="kdg-stream-discussion" key={threadId}>
           <div className="kdg-review-row">
-            <strong>Round {round} · {threadStatus[thread.status]}</strong>
+            <strong>Round {round} · {threadStatus(thread)}</strong>
             <span>{originalLocation(thread)}</span>
           </div>
-          <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} />
-          <Button size="sm" disabled={state.loading} onClick={() => void model.openThread(thread)}>Open discussion</Button>
+          <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} remove={remove} />
+          <div className="kdg-review-row">
+            <Button size="sm" disabled={state.loading} onClick={() => void model.openThread(thread)}>Open discussion</Button>
+            {assign(message.reviewUid, "list/" + threadId)}
+          </div>
         </article>;
       })}
       {state.next && <Button size="sm" disabled={state.loading} onClick={() => void model.moreThreads()}>More discussions</Button>}
@@ -55,7 +64,7 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, focusInput
   </section>;
 }
 
-function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
+function Discussion({ model, inputs, panes, copy, remove, focusInput, assign, ask }: Props) {
   const editor = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(focusInput);
   const state = model.getSnapshot();
@@ -66,7 +75,7 @@ function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
   }, [focus]);
   if (!opened) return null;
   const { thread, replies, next } = opened;
-  const { threadId, anchor, round } = thread.root.revision;
+  const { threadId, anchor, round, message } = thread.root.revision;
   const editing = inputs.filter(input => input.threadId === threadId && model.inputHere(input));
   const edited = new Set(editing.map(input => input.edit?.message.messageId));
   const saved = state.drafts.filter(draft => draft.isReply && draft.threadId === threadId &&
@@ -79,14 +88,18 @@ function Discussion({ model, inputs, panes, copy, focusInput }: Props) {
   }
 
   return <article className="kdg-stream-discussion">
-    <strong>Round {round} · {threadStatus[thread.status]}</strong>
+    <div className="kdg-review-row">
+      <strong>Round {round} · {threadStatus(thread)}</strong>
+      {assign(message.reviewUid, "discussion/" + threadId)}
+      {ask(thread)}
+    </div>
     {anchor && <div className="kdg-quote">
       <div>Original selection · {originalLocation(thread)}</div>
       <pre className="kd-selectable">{anchor.quote}</pre>
     </div>}
-    <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} />
+    <BranchPost post={thread.root} seats={state.seats} panes={panes} copy={copy} remove={remove} />
     {replies.map(post => <BranchPost key={post.revision.message.messageId} post={post}
-      seats={state.seats} panes={panes} copy={copy} />)}
+      seats={state.seats} panes={panes} copy={copy} remove={remove} />)}
     {next && <Button size="sm" disabled={state.loading} onClick={() => void model.moreReplies()}>More replies</Button>}
     <div className="kdg-review-row">
       {!editing.some(input => !input.edit) &&

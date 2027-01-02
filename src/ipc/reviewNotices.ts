@@ -15,6 +15,10 @@ export interface ReviewLink {
 export interface ReviewNotice extends ReviewLink {
   id: string;
   number: number;
+  round?: number;
+  /** The only discussion the link opens. */
+  thread?: string;
+  message?: string;
 }
 
 export interface ReviewChoice {
@@ -25,6 +29,8 @@ export interface ReviewChoice {
 export interface ReviewPost {
   id: string;
   body: string;
+  /** Its author deleted it, and the body is empty. */
+  deleted?: boolean;
   round: number;
 }
 

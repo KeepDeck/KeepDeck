@@ -4,8 +4,10 @@ import type {
   GitCommitChange, GitCommitPage, GitComparison, GitOperations, GitReviewAction,
   GitReviewAnswer, GitReviewInput, GitReviewResult, ReviewDraft, ReviewThread, VisibleView,
 } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview, reviewInputCheckout, type ReviewAttempts } from "./branchReviewModel";
+import { createBranchReviewNotifications, ReviewNotificationMemory } from "./branchReviewNotifications";
 import { targetOf } from "./session";
 
 const choice: BranchComparison = { kind: "branch", left: "base", right: "tip", base: { kind: "commit", oid: "base" } };
@@ -142,10 +144,14 @@ it("reopens the input’s file, keeps another editor intact, and retries exact s
     expect(comparisons).toBeGreaterThan(2);
 
     await model.older();
-    expect(model.getSnapshot().selected.size).toBe(0);
-    model.toggle(saved[0]);
-    model.toggle(saved[16]);
-    await model.publish();
+    const selected = new Map([["draft-0", 1], ["draft-16", 17]]);
+    const choice = { current: round, snapshot: "snapshot", selected, recipients: new Set<string>() };
+    await model.publish(choice);
+    expect(writes).toHaveLength(2);
+    expect(model.getSnapshot().publication).toBeUndefined();
+    await model.refresh();
+    selected.set("draft-0", 2);
+    await model.publish(choice);
     expect(model.getSnapshot().publication?.action.selected).toEqual([
       { messageId: "draft-0", version: 2 }, { messageId: "draft-16", version: 17 },
     ]);
@@ -256,6 +262,45 @@ it("stops a paged refresh on close and rejects a continuation that makes no prog
   } finally { stop(); stopFiles(); }
 });
 
+it("reclaims notification space from a closed checkout while preserving an active retry", async () => {
+  const memory = new ReviewNotificationMemory();
+  const recipient = { kind: "agent", assignmentUuid: "lead" } as const;
+  const summary = { current: round, number: 1, snapshot: "snapshot" };
+  const composition = {
+    seats: [{ assignmentUuid: "lead", pane: "pane" }], selected: new Set(["lead"]), message: "Private request",
+  };
+  const retryResult = deferred<void>();
+  const live = createBranchReviewNotifications(async action => {
+    if (action.kind === "notify") return { ok: true, recipients: [], result: { kind: "notification", id: "batch" } };
+    if (action.kind === "notificationDeliveries") {
+      return { ok: true, recipients: [], result: { kind: "deliveries", items: [{ recipient, status: "stopped" }] } };
+    }
+    await retryResult.promise;
+    return { ok: false, error: "unavailable" };
+  }, "live", memory, () => true, () => true);
+  await live.send(summary, composition);
+  const inFlight = live.retry(round, recipient);
+
+  const lost = vi.fn(async () => ({ ok: false, error: "unavailable" }) as const);
+  for (let index = 0; index < 31; index++) {
+    const former = createBranchReviewNotifications(lost, "former-" + index, memory, () => true, () => true);
+    await former.send(summary, composition);
+  }
+  const next = createBranchReviewNotifications(lost, "new", memory, () => true, () => true);
+  expect(await next.send(summary, composition)).toBe("attemptLimit");
+  expect(lost).toHaveBeenCalledTimes(31);
+  const [active, lostAttempt] = next.listStored();
+  expect(next.discardStored(active.id, "receipt")).toBe(false);
+  expect(live.dismiss(round)).toBe(false);
+  expect(next.discardStored(lostAttempt.id, "uncertain")).toBe(true);
+  await next.send(summary, composition);
+  expect(lost).toHaveBeenCalledTimes(32);
+
+  retryResult.resolve();
+  await inFlight;
+  expect(live.get(round)).toMatchObject({ receipt: { id: "batch" } });
+});
+
 const privateInput: GitReviewInput = {
   id: "input", snapshot: "snapshot", round: null, edit: null, path: "a.ts", body: "Unfinished comment",
   quote: "original selection", placement: { kind: "line", file: JSON.stringify(["a.ts", "a.ts"]),
@@ -308,12 +353,355 @@ function whenListed(files: ReturnType<typeof createBranchReviewFiles>) {
   });
 }
 
+it("keeps a distant file draft editable until its current page confirms the file", async () => {
+  const rows = Array.from({ length: 4 }, (_, index) => file(index, `file-${index}.ts`));
+  const lastRequested = deferred<void>();
+  const lastPage = deferred<void>();
+  const writeRequested = deferred<void>();
+  const writeResponse = deferred<void>();
+  const stored = new Map<string, GitReviewInput>();
+  const saved: ReviewDraft[] = [];
+  const review = vi.fn<GitOperations["review"]>(async (comparison, snapshot, action) => {
+    assert(action.kind === "create");
+    expect([comparison.version, comparison.after?.path, snapshot]).toEqual(["slow", "file-3.ts", "snapshot"]);
+    const item = { ...draft(0), body: action.body };
+    saved.push(item);
+    stored.delete(action.key.slice("branch-input/".length));
+    writeRequested.resolve();
+    await writeResponse.promise;
+    return answer({ kind: "draft", draft: item });
+  });
+  const range = vi.fn<GitOperations["range"]>(async (scope, version, _choice, cursor) => {
+    const index = Number(cursor ?? 0);
+    if (version === "slow" && index === rows.length - 1) {
+      lastRequested.resolve();
+      await lastPage.promise;
+    }
+    return { ok: true, value: { scope, version, range: { parent: "base", commit: "tip" }, selection: version,
+      changes: [rows[index]], next: index + 1 === rows.length ? null : String(index + 1) } };
+  });
+  const files = createBranchReviewFiles({ range,
+    async compareCommit(scope, version, _selection, index) {
+      const { after } = rows[index];
+      assert(after);
+      const side = { ...after, content: { kind: "text" as const, text: "line\n" } };
+      return { ok: true, value: { scope, version, before: side, after: side, edits: [] } };
+    },
+    review,
+    async reviewBranch(_scope, _version, _selection, _snapshot, action) {
+      assert.equal(action.kind, "list");
+      return answer({ kind: "drafts", items: [...saved], before: null });
+    },
+    async reviewAccess() { return { ok: true, recipients: [], result: { kind: "reviews", items: [], before: null } }; },
+    async reviewInputs(_scope, action) {
+      if (action.kind === "privateInputs") return { ok: true, kind: "privateInputs", items: [...stored.values()], revision: "1" };
+      assert.equal(action.kind, "rememberInput");
+      stored.set(action.input.id, action.input);
+      return { ok: true, kind: "inputChanged", revision: "2" };
+    },
+  }, "scope", "initial", choice, () => {});
+  const inputs = new BranchReviewInputs();
+  const attempts: ReviewAttempts = { drafts: new Map(), locations: new Map() };
+  const model = createBranchReview(files, "comparison", inputs, round, attempts, "checkout");
+  const stop = model.start();
+  const stopFiles = files.start();
+  try {
+    await whenListed(files);
+    await model.refresh();
+    const inventory = files.getSnapshot().files;
+    const selected = inventory[3];
+    const input = model.createInput({ file: selected.key, first: 0, end: 1, side: "after" });
+    assert(input);
+    model.change(input, "initial text");
+
+    const refresh = model.refresh(files.readVersion("slow"));
+    await lastRequested.promise;
+    await refresh;
+    expect(model.canWrite()).toBe(true);
+    expect(model.canSave(input)).toBe(false);
+    expect(model.save(input)).toBeUndefined();
+    expect(model.pendingDraft(input.id)).toBe(false);
+    expect(review).not.toHaveBeenCalled();
+    model.change(input, "edited while waiting");
+    expect(input.body).toBe("edited while waiting");
+    expect(files.getSnapshot().files).toBe(inventory);
+
+    const confirmed = new Promise<void>(resolve => {
+      const unsubscribe = files.subscribeFile(selected.key, () => {
+        if (!model.canSave(input)) return;
+        unsubscribe();
+        resolve();
+      });
+    });
+    lastPage.resolve();
+    await confirmed;
+    expect(range.mock.calls.filter(([, version]) => version === "slow").map(([, , , cursor]) => cursor))
+      .toEqual([undefined, "1", "2", "3"]);
+    expect(files.getSnapshot().files).toBe(inventory);
+
+    const write = model.save(input);
+    await writeRequested.promise;
+    expect(model.pendingDraft(input.id)).toBe(true);
+    const next = model.refresh(files.readVersion("next"));
+    writeResponse.resolve();
+    expect(await write).toBeUndefined();
+    await next;
+    expect(review).toHaveBeenCalledOnce();
+    expect(model.getSnapshot().drafts).toMatchObject([{ body: "edited while waiting" }]);
+    expect(inputs.getSnapshot()).toHaveLength(0);
+    expect(model.pendingDraft(input.id)).toBe(false);
+  } finally {
+    stop();
+    stopFiles();
+  }
+});
+
+it.each(["another view", "late Save"] as const)("shows a second-page draft edit from %s after graph refresh", async source => {
+  const first = draft(0);
+  let edited = { ...draft(1), version: 1 };
+  const refreshRequested = deferred<void>();
+  const saveRequested = deferred<void>();
+  const allowSave = deferred<void>();
+  const stored = new Map<string, GitReviewInput>();
+  const inputs = new BranchReviewInputs();
+  const rows = [file(0, "a.ts"), file(1, "b.ts")];
+  const compareCommit = vi.fn<GitOperations["compareCommit"]>(async (scope, version, _, index) => {
+    const { after } = rows[index];
+    assert(after);
+    const side = { ...after, content: { kind: "text" as const, text: "line\n" } };
+    return { ok: true, value: { scope, version, before: side, after: side, edits: [] } };
+  });
+  const review = vi.fn<GitOperations["review"]>(async (_comparison, _snapshot, action) => {
+    assert(action.kind === "edit");
+    expect(action.message).toEqual(edited.message);
+    expect(action.expectedVersion).toBe(1);
+    saveRequested.resolve();
+    if (source === "late Save") await allowSave.promise;
+    edited = { ...edited, body: action.body, version: 2 };
+    stored.delete(action.key.slice("branch-input/".length));
+    return answer({ kind: "draft", draft: edited });
+  });
+  const reviewBranch = vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, _version, _, __, action) => {
+    if (action.kind === "list") return answer({ kind: "drafts", items: [action.before ? edited : first], before: action.before ? null : 1 });
+    if (action.kind === "publish") {
+      expect(action.selected).toEqual([{ messageId: edited.message.messageId, version: 2 }]);
+      return answer({ kind: "publication", publication: { id: "sent", number: 1, reviewUid: round.reviewUid, round: 1 } });
+    }
+    assert(action.kind === "review");
+    return answer({ kind: "review", review: { current: round, number: 1, snapshot: "snapshot" }, assignment: null,
+      items: { kind: "threads", rows: [] }, next: null });
+  });
+  const git = {
+    range: vi.fn<GitOperations["range"]>(async (scope, version) => {
+      if (version === "refresh") refreshRequested.resolve();
+      return { ok: true, value: { scope, version, range: { parent: "base", commit: "tip" }, selection: version, changes: rows, next: null } };
+    }),
+    compareCommit, review, reviewBranch,
+    reviewAccess: vi.fn<NonNullable<GitOperations["reviewAccess"]>>(async () =>
+      ({ ok: true, recipients: [], result: { kind: "reviews", items: [], before: null } })),
+    reviewInputs: vi.fn<NonNullable<GitOperations["reviewInputs"]>>(async (_scope, action) => {
+      if (action.kind === "privateInputs") return { ok: true, kind: "privateInputs", items: [...stored.values()], revision: "1" };
+      if (action.kind === "rememberInput") stored.set(action.input.id, action.input);
+      else stored.delete(action.id);
+      return { ok: true, kind: "inputChanged", revision: "2" };
+    }),
+  };
+  const attempts = { drafts: new Map(), locations: new Map() } satisfies ReviewAttempts;
+  async function open(scope: string) {
+    const files = createBranchReviewFiles(git, scope, "initial", choice, () => {});
+    const model = createBranchReview(files, "comparison", inputs, round, attempts, "checkout");
+    const stop = model.start();
+    const stopFiles = files.start();
+    await whenListed(files);
+    await model.refresh();
+    await model.older();
+    return { files, model, close() { stop(); stopFiles(); } };
+  }
+  const current = await open("main");
+  const other = source === "another view" ? await open("other") : undefined;
+  try {
+    const location = current.model.location(first);
+    assert(location);
+    const unsaved = current.model.createInput(location);
+    assert(unsaved);
+    current.model.change(unsaved, "Unfinished note");
+    unsaved.caret = { start: 2, end: 5, direction: "forward" };
+    const author = other?.model ?? current.model;
+    const original = author.getSnapshot().drafts[1];
+    expect(original).toMatchObject({ version: 1, body: "Saved draft 1" });
+    const editAt = author.location(original);
+    assert(editAt);
+    const edit = author.createInput(editAt, original);
+    assert(edit);
+    author.change(edit, "Version two");
+    const save = author.save(edit);
+    await saveRequested.promise;
+    if (other) expect(await save).toMatchObject({ version: 2 });
+    const comparisons = compareCommit.mock.calls.length;
+    const refresh = current.model.refresh(current.files.readVersion("refresh"));
+    await refreshRequested.promise;
+    allowSave.resolve();
+    if (!other) expect(await save).toBeUndefined();
+    await refresh;
+    expect(current.model.getSnapshot().drafts).toEqual([first, edited]);
+    expect(edited).toMatchObject({ version: 2, body: "Version two" });
+    expect(current.model.pendingDraft(edit.id)).toBe(false);
+    expect(inputs.getSnapshot()).toEqual([unsaved]);
+    expect(inputs.getSnapshot()[0]).toBe(unsaved);
+    expect(unsaved).toMatchObject({ body: "Unfinished note", caret: { start: 2, end: 5 } });
+    expect(reviewBranch.mock.calls.filter(([, version]) => version === "refresh").map(([, , , , action]) => action))
+      .toEqual([{ kind: "list", before: undefined }, { kind: "list", before: 1 }]);
+    expect(compareCommit).toHaveBeenCalledTimes(comparisons);
+    const revised = current.model.getSnapshot().drafts[1];
+    const revisedAt = current.model.location(revised);
+    assert(revisedAt);
+    const nextEdit = current.model.createInput(revisedAt, revised);
+    assert(nextEdit);
+    expect(nextEdit).toMatchObject({ body: "Version two", edit: { version: 2 } });
+    expect(await current.model.discard(nextEdit)).toBe(true);
+    await current.model.publish({ current: round, snapshot: "snapshot",
+      selected: new Map([[revised.message.messageId, revised.version]]), recipients: new Set() });
+    expect(reviewBranch.mock.calls.some(([, , , , action]) => action.kind === "publish")).toBe(true);
+  } finally {
+    allowSave.resolve();
+    other?.close();
+    current.close();
+  }
+});
+
+it("refreshes permissions throughout the loaded discussion list and drops it on denied private input access", async () => {
+  const current = { ...round, number: 2 };
+  const summary = { current, number: 1, snapshot: "snapshot" };
+  let ready = false;
+  let extraReply = false;
+  let olderDiscarded = false;
+  const thread = (i: number): ReviewThread => ({
+    root: { author: { kind: "user" }, revision: draft(i) },
+    status: ready ? "ready" : "open", version: ready ? 2 : 1, canMarkReady: false, canDecide: ready, canResolve: !ready, canReopen: false,
+  });
+  const oldRequested = deferred<void>();
+  const oldAnswer = deferred<GitReviewAnswer>();
+  const savedInputs = new Map<string, GitReviewInput>();
+  let allowed = true;
+  const reviewBranch = vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, version, _, _snapshot, action) => {
+    if (version === "late") {
+      oldRequested.resolve();
+      return oldAnswer.promise;
+    }
+    if (action.kind === "list") return answer({ kind: "drafts", items: [draft(action.before ? 1 : 0)], before: action.before ? null : 1 });
+    if (action.kind === "transition") return { ok: false, error: "conflict" };
+    assert(action.kind === "review");
+    const { page } = action;
+    return answer({ kind: "review", review: summary, assignment: null, next: page.after ? null : { ...page, after: 1 },
+      items: page.kind === "threads" ? { kind: "threads", rows: [thread(page.after)] } :
+        { kind: "replies", rows: [thread(page.after + 2).root, ...(extraReply && page.after === 1 ? [thread(4).root] : [])] } });
+  });
+  const files = createBranchReviewFiles({
+    async range(scope, version) {
+      return { ok: true, value: { scope, version, range: { parent: "base", commit: "tip" }, selection: version,
+        changes: [], next: null } };
+    },
+    compareCommit: vi.fn<GitOperations["compareCommit"]>(),
+    review: vi.fn<GitOperations["review"]>(),
+    reviewBranch,
+    async reviewAccess(_scope, action) {
+      if (action.kind === "reviews") return { ok: true, recipients: [], result: { kind: "reviews", items: [summary], before: null } };
+      assert(action.kind === "pastDrafts");
+      const items = action.before ? (olderDiscarded ? [] : [draft(6)]) : [draft(5)];
+      return { ok: true, recipients: [], result: { kind: "drafts", items, before: action.before ? null : 1 } };
+    },
+    async reviewInputs(_scope, action) {
+      if (!allowed) return { ok: false, error: "denied" };
+      if (action.kind === "privateInputs") {
+        return { ok: true, kind: "privateInputs", items: [...savedInputs.values()], revision: "1" };
+      }
+      assert(action.kind === "rememberInput");
+      savedInputs.set(action.input.id, action.input);
+      return { ok: true, kind: "inputChanged", revision: "2" };
+    },
+  }, "scope", "initial", choice, () => {});
+  const inputs = new BranchReviewInputs();
+  const model = createBranchReview(files, "comparison", inputs, current,
+    { drafts: new Map(), locations: new Map() }, "checkout");
+  const loaded = (i: number) => present(model.thread("thread-" + i), "thread " + i);
+  const stop = model.start();
+  const stopFiles = files.start();
+  try {
+    await whenListed(files);
+    await model.refresh();
+    await model.older();
+    await model.moreThreads();
+    await model.morePastDrafts();
+    expect(model.getSnapshot().past).toEqual([draft(5), draft(6)]);
+    ready = true;
+    // The fix was marked ready elsewhere while this window still offered Resolve.
+    const listed = model.getSnapshot();
+    await model.submit(loaded(1), { kind: "resolve" });
+    expect(model.getSnapshot().failure).toBe("conflict");
+    expect(loaded(0)).toMatchObject({ status: "open", version: 1 });
+    expect(loaded(1)).toMatchObject({ status: "ready", version: 2, canDecide: true, canResolve: false });
+    // The stream lays its notes out again when either of these is replaced.
+    expect(model.getSnapshot().roots).toBe(listed.roots);
+    expect(model.getSnapshot().current).toBe(listed.current);
+    olderDiscarded = true;
+    await model.refresh(files.readVersion("ready"));
+    for (const i of [0, 1]) expect(loaded(i)).toMatchObject({ status: "ready", version: 2, canDecide: true });
+    expect(model.getSnapshot().past).toEqual([draft(5)]);
+    const beforeOpen = reviewBranch.mock.calls.length;
+    await model.openThread(loaded(1));
+    expect(model.getSnapshot().openThread?.thread).toMatchObject({ status: "ready", version: 2, canDecide: true });
+    expect(reviewBranch.mock.calls.slice(beforeOpen).map(([, , , , action]) => action)).toEqual([
+      { kind: "review", reviewUid: round.reviewUid, page: { kind: "threads", after: 1 } },
+      { kind: "review", reviewUid: round.reviewUid, page: { kind: "replies", threadId: "thread-1", after: 0 } },
+    ]);
+    await model.moreReplies();
+    expect(model.getSnapshot().openThread?.replies).toHaveLength(2);
+    const reply = model.replyInput(loaded(1));
+    assert(reply);
+    model.change(reply, "An unsent reply");
+
+    extraReply = true;
+    await model.refresh(files.readVersion("refresh"));
+    expect(model.getSnapshot().drafts).toHaveLength(2);
+    expect(model.getSnapshot().roots).toHaveLength(2);
+    expect(model.getSnapshot().openThread?.replies).toHaveLength(3);
+    expect(inputs.getSnapshot()[0]).toBe(reply);
+    expect(reply.body).toBe("An unsent reply");
+    expect(reviewBranch.mock.calls.filter(([, version]) => version === "refresh").map(([, , , , action]) => action)).toEqual([
+      { kind: "list", before: undefined }, { kind: "list", before: 1 },
+      { kind: "review", reviewUid: round.reviewUid, page: { kind: "threads", after: 0 } },
+      { kind: "review", reviewUid: round.reviewUid, page: { kind: "threads", after: 1 } },
+      { kind: "review", reviewUid: round.reviewUid, page: { kind: "replies", threadId: "thread-1", after: 1 } },
+    ]);
+
+    reviewBranch.mockClear();
+    await model.refresh();
+    expect(reviewBranch.mock.calls.map(([, , , , action]) => action)).toEqual(expect.arrayContaining([
+      { kind: "list", before: 1 }, { kind: "review", reviewUid: round.reviewUid, page: { kind: "replies", threadId: "thread-1", after: 1 } },
+    ]));
+
+    const late = model.refresh(files.readVersion("late"));
+    await oldRequested.promise;
+    allowed = false;
+    await model.refresh(files.readVersion("denied"));
+    const denied = model.getSnapshot();
+    expect(denied).toMatchObject({ catalog: [], drafts: [], roots: [], inputsReadable: false, inputFailure: "denied", ready: false });
+    expect(denied.openThread).toBeUndefined();
+    oldAnswer.resolve(answer({ kind: "drafts", items: [draft(10)], before: null }));
+    await late;
+    expect(model.getSnapshot()).toBe(denied);
+  } finally {
+    stop();
+    stopFiles();
+  }
+});
+
 it("copies saved replies and moves unfinished replies into a round with an empty diff", async () => {
   const current = { ...round, number: 2 };
   const summary = { current, number: 1, snapshot: "empty-snapshot" };
   const root = draft(1);
   const thread: ReviewThread = { root: { author: { kind: "user" }, revision: root }, status: "open", version: 1,
-    canMarkReady: false, canDecide: false, canReopen: false };
+    canMarkReady: false, canDecide: false, canResolve: false, canReopen: false };
   const saved: ReviewDraft = { ...draft(2), isReply: true, threadId: root.threadId, anchor: root.anchor };
   const pending: GitReviewInput = { ...privateInput, round, placement: { kind: "reply", threadId: root.threadId } };
   const reply = (result: GitReviewResult) => answer(result, summary.snapshot);
@@ -351,7 +739,7 @@ it("copies saved replies and moves unfinished replies into a round with an empty
   try {
     await whenListed(files);
     await model.refresh();
-    expect(model.getSnapshot()).toMatchObject({ ready: true, snapshot: summary.snapshot, current, threads: [thread] });
+    expect(model.getSnapshot()).toMatchObject({ ready: true, snapshot: summary.snapshot, current, roots: [thread.root] });
     const source = { kind: "saved", draft: saved } as const;
     expect(model.canTransfer(source)).toBe(true);
     expect(await model.confirmTransfer(source, current, "copy-reply")).toHaveProperty("draft");

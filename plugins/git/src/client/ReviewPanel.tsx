@@ -8,7 +8,7 @@ import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
 import { currentSummary, reviewDrafts, type ReviewModel } from "./reviewModel";
 import { gitName } from "./names";
 import { NextReviewRound } from "./NextReviewRound";
-import { ReviewThreadActions } from "./ReviewThreadActions";
+import { ReviewThreadActions, threadStatus, threadStep } from "./ReviewThreadActions";
 import { reviewErrors } from "./reviewMessages";
 import "./review.css";
 
@@ -145,10 +145,10 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
     return (
       <div className="kdg-post" key={revision.message.messageId}>
         <strong>{name(author)}</strong> · Round {revision.round}
-        <Button size="sm" variant="ghost" onClick={() => void copy(revision.body)}>Copy</Button>
+        {!item.deleted && <Button size="sm" variant="ghost" onClick={() => void copy(revision.body)}>Copy</Button>}
         {publicationId && publicationId !== state.delivery?.publicationId &&
           <Button size="sm" variant="ghost" disabled={loading} onClick={() => void model.check(item)}>Check delivery</Button>}
-        {message(revision.body)}
+        {item.deleted ? <div><small>Comment deleted</small></div> : message(revision.body)}
         {active && report()}
       </div>
     );
@@ -209,7 +209,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
         {thread && <><Location model={model} anchor={thread.root.revision.anchor} />{post(thread.root)}
           {state.replies.map(post)}{more(state.next.replies)}
           {state.decisions.map(item =>
-            <div key={item.version}>{name(item.author)} · Round {item.current.number} · {item.action.kind}
+            <div key={item.version}>{name(item.author)} · Round {item.current.number} · {threadStep[item.action.kind]}
               {item.action.kind === "return" && message(item.action.explanation)}</div>)}
           {more(state.next.decisions)}
           {!anotherSnapshot && <div className="kdg-review-row">
@@ -279,7 +279,7 @@ export function ReviewPanel({ model, panes, copy, close }: PanelProps) {
             <Location model={model} anchor={item.root.revision.anchor} />
             {post(item.root)}
             <Button size="sm" disabled={locked} onClick={() => void model.openThread(item)}>
-              Open thread · {item.status}
+              Open thread · {threadStatus(item)}
             </Button>
           </article>
         ))}

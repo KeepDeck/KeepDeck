@@ -523,7 +523,7 @@ it("checks a past publication in place and keeps retry available if the first re
       kind: "review", review: summary, assignment: null, next: null,
       items: { kind: "threads", rows: [{
         root: { author: { kind: "user" }, publicationId: "past", revision }, status: "open", version: 0,
-        canMarkReady: false, canDecide: false, canReopen: false,
+        canMarkReady: false, canDecide: false, canResolve: false, canReopen: false,
       }] },
     } })
     .mockResolvedValueOnce({ ok: false, error: "unavailable" })
@@ -559,7 +559,7 @@ it("keeps a past reply and its round visible with the delivery report after Refr
   const threads = { ...scope, result: {
     ...page, items: { kind: "threads" as const, rows: [{
       root: { author, revision }, status: "open" as const, version: 0,
-      canMarkReady: false, canDecide: false, canReopen: false,
+      canMarkReady: false, canDecide: false, canResolve: false, canReopen: false,
     }] },
   } };
   const receipts = { ...scope, result: {
@@ -578,7 +578,7 @@ it("keeps a past reply and its round visible with the delivery report after Refr
   await click("Unstaged, Modified, notes");
   await click("Code review");
   await choose(host, "Review", "Review #7 ");
-  await click("Open thread · open");
+  await click("Open thread · Open");
   await click("Check delivery");
   expect(host.querySelector(".kdg-post [role=status]")?.textContent).toContain("Delivered");
   const refresh = present([...host.querySelectorAll<HTMLButtonElement>(".kdg-review-bar button")]

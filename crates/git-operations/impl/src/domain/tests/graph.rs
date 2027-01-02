@@ -24,6 +24,7 @@ fn opened() -> State {
 fn read(ask: u64, attempt: u64, next: Option<&str>) -> Event {
     Event::Graph {
         listing: Listing::History,
+        record: None,
         ask,
         key: "1".into(),
         owner: "owner".into(),
@@ -213,6 +214,116 @@ fn version_round_trip_does_not_resurrect_a_retired_attempt() {
     graph.accept("1", "v", &mut effects);
     assert_eq!(step(&mut state, read(3, 5, None)), [stale(3)]);
     assert!(step(&mut state, page(2, 5, "old")).is_empty());
+}
+
+#[test]
+fn solo_remembers_only_accepted_page_ends_and_retires_old_continuations() {
+    let mut state = opened();
+    let solo = |ask, attempt, version: &str, next: Option<&str>, after: Option<&str>| {
+        let mut event = read(ask, attempt, next);
+        if let Event::Graph {
+            listing, request, ..
+        } = &mut event
+        {
+            *listing = Listing::Search(wire::GitSearch::BranchSolo {
+                name: wire::GitName::Text("refs/heads/solo".into()),
+                oid: "a".repeat(40),
+                after: after.map(str::to_owned),
+            });
+            request.version = version.into();
+        }
+        event
+    };
+    let end = "b".repeat(40);
+    let result = |ask, token| {
+        let mut event = page(ask, 1, token);
+        if let Event::Page {
+            stream,
+            result: Ok(Observed::Page(page)),
+            ..
+        } = &mut event
+        {
+            *stream = Stream::Search;
+            page.rows.push(wire::GitGraphRow {
+                oid: end.clone(),
+                parents: vec!["c".repeat(40)],
+                author: String::new(),
+                subject: String::new(),
+                timestamp: 0,
+                author_truncated: false,
+                subject_truncated: false,
+            });
+        }
+        event
+    };
+
+    step(&mut state, solo(2, 1, "v", None, None));
+    assert!(matches!(step(&mut state, result(2, "old")).as_slice(), [
+        Effect::RememberSoloPage { end: issued, parent: Some(_), .. },
+        Effect::Answer(2, Ok(Observed::Page(_))),
+    ] if issued == &end));
+    step(&mut state, solo(3, 1, "v", Some("old"), None));
+    let mut effects = vec![];
+    state
+        .selected
+        .as_mut()
+        .unwrap()
+        .graph
+        .accept("1", "w", &mut effects);
+    assert!(effects.contains(&stale(3)));
+    assert!(step(&mut state, result(3, "late")).is_empty());
+    assert_eq!(
+        step(&mut state, solo(4, 1, "w", Some("old"), None)),
+        [stale(4)]
+    );
+    assert!(matches!(
+        step(&mut state, solo(5, 2, "w", None, Some(&end))).as_slice(),
+        [Effect::ReadPage {
+            ask: 5,
+            open: true,
+            ..
+        },]
+    ));
+    let mut confirmation = page(5, 2, "resumed");
+    if let Event::Page {
+        stream,
+        result: Ok(Observed::Page(page)),
+        ..
+    } = &mut confirmation
+    {
+        *stream = Stream::Search;
+        page.version = "w".into();
+    }
+    assert!(matches!(
+        step(&mut state, confirmation).as_slice(),
+        [Effect::Answer(5, Ok(Observed::Page(_)))]
+    ));
+    for (ask, name, oid) in [
+        (6, "refs/heads/other", "a".repeat(40)),
+        (7, "refs/heads/solo", "d".repeat(40)),
+    ] {
+        let mut mismatched = solo(ask, 2, "w", Some("resumed"), None);
+        if let Event::Graph { listing, .. } = &mut mismatched {
+            *listing = Listing::Search(wire::GitSearch::BranchSolo {
+                name: wire::GitName::Text(name.into()),
+                oid,
+                after: None,
+            });
+        }
+        assert_eq!(step(&mut state, mismatched), [stale(ask)]);
+    }
+    assert_eq!(
+        step(&mut state, solo(8, 2, "w", Some("old"), None)),
+        [stale(8)]
+    );
+    assert!(matches!(
+        step(&mut state, solo(9, 2, "w", Some("resumed"), None)).as_slice(),
+        [Effect::ReadPage { ask: 9, open: false, .. }]
+    ));
+    assert_eq!(
+        step(&mut state, solo(10, 2, "w", Some("resumed"), None)),
+        [stale(10)]
+    );
 }
 
 #[test]

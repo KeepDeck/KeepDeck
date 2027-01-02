@@ -503,6 +503,7 @@ describe("PluginHost", () => {
       setup: vi.fn(), cancelSetup: vi.fn(),
       snapshot: vi.fn(),
       graph: vi.fn(),
+      graphWindow: vi.fn().mockResolvedValue(null),
       branchSummary: vi.fn(),
       syncOptions: vi.fn(), startSync: vi.fn(), cancelSync: vi.fn(),
       search: vi.fn(),
@@ -515,6 +516,7 @@ describe("PluginHost", () => {
       planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
       startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
       review: vi.fn(), reviewAccess: vi.fn(), reviewInputs: vi.fn(), compareLocal: vi.fn(),
+      openReviewRound: vi.fn(), compareReviewRound: vi.fn(), reviewRound: vi.fn(),
       wait: vi.fn(),
     };
     deps.gitOperations = createGitOperations(() => roots, ipc);

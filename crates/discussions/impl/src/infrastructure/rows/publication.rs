@@ -1,7 +1,9 @@
 use super::super::notices;
-use super::{damaged, draft, uuid, Facts, LATEST, OWNED, PRIVATE};
-use crate::domain::Candidate;
-use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
+use super::{damaged, draft, uuid, Facts, EDITING, LATEST, OWNED, PRIVATE};
+use crate::domain::{Candidate, PublicationReplay};
+use keepdeck_discussions_api::{
+    Presentation, Publication, PublicationLookup, PublishedMessage, Revision, Target,
+};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 pub(super) struct Scope<'a> {
@@ -27,10 +29,11 @@ impl Scope<'_> {
         let prior = tx
             .query_row(
                 "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.workspace=?5
-                AND r.source=?6 AND s.presentation=?7
+                AND r.source=?6 AND s.presentation=?7, b.message
              FROM publications p JOIN public_reviews n ON n.review=p.review
              JOIN reviews r ON r.uid=p.review
              JOIN rounds s ON s.review=p.review AND s.number=p.round
+             LEFT JOIN notice_batches b ON b.publication=p.id
              WHERE p.author=?1 AND p.request_key=?2",
                 params![
                     self.author,
@@ -46,11 +49,12 @@ impl Scope<'_> {
                         row.get::<_, String>(0)?,
                         row.get(1)?,
                         row.get::<_, bool>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
             .optional()?;
-        if let Some((id, number, same)) = prior {
+        if let Some((id, number, same, message)) = prior {
             if !same {
                 return Ok(Facts::Replay(None));
             }
@@ -65,61 +69,58 @@ impl Scope<'_> {
                 })?
                 .collect::<Result<Vec<_>>>()?;
             let recipients = notices::recipients(tx, &id)?;
-            return Ok(Facts::Replay(Some((
-                Publication {
+            return Ok(Facts::Replay(Some(PublicationReplay {
+                publication: Publication {
                     id,
                     review_uid: review.into(),
                     round,
                     number,
                 },
-                saved,
+                selected: saved,
                 recipients,
-            ))));
+                message,
+            })));
         }
 
         if !bounded {
             return Ok(Facts::Oversize);
         }
-        let sql =
-            format!("{OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND message=?6 AND round=?7");
+        let ids: Vec<_> = selected.iter().map(|item| &item.message_id).collect();
+        let ids = serde_json::to_string(&ids).map_err(|_| rusqlite::Error::InvalidQuery)?;
+        // Drive the join from the selected IDs and seek to each owned draft.
+        // Save the caller's order by array index without a SQL sort.
+        let sql = format!(
+            "SELECT d.*, chosen.key AS position, {EDITING} AS editing
+             FROM json_each(?6) chosen
+             CROSS JOIN ({OWNED} {PRIVATE} AND {LATEST} AND review=?5 AND round=?7) d
+               ON d.message=chosen.value"
+        );
         let mut query = tx.prepare(&sql)?;
-        let mut found = Vec::new();
-        let inputs = super::super::input::Scope {
+        let mut rows = query.query(params![
             workspace,
-            source: self.source,
-            author: self.author,
-        };
-        for item in selected {
-            let row = query
-                .query_row(
-                    params![
-                        workspace,
-                        self.source,
-                        self.presentation,
-                        self.author,
-                        review,
-                        item.message_id,
-                        round
-                    ],
-                    |row| {
-                        // Validate the stored selection against the pinned round
-                        // before any publication can make it visible.
-                        let saved = draft(row)?;
-                        Ok(Candidate {
-                            revision: Revision {
-                                message_id: saved.message.message_id,
-                                version: saved.version,
-                            },
-                            is_reply: saved.is_reply,
-                            published: row.get(9)?,
-                            editing: inputs.holds(tx, &item.message_id)?,
-                        })
-                    },
-                )
-                .optional()?;
-            if let Some(row) = row {
-                found.push(row)
-            }
+            self.source,
+            self.presentation,
+            self.author,
+            review,
+            ids,
+            round
+        ])?;
+        let mut found = Vec::new();
+        found.resize_with(selected.len(), || None);
+        while let Some(row) = rows.next()? {
+            let position = row.get::<_, u32>("position")? as usize;
+            // Validate the stored selection against the pinned round
+            // before any publication can make it visible.
+            let saved = draft(row)?;
+            found[position] = Some(Candidate {
+                revision: Revision {
+                    message_id: saved.message.message_id,
+                    version: saved.version,
+                },
+                is_reply: saved.is_reply,
+                published: row.get(9)?,
+                editing: row.get("editing")?,
+            });
         }
         let current = tx.query_row(
             "SELECT max(p.number) FROM rounds p JOIN reviews r ON r.uid=p.review
@@ -130,9 +131,44 @@ impl Scope<'_> {
         Ok(Facts::Selection {
             opened: self.target.presentation != Presentation::Unavailable,
             current,
-            found,
+            found: found.into_iter().flatten().collect(),
         })
     }
+}
+
+pub(super) fn receipt(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    author: &str,
+    review: &str,
+    lookup: &PublicationLookup,
+) -> Result<Facts> {
+    let (column, value) = match lookup {
+        PublicationLookup::Key(key) => ("request_key", key),
+        PublicationLookup::Id { id, .. } => ("id", id),
+    };
+    tx.query_row(
+        &format!(
+            "SELECT p.id, p.round, n.number
+             FROM publications p
+             JOIN reviews r ON r.uid=p.review
+             JOIN public_reviews n ON n.review=p.review
+             WHERE p.author=?1 AND p.{column}=?2 AND p.review=?3
+               AND r.workspace=?4 AND r.source=?5"
+        ),
+        params![author, value, review, workspace, source],
+        |row| {
+            Ok(Facts::PublicationReceipt(Publication {
+                id: row.get(0)?,
+                review_uid: review.into(),
+                round: row.get(1)?,
+                number: row.get(2)?,
+            }))
+        },
+    )
+    .optional()
+    .map(|found| found.unwrap_or(Facts::Missing))
 }
 
 pub(super) fn publish(
@@ -176,7 +212,15 @@ pub(super) fn publish(
         tx.prepare("INSERT INTO published_versions(publication,message,version) VALUES(?1,?2,?3)")?;
     let mut position:i64=tx.query_row("SELECT coalesce(max(visible_at),0) FROM messages WHERE review=?1 AND visible_at IS NOT NULL",[review],|row| row.get(0))?;
     let mut expose = tx.prepare(
-        "UPDATE messages SET visible_at=?1,draft_scope=NULL WHERE id=?2 AND review=?3 AND visible_at IS NULL",
+        "UPDATE messages AS exposed
+            SET visible_at=?1, draft_scope=NULL,
+                reply_number=CASE WHEN exposed.is_reply=1 THEN 1+coalesce((
+                    SELECT previous.reply_number FROM messages previous
+                     WHERE previous.review=exposed.review AND previous.thread=exposed.thread
+                       AND previous.is_reply=1 AND previous.visible_at IS NOT NULL
+                     ORDER BY previous.visible_at DESC LIMIT 1
+                ),0) END
+          WHERE exposed.id=?2 AND exposed.review=?3 AND exposed.visible_at IS NULL",
     )?;
     for item in selected {
         position = position
@@ -187,6 +231,14 @@ pub(super) fn publish(
         }
         insert.execute(params![id, item.message_id, item.version])?;
     }
+    let roots = tx.query_row(
+        "SELECT count(*) FROM published_versions v JOIN messages m ON m.id=v.message
+          WHERE v.publication=?1 AND m.is_reply=0",
+        [&id],
+        |row| row.get(0),
+    )?;
+    let (home, revision) = super::totals::changed(tx, review, roots)?;
+    super::threads::published(tx, &home, revision, &id)?;
     Ok(Publication {
         id,
         review_uid: review.into(),
@@ -200,6 +252,7 @@ pub(super) fn published(row: &rusqlite::Row<'_>) -> Result<PublishedMessage> {
     Ok(PublishedMessage {
         publication_id: row.get(9)?,
         author: notices::author(&stored).ok_or_else(|| damaged(10))?,
+        deleted: row.get("discarded")?,
         revision: draft(row)?,
     })
 }
@@ -214,7 +267,7 @@ pub(in crate::infrastructure) fn read(
 ) -> Result<Facts> {
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation,d.is_reply
+                d.git_source,d.payload,p.id,d.author,n.number,d.original_presentation,d.is_reply,d.discarded
          FROM publications p
          JOIN public_reviews n ON n.review=p.review
          JOIN published_versions v ON v.publication=p.id

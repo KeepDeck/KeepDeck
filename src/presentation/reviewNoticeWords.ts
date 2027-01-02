@@ -7,8 +7,18 @@ export function reviewTitle(number: number | undefined): string {
 export const reviewUnavailable = "Open the original working directory in Git to view this review.";
 export const reviewPublished = "New comments are available in KeepDeck.";
 
-export function reviewMailBody(number: number): string {
-  return reviewTitle(number) + " was published in KeepDeck.";
+export function reviewMailBody({ number, round, thread, message }: { number: number; round?: number; thread?: string; message?: string }): string {
+  const title = reviewTitle(number);
+  const intro = round === undefined
+    ? `${title} was published in KeepDeck.`
+    : thread === undefined ? `Open ${title}, round ${round}, in KeepDeck.`
+      : `You are asked about one discussion in ${title}, round ${round}, in KeepDeck. The link opens only that discussion. ` +
+        "Your published reply there is visible to everyone who can read the review.";
+  return message === undefined ? intro : `${intro}
+
+Message from the sender
+
+${message}`;
 }
 
 export function reviewLocation(path: GitName, side: string, lines: { start: number; end: number }) {

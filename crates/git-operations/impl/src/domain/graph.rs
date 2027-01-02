@@ -1,8 +1,8 @@
 //! History, search, changes and directory navigation share a graph version, but each has
 //! its own ordering, continuation and lifetime. IO stays in the handler.
 use super::wire::{
-    GitBranchTarget, GitCommitRange, GitCommitRequest, GitFileRequest, GitGraphPage, GitSearch,
-    GitTreeDirectory,
+    GitBranchTarget, GitCommitRange, GitCommitRequest, GitFileRequest, GitGraphPage, GitGraphRecord,
+    GitGraphSource, GitGraphWindowRequest, GitSearch, GitTreeDirectory,
 };
 use super::{Effect, Event, GitFailure, GitGraphRequest, Observed, Owed, Reply};
 use std::time::Duration;
@@ -60,6 +60,8 @@ struct Walk {
     // Retain the high-water mark across EOF, expiry and V -> W -> V.
     attempt: u64,
     page: Option<Page>,
+    archived: bool,
+    window: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +175,8 @@ impl Graph {
     pub(super) fn stop(&mut self, reason: GitFailure, effects: &mut Vec<Effect>) {
         self.history.stop(Stream::History, reason, effects);
         self.search.stop(Stream::Search, reason, effects);
+        self.history.drop_archive(GitGraphSource::History, reason, effects);
+        self.search.drop_archive(GitGraphSource::Search, reason, effects);
         self.summary.stop(Stream::Summary, reason, effects);
         self.query = None;
         self.tree.stop(Stream::Tree, reason, effects);
@@ -198,6 +202,7 @@ impl Graph {
         ask: u64,
         request: GitGraphRequest,
         listing: Listing,
+        record: Option<GitGraphRecord>,
         effects: &mut Vec<Effect>,
     ) {
         let stream = match &listing {
@@ -213,6 +218,11 @@ impl Graph {
             }
             Listing::Changes(_) => Stream::Changes,
         };
+        let archive = match stream {
+            Stream::History => Some(GitGraphSource::History),
+            Stream::Search => Some(GitGraphSource::Search),
+            _ => None,
+        };
         let current = self.version.as_ref() == Some(&request.version);
         let walk = self.walk(stream);
         let valid = match &request.next {
@@ -224,8 +234,15 @@ impl Graph {
             return;
         }
         let open = request.next.is_none();
+        if !open && walk.window.is_some() {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+            return;
+        }
         if open {
             walk.stop(stream, GitFailure::Stale, effects);
+            if let Some(source) = archive {
+                walk.drop_archive(source, GitFailure::Stale, effects);
+            }
             walk.attempt = request.attempt;
             if matches!(listing, Listing::Search(GitSearch::Clear)) {
                 self.query = None;
@@ -241,14 +258,21 @@ impl Graph {
                 ));
                 return;
             }
+            walk.archived = archive.is_some() && record.is_some();
         }
+        let record = if walk.archived { record } else { None };
         walk.page = Some(Page::Reading(ask));
         if stream == Stream::History {
             self.warming = false;
         }
         if let Listing::Search(query) = &listing {
             if open {
-                self.query = Some(query.clone());
+                let mut query = query.clone();
+                // The receipt opens the walk. Its token identifies later pages.
+                if let GitSearch::BranchSolo { after, .. } = &mut query {
+                    *after = None;
+                }
+                self.query = Some(query);
             }
         }
         if open && stream == Stream::Changes {
@@ -263,7 +287,50 @@ impl Graph {
             attempt: request.attempt,
             open,
             listing,
+            record,
         });
+    }
+
+    pub(super) fn window(
+        &mut self,
+        key: String,
+        ask: u64,
+        request: GitGraphWindowRequest,
+        effects: &mut Vec<Effect>,
+    ) {
+        let current = self.version.as_ref() == Some(&request.version);
+        let walk = self.archive_walk(request.source);
+        if !current || walk.attempt != request.attempt {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+        } else if !walk.archived {
+            effects.push(Effect::Answer(ask, Ok(Observed::Window(None))));
+        } else if walk.window.is_some() || matches!(walk.page, Some(Page::Reading(_))) {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Busy)));
+        } else {
+            walk.window = Some(ask);
+            effects.push(Effect::ReadGraphWindow {
+                key,
+                ask,
+                source: request.source,
+                index: request.index,
+            });
+        }
+    }
+
+    pub(super) fn finish_window(&mut self, source: GitGraphSource, ask: u64) -> bool {
+        let walk = self.archive_walk(source);
+        if walk.window != Some(ask) {
+            return false;
+        }
+        walk.window = None;
+        true
+    }
+
+    fn archive_walk(&mut self, source: GitGraphSource) -> &mut Walk {
+        match source {
+            GitGraphSource::History => &mut self.history,
+            GitGraphSource::Search => &mut self.search,
+        }
     }
 
     pub(super) fn reading(&mut self, stream: Stream, attempt: u64, ask: u64) -> bool {
@@ -278,6 +345,26 @@ impl Graph {
         result: Reply,
         effects: &mut Vec<Effect>,
     ) {
+        if let (
+            Stream::Search,
+            Some(GitSearch::BranchSolo { name, oid, .. }),
+            Ok(Observed::Page(page)),
+        ) = (stream, &self.query, &result)
+        {
+            if let Some(last) = page.rows.last() {
+                effects.push(Effect::RememberSoloPage {
+                    key: page.scope.clone(),
+                    name: name.clone(),
+                    tip: oid.clone(),
+                    end: last.oid.clone(),
+                    parent: page
+                        .next
+                        .as_ref()
+                        .and_then(|_| last.parents.first())
+                        .cloned(),
+                });
+            }
+        }
         if let Ok(Observed::Changes(page)) = &result {
             self.selection = Some((
                 page.selection.clone(),
@@ -341,6 +428,20 @@ impl Graph {
 }
 
 impl Walk {
+    fn drop_archive(
+        &mut self,
+        source: GitGraphSource,
+        reason: GitFailure,
+        effects: &mut Vec<Effect>,
+    ) {
+        if std::mem::take(&mut self.archived) {
+            effects.push(Effect::DropGraphArchive(source));
+        }
+        if let Some(ask) = self.window.take() {
+            effects.push(Effect::Answer(ask, Err(reason)));
+        }
+    }
+
     fn stop(&mut self, stream: Stream, reason: GitFailure, effects: &mut Vec<Effect>) {
         if let Some(page) = self.page.take() {
             effects.push(Effect::StopWalk(stream));
@@ -394,6 +495,7 @@ mod tests {
             1,
             request("old"),
             Listing::History,
+            None,
             &mut effects,
         );
         assert_eq!(graph.work("key", Owed::nothing()), expiry);
@@ -402,6 +504,7 @@ mod tests {
             2,
             request("v1"),
             Listing::History,
+            None,
             &mut effects,
         );
         assert_eq!(graph.work("key", Owed::nothing()), Owed::nothing());

@@ -51,7 +51,7 @@ export function createReviewMail(
       function accept(item: ReviewInbox["items"][number], mode: "history" | "unread") {
         if (!route.current()) return;
         const link = { workspace: address.workspace, review: item.review, publication: item.publication };
-        return manager()?.acceptReview(address.pane, route, item.id, link, reviewMailBody(item.number), mode);
+        return manager()?.acceptReview(address.pane, route, item.id, link, reviewMailBody(item), mode);
       }
       // Restore newest first, only into free slots. Pending mail can evict
       // history. A restored link never triggers another receipt.

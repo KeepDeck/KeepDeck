@@ -2,8 +2,8 @@ use super::anchors::{anchored, git, selection};
 use super::publication::{publish, published, receipt};
 use super::*;
 use keepdeck_discussions_api::{
-    GitComparisonKind, GitReviewBase, Review, ReviewItems, ReviewPage, ReviewRound, RoundChange,
-    RoundPreview, ThreadAction, ThreadStatus,
+    Closure, GitComparisonKind, GitReviewBase, Review, ReviewItems, ReviewPage, ReviewRound,
+    RoundChange, RoundPreview, ThreadAction, ThreadStatus,
 };
 
 #[test]
@@ -50,7 +50,7 @@ fn parallel_reviews_have_distinct_numbers_and_discovery_stops_at_the_work_bounda
     assert_eq!(items[0].number, 1);
 }
 
-fn history(root: &Draft, page: ReviewPage) -> Request {
+pub(super) fn history(root: &Draft, page: ReviewPage) -> Request {
     Request::Review {
         review_uid: root.message.review_uid.clone(),
         page,
@@ -198,7 +198,7 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
     assert_eq!(run(Subject::User, &missing, threads), Err(Failure::Denied));
 }
 
-fn assign(root: &Draft) -> Request {
+pub(super) fn assign(root: &Draft) -> Request {
     Request::Assign {
         current: round(root, 1),
         expected_epoch: None,
@@ -206,7 +206,7 @@ fn assign(root: &Draft) -> Request {
     }
 }
 
-fn assigned(result: Result<Reply, Failure>) -> String {
+pub(super) fn assigned(result: Result<Reply, Failure>) -> String {
     let Ok(Reply::Assignment(assignment)) = result else {
         panic!("{result:?}")
     };
@@ -214,7 +214,7 @@ fn assigned(result: Result<Reply, Failure>) -> String {
     assignment.epoch
 }
 
-fn transition(
+pub(super) fn transition(
     root: &Draft,
     number: u32,
     version: u32,
@@ -233,7 +233,7 @@ fn transition(
 }
 
 #[test]
-fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_it() {
+fn the_user_and_author_decide_on_the_same_ready_version() {
     use ThreadAction::*;
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -278,9 +278,30 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
         &revised(),
         publish(uid, "answer", &[&response]),
     ));
+    let threads = history(&root, ReviewPage::Threads { after: 0 });
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(rows),
+        ..
+    })) = run(Subject::User, &revised(), threads.clone())
+    else {
+        panic!()
+    };
     assert_eq!(
-        run(Subject::User, &revised(), step(2, 2, "accept", Accept)),
-        Err(Failure::Denied)
+        rows[0].root.author,
+        Author::Agent {
+            assignment_uuid: FIRST.into()
+        }
+    );
+    assert!(rows[0].can_decide);
+    assert_eq!(rows[0].version, 2);
+    let mut other = revised();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "other".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &other, step(2, 2, "accept", Accept)),
+        Err(Failure::Missing)
     );
     assert_eq!(
         run(agent(SECOND), &revised(), step(2, 2, "accept", Accept)),
@@ -309,21 +330,31 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
             explanation: "still fails".into(),
         },
     );
-    owner.change(3, None);
+    owner.change(2, None);
+    let revoked = step(
+        2,
+        2,
+        "revoked",
+        Return {
+            explanation: "access was revoked".into(),
+        },
+    );
     assert_eq!(
-        run(agent(FIRST), &revised(), back.clone()),
+        run(Subject::User, &revised(), revoked),
         Err(Failure::Denied)
     );
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, r| owner.run(&mut store, who, on(&revised(), r));
-    let Ok(Reply::Decision(d)) = run(agent(FIRST), back) else {
+    let Ok(Reply::Decision(d)) = run(Subject::User, back.clone()) else {
         panic!()
     };
+    assert_eq!(d.author, Author::User);
     assert_eq!(d.version, 3);
     assert_eq!(d.current, round(&root, 2));
+    assert_eq!(run(Subject::User, back), Ok(Reply::Decision(d)));
     assert_eq!(
-        run(agent(FIRST), step(2, 2, "return", Accept)),
+        run(Subject::User, step(2, 2, "return", Accept)),
         Err(Failure::Conflict)
     );
     assert_eq!(
@@ -332,17 +363,205 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
     );
     assert_eq!(run(agent(SECOND), step(2, 1, "ready2", Ready)), Ok(ready));
     run(agent(SECOND), step(2, 3, "ready3", Ready)).unwrap();
-    run(agent(FIRST), step(2, 4, "accept", Accept)).unwrap();
+    run(
+        Subject::User,
+        Request::Assign {
+            current: round(&root, 2),
+            expected_epoch: Some(epoch.clone()),
+            assignment_uuid: Some(FIRST.into()),
+        },
+    )
+    .unwrap();
+    let accepted = run(Subject::User, step(2, 4, "accept", Accept)).unwrap();
+    assert!(matches!(accepted, Reply::Decision(d) if d.author == Author::User && d.version == 5));
     assert_eq!(
         run(agent(SECOND), step(2, 5, "ready4", Ready)),
+        Err(Failure::Denied)
+    );
+    assert_eq!(
+        run(agent(SECOND), step(2, 5, "reopen", Reopen)),
+        Err(Failure::Denied)
+    );
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(rows),
+        ..
+    })) = run(Subject::User, threads)
+    else {
+        panic!()
+    };
+    assert_eq!(rows[0].closure, Some(Closure::Accepted));
+    assert!(rows[0].can_reopen);
+    run(agent(FIRST), step(2, 5, "reopen", Reopen)).unwrap();
+    assert_eq!(
+        run(Subject::User, step(2, 5, "reopen", Reopen)),
+        Err(Failure::Conflict)
+    );
+    super::storage::checked(&Connection::open(path).unwrap());
+}
+
+#[test]
+fn the_author_resolves_an_open_thread_and_the_user_can_reopen_it_without_code() {
+    use ThreadAction::*;
+    let dir = tempdir().unwrap();
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
+    let mut run = |who, t: &Target, r| owner.run(&mut store, who, on(t, r));
+    let root = draft(run(agent(FIRST), &git(), create(None, "root", "issue")));
+    let uid = &root.message.review_uid;
+    let other = draft(run(agent(FIRST), &git(), create(Some(uid), "other", "b")));
+    receipt(run(
+        agent(FIRST),
+        &git(),
+        publish(uid, "p", &[&root, &other]),
+    ));
+    let answer = draft(run(agent(SECOND), &git(), reply(&root, 1, "answer")));
+    receipt(run(agent(SECOND), &git(), publish(uid, "a", &[&answer])));
+    let stored = Target {
+        presentation: Presentation::Unavailable,
+        ..git()
+    };
+    let step = |n, v, k: &str, a| transition(&root, n, v, k, a, "");
+
+    // Nobody implements this review, and nobody but the author may close it.
+    for who in [agent(SECOND), Subject::User] {
+        assert_eq!(
+            run(who, &git(), step(1, 0, "close", Resolve)),
+            Err(Failure::Denied)
+        );
+    }
+    let closed = run(agent(FIRST), &git(), step(1, 0, "close", Resolve)).unwrap();
+    assert!(
+        matches!(&closed, Reply::Decision(d) if d.version == 1 && d.action == Resolve && d.author
+        == keepdeck_discussions_api::Author::Agent { assignment_uuid: FIRST.into() })
+    );
+    // A lost answer is given again. Another window has an old version.
+    assert_eq!(
+        run(agent(FIRST), &git(), step(1, 0, "close", Resolve)),
+        Ok(closed)
+    );
+    assert_eq!(
+        run(agent(FIRST), &git(), step(1, 0, "window", Resolve)),
+        Err(Failure::Conflict)
+    );
+    let threads = history(&root, ReviewPage::Threads { after: 0 });
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(rows),
+        ..
+    })) = run(agent(FIRST), &git(), threads)
+    else {
+        panic!()
+    };
+    assert_eq!(
+        rows.iter()
+            .map(|t| (
+                t.status,
+                t.closure,
+                t.can_resolve,
+                t.can_decide,
+                t.can_reopen
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (
+                ThreadStatus::Closed,
+                Some(Closure::Resolved),
+                false,
+                false,
+                true
+            ),
+            (ThreadStatus::Open, None, true, false, false)
+        ]
+    );
+
+    // Reopening judges no code and requires only the authorized checkout.
+    let reopened = run(Subject::User, &stored, step(1, 1, "reopen", Reopen)).unwrap();
+    assert!(matches!(&reopened, Reply::Decision(d) if d.author == Author::User && d.version == 2));
+    assert_eq!(
+        run(agent(FIRST), &stored, step(1, 2, "accept", Accept)),
+        Err(Failure::Invalid)
+    );
+    // A fix marked ready in the meantime is for the author to check.
+    let epoch = assigned(run(Subject::User, &git(), assign(&root)));
+    let ready = transition(&root, 1, 2, "ready", Ready, &epoch);
+    run(agent(SECOND), &git(), ready).unwrap();
+    assert_eq!(
+        run(agent(FIRST), &git(), step(1, 3, "late", Resolve)),
+        Err(Failure::Conflict)
+    );
+    run(agent(SECOND), &revised(), present(&root, 1, "r2", &epoch)).unwrap();
+    assert_eq!(
+        run(agent(FIRST), &stored, step(1, 3, "late", Resolve)),
         Err(Failure::Conflict)
     );
     assert_eq!(
-        run(Subject::User, step(2, 5, "reopen", Reopen)),
-        Err(Failure::Denied)
+        run(Subject::User, &stored, step(1, 1, "reopen", Reopen)),
+        Ok(reopened)
     );
-    run(agent(FIRST), step(2, 5, "reopen", Reopen)).unwrap();
-    super::storage::checked(&Connection::open(path).unwrap());
+    run(agent(FIRST), &stored, step(2, 3, "late", Resolve)).unwrap();
+    // The other way round: the thread was closed before the fix was ready.
+    let ready = transition(&root, 2, 3, "ready2", Ready, &epoch);
+    assert_eq!(
+        run(agent(SECOND), &revised(), ready),
+        Err(Failure::Conflict)
+    );
+    assert_eq!(
+        decided(run(agent(SECOND), &stored, decisions(&root))),
+        [Resolve, Reopen, Ready, Resolve]
+    );
+}
+
+#[test]
+fn an_old_acceptance_is_still_one_beside_a_closing_without_a_check() {
+    use ThreadAction::*;
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, r| owner.run(&mut store, who, on(&git(), r));
+    let root = draft(run(agent(FIRST), create(None, "a", "a")));
+    receipt(run(
+        agent(FIRST),
+        publish(&root.message.review_uid, "p", &[&root]),
+    ));
+    let epoch = assigned(run(Subject::User, assign(&root)));
+    let step = |v, k: &str, a| transition(&root, 1, v, k, a, &epoch);
+    run(agent(SECOND), step(0, "1", Ready)).unwrap();
+    run(agent(FIRST), step(1, "2", Accept)).unwrap();
+    drop(store);
+    let db = Connection::open(&path).unwrap();
+    restore_v17(&db);
+
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut run = |who, r| owner.run(&mut store, who, on(&git(), r));
+    run(agent(FIRST), step(2, "3", Reopen)).unwrap();
+    run(agent(FIRST), step(3, "4", Resolve)).unwrap();
+    assert_eq!(
+        decided(run(agent(SECOND), decisions(&root))),
+        [Ready, Accept, Reopen, Resolve]
+    );
+    super::storage::checked(&db);
+}
+
+fn decisions(root: &Draft) -> Request {
+    let thread_id = root.thread_id.clone();
+    history(
+        root,
+        ReviewPage::Decisions {
+            thread_id,
+            after: 0,
+        },
+    )
+}
+
+fn decided(answer: Result<Reply, Failure>) -> Vec<ThreadAction> {
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Decisions(rows),
+        ..
+    })) = answer
+    else {
+        panic!()
+    };
+    rows.into_iter().map(|d| d.action).collect()
 }
 
 fn round(root: &Draft, number: u32) -> ReviewRound {
@@ -352,7 +571,7 @@ fn round(root: &Draft, number: u32) -> ReviewRound {
     }
 }
 
-fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
+pub(super) fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     Request::Present {
         assignment_epoch: Some(epoch.into()),
         current: round(root, number),
@@ -361,7 +580,7 @@ fn present(root: &Draft, number: u32, key: &str, epoch: &str) -> Request {
     }
 }
 
-fn reply(root: &Draft, number: u32, key: &str) -> Request {
+pub(super) fn reply(root: &Draft, number: u32, key: &str) -> Request {
     Request::ReplyDraft {
         current: round(root, number),
         thread_id: root.thread_id.clone(),
@@ -370,7 +589,7 @@ fn reply(root: &Draft, number: u32, key: &str) -> Request {
     }
 }
 
-fn revised() -> Target {
+pub(super) fn revised() -> Target {
     Target {
         presentation: Presentation::Git {
             snapshot: "cd".repeat(32),
@@ -1161,4 +1380,225 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
         run(Subject::User, &current, read(&root)),
         Err(Failure::Missing)
     );
+}
+
+#[test]
+fn talk_reply_counts_survive_migration_and_stay_at_the_first_page_mark() {
+    use keepdeck_discussions_api::{Author, Given, Mark, Slice, Talk};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let root = draft(owner.run(
+        &mut store,
+        agent(FIRST),
+        on(&git(), create(None, "root", "note")),
+    ));
+    let uid = &root.message.review_uid;
+    receipt(owner.run(
+        &mut store,
+        agent(FIRST),
+        on(&git(), publish(uid, "root-public", &[&root])),
+    ));
+    let epoch = assigned(owner.run(&mut store, Subject::User, on(&git(), assign(&root))));
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(
+                &git(),
+                transition(&root, 1, 0, "ready", ThreadAction::Ready, &epoch),
+            ),
+        )
+        .unwrap();
+    let mut expected = Vec::new();
+    for i in 0..130 {
+        expected.push(draft(owner.run(
+            &mut store,
+            agent(SECOND),
+            on(&git(), reply(&root, 1, &format!("old-{i}"))),
+        )));
+    }
+    let publish_old = publish(
+        uid,
+        "old-public",
+        &expected.iter().rev().collect::<Vec<_>>(),
+    );
+    receipt(owner.run(&mut store, agent(SECOND), on(&git(), publish_old)));
+    let late = draft(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(&git(), reply(&root, 1, "late")),
+    ));
+    let discarded = draft(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(&git(), reply(&root, 1, "discarded")),
+    ));
+
+    let other = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&git(), create(Some(uid), "notice", "other thread")),
+    ));
+    let notice = receipt(owner.run(
+        &mut store,
+        Subject::User,
+        on(
+            &git(),
+            notices::send(
+                &other,
+                vec![Author::Agent {
+                    assignment_uuid: FIRST.into(),
+                }],
+            ),
+        ),
+    ));
+    let notice_replies: Vec<_> = (0..3)
+        .map(|i| {
+            draft(owner.run(
+                &mut store,
+                agent(SECOND),
+                on(&git(), reply(&other, 1, &format!("notice-{i}"))),
+            ))
+        })
+        .collect();
+    receipt(owner.run(
+        &mut store,
+        agent(SECOND),
+        on(
+            &git(),
+            publish(
+                uid,
+                "notice-replies",
+                &notice_replies.iter().collect::<Vec<_>>(),
+            ),
+        ),
+    ));
+
+    drop(store);
+    restore_v15(&Connection::open(&path).unwrap());
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let read = |store: &mut Store<Owner>, slice, after, until, room| {
+        let Reply::Talk(talk) = owner
+            .run(
+                store,
+                agent(FIRST),
+                on(
+                    &git(),
+                    Request::Talk {
+                        review_uid: uid.clone(),
+                        slice,
+                        after,
+                        until,
+                        room,
+                    },
+                ),
+            )
+            .unwrap()
+        else {
+            panic!("expected published discussion");
+        };
+        talk
+    };
+    let opened = read(
+        &mut store,
+        Slice::Publication {
+            publication_id: notice.id,
+        },
+        Given::default(),
+        None,
+        4096,
+    );
+    assert!(!opened.more);
+    assert_eq!(opened.messages.len(), 1);
+    let item = &opened.messages[0];
+    assert_eq!(item.message.revision, other);
+    assert_eq!(item.replies, 3);
+    assert_eq!(opened.mark.message, item.at.message);
+
+    let updates = |store: &mut Store<Owner>, seen: Mark| {
+        read(
+            store,
+            Slice::Since(seen),
+            Given {
+                message: seen.message,
+                decision: seen.decision,
+            },
+            None,
+            4096,
+        )
+    };
+    let received = updates(&mut store, opened.mark);
+    assert!(!received.more);
+    assert_eq!(
+        received
+            .messages
+            .iter()
+            .map(|said| &said.message.revision)
+            .collect::<Vec<_>>(),
+        notice_replies.iter().collect::<Vec<_>>(),
+    );
+    let next = updates(&mut store, received.mark);
+    assert!(!next.more);
+    assert!(next.messages.is_empty());
+
+    let thread = || Slice::Thread {
+        thread_id: root.thread_id.clone(),
+    };
+    let Talk {
+        messages,
+        mark,
+        more: true,
+        ..
+    } = read(&mut store, thread(), Given::default(), None, 4096)
+    else {
+        panic!("expected a continuation");
+    };
+    assert_eq!(messages.len(), 128);
+    assert_eq!(messages[0].message.revision, root);
+    for (said, written) in messages[1..].iter().zip(expected.iter().rev()) {
+        assert_eq!(&said.message.revision, written);
+    }
+    assert!(messages.iter().all(|said| said.replies == 130
+        && said.status == ThreadStatus::Ready
+        && said.version == 1));
+
+    owner
+        .run(
+            &mut store,
+            agent(SECOND),
+            on(
+                &git(),
+                Request::DiscardDraft {
+                    message: discarded.message,
+                    expected_version: discarded.version,
+                },
+            ),
+        )
+        .unwrap();
+    let before_publish = read(&mut store, thread(), Given::default(), None, 1);
+    assert_eq!(before_publish.messages[0].replies, 130);
+    let send = on(&git(), publish(uid, "late-public", &[&late]));
+    let saved = receipt(owner.run(&mut store, agent(SECOND), send.clone()));
+    assert_eq!(receipt(owner.run(&mut store, agent(SECOND), send)), saved);
+
+    let after = messages.last().unwrap().at;
+    let tail = read(&mut store, thread(), after, Some(mark), 4096);
+    assert!(!tail.more);
+    assert_eq!(tail.mark, mark);
+    assert_eq!(tail.messages.len(), 3);
+    for (said, written) in tail.messages.iter().zip(expected[..3].iter().rev()) {
+        assert_eq!(&said.message.revision, written);
+        assert_eq!(said.replies, 130);
+    }
+
+    drop(store);
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let now = read(&mut store, thread(), after, None, 4096);
+    assert!(!now.more);
+    assert_eq!(now.messages.len(), 4);
+    assert_eq!(now.messages.last().unwrap().message.revision, late);
+    assert!(now.messages.iter().all(|said| said.replies == 131));
 }

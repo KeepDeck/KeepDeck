@@ -148,8 +148,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   const branch = useSyncExternalStore(graph.branch.subscribe, graph.branch.getSnapshot);
   const range = search?.mode === "tagRange" || search?.mode === "branchRange" ? search : undefined;
+  const solo = search?.mode === "branchSolo";
   const locating = search?.mode === "tip" || search?.mode === "sha";
-  const holdingDetails = (!!range && range.loading && range.revision === undefined)
+  const holdingDetails = !!search?.revalidating || ((!!range || solo) && !!search?.loading && search.revision === undefined)
     || (!range && !!replacing && !!selectedOid && !selected)
     || (locating && search.loading && search.revision === undefined);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -306,6 +307,17 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
     leaveComparison();
     graph.history.select(row);
   }
+  function soloAction(item: GitItem) {
+    if (!("oid" in item && "name" in item) || !canBrowse || navigationBusy || preview.hasDrafts() || !graph.canSolo(item.name)) return;
+    const { name } = item;
+    return () => {
+      enterBody();
+      setBranchReview(undefined);
+      integration.close();
+      leaveComparison();
+      graph.openSolo(name);
+    };
+  }
   function activate(item: NavigationItem, targetOnly = false) {
     integration.close();
     setForm(undefined);
@@ -318,14 +330,14 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
       else graph.openTip(item.commit);
     } else if (!("remote" in item) && !item.standalone) session.select(item.teamId);
   }
-  async function copy(value: string) {
+  const copy = useCallback(async (value: string) => {
     setCopyFailed(false);
     try {
       await clipboard.writeText(value);
     } catch {
       setCopyFailed(true);
     }
-  }
+  }, [clipboard]);
   const source = file?.source;
   const rangeFile = source?.kind === "commit" && source.rangeRevision !== undefined;
   const expiredRangeFile = rangeFile && file?.failure === "stale";
@@ -555,11 +567,11 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             integration.close();
             return;
           }
-          if (!drawer && !file && !rebinding && !selected && !range && !locating) return;
+          if (!drawer && !file && !rebinding && !selected && !range && !solo && !locating) return;
           event.stopPropagation();
           if (drawer) dismissDrawer();
           else if (file || rebinding) preview.close();
-          else if (range && selected) graph.history.select(null);
+          else if ((range || solo) && selected) graph.history.select(null);
           else if (range?.mode === "branchRange" && graph.getInput().text) graph.find("");
           else graph.workingTree();
         }
@@ -747,7 +759,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
         {snapshot ? reviewingBranch && reviewIdentity ? (
           <BranchReview key={reviewIdentity} identity={reviewIdentity} memory={reviewMemory} git={git} graph={graph}
             checkout={reviewInputCheckout(workspace.id, scope?.checkoutId, reviewIdentity)}
-            snapshot={snapshot} branch={branch} panes={workspace.panes} copy={copy} invalidate={session.invalidate}
+            snapshot={snapshot} branch={branch} panes={workspace.panes} teams={workspace.teams} changes={assignmentChanges}
+            copy={copy} invalidate={session.invalidate}
             back={closeBranchReview} />
         ) : (
           <div key={targetOf(facts, teamId)} className="kdg-body" onPointerDownCapture={enterBody}
@@ -850,7 +863,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
                   </header>}
-                  <CommitFiles key={JSON.stringify([graph.generation, selected.oid, choice && comparison?.attempt])} choice={choice}
+                  <CommitFiles key={JSON.stringify([solo ? "solo" : "history", solo ? search.revision : graph.generation,
+                    selected.oid, choice && comparison?.attempt])} choice={choice} generation={solo ? graph.generation : undefined}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
                     session={session} resume={preview.commitLocation()} dismissResume={preview.close}
                     browser={browser && !browser.visiting ? browser : undefined}
@@ -945,6 +959,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             left, version: snapshot.version,
             base: head && head.kind !== "unborn" && scope?.extent === "checkout" && !reviewing
               ? oid => showBranch({ kind: "commit", oid }) : undefined,
+            solo: soloAction(menu.item),
             pin: oid => setPinned({ key: graphKey, oid }),
             show: choice => {
               enterBody();

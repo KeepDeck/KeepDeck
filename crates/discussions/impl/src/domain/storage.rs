@@ -12,12 +12,19 @@ pub(crate) const DEFAULT_LIMITS: StorageLimits = StorageLimits {
 pub(crate) const MIB: u64 = 1024 * 1024;
 pub(crate) const MAX_SERIALIZED: usize = 256 * 1024;
 pub(crate) const MAX_BODY: usize = 64 * 1024;
+pub(crate) const MAX_RECIPIENTS: usize = 256;
 const RESERVE_PERCENT: u64 = 10;
 const WARNING_PERCENT: u64 = 80;
 
-/// Applied only to new writes. A pre-limit receipt must still replay.
-pub(crate) fn bounded(request: &Request) -> bool {
+/// Bound request data before allocation. Legacy publications still replay.
+pub fn bounded(request: &Request) -> bool {
     const KEY: usize = 1024;
+    const NOTIFICATION_MESSAGE: usize = 4096;
+    let message_fits = |message: &Option<String>| {
+        message
+            .as_ref()
+            .is_none_or(|text| text.len() <= NOTIFICATION_MESSAGE)
+    };
     match request {
         Request::Create { key, body, .. }
         | Request::Edit { key, body, .. }
@@ -36,8 +43,20 @@ pub(crate) fn bounded(request: &Request) -> bool {
             key,
             selected,
             recipients,
+            message,
             ..
-        } => key.len() <= KEY && selected.len() <= 1024 && recipients.len() <= 256,
+        } => {
+            key.len() <= KEY
+                && selected.len() <= 1024
+                && recipients.len() <= MAX_RECIPIENTS
+                && message_fits(message)
+        }
+        Request::Notify {
+            key,
+            recipients,
+            message,
+            ..
+        } => key.len() <= KEY && recipients.len() <= MAX_RECIPIENTS && message_fits(message),
         _ => true,
     }
 }

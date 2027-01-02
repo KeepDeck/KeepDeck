@@ -23,6 +23,7 @@ interface SharedProps {
 
 interface Props extends SharedProps {
   row: GitGraphRow;
+  generation?: number;
   choice?: GitRangeChoice;
   resume?: CommitLocation;
   dismissResume?(): void;
@@ -59,8 +60,8 @@ type ListProps = Omit<Props, "row"> & { oid: string; parent?: string | null; mer
 
 function SelectionFiles(props: ListProps) {
   const [attempt, setAttempt] = useState(0);
-  const { scope, version, oid, parent, choice, navigation } = props;
-  const key = JSON.stringify([scope, version, oid, parent, choice, attempt]);
+  const { scope, version, oid, parent, choice, navigation, generation } = props;
+  const key = JSON.stringify([scope, version, oid, parent, choice, generation, attempt]);
   return <FileList {...props} key={key} retry={() => {
     navigation?.close();
     setAttempt(n => n + 1);
@@ -231,8 +232,8 @@ export function RangeFiles(props: SharedProps & { choice: Extract<GitRangeChoice
   return <SelectionFiles {...props} oid={props.choice.right} />;
 }
 
-// The panel keys this component by graph generation and commit. A WIP
-// refresh keeps the chosen parent, while a new range starts at the top.
+// The panel keeps the parent picker mounted across a confirmed Solo refresh.
+// File lists still reopen for each graph generation.
 export function CommitFiles({ row: { oid, parents }, ...props }: Props) {
   const saved = props.resume?.oid === oid && !props.choice ? props.resume.parent : undefined;
   const [parent, setParent] = useState<string | null>(props.browser?.parent ??

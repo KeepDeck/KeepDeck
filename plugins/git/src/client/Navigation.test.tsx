@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerName, pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -2356,23 +2357,48 @@ it("offers only free local branches from the worktree header and reviews the sel
   const commit = "b".repeat(40);
   const { planWorktree, confirm, worktrees, changed } = await client([
     ref("refs/heads/topic"), ref("refs/heads/taken"), ref("refs/remotes/origin/free"),
-    { ...ref("refs/heads/free"), oid: commit, commit },
+    { ...ref("refs/heads/free/with-a-long-name-for-the-narrow-worktree-form"), oid: commit, commit },
+    { ...ref("refs/heads/other"), oid: commit, commit },
   ], [], [{ ...linked, branch: "taken", locked: true }]);
   act(() => present(host.querySelector<HTMLButtonElement>('[data-create="worktree"]'), "create worktree").click());
   act(() => worktreeButton("Existing").click());
   await act(async () => worktreeButton("Choose parent").click());
   worktreeField("Directory name", "copy");
   expect(worktreeButton("Review").disabled).toBe(true);
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-worktree-form select"), "existing branch");
-  expect([...select.options].map(option => option.value)).toEqual(["", "free"]);
-  act(() => { select.value = "free"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const dropdown = present(pickerNamed("Existing branch", host), "existing branch dropdown");
+  expect(pickerName(dropdown)).toBe("Existing branch: Choose a free local branch");
+  act(() => dropdown.click());
+  expect([...document.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
+    "Choose a free local branch", "free/with-a-long-name-for-the-narrow-worktree-form", "other",
+  ]);
+  key(present(document.activeElement, "initial branch option"), "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("free/with-a-long-name-for-the-narrow-worktree-form");
+  const keyboardSelected = document.activeElement;
+  act(() => present(
+    keyboardSelected instanceof HTMLElement ? keyboardSelected : null,
+    "keyboard-selected branch",
+  ).click());
   expect(host.querySelector(".kdg-worktree-form code")?.textContent).toBe(commit);
   await act(async () => worktreeButton("Review").click());
   expect(planWorktree).toHaveBeenCalledExactlyOnceWith("scope", "status",
-    { kind: "create", branch: "free", newBranch: false, commit, path: "/parent/copy" });
+    { kind: "create", branch: "free/with-a-long-name-for-the-narrow-worktree-form", newBranch: false, commit, path: "/parent/copy" });
   expect(confirm()).not.toBeNull();
+  act(() => dropdown.click());
+  key(present(document.activeElement, "selected branch option"), "ArrowDown");
+  expect(document.activeElement?.textContent).toBe("other");
+  const replacement = document.activeElement;
+  act(() => present(
+    replacement instanceof HTMLElement ? replacement : null,
+    "replacement branch",
+  ).click());
+  expect(confirm()).toBeNull();
+  await act(async () => worktreeButton("Review").click());
+  expect(planWorktree).toHaveBeenLastCalledWith("scope", "status",
+    { kind: "create", branch: "other", newBranch: false, commit, path: "/parent/copy" });
   worktrees.mockResolvedValueOnce({ ok: true, value: [
-    { ...linked, branch: "taken" }, { ...linked, id: "another", path: "/another", branch: "free" },
+    { ...linked, branch: "taken" },
+    { ...linked, id: "another", path: "/another", branch: "free/with-a-long-name-for-the-narrow-worktree-form" },
+    { ...linked, id: "third", path: "/third", branch: "other" },
   ] });
   await act(async () => changed());
   expect(confirm()).toBeNull();
@@ -2472,16 +2498,18 @@ function setupButton(label: string) {
     .find(button => button.textContent === label), label);
 }
 
+function assignedFolders() {
+  act(() => present(pickerNamed("Assigned folder", host), "assigned folders").click());
+  return [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Assigned folder"] [role="option"]')];
+}
+
 it("opens only an assigned root and never initializes the previous folder", async () => {
   const setup = { cwd: "/root", run: vi.fn(), close: vi.fn() };
   const { discover } = await client([], [], [], undefined, setup);
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
-  expect([...select.options].map(option => option.value)).toEqual(["", "one"]);
   expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/root");
-  act(() => {
-    select.value = "one";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const folders = assignedFolders();
+  expect(folders.map(option => option.textContent)).toEqual(["Project", "First"]);
+  act(() => folders[1].click());
   expect(host.querySelector(".kdg-setup bdi")?.textContent).toBe("/team");
   expect(host.querySelector(".kdg-setup")?.textContent).not.toContain("Init");
   await act(async () => setupButton("Open").click());
@@ -2530,18 +2558,18 @@ it("waits for the clone result after cancel and does not repeat a partial instal
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, url);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
+  const choices = assignedFolders();
+  act(() => present(choices.find(folder => folder.textContent === "Project"), "Project").click());
   act(() => setupButton("Clone here").click());
   expect(run.mock.calls[0][0]).toEqual({ kind: "clone", url });
   act(() => setupButton("Cancel").click());
   expect(run.mock.calls[0][2].aborted).toBe(true);
+  expect(pickerNamed("Assigned folder", host)?.disabled).toBe(true);
   expect(setupButton("Open").disabled).toBe(true);
   await act(async () => finish({ ok: true, value: "partial" }));
   expect(host.querySelector(".kdg-setup")?.textContent).toContain("Inspect the folder");
-  const select = present(host.querySelector<HTMLSelectElement>(".kdg-setup select"), "assigned folders");
-  act(() => {
-    select.value = "one";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  const folders = assignedFolders();
+  act(() => present(folders.find(folder => folder.textContent === "First"), "First").click());
   expect(host.querySelector(".kdg-setup > bdi")?.textContent).toBe("/team");
   expect(host.querySelector(".kdg-setup [role=status] bdi")?.textContent).toBe("/root");
   expect(host.querySelector("[data-git-setup]")).toBeNull();
@@ -2802,14 +2830,20 @@ it("checks a saved point against the current checkout before offering to restore
   expect(startPlan).not.toHaveBeenCalled();
 });
 
+function mainlineParents() {
+  act(() => present(pickerNamed("Mainline parent", host), "mainline").click());
+  return [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Mainline parent"] [role="option"]')];
+}
+
 it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previewing %s", async label => {
   const parent = "b".repeat(40);
   const { openCommit, confirm, plan, startPlan } = await commitAction(label, ["a".repeat(40), parent]);
   await openCommit();
   expect(plan).not.toHaveBeenCalled();
   expect(confirm()).toBeNull();
-  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
-  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const parents = mainlineParents();
+  expect(parents.map(option => option.textContent)).toEqual(["Choose a parent", "1 · aaaaaaaaaaaa", "2 · bbbbbbbbbbbb"]);
+  await act(async () => parents[2].click());
   const kind = label === "Revert" ? "revert" : "cherryPick";
   expect(plan).toHaveBeenCalledExactlyOnceWith("scope", "status", kind, "d".repeat(40), null, undefined, parent);
   expect(host.querySelector(".kdg-integration")?.textContent).toContain("topic cccccccccc");
@@ -2820,12 +2854,13 @@ it.each(["Cherry-pick", "Revert"])("selects the exact merge parent before previe
 
 it("hides the copy action when worktree creation is unavailable for a dirty merge cherry-pick", () => {
   const start = vi.fn();
-  act(() => root.render(<IntegrationPreview busy={false} close={vi.fn()} start={start} edit={vi.fn()} replan={vi.fn()}
+  act(() => root.render(<IntegrationPreview busy close={vi.fn()} start={start} edit={vi.fn()} replan={vi.fn()}
     preview={{ pending: false, result: { ok: false, error: "operationDirty" },
       target: { kind: "cherryPick", oid: "d".repeat(40), reference: null,
         parents: ["a".repeat(40), "b".repeat(40)], mainline: "b".repeat(40) } }} />));
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("Local edits");
   expect(host.textContent).not.toContain("Create separate worktree");
+  expect(pickerNamed("Mainline parent", host)?.disabled).toBe(true);
   expect(host.textContent).not.toContain("Preview only");
   expect(host.querySelector("[data-git-plan]")).toBeNull();
   expect(start).not.toHaveBeenCalled();
@@ -2836,8 +2871,8 @@ it.each(["operationDirty", "operationUnsupported"] as const)("offers a copy for 
   const { openCommit, confirm, plan, startPlan } = await commitAction("Cherry-pick", ["a".repeat(40), parent]);
   plan.mockResolvedValueOnce({ ok: false, error });
   await openCommit();
-  const select = present(host.querySelector<HTMLSelectElement>('[aria-label="Mainline parent"]'), "mainline");
-  await act(async () => { select.value = parent; select.dispatchEvent(new Event("change", { bubbles: true })); });
+  const parents = mainlineParents();
+  await act(async () => parents[2].click());
   expect(confirm()).toBeNull();
   expect(host.textContent).not.toContain("Preview only");
   expect(host.textContent?.includes("Create separate worktree")).toBe(error === "operationDirty");
