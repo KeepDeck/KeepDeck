@@ -340,7 +340,7 @@ describe("the deck's boot snapshot and saved revisions", () => {
   it("recovers a failed close on restart and waits for a new close to be saved", async () => {
     vi.useFakeTimers();
     const record = JSON.stringify({
-      e: "record", v: 1, projectId: "ws-1",
+      e: "record", v: 2, projectId: "ws-1",
       record: { agent: "claude", sessionId: "history", state: "closed", cwd: "/repo", boundAt: "1", endedAt: "2" },
     });
     const lines = [record];

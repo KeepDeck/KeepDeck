@@ -386,6 +386,12 @@ fn compose<R: tauri::Runtime>(
         .on_window_event(window_frame::on_window_event)
         .setup(move |app| {
             shell(app)?;
+            // Stored data of the version before, after `shell` has adopted
+            // what a legacy install left and before anything reads it. One
+            // that cannot be moved stops the start: the app never goes on as
+            // if the data were not there.
+            project_roots::run()?;
+            journal::upgrade()?;
             // The window's machine, before anything that needs the window:
             // it builds the window once setup is over.
             window_frame::start(app, screens, page, waits.window_quiet)?;

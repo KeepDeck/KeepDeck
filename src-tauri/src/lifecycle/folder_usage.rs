@@ -16,6 +16,7 @@ use keepdeck_lifecycle::domain::{
         State,
     },
     model::{Refusal, SessionKey},
+    session_history::JOURNAL_VERSION,
     world::ProjectFolder,
 };
 use std::{
@@ -66,7 +67,7 @@ fn journal_paths(
         let Ok(start) = serde_json::from_str::<StoredStart>(&line) else {
             continue;
         };
-        if start.v != 1
+        if start.v != JOURNAL_VERSION
             || !matches!(start.e.as_str(), "bound" | "record")
             || project.is_some_and(|id| id != &start.project_id)
         {

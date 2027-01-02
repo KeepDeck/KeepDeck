@@ -92,30 +92,31 @@ export function handleFromHit(hit: {
 /** A session id belongs to one agent's store within a project. */
 export type JournalRecords = Record<string, SessionRecord[]>;
 
-type SessionChange = { v: 1; projectId: string; sessionId: string } & (
+type SessionChange = { v: 2; projectId: string; sessionId: string } & (
   | { e: "sealed"; title?: string; at: string }
   | { e: "deleted"; at: string }
   | ({ e: "ran" } & Ran)
 );
 
-/** Early v1 lines omitted the agent on changes to an existing record.
- * Only the file reader accepts those. Every new change names its agent. */
+/** Early lines omitted the agent on changes to an existing record, and keep
+ * doing so once the host has upgraded them. Only the file reader accepts
+ * those. Every new change names its agent. */
 export type JournalLine = Exclude<JournalEvent, SessionChange> | (SessionChange & { agent?: AgentType });
 
 export type JournalEvent =
   | {
       e: "bound";
-      v: 1;
+      v: 2;
       projectId: string;
       record: SessionRecordBase & { paneId: string };
     }
   | (SessionChange & { agent: AgentType })
-  | { e: "projectDeleted"; v: 1; projectId: string; at: string }
-  | { e: "projectClosing"; v: 1; projectId: string; at: string }
+  | { e: "projectDeleted"; v: 2; projectId: string; at: string }
+  | { e: "projectClosing"; v: 2; projectId: string; at: string }
   /** A full record verbatim — written ONLY by compaction, which rewrites the
    * log as the folded state (a closed record can't be expressed as
    * bound+sealed: its `paneId` is gone). */
-  | { e: "record"; v: 1; projectId: string; record: SessionRecord };
+  | { e: "record"; v: 2; projectId: string; record: SessionRecord };
 
 /**
  * The journal slice of deck state: the folded records plus the outbox —
@@ -343,7 +344,7 @@ export function hydrateJournalSlice(
     if (!liveProjectIds.has(projectId)) continue;
     records[projectId] = list.map((r) => {
       if (r.state !== "live") return r;
-      events.push({ e: "sealed", v: 1, projectId, agent: r.agent, sessionId: r.sessionId, at });
+      events.push({ e: "sealed", v: 2, projectId, agent: r.agent, sessionId: r.sessionId, at });
       const { paneId: _pane, ...base } = r;
       return { ...base, state: "closed", endedAt: at };
     });
@@ -362,7 +363,7 @@ export function hydrateJournalSlice(
  * rewritten log folds back to exactly these records. */
 export function snapshotJournal(records: JournalRecords): JournalEvent[] {
   return Object.entries(records).flatMap(([projectId, list]) =>
-    list.map((record): JournalEvent => ({ e: "record", v: 1, projectId, record })),
+    list.map((record): JournalEvent => ({ e: "record", v: 2, projectId, record })),
   );
 }
 

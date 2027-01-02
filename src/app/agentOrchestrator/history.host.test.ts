@@ -89,7 +89,7 @@ describe("a recorded conversation continued, on the host", () => {
       }));
       const source = record({ cwd: original });
       writeFileSync(join(host().home, "journal.jsonl"), JSON.stringify({
-        v: 1, e: "record", wsId: projectId,
+        v: 2, e: "record", projectId,
         record: { ...source, branch: "review", teamId: team, state: "closed", boundAt: "1", endedAt: "2" },
       }) + "\n");
       const path = ".stub/config";

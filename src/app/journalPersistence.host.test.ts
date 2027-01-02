@@ -12,7 +12,7 @@ describe("closing a project's session journal", () => {
   let deck: Deck | undefined;
   afterEach(() => deck?.dispose());
 
-  it("cleans a short old journal and a newly closed project while its other histories survive relaunch", async () => {
+  it("upgrades a short old journal, cleans it and a newly closed project, and keeps the other histories across relaunches", async () => {
     const h = host();
     const journal = join(h.home, "journal.jsonl");
     const file = join(h.home, "deck.json");
@@ -26,6 +26,7 @@ describe("closing a project's session journal", () => {
     const archived = record("ws-archived", "archived-session");
     const orphan = record("ws-unconfirmed", "unconfirmed-session");
     const closing = record("ws-closing", "closing-session");
+    const upgraded = (line: string) => line.replace('"v":1,"wsId"', '"v":2,"projectId"');
     const old = JSON.stringify({
       e: "record", v: 1, wsId: "ws-old",
       record: {
@@ -34,18 +35,23 @@ describe("closing a project's session journal", () => {
       },
     }) + "\n";
     const deleted = JSON.stringify({ e: "wsDeleted", v: 1, wsId: "ws-old", at }) + "\n";
-    writeFileSync(journal, old + active + archived + closing + deleted + orphan);
-    writeFileSync(file, JSON.stringify({
-      version: DECK_STATE_VERSION, minVersion: 19, activeId: "ws-active",
-      projects: [
-        { id: "ws-active", name: "Active", worktreeBaseDir: null, folders: [{ id: "root", path: h.work }], panes: [] },
-        { id: "ws-archived", name: "Archived", worktreeBaseDir: null, folders: [], panes: [], archived: { at, phase: "archived" } },
-        { id: "ws-closing", name: "Closing", worktreeBaseDir: null, folders: [], panes: [] },
-      ],
-    }));
+    // The app upgrades the journal as it launches, so the old one is there first.
+    await h.relaunch("quit", () => {
+      writeFileSync(journal, old + active + archived + closing + deleted + orphan);
+      writeFileSync(file, JSON.stringify({
+        version: DECK_STATE_VERSION, minVersion: 19, activeId: "ws-active",
+        projects: [
+          { id: "ws-active", name: "Active", worktreeBaseDir: null, folders: [{ id: "root", path: h.work }], panes: [] },
+          { id: "ws-archived", name: "Archived", worktreeBaseDir: null, folders: [], panes: [], archived: { at, phase: "archived" } },
+          { id: "ws-closing", name: "Closing", worktreeBaseDir: null, folders: [], panes: [] },
+        ],
+      }));
+    });
+    const kept = [active, archived, orphan].map(upgraded);
 
     const first = deck = await startDeck(h);
-    await h.until("old closed project is removed from the file", () => text() === active + archived + closing + orphan);
+    await h.until("old closed project is removed from the file", () =>
+      text() === [active, archived, closing, orphan].map(upgraded).join(""));
     const project = first.runtime.deckStore.getSnapshot().projects.find(({ id }) => id === "ws-closing");
     if (!project) throw new Error("Missing project to close");
     const consent = await first.consentFor({
@@ -56,13 +62,13 @@ describe("closing a project's session journal", () => {
     expect(await first.runtime.orchestrator.close({ kind: "project", project, consent })).toMatchObject({ kind: "accepted" });
     await save.caught;
     expect(readFileSync(file, "utf8")).toContain('"id":"ws-closing"');
-    expect(text()).toContain(closing + orphan);
+    expect(text()).toContain(upgraded(closing) + upgraded(orphan));
     expect(text()).toContain('"projectClosing"');
     save.release();
     await prune.caught;
     expect(await first.runtime.folderUsage(first.project(), "root")).toMatchObject({ kind: "unknown" });
     prune.release();
-    await h.until("only preserved rows remain", () => text() === active + archived + orphan);
+    await h.until("only preserved rows remain", () => text() === kept.join(""));
     await h.until("folder usage can confirm the surviving journal", async () =>
       (await first.runtime.folderUsage(first.project(), "root")).kind === "inUse");
     await first.deckSaved();
@@ -77,6 +83,6 @@ describe("closing a project's session journal", () => {
         records["ws-archived"]?.[0]?.sessionId === "archived-session";
     });
     expect(second.runtime.deckStore.getSnapshot().journal.records["ws-closing"]).toBeUndefined();
-    expect(text()).toBe(active + archived + orphan);
+    expect(text()).toBe(kept.join(""));
   });
 });

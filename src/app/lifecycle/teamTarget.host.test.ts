@@ -56,14 +56,14 @@ describe("team target", () => {
       }],
     }));
     const closed = (projectId: string, sessionId: string, teamId?: string, cwd = kernel) => JSON.stringify({
-      v: 1, e: "record", wsId: projectId,
+      v: 2, e: "record", projectId,
       record: { agent: STUB_AGENT, sessionId, cwd, teamId, state: "closed", boundAt: "1", endedAt: "2" },
     });
     const rebound = JSON.stringify({
-      v: 1, e: "bound", wsId: "ws-1",
+      v: 2, e: "bound", projectId: "ws-1",
       record: { agent: STUB_AGENT, sessionId: "lead", paneId: "pane-closed", cwd: alias, teamId: team, boundAt: "3" },
     });
-    const sealed = JSON.stringify({ v: 1, e: "sealed", wsId: "ws-1", agent: STUB_AGENT, sessionId: "lead", at: "4" });
+    const sealed = JSON.stringify({ v: 2, e: "sealed", projectId: "ws-1", agent: STUB_AGENT, sessionId: "lead", at: "4" });
     writeFileSync(journal, [
       closed("ws-1", "lead", "team-prior", alias),
       closed("ws-1", "legacy"),
@@ -374,7 +374,7 @@ describe("team target", () => {
     }));
     const journal = join(h.home, "journal.jsonl");
     writeFileSync(journal, JSON.stringify({
-      v: 1, e: "bound", wsId: projectId,
+      v: 2, e: "bound", projectId,
       record: { agent: STUB_AGENT, sessionId, paneId: "pane-old", cwd: kernel, teamId: old, boundAt: "1" },
     }) + "\n");
 

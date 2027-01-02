@@ -34,7 +34,7 @@ const T = "2026-07-18T10:00:00.000Z";
 const storedLine = (projectId: string, sessionId: string, agent = "claude", cwd = "/repo"): string =>
   encodeJournalEvent({
     e: "bound",
-    v: 1,
+    v: 2,
     projectId,
     record: {
       agent,
@@ -275,7 +275,7 @@ describe("useJournalPersistence", () => {
   });
 
   it("says what the file held, whatever this run binds beside it", async () => {
-    const foreign = JSON.stringify({ e: "moved", v: 1, projectId: "ws-1" });
+    const foreign = JSON.stringify({ e: "moved", v: 2, projectId: "ws-1" });
     ipc.loadJournal.mockResolvedValue([storedLine("ws-ghost", "s-orphan"), "{torn", foreign]);
     await mount({ restoring: false, frozen: false });
     const read = await journalPersistence.read;
@@ -293,7 +293,7 @@ describe("useJournalPersistence", () => {
   describe("what a conversation last ran on", () => {
     const alpha = { id: "alpha", effort: "high" };
     const said = (choice: ModelChoice) =>
-      JSON.stringify({ e: "ran", v: 1, projectId: "ws-1", sessionId: "s-old", choice, at: T });
+      JSON.stringify({ e: "ran", v: 2, projectId: "ws-1", sessionId: "s-old", choice, at: T });
     const stored = () => [storedLine("ws-1", "s-old"), said(alpha)];
 
     it("waits for the file, and is known before the deck has taken it", async () => {
@@ -372,7 +372,7 @@ describe("useJournalPersistence", () => {
   });
 
   it("keeps both agents' paths and their own changes through compaction and reload", async () => {
-    const key = { v: 1, projectId: "ws-1", sessionId: "shared", at: T } as const;
+    const key = { v: 2, projectId: "ws-1", sessionId: "shared", at: T } as const;
     await restoreHistory([
       ...history,
       encodeJournalEvent({ ...key, e: "ran", agent: "codex", choice: { id: "alpha" } }),
@@ -404,8 +404,8 @@ describe("useJournalPersistence", () => {
 
   it.each([
     ["torn", "{torn"],
-    ["foreign", '{"v":2,"e":"bound","projectId":"ws-1"}'],
-    ["ambiguous", '{"v":1,"e":"deleted","projectId":"ws-1","sessionId":"shared","at":"2"}'],
+    ["foreign", '{"v":3,"e":"bound","projectId":"ws-1"}'],
+    ["ambiguous", '{"v":2,"e":"deleted","projectId":"ws-1","sessionId":"shared","at":"2"}'],
   ])("retains evidence of incomplete history after reload (%s line)", async (_, line) => {
     const lines = [...history, line];
     const read = await restoreHistory(lines);

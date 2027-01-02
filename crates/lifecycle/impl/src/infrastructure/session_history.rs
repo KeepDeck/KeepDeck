@@ -1,11 +1,12 @@
 use crate::domain::{
     ids::ProjectId,
-    session_history::{JournalCleanupLine, ProjectHistory},
+    session_history::{upgrade_line, JournalCleanupLine, ProjectHistory},
 };
 use keepdeck_fs::jsonl;
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
+    fs,
+    io::{self, BufRead as _},
     path::Path,
     sync::{Mutex, MutexGuard},
 };
@@ -30,6 +31,56 @@ fn read(path: &Path) -> io::Result<String> {
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().filter(|line| !line.trim().is_empty())
+}
+
+/// The file's rows as they stand, each with its line ending, one at a time.
+fn rows(file: fs::File) -> impl Iterator<Item = io::Result<Vec<u8>>> {
+    let mut reader = io::BufReader::new(file);
+    std::iter::from_fn(move || {
+        let mut row = Vec::new();
+        let read = reader.read_until(b'\n', &mut row);
+        read.map(|length| (length > 0).then_some(row)).transpose()
+    })
+}
+
+fn upgraded(row: &[u8]) -> Option<(String, &[u8])> {
+    let body = row.strip_suffix(b"\n").unwrap_or(row);
+    let body = body.strip_suffix(b"\r").unwrap_or(body);
+    upgrade_line(body).map(|line| (line, &row[body.len()..]))
+}
+
+/// Bring the file's version 1 lines to this version, in one atomic rewrite
+/// that keeps every other byte. A file with none is not touched, so running
+/// this again does nothing.
+pub fn upgrade(path: &Path) -> io::Result<()> {
+    let _guard = lock()?;
+    let file = match fs::File::open(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        file => file?,
+    };
+    let mut old = false;
+    for row in rows(file) {
+        if upgraded(&row?).is_some() {
+            old = true;
+            break;
+        }
+    }
+    if !old {
+        return Ok(());
+    }
+    keepdeck_fs::write_atomic_with(path, |out| {
+        for row in rows(fs::File::open(path)?) {
+            let row = row?;
+            match upgraded(&row) {
+                Some((line, ending)) => {
+                    out.write_all(line.as_bytes())?;
+                    out.write_all(ending)?;
+                }
+                None => out.write_all(&row)?,
+            }
+        }
+        Ok(())
+    })
 }
 
 pub fn load(path: &Path) -> io::Result<Vec<String>> {
@@ -133,6 +184,52 @@ mod tests {
         fs::write(&path, format!("{old}\n\n{torn}")).unwrap();
         append(&path, &[binding.into()]).unwrap();
         assert_eq!(load(&path).unwrap(), [old, torn, binding]);
+    }
+
+    #[test]
+    fn an_upgrade_moves_every_old_owner_and_keeps_the_other_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("journal.jsonl");
+        upgrade(&path).unwrap();
+        assert!(!path.exists());
+        let kept: [&[u8]; 5] = [
+            b"{\"e\":\"bound\",\"v\":1,\n",
+            b"  \r\n",
+            b"{\"e\":\"moved\",\"v\":1,\"wsId\":\"ws-1\"}\r\n",
+            b"{\"e\":\"sealed\",\"v\":3,\"wsId\":\"ws-1\"}\n",
+            b"torn \xff\n",
+        ];
+        let old = concat!(
+            // Release 2027.01.01.1 named no agent on a seal.
+            r#"{"e":"sealed","v":1,"wsId":"ws-1","sessionId":"s","at":"1","extra":{"wsId":1.50}}"#,
+            "\r\n",
+            r#"{"v":1,"e":"wsClosing","wsId":"ws-1","at":"2"}"#,
+            "\n",
+            r#"{"e":"record","wsId":"ws-1","record":null}"#,
+            "\n",
+            r#"{"e":"wsDeleted","v":1,"wsId":"ws-1","at":"3"}"#,
+        );
+        let new = concat!(
+            r#"{"e":"sealed","v":2,"projectId":"ws-1","sessionId":"s","at":"1","extra":{"wsId":1.50}}"#,
+            "\r\n",
+            r#"{"v":2,"e":"projectClosing","projectId":"ws-1","at":"2"}"#,
+            "\n",
+            r#"{"e":"record","projectId":"ws-1","record":null}"#,
+            "\n",
+            r#"{"e":"projectDeleted","v":2,"projectId":"ws-1","at":"3"}"#,
+        );
+        fs::write(&path, [kept.concat(), old.into()].concat()).unwrap();
+        let tmp = dir.path().join("journal.jsonl.tmp");
+        fs::create_dir(&tmp).unwrap();
+        assert!(upgrade(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), [kept.concat(), old.into()].concat());
+        fs::remove_dir(&tmp).unwrap();
+
+        upgrade(&path).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), [kept.concat(), new.into()].concat());
+        // Nothing old is left, so a second launch writes nothing.
+        fs::create_dir(&tmp).unwrap();
+        upgrade(&path).unwrap();
     }
 
     #[test]

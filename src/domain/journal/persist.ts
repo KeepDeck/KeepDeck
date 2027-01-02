@@ -66,14 +66,14 @@ function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
   if (typeof projectId !== "string" || projectId === "") return null;
   const known = e === "bound" || e === "sealed" || e === "deleted" ||
     e === "projectDeleted" || e === "projectClosing" || e === "ran" || e === "record";
-  if (!known || v !== 1) return "foreign";
+  if (!known || v !== 2) return "foreign";
   switch (e) {
     case "bound": {
       const record = readRecordBase(value.record);
       if (!record) return null;
       const paneId = isJsonRecord(value.record) ? value.record.paneId : undefined;
       if (typeof paneId !== "string") return null;
-      return { e, v: 1, projectId, record: { ...record, paneId } };
+      return { e, v: 2, projectId, record: { ...record, paneId } };
     }
     case "sealed":
     case "deleted":
@@ -82,7 +82,7 @@ function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
       if (typeof sessionId !== "string" || !sessionId || typeof at !== "string") return null;
       // A broken agent must never turn a targeted deletion into a legacy one.
       if (agent !== undefined && (typeof agent !== "string" || !agent)) return null;
-      const key = { v: 1, projectId, sessionId, ...(agent !== undefined && { agent }) } as const;
+      const key = { v: 2, projectId, sessionId, ...(agent !== undefined && { agent }) } as const;
       if (e === "deleted") return { e, ...key, at };
       if (e === "ran") {
         const ran = readRan(value);
@@ -93,11 +93,11 @@ function readJournalEvent(value: unknown): JournalLine | "foreign" | null {
     case "projectDeleted":
     case "projectClosing": {
       if (typeof value.at !== "string") return null;
-      return { e, v: 1, projectId, at: value.at };
+      return { e, v: 2, projectId, at: value.at };
     }
     case "record": {
       const record = readSessionRecord(value.record);
-      return record ? { e, v: 1, projectId, record } : null;
+      return record ? { e, v: 2, projectId, record } : null;
     }
   }
 }

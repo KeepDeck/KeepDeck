@@ -23,7 +23,7 @@ const bound = (
   over: Partial<JournalEvent & { record: object }>["record"] = {},
 ): JournalEvent => ({
   e: "bound",
-  v: 1,
+  v: 2,
   projectId,
   record: {
     agent: "claude",
@@ -36,7 +36,7 @@ const bound = (
 });
 
 const ran = (projectId: string, sessionId: string, choice: ModelChoice, at: string): JournalEvent =>
-  ({ e: "ran", agent: "claude", v: 1, projectId, sessionId, choice, at });
+  ({ e: "ran", agent: "claude", v: 2, projectId, sessionId, choice, at });
 
 const HIGH: ModelChoice = { id: "alpha", effort: "high" };
 const PLAIN: ModelChoice = { id: "plain" };
@@ -44,16 +44,16 @@ const PLAIN: ModelChoice = { id: "plain" };
 describe("the file read at once", () => {
   it("comes to what its events make one by one, in the same order", () => {
     const record = (sessionId: string) => ({ agent: "claude" as const, sessionId, cwd: "/r", boundAt: "1", paneId: "p-1" });
-    const bound = (projectId: string, sessionId: string): JournalEvent => ({ e: "bound", v: 1, projectId, record: record(sessionId) });
-    const gone = (projectId: string, sessionId: string): JournalEvent => ({ e: "deleted", agent: "claude", v: 1, projectId, sessionId, at: "2" });
+    const bound = (projectId: string, sessionId: string): JournalEvent => ({ e: "bound", v: 2, projectId, record: record(sessionId) });
+    const gone = (projectId: string, sessionId: string): JournalEvent => ({ e: "deleted", agent: "claude", v: 2, projectId, sessionId, at: "2" });
     const events: JournalEvent[] = [
       bound("a", "1"), bound("b", "1"), bound("a", "2"), bound("c", "1"),
-      { e: "bound", v: 1, projectId: "a", record: { ...record("1"), agent: "codex", cwd: "/other" } },
-      { e: "ran", agent: "claude", v: 1, projectId: "a", sessionId: "2", choice: { id: "m" }, at: "2" },
-      { e: "sealed", agent: "claude", v: 1, projectId: "a", sessionId: "2", at: "3", title: "t" },
+      { e: "bound", v: 2, projectId: "a", record: { ...record("1"), agent: "codex", cwd: "/other" } },
+      { e: "ran", agent: "claude", v: 2, projectId: "a", sessionId: "2", choice: { id: "m" }, at: "2" },
+      { e: "sealed", agent: "claude", v: 2, projectId: "a", sessionId: "2", at: "3", title: "t" },
       gone("a", "1"), bound("a", "1"), bound("a", "2"),
       gone("b", "1"), gone("b", "unknown"), bound("b", "2"),
-      { e: "projectDeleted", v: 1, projectId: "c", at: "4" },
+      { e: "projectDeleted", v: 2, projectId: "c", at: "4" },
     ];
     const { records: file } = foldJournal(events);
     expect(JSON.stringify(file)).toBe(JSON.stringify(events.reduce(applyJournalEvent, {})));
@@ -83,7 +83,7 @@ describe("what a conversation ran on", () => {
 
   it("outlives its close and a rebind", () => {
     let journal = withJournalEvent(start, ran("ws-1", "s-1", HIGH, T1));
-    journal = withJournalEvent(journal, { e: "sealed", agent: "claude", v: 1, projectId: "ws-1", sessionId: "s-1", at: T1 });
+    journal = withJournalEvent(journal, { e: "sealed", agent: "claude", v: 2, projectId: "ws-1", sessionId: "s-1", at: T1 });
     expect(journal.records["ws-1"][0]).toMatchObject({ state: "closed", ran: { choice: HIGH, at: T1 } });
     journal = withJournalEvent(journal, bound("ws-1", "s-1", { paneId: "pane-9" }));
     expect(journal.records["ws-1"][0]).toMatchObject({ state: "live", ran: { choice: HIGH, at: T1 } });
@@ -129,7 +129,7 @@ describe("applyJournalEvent", () => {
     records = applyJournalEvent(records, {
       e: "sealed",
       agent: "claude",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       sessionId: "s-1",
       title: "fix the tests",
@@ -153,7 +153,7 @@ describe("applyJournalEvent", () => {
     const sealed = applyJournalEvent(start, {
       e: "sealed",
       agent: "claude",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       sessionId: "s-1",
       title: "refactor",
@@ -168,7 +168,7 @@ describe("applyJournalEvent", () => {
       applyJournalEvent(sealed, {
         e: "sealed",
         agent: "claude",
-        v: 1,
+        v: 2,
         projectId: "ws-1",
         sessionId: "nope",
         at: T2,
@@ -182,7 +182,7 @@ describe("applyJournalEvent", () => {
     const one = applyJournalEvent(records, {
       e: "deleted",
       agent: "claude",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       sessionId: "s-1",
       at: T1,
@@ -191,7 +191,7 @@ describe("applyJournalEvent", () => {
     const none = applyJournalEvent(one, {
       e: "deleted",
       agent: "claude",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       sessionId: "s-2",
       at: T1,
@@ -203,13 +203,13 @@ describe("applyJournalEvent", () => {
     const records = applyJournalEvent({}, bound("ws-1", "s-1"));
     const gone = applyJournalEvent(records, {
       e: "projectDeleted",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       at: T1,
     });
     expect(gone).toEqual({});
     expect(
-      applyJournalEvent(gone, { e: "projectDeleted", v: 1, projectId: "ws-1", at: T2 }),
+      applyJournalEvent(gone, { e: "projectDeleted", v: 2, projectId: "ws-1", at: T2 }),
     ).toBe(gone);
   });
 });
@@ -221,7 +221,7 @@ describe("withJournalEvent", () => {
     const noop = withJournalEvent(one, {
       e: "deleted",
       agent: "claude",
-      v: 1,
+      v: 2,
       projectId: "ws-1",
       sessionId: "ghost",
       at: T1,
@@ -251,7 +251,7 @@ describe("withJournalEvent", () => {
     const closed = applyJournalEvent({}, old);
     const sealed = withJournalEvent(
       { records: closed, tail: [] },
-      { e: "sealed", agent: "claude", v: 1, projectId: "ws-1", sessionId: "s-1", at: T1 },
+      { e: "sealed", agent: "claude", v: 2, projectId: "ws-1", sessionId: "s-1", at: T1 },
     );
     const relive = withJournalEvent(sealed, old);
 
@@ -271,9 +271,9 @@ describe("foldJournal / flushJournalTail", () => {
   it("folds an event sequence into records", () => {
     const { records } = foldJournal([
       bound("ws-1", "s-1"),
-      { e: "sealed", v: 1, projectId: "ws-1", sessionId: "s-1", at: T1 },
+      { e: "sealed", v: 2, projectId: "ws-1", sessionId: "s-1", at: T1 },
       bound("ws-2", "s-9", { paneId: "pane-3" }),
-      { e: "projectDeleted", v: 1, projectId: "ws-2", at: T2 },
+      { e: "projectDeleted", v: 2, projectId: "ws-2", at: T2 },
     ]);
     expect(Object.keys(records)).toEqual(["ws-1"]);
     expect(records["ws-1"][0]).toMatchObject({ state: "closed", endedAt: T1 });
@@ -287,7 +287,7 @@ describe("foldJournal / flushJournalTail", () => {
     const { records } = foldJournal([
       bound("ws-1", "s-1"),
       bound("ws-1", "s-2", { paneId: "pane-2" }),
-      { e: "deleted", v: 1, projectId: "ws-1", sessionId: "s-1", at: T1 },
+      { e: "deleted", v: 2, projectId: "ws-1", sessionId: "s-1", at: T1 },
     ]);
     expect(journalRows(records, "ws-1").map((r) => r.sessionId)).toEqual(["s-2"]);
   });

@@ -114,7 +114,7 @@ export function bindSession(
   const team = teamOfPane(project, pane);
   return withJournalEvent(journal, {
     e: "bound",
-    v: 1,
+    v: 2,
     projectId: project.id,
     record: {
       agent: pane.agentType,
@@ -210,7 +210,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       const journal = closing?.session
         ? withJournalEvent(state.journal, {
             e: "sealed",
-            v: 1,
+            v: 2,
             projectId,
             agent: closing.agentType,
             sessionId: closing.session.id,
@@ -248,7 +248,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       // The project's journal goes with it, in the same drop.
       const journal = withJournalEvent(state.journal, {
         e: "projectClosing",
-        v: 1,
+        v: 2,
         projectId: action.id,
         at: action.at,
       });
@@ -480,7 +480,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
         // history now, titled as the header showed at the switch.
         journal = withJournalEvent(journal, {
           e: "sealed",
-          v: 1,
+          v: 2,
           projectId,
           agent: pane.agentType,
           sessionId: prev.id,
@@ -505,7 +505,7 @@ export function deckReducer(state: DeckState, action: DeckAction): DeckState {
       // left is dropped, since a current one comes again on its own.
       const pane = project && findPane(state.projects, project.id, paneId);
       if (!project || pane?.session?.id !== sessionId) return state;
-      const journal = withJournalEvent(state.journal, { e: "ran", v: 1, projectId: project.id, agent: pane.agentType, sessionId, choice, at });
+      const journal = withJournalEvent(state.journal, { e: "ran", v: 2, projectId: project.id, agent: pane.agentType, sessionId, choice, at });
       return journal === state.journal ? state : { ...state, journal };
     }
     case "createTeam":

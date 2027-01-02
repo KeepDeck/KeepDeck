@@ -112,7 +112,7 @@ describe("project folder usage", () => {
       }],
     }));
     writeFileSync(journal, JSON.stringify({
-      v: 1, e: "record", wsId: "ws-2",
+      v: 2, e: "record", projectId: "ws-2",
       record: { agent: STUB_AGENT, sessionId: conversation.session, cwd: notes, state: "closed", boundAt: "1", endedAt: "2" },
     }) + "\n");
     const first = deck = await startDeck(h, { unbound: true });

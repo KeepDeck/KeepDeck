@@ -4,7 +4,13 @@ use keepdeck_lifecycle::{
     domain::{ids::ProjectId, session_history::JournalCleanupLine},
     infrastructure::session_history,
 };
-use std::{collections::HashSet, path::PathBuf};
+use std::{collections::HashSet, io, path::PathBuf};
+
+/// Bring an older build's journal to this version. Run before the window is
+/// built: everything that reads the file expects the current lines.
+pub fn upgrade() -> io::Result<()> {
+    session_history::upgrade(&journal_path().map_err(io::Error::other)?)
+}
 
 #[tauri::command(async)]
 pub fn journal_load() -> Result<Vec<String>, String> {

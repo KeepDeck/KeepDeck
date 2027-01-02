@@ -21,7 +21,7 @@ pub use keep::{building, finish_placing, keep_copy, kept_names, place_new};
 
 use std::fmt;
 use std::fs;
-use std::io::{self, ErrorKind, Write as _};
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 /// A safe single path segment: non-empty, ≤64 bytes, ASCII
@@ -109,6 +109,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// matters for targets outside the home (`/tmp`) where no directory mode
 /// backstops them.
 pub fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Result<()> {
+    replace(path, mode, |out| out.write_all(bytes))
+}
+
+/// [`write_atomic`] for content that is written piece by piece, so the caller
+/// need not hold it whole. An error from `write` leaves the destination as it
+/// was.
+pub fn write_atomic_with(path: &Path, write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>) -> io::Result<()> {
+    replace(path, None, write)
+}
+
+fn replace(path: &Path, mode: Option<u32>, write: impl FnOnce(&mut dyn io::Write) -> io::Result<()>) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -116,7 +127,7 @@ pub fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Re
     name.push(".tmp");
     let tmp = path.with_file_name(name);
     let written = (|| {
-        let mut file = fs::File::create(&tmp)?;
+        let file = fs::File::create(&tmp)?;
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::PermissionsExt;
@@ -124,7 +135,9 @@ pub fn write_atomic_mode(path: &Path, bytes: &[u8], mode: Option<u32>) -> io::Re
         }
         #[cfg(not(unix))]
         let _ = mode;
-        file.write_all(bytes)?;
+        let mut out = io::BufWriter::new(file);
+        write(&mut out)?;
+        let file = out.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&tmp, path)
