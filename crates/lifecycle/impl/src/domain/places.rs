@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(first_free(&held, &base, "ws", 1), Some(3), "1's folder is a team's, 2's branch a ticket's");
         assert_eq!(first_free(&held, &base, "ws", 4), Some(4), "a place the disk held is skipped by asking past it");
         assert_eq!(first_free(&held, &base, "ws", 0), Some(3), "numbers start at 1");
-        held.branches.insert("kd/PROJECT/3/fix".into());
+        held.branches.insert("kd/WS/3/fix".into());
         assert_eq!(first_free(&held, &base, "ws", 1), Some(4));
         held.branches.insert("kd/ws".into());
         assert_eq!(first_free(&held, &base, "ws", 1), None);
