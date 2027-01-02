@@ -113,7 +113,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
       {replies?.reading ? "Loading replies…" : text}
     </Button>;
   }
-  const answer = !input && thread.status !== "closed" &&
+  const answer = !model.recorded && !input && thread.status !== "closed" &&
     <Button size="sm" disabled={!model.canReply()} onClick={reply}>Reply</Button>;
 
   return <article className="kdg-stream-note kdg-thread" tabIndex={-1} data-note-focus

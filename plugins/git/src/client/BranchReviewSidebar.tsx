@@ -69,9 +69,9 @@ export function BranchReviewSidebar({
   return <>
     <div className="kdg-stream-side-bar">
       <Button size="sm" pressed={!drafts} onClick={() => setDrafts(false)}>Files · {listing.files.length}</Button>
-      <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>
+      {!model.recorded && <Button size="sm" pressed={drafts} onClick={() => setDrafts(true)}>
         Drafts · {saved.length + state.past.length + inputs.length}
-      </Button>
+      </Button>}
     </div>
     {!drafts ? <>
       <div className="kdg-stream-filter">

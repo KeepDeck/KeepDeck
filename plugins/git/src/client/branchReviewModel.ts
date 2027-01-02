@@ -245,6 +245,7 @@ export function createBranchReview(
   attempts: ReviewAttempts, checkout: string, changes?: AssignmentChanges, notifications = new ReviewNotificationMemory(),
 ) {
   const port = files.reviewInputs;
+  const { recorded } = files;
   const starting = { ...initial, current: restore, inputsReadable: !port };
   const resume = (): ReviewState => ({ ...starting, publication: attempts.publication });
   let state = resume();
@@ -383,7 +384,7 @@ export function createBranchReview(
   }
 
   async function pastDrafts(epoch: object, append = false) {
-    const current = published()?.current;
+    const current = recorded ? undefined : published()?.current;
     if (!current || current.number < 2) {
       set({ past: [], earlierDrafts: undefined });
       return;
@@ -507,7 +508,12 @@ export function createBranchReview(
     return state.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   }
 
+  /** A recorded round is read and decided on, and nothing else. */
   function canWrite() {
+    return !recorded && canDecide();
+  }
+
+  function canDecide() {
     const review = published();
     return state.ready && files.hasComparison() && !!state.snapshot && !state.loading && !state.publication && state.inputFailure !== "denied" &&
       (!review || (review.snapshot === state.snapshot && sameRound(review.current, state.current)));
@@ -515,7 +521,7 @@ export function createBranchReview(
 
   /** A reply names its own review, so it does not need the chosen one. */
   function canReply() {
-    return state.ready && files.hasComparison() && !!state.snapshot && !state.loading && !state.publication && !accessDenied();
+    return !recorded && state.ready && files.hasComparison() && !!state.snapshot && !state.loading && !state.publication && !accessDenied();
   }
 
   function replyHere(input: BranchInput): input is BranchReplyInput {
@@ -945,6 +951,13 @@ export function createBranchReview(
     set({ inputFailure: undefined, inputsReadable: true });
   }
 
+  /** Its snapshot comes with its files. No draft of anyone's is read. */
+  function openRecorded() {
+    const snapshot = recorded?.snapshot();
+    if (snapshot) set({ snapshot });
+    return !!snapshot;
+  }
+
   function refresh(listed?: Promise<void>) {
     if (listed && active) {
       active = {};
@@ -962,7 +975,7 @@ export function createBranchReview(
       if (active !== epoch) return;
       const snapshot = state.snapshot;
       const first = !snapshot;
-      const compared = files.hasComparison() && await drafts(epoch, false, !!listed);
+      const compared = files.hasComparison() && (recorded ? openRecorded() : await drafts(epoch, false, !!listed));
       if (active !== epoch || state.failure === "denied") return;
       if (port) await recover(epoch);
       else if (compared && !state.inputsReadable) set({ inputFailure: undefined, inputsReadable: true });
@@ -1110,7 +1123,7 @@ export function createBranchReview(
     const current = state.current;
     const threadId = thread.root.revision.threadId;
     const after = threadPages.get(threadId)?.after;
-    if (!current || !canWrite() || after === undefined) return;
+    if (!current || !canDecide() || after === undefined) return;
     const command = { kind: "transition", current, threadId, expectedVersion: thread.version, action } as const;
     const previous = transition;
     const key = previous && sameRound(previous.current, current) && previous.threadId === threadId &&
@@ -1159,7 +1172,7 @@ export function createBranchReview(
     canSave: (input: BranchInput) => !!saveTarget(input),
     notifications: createBranchReviewNotifications(files.reviewAccess, checkout, notifications, () => !!lifetime,
       round => !!files.reviewAccess && !!lifetime && !accessDenied() && sameRound(state.current, round)),
-    canWrite, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, showSteps, submit, canOpen, openInputThread,
+    recorded, canWrite, canDecide, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, showSteps, submit, canOpen, openInputThread,
     change(input: BranchInput, body: string) {
       if (!(input.location ? inputHere(input) : replyHere(input)) || input.posting || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
       input.body = body;
