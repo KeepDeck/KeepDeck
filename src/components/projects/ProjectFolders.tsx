@@ -132,18 +132,35 @@ function RowWords({ folder }: { folder: ChosenFolderView }) {
   );
 }
 
-function ChosenFolder({ folder }: { folder: ChosenFolderView }) {
+/** The chosen folder on the grid of a listed one with no teams, so that it
+ * keeps its size when it becomes one. What only a listed folder has is held
+ * unseen: neither shown nor reachable. */
+function ChosenFolder({ folder, acts }: {
+  folder: ChosenFolderView;
+  /** The words of the buttons its row will have. */
+  acts: readonly string[];
+}) {
   return (
     <div className="projects__folder-group projects__folder-group--chosen">
       <div className="projects__folder-header">
-        <span className="projects__folder-heading">
-          <span className="projects__folder-info">
-            <span className="projects__folder-name">
-              <strong>{folder.name}</strong>
+        <div className="projects__folder-lead">
+          <span className="projects__folder-heading">
+            <span className="projects__folder-info">
+              <span className="projects__folder-name">
+                <strong title={folder.name}>{folder.name}</strong>
+                <span className="projects__count projects__held" aria-hidden>{PROJECTS_WORDS.noTeams}</span>
+              </span>
+              <span className="projects__path-line">
+                <span className="projects__path" title={folder.path}>{folder.path}</span>
+              </span>
             </span>
-            <span className="projects__path" title={folder.path}>{folder.path}</span>
           </span>
-        </span>
+        </div>
+        <div className="projects__folder-actions projects__held" aria-hidden>
+          {acts.map((words) => (
+            <span key={words} className="kd-btn kd-btn--ghost kd-btn--sm">{words}</span>
+          ))}
+        </div>
       </div>
       {/* Where a listed folder's last row stands, so it is as tall. */}
       <div className="projects__folder-sessions">
@@ -228,7 +245,17 @@ export function ProjectFolderGroups({
           onRemove={onRemove}
         />
       ))}
-      {chosen && chosen.folderId === null && <ChosenFolder folder={chosen} />}
+      {chosen && chosen.folderId === null && (
+        <ChosenFolder
+          folder={chosen}
+          // A project with the folder in it can always give it up.
+          acts={[
+            ...(onNewTeam ? [WORKTREE_WORDS.newTeam] : []),
+            ...(onChange ? [PROJECTS_WORDS.changeFolder] : []),
+            PROJECTS_WORDS.removeFolder,
+          ]}
+        />
+      )}
       {groups.other.length > 0 && (
         <details className="projects__folder-group" open>
           <summary className="projects__folder-summary">{PROJECTS_WORDS.otherTeams}</summary>
@@ -276,9 +303,9 @@ function FolderGroup({
   const heading = (
     <span className="projects__folder-info">
       <span className="projects__folder-name">
-        <strong>{folder.name}</strong>
+        <strong title={folder.name}>{folder.name}</strong>
         {branch && <Branch name={branch} />}
-        <span className="projects__count">{folder.count}</span>
+        <span className="projects__count" title={folder.count}>{folder.count}</span>
       </span>
       <span className="projects__path-line">
         <span className="projects__path" title={folder.path}>{folder.path}</span>

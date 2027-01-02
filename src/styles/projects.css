@@ -271,6 +271,11 @@
   cursor: default;
 }
 
+/* Room kept for what is not there yet. */
+.projects__held {
+  visibility: hidden;
+}
+
 /* The folder being added, not yet one of the project's. */
 .projects__folder-group--chosen {
   border-style: dashed;
@@ -502,6 +507,20 @@ button.projects__folder-heading {
   font-size: var(--kd-font-small);
 }
 
+/* A heading's names stand in one line, cut where they do not fit: neither their
+   length nor a branch read late changes the row's height. Each is whole in its
+   tip and to a screen reader. */
+.projects__folder-heading .projects__folder-name {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.projects__folder-heading .projects__folder-name > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .projects__folder-teams {
   margin: 0;
   padding: 0;
@@ -544,9 +563,15 @@ button.projects__folder-heading {
   border-top: 1px solid var(--kd-seam);
 }
 
+/* One line in the heading's own, so a read does not grow it in a narrow
+   window; the words are cut there and still read out whole. */
 .worktrees__reading {
+  min-width: 0;
+  overflow: hidden;
   color: var(--kd-text-3);
   font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* The Worktrees table in the page's reading size, a cell to a line but for
