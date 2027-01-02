@@ -446,8 +446,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     }
     // What was read before is in the other comparison.
     if (openThread(key, false) || !all) return;
-    setQuoted({ open: key });
-    openList(all);
+    openList(all, key);
     if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
   });
 
@@ -806,7 +805,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     void model.openThread(thread);
   }
 
-  function openList({ store }: NonNullable<typeof all>) {
+  /** The list of discussions, at the quotation of `quote` when given. */
+  function openList({ store }: NonNullable<typeof all>, quote?: ThreadKey) {
+    if (quote) setQuoted({ open: quote });
     closeDrawer(false);
     setChosenOnly(false);
     setDiscussions(true);
