@@ -46,6 +46,10 @@ pub enum Action {
         message: Message,
         expected_version: u32,
     },
+    /// The user's own published comment.
+    DeleteComment {
+        message: Message,
+    },
     Reviews {
         before: Option<u32>,
     },
@@ -253,7 +257,8 @@ impl Action {
     }
 
     /// The checkout route exposes the catalog, published threads and their
-    /// replies, revocation and stored drafts. It reads no code.
+    /// replies, revocation, stored drafts and the removal of a comment. It
+    /// reads no code.
     pub fn for_checkout(self) -> Result<Request, Failure> {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
@@ -263,6 +268,7 @@ impl Action {
             | Request::DiscussedReviews { .. }
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
+            | Request::DeleteComment { .. }
             | Request::Notify { .. }
             | Request::NotificationDeliveries { .. }
             | Request::RetryNotification { .. }
@@ -294,6 +300,7 @@ impl Action {
                 message,
                 expected_version,
             },
+            Self::DeleteComment { message } => Request::DeleteComment { message },
             Self::Reviews { before } => Request::Reviews { before },
             Self::Discussions {
                 of,
@@ -457,6 +464,7 @@ enum Output {
         draft: Comment,
     },
     DraftDiscarded,
+    CommentDeleted,
     Reviews {
         items: Vec<Summary>,
         before: Option<u32>,
@@ -600,6 +608,9 @@ struct Post {
     #[serde(rename = "publicationId", skip_serializing_if = "Option::is_none")]
     publication_id: Option<String>,
     author: Author,
+    /// Its author deleted it, and the body is empty.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    deleted: bool,
     revision: Comment,
 }
 
@@ -643,6 +654,7 @@ impl Answer {
                 | Reply::DiscussedReviews(_)
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
+                | Reply::CommentDeleted
                 | Reply::Notification { .. }
                 | Reply::NotificationDelivery { .. }
                 | Reply::Deliveries(_)
@@ -699,6 +711,7 @@ impl Answer {
             Ok(Post {
                 publication_id: (&p.author == reader).then_some(p.publication_id),
                 author: p.author,
+                deleted: p.deleted,
                 revision: comment(p.revision)?,
             })
         };
@@ -733,6 +746,7 @@ impl Answer {
         let result = match reply {
             Reply::Draft(d) => Output::Draft { draft: comment(d)? },
             Reply::DraftDiscarded => Output::DraftDiscarded,
+            Reply::CommentDeleted => Output::CommentDeleted,
             Reply::Drafts { items, before } => Output::Drafts {
                 items: items.into_iter().map(comment).collect::<Result<_, _>>()?,
                 before,

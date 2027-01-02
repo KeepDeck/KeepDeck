@@ -249,6 +249,7 @@ impl Access {
                             | Request::OpenDiscussions { .. }
                             | Request::DiscussedReviews { .. }
                             | Request::DiscardDraft { .. }
+                            | Request::DeleteComment { .. }
                             | Request::Notify { .. }
                             | Request::RetryNotification { .. }
                             | Request::NotificationDeliveries { .. }

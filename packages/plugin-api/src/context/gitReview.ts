@@ -37,6 +37,8 @@ export type ReviewDraft = {
 };
 export type ReviewPost = {
   author: ReviewAuthor;
+  /** Its author deleted it. The body is empty, and its place stays. */
+  deleted?: boolean;
   revision: ReviewDraft;
   /** Only the author can look up delivery receipts for this publication. */
   publicationId?: string;
@@ -121,6 +123,9 @@ export type GitReviewAction =
   | { kind: "list"; before?: number }
   | { kind: "pastDrafts"; reviewUid: string; before?: number }
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
+  /** The user's own published comment. Its text goes for good, and its thread,
+   * replies and decisions stay. Asked again it answers the same. */
+  | { kind: "deleteComment"; message: ReviewMessage }
   | { kind: "reviews"; before?: number }
   | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean;
     /** The items come in the same order either way. */
@@ -154,6 +159,7 @@ export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
   | { kind: "draft"; draft: ReviewDraft }
   | { kind: "draftDiscarded" }
+  | { kind: "commentDeleted" }
   | { kind: "reviews"; items: ReviewSummary[]; before: number | null }
   /** Newest review first, then in the order its threads were published.
    * `open` counts all threads asked for that are not closed, and `next` is
@@ -180,7 +186,7 @@ export type GitReviewAnswer =
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "deleteComment" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 }
     | { kind: "replies"; threadId: string; after: number } | EarlierReplies }
@@ -188,6 +194,6 @@ export type GitReviewAccessAction =
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
+    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "commentDeleted" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

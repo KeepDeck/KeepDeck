@@ -65,6 +65,10 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         read(change(None, Some("e"))),
         Ok(Request::Assign { .. })
     ));
+    assert!(matches!(
+        read(json!({"kind":"deleteComment","message":{"reviewUid":"r","messageId":"m"}})),
+        Ok(Request::DeleteComment { .. })
+    ));
     for action in [
         json!({"kind":"list"}),
         review(json!({"kind":"threads","after":0})),
@@ -103,7 +107,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
         let post = PublishedMessage {
             publication_id: "sent".into(),
             author: author.clone(),
-            deleted: false,
+            deleted: author == &Author::User,
             revision: Draft {
                 message: Message {
                     review_uid: "r".into(),
@@ -168,6 +172,10 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                 let data = serde_json::to_value(view).unwrap();
                 let message = data.pointer(path).unwrap();
                 assert_eq!(message["revision"]["body"], "note");
+                assert_eq!(
+                    message["deleted"].as_bool(),
+                    (author == &Author::User).then_some(true)
+                );
                 assert_eq!(
                     message["revision"]["isReply"].as_bool(),
                     matches!(&history.items, ReviewItems::Replies(_)).then_some(true)
