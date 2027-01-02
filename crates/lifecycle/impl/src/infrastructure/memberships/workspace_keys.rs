@@ -4,7 +4,7 @@
 
 use super::{read_file, write_file};
 use crate::domain::machine::{Roster, StoredLimit};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 use std::io;
 use std::path::Path;
