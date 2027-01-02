@@ -1,5 +1,5 @@
 import { useMcpStatus } from "../../app/mcp/useMcpStatus";
-import { mcpTransportLine } from "../../presentation/mcpWords";
+import { MCP_ROW_PURPOSE, mcpTransportLine } from "../../presentation/mcpWords";
 
 /**
  * The MCP server's row in General ([F6]): what the transport is doing, and
@@ -18,11 +18,7 @@ export function McpServerRow() {
     <>
       <span className="form__label">MCP server</span>
       <span className="settings__hint kd-selectable">{mcpTransportLine(status.socket, status.error)}</span>
-      <span className="settings__hint">
-        Exposes the deck’s commands (list workspaces, spawn agents, send
-        text…) to the agents in KeepDeck panes over a local socket, so they
-        can drive KeepDeck.
-      </span>
+      <span className="settings__hint">{MCP_ROW_PURPOSE}</span>
     </>
   );
 }

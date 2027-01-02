@@ -1,7 +1,7 @@
 import { ALL_ARCHIVED_WORDS } from "../../presentation/deckPresence";
 import { Button } from "../../ui/Button";
 
-/** The stage when every workspace is archived: where they went, and the two
+/** The stage when every project is archived: where they went, and the two
  * ways on — back to one of them, or a new one. */
 export function AllArchivedStage({ onOpenArchived, onCreate }: { onOpenArchived(): void; onCreate(): void }) {
   return (

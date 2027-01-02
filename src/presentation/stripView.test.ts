@@ -1,13 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { team, teamedWorkspace, workspace } from "../domain/deck/reducer.testSupport";
-import type { Workspace } from "../domain/deck";
+import { team, teamedProject, project } from "../domain/deck/reducer.testSupport";
+import type { Project } from "../domain/deck";
 import type { AgentMark, MarkOf } from "./agentMark";
 import { stripView } from "./stripView";
 
-const ONE_TEAM_OF_THREE = teamedWorkspace("ws-a", ["pane-1", "pane-2", "pane-3"]);
+const ONE_TEAM_OF_THREE = teamedProject("ws-a", ["pane-1", "pane-2", "pane-3"]);
 
-const THREE_TEAMS_OF_ONE: Workspace = {
-  ...workspace("ws-b", []),
+const THREE_TEAMS_OF_ONE: Project = {
+  ...project("ws-b", []),
   teams: [team("team-1"), team("team-2"), team("team-3")],
   panes: [
     { id: "pane-4", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
@@ -22,9 +22,9 @@ const frames =
   (paneId) =>
     entries[paneId] ?? "idle";
 
-/** A workspace holding one team whose worktree is mid-create, or failed. */
-const creatingTeam = (error?: string): Workspace => ({
-  ...workspace("ws-c", []),
+/** A project holding one team whose worktree is mid-create, or failed. */
+const creatingTeam = (error?: string): Project => ({
+  ...project("ws-c", []),
   teams: [
     {
       id: "team-1",
@@ -35,11 +35,11 @@ const creatingTeam = (error?: string): Workspace => ({
 });
 
 describe("stripView marks", () => {
-  it("carries every workspace the deck holds, in its order, the active one marked", () => {
+  it("carries every project the deck holds, in its order, the active one marked", () => {
     // Including one with nothing in it: the column is how a person reaches a
-    // workspace, so a mark that disappears takes the way back with it.
+    // project, so a mark that disappears takes the way back with it.
     const { marks } = stripView(
-      [THREE_TEAMS_OF_ONE, workspace("ws-empty", []), ONE_TEAM_OF_THREE],
+      [THREE_TEAMS_OF_ONE, project("ws-empty", []), ONE_TEAM_OF_THREE],
       frames({}),
       "ws-a",
       {},
@@ -51,8 +51,8 @@ describe("stripView marks", () => {
     ]);
   });
 
-  it("dots a mark with its workspace's loudest state, idle while quiet, stopped while none runs, none when empty", () => {
-    // A mark is the only view into a workspace not on screen, so it says
+  it("dots a mark with its project's loudest state, idle while quiet, stopped while none runs, none when empty", () => {
+    // A mark is the only view into a project not on screen, so it says
     // whatever is loudest there — work in progress included.
     const view = (marks: Record<string, AgentMark>) =>
       stripView([THREE_TEAMS_OF_ONE], frames(marks), "", {}).marks[0];
@@ -69,7 +69,7 @@ describe("stripView marks", () => {
       dot: "failed",
       label: "ws-b — something failed",
     });
-    expect(stripView([workspace("ws-e", [])], frames({}), "", {}).marks[0].dot).toBeNull();
+    expect(stripView([project("ws-e", [])], frames({}), "", {}).marks[0].dot).toBeNull();
   });
 
   it("says a failed worktree create as loudly as a failed turn", () => {
@@ -77,9 +77,9 @@ describe("stripView marks", () => {
   });
 });
 
-describe("stripView active workspace", () => {
+describe("stripView active project", () => {
   it("names the one on screen and where its menu can move it, refusing past an end", () => {
-    const deck = [ONE_TEAM_OF_THREE, THREE_TEAMS_OF_ONE, workspace("ws-e", [])];
+    const deck = [ONE_TEAM_OF_THREE, THREE_TEAMS_OF_ONE, project("ws-e", [])];
     const at = (id: string) => stripView(deck, frames({}), id, {}).active;
     expect(at("ws-a")).toEqual({ id: "ws-a", name: "ws-a", moveUp: null, moveDown: { after: "ws-b" } });
     expect(at("ws-b")).toMatchObject({ moveUp: { before: "ws-a" }, moveDown: { after: "ws-e" } });
@@ -88,7 +88,7 @@ describe("stripView active workspace", () => {
   });
 
   it("gives every mark its own places, for its right-click menu", () => {
-    const deck = [ONE_TEAM_OF_THREE, THREE_TEAMS_OF_ONE, workspace("ws-e", [])];
+    const deck = [ONE_TEAM_OF_THREE, THREE_TEAMS_OF_ONE, project("ws-e", [])];
     const { marks } = stripView(deck, frames({}), "ws-a", {});
     expect(marks.map((mark) => [mark.id, mark.moveUp, mark.moveDown])).toEqual([
       ["ws-a", null, { after: "ws-b" }],
@@ -97,8 +97,8 @@ describe("stripView active workspace", () => {
     ]);
   });
 
-  it("uses each visible position without searching the order for that workspace again", () => {
-    const deck = Array.from({ length: 128 }, (_, i) => workspace(`row-${i}`, []));
+  it("uses each visible position without searching the order for that project again", () => {
+    const deck = Array.from({ length: 128 }, (_, i) => project(`row-${i}`, []));
     const searches = vi.spyOn(Array.prototype, "indexOf");
     try {
       const { marks } = stripView(deck, frames({}), "row-64", {});
@@ -110,50 +110,50 @@ describe("stripView active workspace", () => {
     }
   });
 
-  it("draws no mark for an archived workspace, and moves among the marks there are", () => {
-    const put = (ws: Workspace): Workspace => ({ ...ws, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } });
-    const deck = [workspace("ws-a", []), put(workspace("ws-x", [])), workspace("ws-b", []), put(workspace("ws-y", []))];
+  it("draws no mark for an archived project, and moves among the marks there are", () => {
+    const put = (project: Project): Project => ({ ...project, archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" } });
+    const deck = [project("ws-a", []), put(project("ws-x", [])), project("ws-b", []), put(project("ws-y", []))];
     const view = stripView(deck, frames({}), "ws-b", {});
     expect(view.marks.map((mark) => mark.id)).toEqual(["ws-a", "ws-b"]);
     // ...and counts them, for the door at the strip's foot.
-    expect(view.archivedDoor).toEqual({ count: "2", label: "2 archived workspaces — open the Workspaces window" });
+    expect(view.archivedDoor).toEqual({ count: "2", label: "2 archived projects — open the Projects window" });
     // Up from ws-b lands before ws-a — past the archived row between them,
     // which keeps its place in the deck's order.
     expect(view.active).toMatchObject({ moveUp: { before: "ws-a" }, moveDown: null });
-    // Every workspace archived: no marks, nobody on screen — and the door,
+    // Every project archived: no marks, nobody on screen — and the door,
     // the one way back to them, said for one.
-    expect(stripView([put(workspace("ws-a", []))], frames({}), "", {})).toEqual({
+    expect(stripView([put(project("ws-a", []))], frames({}), "", {})).toEqual({
       marks: [],
       active: null,
-      archivedDoor: { count: "1", label: "1 archived workspace — open the Workspaces window" },
+      archivedDoor: { count: "1", label: "1 archived project — open the Projects window" },
     });
   });
 
   it("caps the door's badge as every corner count is, while its label says how many", () => {
-    const deck = Array.from({ length: 100 }, (_, i): Workspace => ({
-      ...workspace(`ws-${i}`, []),
+    const deck = Array.from({ length: 100 }, (_, i): Project => ({
+      ...project(`ws-${i}`, []),
       archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" },
     }));
     expect(stripView(deck, frames({}), "", {}).archivedDoor).toEqual({
       count: "99+",
-      label: "100 archived workspaces — open the Workspaces window",
+      label: "100 archived projects — open the Projects window",
     });
   });
 
   it("opens no door to the archive while nothing is archived", () => {
-    expect(stripView([ONE_TEAM_OF_THREE, workspace("ws-e", [])], frames({}), "ws-a", {}).archivedDoor).toBeNull();
+    expect(stripView([ONE_TEAM_OF_THREE, project("ws-e", [])], frames({}), "ws-a", {}).archivedDoor).toBeNull();
     expect(stripView([], frames({}), "", {}).archivedDoor).toBeNull();
   });
 });
 
 describe("a mark's letters", () => {
-  it("are the deck's one pass: two workspaces of one name never share a mark", () => {
-    const marks = stripView([{ ...workspace("a", []), name: "KeepDeck" }, { ...workspace("b", []), name: "KeepDeck Web" }], frames({}), "a", {}).marks;
+  it("are the deck's one pass: two projects of one name never share a mark", () => {
+    const marks = stripView([{ ...project("a", []), name: "KeepDeck" }, { ...project("b", []), name: "KeepDeck Web" }], frames({}), "a", {}).marks;
     expect(marks.map((mark) => mark.initials)).toEqual(["KD", "KW"]);
   });
 
   it("are the person's own when they chose them", () => {
-    const marks = stripView([{ ...workspace("a", []), name: "KeepDeck", mark: "★" }], frames({}), "a", {}).marks;
+    const marks = stripView([{ ...project("a", []), name: "KeepDeck", mark: "★" }], frames({}), "a", {}).marks;
     expect(marks[0].initials).toBe("★");
   });
 });
@@ -192,7 +192,7 @@ describe("a mark's teams, for the slid-open strip", () => {
     expect(mark.dot).toBe("starting");
   });
 
-  it("marks nothing open at the cards level, or for a team the workspace lost", () => {
+  it("marks nothing open at the cards level, or for a team the project lost", () => {
     const open = (teamOpen?: string) =>
       stripView([THREE_TEAMS_OF_ONE], frames({}), "", { "ws-b": { teamOpen } }).marks[0].teams.some(
         (t) => t.open,
@@ -202,8 +202,8 @@ describe("a mark's teams, for the slid-open strip", () => {
     expect(open("team-3")).toBe(true);
   });
 
-  it("has no teams to list for a workspace without any", () => {
-    const empty: Workspace = { ...workspace("ws-e", []), teams: [] };
+  it("has no teams to list for a project without any", () => {
+    const empty: Project = { ...project("ws-e", []), teams: [] };
     expect(stripView([empty], frames({}), "", {}).marks[0].teams).toEqual([]);
   });
 });

@@ -29,7 +29,7 @@ export function resumeRefusalText(
     case "unavailable":
       return `No installed agent can start ${label}.`;
     case "archived":
-      return `${label} is in an archived workspace — restore the workspace first.`;
+      return `${label} is in an archived project — restore the project first.`;
     case "gone":
       return `${label} is no longer open.`;
   }

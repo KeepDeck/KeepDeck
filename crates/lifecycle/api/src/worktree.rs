@@ -1,11 +1,15 @@
 //! Native-only requests. The UI never supplies a ticket or owns a reservation.
-use super::{TeamId, WorkspaceId};
+use super::{LinkedKey, TeamId, ProjectId};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Request {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub team: Option<TeamId>,
+    /// The project folder it is made through, for a request of no team. An
+    /// entry written before it was named is only observed, never run again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<String>,
     pub generation: u64,
     pub ticket: Ticket,
 }
@@ -15,6 +19,10 @@ pub struct Request {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Ticket {
     pub repo: String,
+    /// The registration of `repo` when it is a linked checkout itself. An
+    /// entry written before it was kept is only observed, never run again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_link: Option<LinkedKey>,
     pub path: String,
     pub branch: Option<String>,
     pub head: String,
@@ -55,7 +63,8 @@ pub type StepResult = Result<Status, Failure>;
 
 /// Refusal before dispatch. Once Git may have changed anything, the door
 /// returns a status instead.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "WorktreeFailure", export, export_to = "lifecycle/")]
 pub enum Failure {
     Busy,
     PathUnresolved,

@@ -1,4 +1,4 @@
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 
 /**
  * `ctx.notify` — a plugin's way to reach the host's notification center
@@ -16,9 +16,9 @@ export interface PluginNotifyInput {
   body?: string;
   /** Defaults to `info`. */
   severity?: "info" | "warning" | "error";
-  /** Bind the entry to one exact workspace lifetime: clicking it activates
-   * that workspace. */
-  workspace?: WorkspaceRef;
+  /** Bind the entry to one exact project lifetime: clicking it activates
+   * that project. */
+  project?: ProjectRef;
   /** Clicking the entry opens this view of the plugin (an entry id from
    * the manifest's `contributes.views`). */
   viewId?: string;

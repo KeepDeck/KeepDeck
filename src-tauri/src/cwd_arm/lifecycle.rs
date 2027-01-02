@@ -12,7 +12,7 @@
 //!    recorded only once it stands), each staged file's reserved name — with
 //!    every record a later step may make false (a link of ours about to give
 //!    way, older builds' folder link about to be cleared, in every
-//!    workspace's record) lowered to the line it owes; then every exclude
+//!    project's record) lowered to the line it owes; then every exclude
 //!    line all of it needs. Every place is recorded with the line it owes,
 //!    so letting that line go never depends on its directory. If either will
 //!    not go, NOTHING that stands changes this pass: no planting, no
@@ -145,12 +145,12 @@ impl Planting {
     }
 }
 
-/// Arm `cwd` with exactly `arms` for `plugin`, on behalf of workspace `ws`.
+/// Arm `cwd` with exactly `arms` for `plugin`, on behalf of project `project`.
 pub(super) fn arm(
     root: &Path,
     home: &Path,
     plugin: &str,
-    ws: &str,
+    project: &str,
     cwd: &str,
     arms: &[CwdArm],
     allowed: &[PathBuf],
@@ -173,7 +173,7 @@ pub(super) fn arm(
     };
     let cwd = cwd.as_str();
     let mut ledger = match Ledger::read(root) {
-        Ok(ledger) if !ledger.unreadable.iter().any(|id| id == ws) => ledger,
+        Ok(ledger) if !ledger.unreadable.iter().any(|id| id == project) => ledger,
         Ok(_) => return (refuse_all(UNREADABLE), stats),
         Err(e) => {
             log::warn!("cwd arming: reading the records failed: {e}");
@@ -181,14 +181,14 @@ pub(super) fn arm(
         }
     };
     let whole = ledger.whole();
-    let roots = Roots::of(home, plugin, ws);
+    let roots = Roots::of(home, plugin, project);
     let allowed: Vec<PathBuf> = allowed.iter().filter_map(|dir| std::fs::canonicalize(dir).ok()).collect();
     // Every entry a record other than this pass's own claims — another
-    // plugin's or workspace's, or any from another folder: one file is one
+    // plugin's or project's, or any from another folder: one file is one
     // planting, however many folders it can be named from.
     let theirs: HashSet<String> = ledger
         .all()
-        .filter(|(id, p)| !(*id == ws && p.cwd == cwd && p.plugin == plugin))
+        .filter(|(id, p)| !(*id == project && p.cwd == cwd && p.plugin == plugin))
         .filter_map(|(_, p)| p.leaf())
         .collect();
 
@@ -198,14 +198,14 @@ pub(super) fn arm(
 
     // This plugin's places here, settled from what stands.
     let (here, elsewhere): (Vec<Place>, Vec<Place>) =
-        ledger.of(ws).into_iter().partition(|p| p.cwd == cwd && p.plugin == plugin);
+        ledger.of(project).into_iter().partition(|p| p.cwd == cwd && p.plugin == plugin);
     let mut forgotten: Vec<Held> = Vec::new();
     let mut here: Vec<Place> = here
         .into_iter()
         .filter_map(|place| match settle(&cwd_fd, place.clone()) {
             Ok(Settled::Place(place)) => Some(place),
             Ok(Settled::Forget(place)) => {
-                forgotten.push((ws.to_string(), place));
+                forgotten.push((project.to_string(), place));
                 None
             }
             Err(e) => {
@@ -256,7 +256,7 @@ pub(super) fn arm(
     // the line it still owes — a link is ours by where it points, so a record
     // left claiming a slot a crash emptied would claim whatever link stood
     // there next. Lowered: a link of ours about to give way, older builds'
-    // folder link about to be cleared (this workspace's record of it and
+    // folder link about to be cleared (this project's record of it and
     // every other's), and every link no longer declared, about to be taken
     // back. A step that does not happen restores them. (Files, temporaries
     // and folders are proven by their identity: no lowering needed.)
@@ -294,7 +294,7 @@ pub(super) fn arm(
                 }
             }
             (Err(e), _) | (_, Err(e)) => {
-                log::warn!("cwd arming: hiding {ws}'s plantings in {cwd} from git failed: {e}");
+                log::warn!("cwd arming: hiding {project}'s plantings in {cwd} from git failed: {e}");
                 setup = Err(UNHIDDEN);
             }
         }
@@ -302,20 +302,20 @@ pub(super) fn arm(
     let lowered_here = here.iter().filter(|p| lowers(p)).chain(elsewhere.iter().filter(|p| dooms(p)));
     intent.extend(lowered_here.filter_map(|p| lines.line_left(p.clone())));
     if setup.is_ok() {
-        match ledger.write(ws, dedup(recorded(&intent))) {
+        match ledger.write(project, dedup(recorded(&intent))) {
             Ok(wrote) => stats.manifests_written += usize::from(wrote),
             Err(e) => {
-                log::warn!("cwd arming: recording {ws} failed: {e}");
+                log::warn!("cwd arming: recording {project} failed: {e}");
                 setup = Err(UNWRITABLE);
             }
         }
     }
-    // Every other workspace's record of a link about to be cleared, as it
+    // Every other project's record of a link about to be cleared, as it
     // was before it was lowered to its line.
     let mut lowered: Vec<(String, Vec<Place>)> = Vec::new();
     if setup.is_ok() {
         let peers: Vec<(String, Vec<Place>)> =
-            ledger.places.iter().filter(|(id, places)| id != ws && places.iter().any(dooms)).cloned().collect();
+            ledger.places.iter().filter(|(id, places)| id != project && places.iter().any(dooms)).cloned().collect();
         for (id, places) in peers {
             let lower: Vec<Place> =
                 places.iter().cloned().filter_map(|p| if dooms(&p) { lines.line_left(p) } else { Some(p) }).collect();
@@ -336,7 +336,7 @@ pub(super) fn arm(
         let exacts: Vec<Place> = plantings.iter().map(|p| p.exact(cwd, plugin)).collect();
         let reservations = intent.iter().filter(|p| matches!(p.what, What::Temp { .. }));
         if let Err(e) = lines.ensure(exacts.iter().chain(reservations)) {
-            log::warn!("cwd arming: hiding {ws}'s plantings in {cwd} from git failed: {e}");
+            log::warn!("cwd arming: hiding {project}'s plantings in {cwd} from git failed: {e}");
             setup = Err(UNHIDDEN);
         }
     }
@@ -422,10 +422,10 @@ pub(super) fn arm(
     }
     if !made.is_empty() || !prepared.is_empty() {
         let extra: Vec<Place> = intent.iter().chain(&made).chain(&prepared).cloned().collect();
-        match ledger.write(ws, dedup(recorded(&extra))) {
+        match ledger.write(project, dedup(recorded(&extra))) {
             Ok(wrote) => stats.manifests_written += usize::from(wrote),
             Err(e) => {
-                log::warn!("cwd arming: recording {ws} failed: {e}");
+                log::warn!("cwd arming: recording {project} failed: {e}");
                 for planting in plantings.iter_mut().filter(|p| p.changes()) {
                     if let Some(dir) = &planting.dir {
                         discard(dir, planting.staged.as_ref());
@@ -484,37 +484,37 @@ pub(super) fn arm(
     let standing: HashMap<String, &Place> =
         present.iter().chain(&unconfirmed).filter_map(|p| Some((p.slot()?, p))).collect();
     let Sorted { preserved, replaced, retiring } = sort_out(here, &standing, &gave_way, &declared);
-    let held = |places: Vec<Place>| places.into_iter().map(|p| (ws.to_string(), p)).collect::<Vec<Held>>();
+    let held = |places: Vec<Place>| places.into_iter().map(|p| (project.to_string(), p)).collect::<Vec<Held>>();
     let mut retiring = held(retiring);
     // Every reserved name goes with whatever a crash or a failed step left
     // at it; this pass's own new links and files' lines are owed no more
     // than what landed owes.
     let (reservations, intended): (Vec<Place>, Vec<Place>) =
         intent.into_iter().partition(|p| matches!(p.what, What::Temp { .. }));
-    retiring.extend(leftovers.into_iter().chain(reservations).map(|p| (ws.to_string(), p)));
+    retiring.extend(leftovers.into_iter().chain(reservations).map(|p| (project.to_string(), p)));
     let Outcome { released, mut retained } = retire(home, fence, retiring);
     // A folder made on the way stays while anything recorded lies inside:
-    // this pass's plantings, what would not go, another workspace's.
+    // this pass's plantings, what would not go, another project's.
     let holding: Vec<&Place> = present
         .iter()
         .chain(&unconfirmed)
         .chain(&preserved)
         .chain(retained.iter().map(|(_, p)| p))
-        .chain(ledger.all().filter(|(id, _)| *id != ws).map(|(_, p)| p))
+        .chain(ledger.all().filter(|(id, _)| *id != project).map(|(_, p)| p))
         .collect();
-    let dirs_out = retire_dirs(fence, dirs.into_iter().chain(made).map(|p| (ws.to_string(), p)).collect(), &holding);
+    let dirs_out = retire_dirs(fence, dirs.into_iter().chain(made).map(|p| (project.to_string(), p)).collect(), &holding);
     retained.extend(dirs_out.retained);
 
     // What no line needs any more: what went, what was replaced, what was
     // forgotten, older owed lines, what this pass meant to plant but did not,
-    // and every workspace's record of a link that gave way.
+    // and every project's record of a link that gave way.
     let mut gone: Vec<Held> = released;
     gone.extend(held(replaced));
     gone.extend(dirs_out.released);
     gone.extend(forgotten);
-    gone.extend(owed.into_iter().map(|p| (ws.to_string(), p)));
+    gone.extend(owed.into_iter().map(|p| (project.to_string(), p)));
     gone.extend(held(intended));
-    // A record — from another folder, or another workspace's — of a link a
+    // A record — from another folder, or another project's — of a link a
     // step removed goes to its line; one whose step did not happen is
     // restored as it was.
     let fallen = |p: &Place| dooms(p) && p.leaf().is_some_and(|own| fell.contains(&own));
@@ -534,7 +534,7 @@ pub(super) fn arm(
     let others: Vec<Place> = ledger
         .places
         .iter()
-        .filter(|(id, _)| id != ws)
+        .filter(|(id, _)| id != project)
         .flat_map(|(id, places)| {
             let rest = peers.iter().find(|(peer, _)| peer == id).map(|(_, rest)| rest.clone());
             rest.unwrap_or_else(|| places.clone())
@@ -550,7 +550,7 @@ pub(super) fn arm(
     };
     let mut still_peers: HashMap<String, Vec<Place>> = HashMap::new();
     for (id, place) in still {
-        if id == ws {
+        if id == project {
             kept.push(place);
         } else {
             still_peers.entry(id).or_default().push(place);
@@ -563,9 +563,9 @@ pub(super) fn arm(
             Err(e) => log::warn!("cwd arming: recording {id} failed: {e}"),
         }
     }
-    match ledger.write(ws, dedup(kept)) {
+    match ledger.write(project, dedup(kept)) {
         Ok(wrote) => stats.manifests_written += usize::from(wrote),
-        Err(e) => log::warn!("cwd arming: recording {ws} failed: {e}"),
+        Err(e) => log::warn!("cwd arming: recording {project} failed: {e}"),
     }
     stats.excludes_written = lines.written;
 
@@ -641,7 +641,7 @@ fn admit(
                 return Err(format!("{path} holds {}, declared too", arms[inner].path()));
             }
             if theirs.contains(&leaf(cwd, key)) {
-                return Err(format!("{path} is already planted — by another agent, workspace or folder"));
+                return Err(format!("{path} is already planted — by another agent, project or folder"));
             }
             let want = match arm {
                 CwdArm::Symlink { target, .. } => Want::Link(
@@ -691,7 +691,7 @@ struct Scene<'a> {
 fn decide(scene: &Scene, admitted: &Admitted, place: Option<&Place>, stats: &mut Stats) -> Result<Act, String> {
     let Scene { cwd_fd, home, roots, ledger, plugin, cwd, whole } = *scene;
     let path = &admitted.path;
-    let locked = || format!("{path} cannot change while another workspace's record will not read");
+    let locked = || format!("{path} cannot change while another project's record will not read");
     let way = disk::reach(cwd_fd, &admitted.parts, false).map_err(|e| e.to_string())?;
     let dir = match way {
         Reach::Missing => return Ok(Act::Create { clear: None }),
@@ -996,7 +996,7 @@ pub(super) struct Outcome {
     pub retained: Vec<Held>,
 }
 
-/// Take back each of `gone` — every place judged by its own workspace's
+/// Take back each of `gone` — every place judged by its own project's
 /// roots and receipts — and answer what went or was forgotten and what must
 /// stay recorded: a change that would not complete, or none at all while a
 /// record will not read.
@@ -1006,12 +1006,12 @@ pub(super) fn retire(home: &Path, whole: bool, gone: Vec<Held>) -> Outcome {
     }
     let mut released = Vec::new();
     let mut retained = Vec::new();
-    for (ws, place) in gone {
-        match take_back(home, &ws, &place) {
-            Ok(()) => released.push((ws, place)),
+    for (project, place) in gone {
+        match take_back(home, &project, &place) {
+            Ok(()) => released.push((project, place)),
             Err(e) => {
                 log::warn!("cwd arming: taking back {}/{} failed: {e}", place.cwd, place.path);
-                retained.push((ws, place));
+                retained.push((project, place));
             }
         }
     }
@@ -1022,7 +1022,7 @@ pub(super) fn retire(home: &Path, whole: bool, gone: Vec<Held>) -> Outcome {
 /// anything else is left where it is, and the place is forgotten. A directory
 /// that is gone takes its plantings with it; one that will not open is an
 /// error, so the place stays recorded.
-fn take_back(home: &Path, ws: &str, place: &Place) -> io::Result<()> {
+fn take_back(home: &Path, project: &str, place: &Place) -> io::Result<()> {
     if matches!(place.what, What::Line) {
         return Ok(());
     }
@@ -1036,7 +1036,7 @@ fn take_back(home: &Path, ws: &str, place: &Place) -> io::Result<()> {
     };
     let leaf = OsStr::new(parts.last().expect("a place has a name"));
     let ours = match (&place.what, disk::observe(&dir, leaf, CAPS.content_max_bytes as u64)?) {
-        (What::Symlink { .. }, Slot::Link(text)) => Roots::of(home, &place.plugin, ws).hold(&text),
+        (What::Symlink { .. }, Slot::Link(text)) => Roots::of(home, &place.plugin, project).hold(&text),
         (What::File { .. }, Slot::File { identity, digest }) => {
             active(&place).is_some_and(|landed| proof::is_landed(&landed, identity, digest.as_deref()))
         }
@@ -1070,7 +1070,7 @@ pub(super) fn retire_dirs(whole: bool, dirs: Vec<Held>, holding: &[&Place]) -> O
     }
     free.sort_by_key(|(_, dir)| std::cmp::Reverse(dir.path.matches('/').count()));
     let mut released = Vec::new();
-    for (ws, dir) in free {
+    for (project, dir) in free {
         let What::Dir { identity } = &dir.what else { continue };
         let removed = (|| -> io::Result<()> {
             let Some((_, cwd_fd)) = open_cwd(&dir.cwd)? else { return Ok(()) };
@@ -1080,10 +1080,10 @@ pub(super) fn retire_dirs(whole: bool, dirs: Vec<Held>, holding: &[&Place]) -> O
             Ok(())
         })();
         match removed {
-            Ok(()) => released.push((ws, dir)),
+            Ok(()) => released.push((project, dir)),
             Err(e) => {
                 log::warn!("cwd arming: taking back {}/{} failed: {e}", dir.cwd, dir.path);
-                held.push((ws, dir));
+                held.push((project, dir));
             }
         }
     }
@@ -1269,7 +1269,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let home = base.join("home");
-        let own = home.join("plugin-workspaces/p/ws-1");
+        let own = home.join("plugin-projects/p/ws-1");
         std::fs::create_dir_all(&own).unwrap();
         let roots = Roots::of(&home, "p", "ws-1");
         let dir = fsb::open_dir(&base).unwrap();

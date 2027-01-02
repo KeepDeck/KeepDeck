@@ -1,14 +1,14 @@
 /**
- * The pane transforms: one workspace list in, the next one out.
+ * The pane transforms: one project list in, the next one out.
  *
- * Fifteen answers to "what does this workspace list look like after X happens
+ * Fifteen answers to "what does this project list look like after X happens
  * to one pane" — renamed, put on a team, parked, suspended, bound to a
- * session, provisioned. They lived inside `workspaces.ts` beside workspace
+ * session, provisioned. They lived inside `projects.ts` beside project
  * CRUD, path arithmetic and an async worktree-name probe, which is why that
  * file's job could not be stated in one sentence.
  *
- * Every one of them is pure and total: an unknown workspace or pane leaves
- * the list untouched, so a caller never has to check first — `mapWorkspace`
+ * Every one of them is pure and total: an unknown project or pane leaves
+ * the list untouched, so a caller never has to check first — `mapProject`
  * is what keeps that promise in one place.
  */
 import {
@@ -18,16 +18,16 @@ import {
   type PaneSession,
   type PaneStopped,
 } from "./index";
-import { findPane, mapWorkspace, type Workspace } from "../workspaces";
+import { findPane, mapProject, type Project } from "../projects";
 import { suspendedAt } from "./stamp";
 
 export function renamePane(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   name: string,
-): Workspace[] {
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+): Project[] {
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) =>
       p.id === paneId ? { ...p, name: name.trim() || undefined } : p,
     ),
@@ -39,15 +39,15 @@ export function renamePane(
  * pane returns the SAME array (no-op → no re-render), like the sibling pane
  * transforms — the guard lives here, not in the reducer. */
 export function setPaneAutoTitle(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   title: string,
-): Workspace[] {
+): Project[] {
   const next = title.trim() || undefined;
-  const pane = findPane(workspaces, workspaceId, paneId);
-  if (!pane || pane.autoTitle === next) return workspaces;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+  const pane = findPane(projects, projectId, paneId);
+  if (!pane || pane.autoTitle === next) return projects;
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) => (p.id === paneId ? { ...p, autoTitle: next } : p)),
   );
 }
@@ -62,16 +62,16 @@ export function setPaneAutoTitle(
  * Returns the SAME array when the pane is absent or already live, so a
  * repeated revive effect doesn't re-render anything. */
 export function clearPaneIdle(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
-): Workspace[] {
-  const pane = findPane(workspaces, workspaceId, paneId);
+): Project[] {
+  const pane = findPane(projects, projectId, paneId);
   // Only a pane still RISING is finished here. A suspend can land while the
   // sweep is mid-probe; clearing then would spawn the process the user just
   // stopped, so the late arrival simply finds nothing left to finish.
-  if (pane?.idle?.reason !== "waking") return workspaces;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+  if (pane?.idle?.reason !== "waking") return projects;
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) => {
       if (p.id !== paneId) return p;
       const { idle: _idle, ...live } = p;
@@ -89,23 +89,23 @@ export function clearPaneIdle(
  * for it.
  *
  * Returns the SAME array for a live pane, one already on its way up, an
- * unknown id — or a pane in an archived workspace: nobody is brought back
- * there until the workspace is, and a wake asked for now would rise on its
+ * unknown id — or a pane in an archived project: nobody is brought back
+ * there until the project is, and a wake asked for now would rise on its
  * own the moment it was restored. */
 export function requestPaneWake(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
-): Workspace[] {
-  if (workspaces.find((ws) => ws.id === workspaceId)?.archived) return workspaces;
-  const pane = findPane(workspaces, workspaceId, paneId);
+): Project[] {
+  if (projects.find((project) => project.id === projectId)?.archived) return projects;
+  const pane = findPane(projects, projectId, paneId);
   // A pane already rising for the SWEEP's own reasons is upgraded rather than
   // left alone: "a human asked" is new information even mid-wake, and it is
   // the only thing standing between a rejected session id and a silent new
   // conversation. Only a pane that is live, unknown, or already rising *by
   // request* has nothing to learn from this.
   if (!pane?.idle || (pane.idle.reason === "waking" && pane.idle.origin === "manual")) {
-    return workspaces;
+    return projects;
   }
   // Carried whole rather than as a field decoded back into a reason: a wake
   // that fails must restore what was there, and anything less than the marker
@@ -114,7 +114,7 @@ export function requestPaneWake(
   // asked, not where the pane came from.
   const from: PaneStopped | undefined =
     pane.idle.reason === "waking" ? pane.idle.from : pane.idle;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) =>
       p.id === paneId
         ? {
@@ -132,11 +132,11 @@ export function requestPaneWake(
  * the caller's exact cohort; nothing outside them is touched. The SAME array
  * when none of them had anything to learn. */
 export function requestPanesWake(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneIds: readonly string[],
-): Workspace[] {
-  return paneIds.reduce((next, paneId) => requestPaneWake(next, workspaceId, paneId), workspaces);
+): Project[] {
+  return paneIds.reduce((next, paneId) => requestPaneWake(next, projectId, paneId), projects);
 }
 
 /** A wake the user asked for could not be prepared — put the pane back down
@@ -154,32 +154,32 @@ export function requestPanesWake(
  * Returns the SAME array unless the pane really is mid-manual-wake from
  * nothing. */
 export function failPaneWake(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
-): Workspace[] {
-  const pane = findPane(workspaces, workspaceId, paneId);
+): Project[] {
+  const pane = findPane(projects, projectId, paneId);
   if (pane?.idle?.reason !== "waking" || pane.idle.origin !== "manual" || pane.idle.from?.reason === "suspended") {
-    return workspaces;
+    return projects;
   }
   const idle: PaneIdle = { reason: "parked" };
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) => (p.id === paneId ? { ...p, idle } : p)),
   );
 }
 
 /** Only an explicit Stop may park a live panel or cancel a manual wake. */
 export function parkPane(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   reason: "stop" | "restore" = "restore",
-): Workspace[] {
-  const pane = findPane(workspaces, workspaceId, paneId);
+): Project[] {
+  const pane = findPane(projects, projectId, paneId);
   if (!pane || pane.idle?.reason === "parked" || (reason === "restore" && !paneCanPark(pane))) {
-    return workspaces;
+    return projects;
   }
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) =>
       p.id === paneId ? { ...p, idle: { reason: "parked" as const } } : p,
     ),
@@ -188,15 +188,15 @@ export function parkPane(
 
 /** Apply lifecycle's MarkSuspended even if it overtook BeginManual. */
 export function suspendPane(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   at: string,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const pane = findPane(workspaces, workspaceId, paneId);
-  if (!ws || !pane || suspensionWriteBlock(ws, pane) !== null) return workspaces;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const pane = findPane(projects, projectId, paneId);
+  if (!project || !pane || suspensionWriteBlock(project, pane) !== null) return projects;
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) =>
       p.id === paneId ? suspendedAt(p, at) : p,
     ),
@@ -206,12 +206,12 @@ export function suspendPane(
 /** Suspend each of `paneIds` that [`suspendPane`]'s own guard admits, in
  * one change. The same array comes back when no pane was admitted. */
 export function suspendPanes(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneIds: readonly string[],
   at: string,
-): Workspace[] {
-  return paneIds.reduce((next, paneId) => suspendPane(next, workspaceId, paneId, at), workspaces);
+): Project[] {
+  return paneIds.reduce((next, paneId) => suspendPane(next, projectId, paneId, at), projects);
 }
 
 /** Record the agent session a live pane is bound to — the resume key persisted
@@ -220,15 +220,15 @@ export function suspendPanes(
  * pane's real session is never re-bound). Same-id rebinds and clearing an
  * already-clear pane return the SAME array (no-op). */
 export function setPaneSession(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   session: PaneSession | null,
-): Workspace[] {
-  const pane = findPane(workspaces, workspaceId, paneId);
+): Project[] {
+  const pane = findPane(projects, projectId, paneId);
   if (!pane || (pane.session?.id ?? null) === (session?.id ?? null))
-    return workspaces;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+    return projects;
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) => {
       if (p.id !== paneId) return p;
       if (session) return { ...p, session };
@@ -245,13 +245,13 @@ export function setPaneSession(
  * here; relocating it is the app layer's, ordered there. Returns the SAME
  * array when there is no session to drop. */
 export function resetPaneSession(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
-): Workspace[] {
-  const pane = findPane(workspaces, workspaceId, paneId);
-  if (!pane?.session) return workspaces;
-  return mapWorkspace(workspaces, workspaceId, (panes) =>
+): Project[] {
+  const pane = findPane(projects, projectId, paneId);
+  if (!pane?.session) return projects;
+  return mapProject(projects, projectId, (panes) =>
     panes.map((p) => {
       if (p.id !== paneId) return p;
       const { session: _session, ...rest } = p;

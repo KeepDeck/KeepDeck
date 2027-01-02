@@ -10,9 +10,9 @@ import { useAgents } from "../../app/useAgents";
 import { mcpReachHint } from "../../presentation/agentReachView";
 
 interface McpDialogProps {
-  /** The active workspace, hosting the "This workspace" scope; `null` (no
-   * workspace yet) leaves the global scope and the bundled tier. */
-  activeWs: { id: string; name: string } | null;
+  /** The active project, hosting the "This project" scope; `null` (no
+   * project yet) leaves the global scope and the bundled tier. */
+  activeProject: { id: string; name: string } | null;
   onClose(): void;
   /** False while a transaction is stacked over this dialog. */
   canClose?: boolean;
@@ -28,8 +28,8 @@ interface McpDialogProps {
  * panels stay CONTROLLED: the machine owns every transition, so this file
  * decides nothing.
  */
-export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps) {
-  const editor = useMcpEditor({ activeWs, onClose, canClose });
+export function McpDialog({ activeProject, onClose, canClose = true }: McpDialogProps) {
+  const editor = useMcpEditor({ activeProject, onClose, canClose });
   const { error, groups, selection, form, verdicts, busy } = editor;
   const { agents } = useAgents();
 
@@ -58,7 +58,7 @@ export function McpDialog({ activeWs, onClose, canClose = true }: McpDialogProps
         selection && (
           <McpEditor
             key={editor.selectionEpoch}
-            workspace={selection.mode !== "view" && selection.scope.kind === "workspace" ? selection.scope.wsId : null}
+            project={selection.mode !== "view" && selection.scope.kind === "project" ? selection.scope.projectId : null}
             canSignIn={verdicts.canSignIn}
             loginRequest={editor.loginRequest}
             creating={editor.creating}

@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "r
 import type { DockControls } from "../presentation/dock";
 import type { PaneInputFocusSource } from "../presentation/paneInputFocusController";
 
-/** Consume each navigation once, after the destination workspace and its
+/** Consume each navigation once, after the destination project and its
  * dock have committed. A later visit must not replay the last request. */
 export function useDockNavigation(
   source: PaneInputFocusSource,
@@ -17,7 +17,7 @@ export function useDockNavigation(
   useLayoutEffect(() => {
     if (handled.current === request || !stage) return;
     handled.current = request;
-    if (request.navigation && request.navigation.workspaceId === stage.active?.id &&
+    if (request.navigation && request.navigation.projectId === stage.active?.id &&
         request.paneId && request.paneId === stage.selectedPaneId) {
       stage.tools.current?.uncover(request.paneId);
     }

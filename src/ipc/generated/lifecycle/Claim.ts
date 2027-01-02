@@ -7,4 +7,4 @@ import type { TeamId } from "./TeamId";
 /**
  * One holder of a folder, for the worktree table.
  */
-export type Claim = { "kind": "team", team: TeamId, } | { "kind": "session", session: SessionId, } | { "kind": "launch", attempt: AttemptId, } | { "kind": "creation", op: OpId, } | { "kind": "removal", op: OpId, };
+export type Claim = { "kind": "usageUnknown" } | { "kind": "team", team: TeamId, } | { "kind": "session", session: SessionId, } | { "kind": "launch", attempt: AttemptId, } | { "kind": "creation", op: OpId, } | { "kind": "removal", op: OpId, };

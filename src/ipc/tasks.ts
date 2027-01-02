@@ -71,14 +71,14 @@ export async function tasksSubscribe(onPublished: (message: Published) => void):
   await invoke("tasks_subscribe", { onPublished: channel });
 }
 
-/** The board of `workspace` opened for the page: the life it is shown,
+/** The board of `project` opened for the page: the life it is shown,
  * once its board was handed to the channel. Refused with an `Unread`. */
-export function tasksOpen(workspace: string): Promise<number> {
-  return invoke<number>("tasks_open", { workspace });
+export function tasksOpen(project: string): Promise<number> {
+  return invoke<number>("tasks_open", { project });
 }
 
 /** What `asker`, of the team's `roster`, asks of the board of `source`'s
- * workspace — `source` the writer as the app knows it. Never refused: every
+ * project — `source` the writer as the app knows it. Never refused: every
  * answer is an `Asked`. */
 export function tasksIntent(source: WriteSource, asker: Asker, roster: string[], op: Op, guard?: IntentGuard): Promise<Asked> {
   return invoke<Asked>("tasks_intent", { source: sourceWire(source), asker, roster, op, guard });
@@ -96,28 +96,28 @@ export function tasksFind(source: WriteSource, asker: Asker, roster: string[], s
   return invoke<Answered<Hit[]>>("tasks_find", { source: sourceWire(source), asker, roster, search });
 }
 
-/** A person's search of `workspace`'s tasks, every team's and the closed
+/** A person's search of `project`'s tasks, every team's and the closed
  * ones too, best first. It sees what is saved, and a task's number at once.
  * Refused with a `NotRead`. */
-export function tasksSearch(workspace: string, query: string): Promise<Answered<Matches>> {
-  return invoke<Answered<Matches>>("tasks_search", { workspace, query });
+export function tasksSearch(project: string, query: string): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_search", { project, query });
 }
 
 /** One page of tasks matching every fragment, with team names keyed by team id. */
-export function tasksPaletteSearch(workspace: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>> {
-  return invoke<Answered<Matches>>("tasks_palette_search", { workspace, query, teams, range });
+export function tasksPaletteSearch(project: string, query: string, teams: Record<string, string>, range?: PaletteRange): Promise<Answered<Matches>> {
+  return invoke<Answered<Matches>>("tasks_palette_search", { project, query, teams, range });
 }
 
 /** What the page reads of the task a person has open. Refused with a
  * `NotRead`. */
-export function tasksTask(workspace: string, id: string, read: PageRead): Promise<Answered<PageAnswer>> {
-  return invoke<Answered<PageAnswer>>("tasks_task", { workspace, id, read });
+export function tasksTask(project: string, id: string, read: PageRead): Promise<Answered<PageAnswer>> {
+  return invoke<Answered<PageAnswer>>("tasks_task", { project, id, read });
 }
 
 /** The keys a task the person makes now under `epic` or none,
  * could wait on: what the create would take. Refused with a `NotRead`. */
-export function tasksNewBlockers(workspace: string, epic: string | null): Promise<Answered<string[]>> {
-  return invoke<Answered<string[]>>("tasks_new_blockers", { workspace, epic });
+export function tasksNewBlockers(project: string, epic: string | null): Promise<Answered<string[]>> {
+  return invoke<Answered<string[]>>("tasks_new_blockers", { project, epic });
 }
 
 /** A capped field as it is typed: kept length, cap, and what it would be

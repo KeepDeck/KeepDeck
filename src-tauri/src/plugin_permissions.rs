@@ -12,7 +12,7 @@
 //! Nothing here keeps a manifest store: the trusted host passes the
 //! declaration in, and the result goes back to it. What a plugin holds is
 //! also kept by its id ([`PluginGrants`]) — its resolved reach, its declared
-//! write and database prefixes, and the workspace directories it was handed —
+//! write and database prefixes, and the project directories it was handed —
 //! for every service that acts natively on its behalf (HTTP, downloads,
 //! fsWrite, sqlite): each looks the grant up itself, so no caller can hand
 //! it a wider one.
@@ -188,15 +188,15 @@ struct Grant {
     write: Vec<String>,
     /// Its declared `sqliteReadonly` prefixes, as written.
     sqlite: Vec<String>,
-    /// The private directories `ctx.workspaces` handed it, by workspace id:
+    /// The private directories `ctx.projects` handed it, by project id:
     /// writable on that strength alone, without a declared prefix.
-    workspaces: BTreeMap<String, String>,
+    projects: BTreeMap<String, String>,
 }
 
 /// What each plugin holds, by plugin id: its declaration as last resolved —
 /// its prefixes kept even when its `env` and `net` did not resolve — and the
 /// directories handed to it, which outlive a re-resolution and go with their
-/// workspaces. [`plugin_permissions_forget`] takes all of it away.
+/// projects. [`plugin_permissions_forget`] takes all of it away.
 #[derive(Default)]
 pub struct PluginGrants(Mutex<HashMap<String, Grant>>);
 
@@ -245,21 +245,21 @@ impl PluginGrants {
 
     /// Where `plugin_id` may write: its declared prefixes and the directories
     /// it was handed. None at all is refused here, by name.
-    /// `admitted`: whether a workspace's directory is still the plugin's to
-    /// write in — not once the lifecycle has forgotten that workspace, even
+    /// `admitted`: whether a project's directory is still the plugin's to
+    /// write in — not once the lifecycle has forgotten that project, even
     /// before its cleanup took the directory back.
     pub(crate) fn write_roots(&self, plugin_id: &str, admitted: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
         let roots: Vec<String> = self
             .lock()
             .get(plugin_id)
             .map(|grant| {
-                let handed = grant.workspaces.iter().filter(|(ws_id, _)| admitted(ws_id)).map(|(_, dir)| dir);
+                let handed = grant.projects.iter().filter(|(project_id, _)| admitted(project_id)).map(|(_, dir)| dir);
                 grant.write.iter().chain(handed).cloned().collect()
             })
             .unwrap_or_default();
         if roots.is_empty() {
             return Err(
-                "WRITE_UNDECLARED: the plugin declares no \"fsWrite\" capability and holds no directory from ctx.workspaces"
+                "WRITE_UNDECLARED: the plugin declares no \"fsWrite\" capability and holds no directory from ctx.projects"
                     .into(),
             );
         }
@@ -275,19 +275,19 @@ impl PluginGrants {
         Ok(roots)
     }
 
-    /// `dir` was handed to `plugin_id` for `ws_id`.
-    pub(crate) fn hand_workspace(&self, plugin_id: &str, ws_id: &str, dir: String) {
+    /// `dir` was handed to `plugin_id` for `project_id`.
+    pub(crate) fn hand_project(&self, plugin_id: &str, project_id: &str, dir: String) {
         self.lock()
             .entry(plugin_id.to_string())
             .or_default()
-            .workspaces
-            .insert(ws_id.to_string(), dir);
+            .projects
+            .insert(project_id.to_string(), dir);
     }
 
-    /// Every plugin lets go of its directory of each workspace that is `gone`.
-    pub(crate) fn release_workspaces(&self, gone: impl Fn(&str) -> bool) {
+    /// Every plugin lets go of its directory of each project that is `gone`.
+    pub(crate) fn release_projects(&self, gone: impl Fn(&str) -> bool) {
         for grant in self.lock().values_mut() {
-            grant.workspaces.retain(|ws_id, _| !gone(ws_id));
+            grant.projects.retain(|project_id, _| !gone(project_id));
         }
     }
 }
@@ -317,7 +317,7 @@ pub(crate) fn resolve_for(
     capabilities: &[serde_json::Value],
     host: &HostEnvironment,
 ) -> Result<ResolvedPermissions, String> {
-    if !crate::plugin_workspaces::is_plugin_id(plugin_id) {
+    if !crate::plugin_projects::is_plugin_id(plugin_id) {
         return Err(format!("unsafe plugin id: {plugin_id:?}"));
     }
     let resolved = resolve(capabilities, host);
@@ -936,25 +936,25 @@ mod tests {
     }
 
     #[test]
-    fn a_handed_directory_is_its_plugins_write_root_until_its_workspace_goes() {
+    fn a_handed_directory_is_its_plugins_write_root_until_its_project_goes() {
         let (_dir, home, cwd) = stand();
         let grants = PluginGrants::default();
         assert!(grants.write_roots("p.agent", |_| true).unwrap_err().starts_with("WRITE_UNDECLARED"));
 
-        grants.hand_workspace("p.agent", "ws-1", "/kd/plugin-workspaces/p.agent/ws-1".into());
-        grants.hand_workspace("p.agent", "ws-2", "/kd/plugin-workspaces/p.agent/ws-2".into());
+        grants.hand_project("p.agent", "ws-1", "/kd/plugin-projects/p.agent/ws-1".into());
+        grants.hand_project("p.agent", "ws-2", "/kd/plugin-projects/p.agent/ws-2".into());
         resolve_for(&grants, "p.agent", &[], &host(&[], &home, &cwd)).unwrap();
         assert_eq!(
             grants.write_roots("p.agent", |_| true).unwrap(),
-            ["/kd/plugin-workspaces/p.agent/ws-1", "/kd/plugin-workspaces/p.agent/ws-2"],
+            ["/kd/plugin-projects/p.agent/ws-1", "/kd/plugin-projects/p.agent/ws-2"],
             "a re-resolution keeps what was handed"
         );
         assert!(grants.write_roots("p.other", |_| true).is_err(), "one plugin's directory is no other's");
-        // A workspace the lifecycle forgot is no root, before its cleanup too.
-        assert_eq!(grants.write_roots("p.agent", |ws_id| ws_id != "ws-1").unwrap(), ["/kd/plugin-workspaces/p.agent/ws-2"]);
+        // A project the lifecycle forgot is no root, before its cleanup too.
+        assert_eq!(grants.write_roots("p.agent", |project_id| project_id != "ws-1").unwrap(), ["/kd/plugin-projects/p.agent/ws-2"]);
 
-        grants.release_workspaces(|ws_id| ws_id == "ws-1");
-        assert_eq!(grants.write_roots("p.agent", |_| true).unwrap(), ["/kd/plugin-workspaces/p.agent/ws-2"]);
+        grants.release_projects(|project_id| project_id == "ws-1");
+        assert_eq!(grants.write_roots("p.agent", |_| true).unwrap(), ["/kd/plugin-projects/p.agent/ws-2"]);
         grants.forget("p.agent");
         assert!(grants.write_roots("p.agent", |_| true).is_err());
     }

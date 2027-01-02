@@ -43,7 +43,7 @@ let root: Root;
 
 function Probe() {
   editor = useSkillsEditor({
-    activeWs: { id: "ws-1", name: "KeepDeck" },
+    activeProject: { id: "ws-1", name: "KeepDeck" },
     onClose: () => {
       closed += 1;
     },

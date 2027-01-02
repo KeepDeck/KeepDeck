@@ -25,7 +25,7 @@
 import { collectsAtTurnEnd, type AgentStatus } from "@keepdeck/plugin-api";
 import { log } from "../../ipc/log";
 import type { CommandRegistry } from "../../domain/commands";
-import { membersOf, teamOfPane, type Workspace } from "../../domain/deck";
+import { membersOf, teamOfPane, type Project } from "../../domain/deck";
 import { seatOf } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { heldByRole, type HeldBoard } from "../../presentation/tasks/boardView";
@@ -49,7 +49,7 @@ export interface MailServiceDeps {
   roles?: RoleDelivery;
   registry: CommandRegistry;
   deck: {
-    workspaces(): readonly Workspace[];
+    projects(): readonly Project[];
     subscribe(listener: () => void): () => void;
     /** Whether the deck is still being read back from disk. A restore is
      * not a membership change: the teams it brings were briefed when they
@@ -65,9 +65,9 @@ export interface MailServiceDeps {
   };
   /** The role catalog the page holds: what a member is told of its role. */
   roleCatalog: TeamPresenceDeps["catalog"];
-  /** A workspace's board as the page holds it now, or null while it holds
+  /** A project's board as the page holds it now, or null while it holds
    * none. Only read: mail opens no board and waits for none. */
-  boardOf(workspaceId: string): HeldBoard | null;
+  boardOf(projectId: string): HeldBoard | null;
   agents: {
     /** What an agent's plugin contributes about mail — read PER CALL: a
      * plugin can be enabled or disabled while the deck is up, and a pane can
@@ -126,7 +126,7 @@ export interface MailServiceDeps {
     /** Whether the pane's process announced its agent's companion. */
     hasCompanion(paneId: string): boolean;
   };
-  /** The lifecycle's fence: a write for a pane, team or workspace it has
+  /** The lifecycle's fence: a write for a pane, team or project it has
    * forgotten — a close under way — is refused, not swept up after. */
   lifecycle: { forgotten: MailCommandDeps["forgotten"] };
 }
@@ -220,8 +220,8 @@ export function createMailService(deps: MailServiceDeps): MailService {
       ? new Set(touchedSinceRing)
       : null;
     const agentTypes = new Set<string>();
-    for (const workspace of deps.deck.workspaces()) {
-      for (const pane of workspace.panes) {
+    for (const project of deps.deck.projects()) {
+      for (const pane of project.panes) {
         closed?.delete(pane.id);
         const { agentType } = pane;
         if (agentType) agentTypes.add(agentType);
@@ -233,14 +233,14 @@ export function createMailService(deps: MailServiceDeps): MailService {
     for (const agentType of agentTypes) deps.agents.learnVersion(agentType);
   };
 
-  /** Where a pane stands, read off the live deck: its workspace, itself and
+  /** Where a pane stands, read off the live deck: its project, itself and
    * its team — null for a pane the deck does not hold. The one walk the
    * hook channel and the presence both make. */
   const locate = (paneId: string) => {
-    for (const workspace of deps.deck.workspaces()) {
-      const pane = workspace.panes.find((candidate) => candidate.id === paneId);
+    for (const project of deps.deck.projects()) {
+      const pane = project.panes.find((candidate) => candidate.id === paneId);
       if (!pane) continue;
-      return { workspace, pane, team: teamOfPane(workspace, pane) };
+      return { project, pane, team: teamOfPane(project, pane) };
     }
     return null;
   };
@@ -259,7 +259,7 @@ export function createMailService(deps: MailServiceDeps): MailService {
   // a roster settled over MCP. A door used to call the briefing itself, and
   // the call was lost with the door.
   const membership = createMembershipWatch({
-    workspaces: deps.deck.workspaces,
+    projects: deps.deck.projects,
     subscribe: deps.deck.subscribe,
     restoring: deps.deck.restoring,
   });
@@ -274,11 +274,11 @@ export function createMailService(deps: MailServiceDeps): MailService {
       standingOf: (paneId) => {
         const found = locate(paneId);
         if (!found) return null;
-        const board = deps.boardOf(found.workspace.id);
+        const board = deps.boardOf(found.project.id);
         return {
           team: found.team.name,
           seat: seatOf(found.pane),
-          everySeat: membersOf(found.workspace, found.team.id).map(seatOf),
+          everySeat: membersOf(found.project, found.team.id).map(seatOf),
           tasks: board && heldByRole(board, found.pane.team, board.facts.open).map((task) => task.head),
         };
       },
@@ -321,17 +321,17 @@ export function createMailService(deps: MailServiceDeps): MailService {
     typesInto: (paneId, lost) => typesInto(bell, paneId, lost),
     saysWhenUp: (paneId) => statusOfPane(paneId) !== undefined && deps.status.reports(paneId),
     // The lifecycle's fence at the hook's claim and at a hand-over coming
-    // back: a pane it forgot, read with its workspace and team off the deck.
+    // back: a pane it forgot, read with its project and team off the deck.
     forgotten: (paneId) => {
       const at = locate(paneId);
-      return at !== null && deps.lifecycle.forgotten({ workspace: at.workspace.id, team: at.team.id, pane: paneId });
+      return at !== null && deps.lifecycle.forgotten({ project: at.project.id, team: at.team.id, pane: paneId });
     },
     // The presence is built below, over this manager; nothing is handed over
     // before both are.
     standingNow: (paneId) => presence.statement(paneId),
   });
   const unregister = registerMailCommands(deps.registry, {
-    workspaces: deps.deck.workspaces,
+    projects: deps.deck.projects,
     resolve: deps.deck.resolve,
     reassign: deps.deck.reassign,
     reachOf: deps.deck.reachOf,

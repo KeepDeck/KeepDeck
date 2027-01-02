@@ -44,7 +44,7 @@ export function choiceKey(choice: TeamChoice | null): string | null {
   return choice.kind === "all" ? ALL_TEAMS : choice.id;
 }
 
-/** The choice `key` stands for, of a workspace with `teamIds`; null for one
+/** The choice `key` stands for, of a project with `teamIds`; null for one
  * that is not there to make any more. */
 export function choiceOf(key: string, teamIds: readonly string[]): TeamChoice | null {
   if (key === ALL_TEAMS) return EVERY_TEAM;

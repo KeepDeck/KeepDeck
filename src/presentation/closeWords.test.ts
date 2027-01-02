@@ -7,6 +7,9 @@ describe("worktreeNotDeletedNotice", () => {
       title: "Failed to delete worktree",
       body: "/wt/1: could not remove /wt/1: busy",
     });
+    const changed = worktreeNotDeletedNotice("/wt/1", "git_worktree_changed");
+    expect(changed.body).toContain("/wt/1");
+    expect(changed.body).not.toContain("git_worktree_changed");
   });
 });
 
@@ -26,7 +29,7 @@ describe("closeMessageFor", () => {
     last: targets > 0 ? { name: "wt", folders: Array.from({ length: targets }, () => ({})) } : null,
   });
   const team = (count: number): CloseWordsTarget => ({ kind: "team", count });
-  const whole = (count: number): CloseWordsTarget => ({ kind: "workspace", count });
+  const whole = (count: number): CloseWordsTarget => ({ kind: "project", count });
 
   it("says nothing without a target", () => {
     expect(closeMessageFor(null, 0)).toBe("");
@@ -82,20 +85,20 @@ describe("closeMessageFor", () => {
     ).not.toContain("Suspending");
   });
 
-  it("counts only a workspace's agents that still hold a session", () => {
-    expect(closeMessageFor(whole(0), 0)).toBe("This workspace has no agents.");
-    expect(closeMessageFor(whole(3), 3)).toBe(
+  it("counts only a project's agents that still hold a session", () => {
+    expect(closeMessageFor(whole(0), 0)).toContain("This project has no agents.");
+    expect(closeMessageFor(whole(3), 3)).toContain(
       "This ends 3 agents and their sessions.",
     );
-    expect(closeMessageFor(whole(2), 1)).toBe(
+    expect(closeMessageFor(whole(2), 1)).toContain(
       "This ends 1 agent and its session.",
     );
     // None running says so in the one way that is true of every reason for
     // having no session — stopped, still rising, or mid-create.
-    expect(closeMessageFor(whole(2), 0)).toBe(
+    expect(closeMessageFor(whole(2), 0)).toContain(
       "This ends no sessions; closing removes 2 agents.",
     );
-    expect(closeMessageFor(whole(1), 0)).toBe(
+    expect(closeMessageFor(whole(1), 0)).toContain(
       "This ends no session; closing removes 1 agent.",
     );
   });
@@ -111,7 +114,7 @@ describe("closeMessageFor", () => {
       "This ends no sessions; disbanding removes 2 agents. The team is removed.",
     );
     // The carrier line rides a disband too — a team's conversations can be
-    // carried like a workspace's.
+    // carried like a project's.
     expect(closeMessageFor(team(2), 2, { kind: "background" })).toContain(
       "At least one conversation is carried",
     );

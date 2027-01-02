@@ -11,25 +11,62 @@
  * registered, or the commands it carries reach nobody until the next one.
  */
 import { deckFactsOf, type DeckFacts, type DeckLoad } from "../../domain/lifecycle";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
+import type { StoredJournal } from "../journalPersistence";
+import type { BindingFacts } from "../../ipc/generated/lifecycle/BindingFacts";
+import type { DeckMigration } from "../../ipc/generated/lifecycle/DeckMigration";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
+import type { SessionHistory } from "../../ipc/generated/lifecycle/SessionHistory";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { LifecycleSnapshot } from "../lifecycleSnapshot";
+import { recordedStart } from "./recordedStart";
 import { createStartFactsSender, type StartFactsOwner } from "./startFacts";
 
 export interface LifecycleConnectionPorts {
   subscribe(onHeard: (heard: Heard) => void): Promise<void>;
-  handshake(deck: DeckFacts, load: DeckLoad, starts: StartFacts): Promise<Reply>;
+  handshake(deck: DeckFacts, load: DeckLoad, starts: StartFacts, bindings?: BindingFacts): Promise<Reply>;
   sendStartFacts(facts: StartFacts): Promise<void>;
+}
+
+interface LoadedDeck {
+  projects: readonly Project[];
+  load: DeckLoad;
+  legacy?: boolean;
+  unverified?: readonly string[];
+}
+
+export function sessionHistory(read: Pick<StoredJournal, "records" | "incomplete">): SessionHistory {
+  return {
+    records: Object.fromEntries(Object.entries(read.records).map(([id, records]) =>
+      [id, records.map(recordedStart)])),
+    garbage: read.incomplete?.garbage ?? 0,
+    foreign: read.incomplete?.foreign ?? 0,
+    ambiguous: read.incomplete?.ambiguous ?? [],
+  };
+}
+
+function bindingFacts({ projects, legacy, unverified = [] }: LoadedDeck, read: StoredJournal | null): BindingFacts {
+  return {
+    unresolved: legacy ? undefined : Object.fromEntries(projects.flatMap(project =>
+      project.panes.flatMap(pane => pane.start?.kind === "unresolved" ? [[pane.id, pane.start.original]] : []))),
+    sessions: Object.fromEntries(projects.flatMap(project =>
+      project.panes.flatMap(pane => pane.session ? [[pane.id, pane.session.id]] : []))),
+    history: read && sessionHistory(read),
+    unverified: [...unverified],
+  };
 }
 
 export interface LifecycleConnectionDeps {
   page: number;
+  /** The original index, before pruning or compaction. */
+  history?: Promise<StoredJournal | null>;
+  migrate?(plan: DeckMigration): void;
+  park?(): void;
   ports: LifecycleConnectionPorts;
   snapshot: Pick<LifecycleSnapshot, "receive" | "current" | "startDelivery" | "dispose">;
   /** The deck as it loaded, and how — null while it is still loading. */
-  loaded(): { workspaces: readonly Workspace[]; load: DeckLoad } | null;
+  loaded(): LoadedDeck | null;
   /** Be told when the load settles. */
   subscribeLoaded(listener: () => void): () => void;
   /** The page's facts about its panes as they stand: read beside the deck
@@ -47,6 +84,8 @@ export interface LifecycleConnection {
   /** The latest acknowledgement, withheld until this page is connected. */
   taken(): number | null;
   failed(): boolean;
+  /** Wait until the machine knows the current project lifetimes on this page. */
+  published(): Promise<number | null>;
   subscribe(listener: () => void): () => void;
   dispose(): void;
 }
@@ -122,7 +161,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
   }
 
   /** The deck as it loaded, once it has. */
-  function whenLoaded(): Promise<{ workspaces: readonly Workspace[]; load: DeckLoad }> {
+  function whenLoaded(): Promise<LoadedDeck> {
     const now = deps.loaded();
     if (now) return Promise.resolve(now);
     return new Promise((resolve) => {
@@ -152,16 +191,22 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       if (page > deps.page) return dispose();
       if (page !== deps.page) return;
       deps.snapshot.receive(heard.versioned);
+      const plan = deps.snapshot.current()?.migration;
+      if (!ended && plan) deps.migrate?.(plan);
       confirmBoot?.();
       acknowledge();
     });
     if (ended) return;
-    const { workspaces, load } = await whenLoaded();
+    const history = deps.history ? await deps.history : null;
+    if (ended) return;
+    const deck = await whenLoaded();
+    const { projects, load, legacy } = deck;
     if (ended) return;
     let handshakeSeq: number | null = null;
     if (!hasBoot()) {
       const facts = deps.starts.current();
-      const reply = await deps.ports.handshake(deckFactsOf(workspaces), load, facts).catch(async (error: unknown) => {
+      const bindings = legacy || deps.history ? bindingFacts(deck, history) : undefined;
+      const reply = await deps.ports.handshake(deckFactsOf(projects), load, facts, bindings).catch(async (error: unknown) => {
         if (load !== "loaded" && load !== "quarantined") throw error;
         // A transport failure can precede the snapshot proving the write
         // landed. No second handshake, and no new facts until that proof.
@@ -175,6 +220,7 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
       if (reply && reply.kind !== "answered") return fail(`lifecycle: the boot handshake got no answer (${reply.kind})`);
       if (reply?.answer.kind === "refused") {
         const reason = reply.answer.refusal.kind;
+        if (reason === "changed") deps.park?.();
         if (reason !== "busy") return fail(`lifecycle: the boot handshake was refused (${reason})`);
       } else if (reply && reply.answer.kind !== "booted") {
         return fail(`lifecycle: unexpected handshake answer ${reply.answer.kind}`);
@@ -217,6 +263,18 @@ export function connectLifecycle(deps: LifecycleConnectionDeps): LifecycleConnec
   return {
     taken: () => taken,
     failed: () => ended,
+    published() {
+      const wanted = deps.starts.seq();
+      return new Promise((resolve) => {
+        function check() {
+          if (!ended && (taken === null || taken < wanted)) return;
+          stop();
+          resolve(ended ? null : deps.page);
+        }
+        const stop = subscribe(check);
+        check();
+      });
+    },
     subscribe,
     dispose,
   };

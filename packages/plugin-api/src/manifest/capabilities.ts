@@ -105,13 +105,13 @@ export type Capability =
    * arguments — but the primitive itself carries only the listed methods,
    * so it never becomes a general pipe into a logged-in CLI. */
   | { kind: "exec"; commands: string[]; servers?: RpcServerDeclaration[] }
-  /** Read project files. `workspace` = the workspace folder and its panes'
+  /** Read project files. `project` = the project folder and its panes'
    * worktrees; `everywhere` = no path restriction (consent shouts this). */
-  | { kind: "fs"; scope: "workspace" | "everywhere" }
+  | { kind: "fs"; scope: "project" | "everywhere" }
   /** Read git state (status, diffs) of project repositories — read-only, the
    * same path scoping as `fs`. Writing (stage/commit) would be its own
    * capability; it deliberately does not exist yet. */
-  | { kind: "git"; scope: "workspace" | "everywhere" }
+  | { kind: "git"; scope: "project" | "everywhere" }
   /** WRITE files under the declared absolute path prefixes (a leading `~/`
    * expands to the user's home). The read `fs` capability deliberately has
    * no write surface; this one exists for agent plugins' session-store

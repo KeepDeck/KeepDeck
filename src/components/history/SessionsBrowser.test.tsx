@@ -4,6 +4,9 @@ import type { ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentTranscriptEntry } from "@keepdeck/plugin-api";
+import { createProjectInstance } from "../../domain/projectInstance";
+import type { ResumeCandidate } from "../../ipc/generated/lifecycle/ResumeCandidate";
+import type { ResumeIssue } from "../../ipc/generated/lifecycle/ResumeIssue";
 import type { SearchHit } from "../../ipc/history";
 import type { AgentInfo } from "../../domain/agents";
 import type { JoinEntry, SessionRecord } from "../../domain/journal";
@@ -47,6 +50,17 @@ vi.mock("./SessionRowView", async (importOriginal) => {
       return createElement(actual.SessionRowView, props);
     });
   return { ...actual, SessionRowView: CountingRow };
+});
+
+const TEAM = { project: { id: "ws-1", instance: createProjectInstance() }, teamId: "team-1", cwd: "/repo/wt" };
+const offers = vi.hoisted(() => vi.fn<typeof import("../../ipc/lifecycle").resumeOffers>());
+vi.mock("../../ipc/lifecycle", () => ({ resumeOffers: offers }));
+beforeEach(() => {
+  offers.mockImplementation(async (_project, _team, candidates) => candidates.map(({ read, claimed }) => {
+    if (claimed) return "claimed";
+    if (!read.cwd) return "no-cwd";
+    return read.dirPresent ? null : "dir-gone";
+  }));
 });
 
 const CAPABLE_AGENT: AgentInfo = {
@@ -131,7 +145,7 @@ const api = (
   over: Partial<SessionsBrowserApi> = {},
   entries: Record<string, JoinEntry> = {},
 ): SessionsBrowserApi => ({
-  workspace: laneOf([]),
+  project: laneOf([]),
   other: laneOf(hits),
   query: "",
   firstPagePending: false,
@@ -149,16 +163,16 @@ const api = (
   ...over,
 });
 
-/** The list is ONE queue: workspace rows first, other rows after —
+/** The list is ONE queue: project rows first, other rows after —
  * no divider exists, and the boundary is the queue's own order. Tests
  * that need the halves read them BY POSITION, stating how many OTHER
- * rows their fixture drew; the ORDER guard (workspace never below
+ * rows their fixture drew; the ORDER guard (project never below
  * other) is what makes position a truth, not an assumption. */
 const listRows = (): Element[] => [
   ...document.querySelectorAll(".browser__list > .history__row"),
 ];
 /** The queue's head: everything above the last `otherCount` rows. */
-const workspaceRows = (otherCount: number): Element[] => {
+const projectRows = (otherCount: number): Element[] => {
   const all = listRows();
   return all.slice(0, Math.max(all.length - otherCount, 0));
 };
@@ -219,7 +233,7 @@ describe("SessionsBrowser", () => {
     act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -237,7 +251,7 @@ describe("SessionsBrowser", () => {
     const shared = api([hit({ agent: "base" })]);
     shared.storeId = (id) => id === "second" ? "base" : id;
     await act(async () => root.render(createElement(SessionsBrowser, {
-      team: null, api: shared, ready: true, rows: [], otherRecords: NO_RECORDS,
+      team: TEAM, api: shared, ready: true, rows: [], otherRecords: NO_RECORDS,
       agents: [{ ...CAPABLE_AGENT, id: "second" }], onResume, onFork,
     })));
     for (const [action, callback] of [["resume", onResume], ["fork", onFork]] as const) {
@@ -255,7 +269,7 @@ describe("SessionsBrowser", () => {
     await act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -294,7 +308,7 @@ describe("SessionsBrowser", () => {
       api: a,
       agents: [CAPABLE_AGENT],
       rows: [],
-      team: null,
+      team: TEAM,
       otherRecords: NO_RECORDS,
       onResume: vi.fn(),
       onFork: vi.fn(),
@@ -381,7 +395,7 @@ describe("SessionsBrowser", () => {
     await act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -510,7 +524,7 @@ describe("SessionsBrowser", () => {
 
   // ── Commit-2 guards: the counters count what the lanes DRAW ────────
 
-  it("C1-top: the workspace numerator includes journal rows; no 'shown > total' nonsense", async () => {
+  it("C1-top: the project numerator includes journal rows; no 'shown > total' nonsense", async () => {
     // Journal-only composition: 2 records, zero index hits — the counter
     // shows 2 of 2, not "2 of 0", and not nothing.
     await mount(api([]), [closed(), closed({ sessionId: "s-2" })]);
@@ -525,7 +539,7 @@ describe("SessionsBrowser", () => {
     // "3 of 5" — the raw engine total, journal missing, twin uncounted.
     await mount(
       api([], {
-        workspace: laneOf(
+        project: laneOf(
           [hit({ sessionId: "s-1" }), hit({ sessionId: "w-1" })],
           { total: 5 },
         ),
@@ -540,14 +554,14 @@ describe("SessionsBrowser", () => {
     );
   });
 
-  it("C1-field whole list: the field's counter sums BOTH lanes — the drawn whole, not the workspace alone", async () => {
-    // Journal 2 (one a twin of a workspace hit); the workspace lane
+  it("C1-field whole list: the field's counter sums BOTH lanes — the drawn whole, not the project alone", async () => {
+    // Journal 2 (one a twin of a project hit); the project lane
     // loaded 3 (1 twin + 2 strangers) with raw total 6; the other lane
-    // loaded 2, no twins, raw 7. Lanes: workspace 4 of 7, other 2 of
+    // loaded 2, no twins, raw 7. Lanes: project 4 of 7, other 2 of
     // 7 — the FIELD must speak of the whole: 6 of 14.
     await mount(
       api([], {
-        workspace: laneOf(
+        project: laneOf(
           [hit({ sessionId: "s-1" }), hit({ sessionId: "w-1" }), hit({ sessionId: "w-2" })],
           { total: 6 },
         ),
@@ -562,9 +576,9 @@ describe("SessionsBrowser", () => {
     );
   });
 
-  it("C1-field empty workspace lane: the workspace lane EMPTY, the other alive — the counter still shows", async () => {
-    // No journal records, no workspace hits: the OLD field condition
-    // (the workspace lane's total > 0) rendered NO number over a fully
+  it("C1-field empty project lane: the project lane EMPTY, the other alive — the counter still shows", async () => {
+    // No journal records, no project hits: the OLD field condition
+    // (the project lane's total > 0) rendered NO number over a fully
     // drawn list. The count does not hide: 2 of 5.
     await mount(
       api([], {
@@ -626,14 +640,14 @@ describe("SessionsBrowser", () => {
     expect(document.querySelector(".browser__count")?.textContent).toBe("1");
   });
 
-  it("ONE queue: workspace rows first, other rows after, NOTHING between them — and no section node anywhere", async () => {
+  it("ONE queue: project rows first, other rows after, NOTHING between them — and no section node anywhere", async () => {
     // Belonging outranks time: the other lane's row is FRESHER, yet
-    // rides below every workspace row. Between the two halves of the
+    // rides below every project row. Between the two halves of the
     // queue there is no divider, no label, no node of any class — the
     // list is visually one.
     await mount(
       api([], {
-        workspace: laneOf([hit({ sessionId: "w-1", title: "ws hit", mtime: 100 })]),
+        project: laneOf([hit({ sessionId: "w-1", title: "project hit", mtime: 100 })]),
         other: laneOf([hit({ sessionId: "g-1", title: "fresher stranger", mtime: 900 })]),
       }),
       [closed({ sessionId: "s-1", endedAt: new Date(100_000).toISOString() })],
@@ -656,10 +670,10 @@ describe("SessionsBrowser", () => {
 
   it("ONE tail: exactly one spinner, LAST in the list, whatever loads — and one error line, never two", async () => {
     // Both lanes loading: ONE spinner at the end (it names no lane —
-    // the list is loading). The workspace lane loading under drawn
+    // the list is loading). The project lane loading under drawn
     // other rows: still the one tail, last of all.
     const both = api([], {
-      workspace: laneOf([hit({ sessionId: "w-1" })], { loadingMore: true }),
+      project: laneOf([hit({ sessionId: "w-1" })], { loadingMore: true }),
       other: laneOf([hit({ sessionId: "g-1" })], { loadingMore: true }),
     });
     await mount(both);
@@ -671,11 +685,11 @@ describe("SessionsBrowser", () => {
     await act(async () => root.unmount());
     document.body.innerHTML = "<div id='host2'></div>";
     root = createRoot(present(document.getElementById("host2"), "element \"host2\""));
-    const workspaceOnly = api([], {
-      workspace: laneOf([hit({ sessionId: "w-1" })], { loadingMore: true }),
+    const projectOnly = api([], {
+      project: laneOf([hit({ sessionId: "w-1" })], { loadingMore: true }),
       other: laneOf([hit({ sessionId: "g-1" })]),
     });
-    await mount(workspaceOnly);
+    await mount(projectOnly);
     expect(document.querySelectorAll(".browser__more")).toHaveLength(1);
     const lastChild = [...present(document.querySelector(".browser__list"), "element \".browser__list\"").children];
     const last = lastChild[lastChild.length - 1];
@@ -686,7 +700,7 @@ describe("SessionsBrowser", () => {
     document.body.innerHTML = "<div id='host3'></div>";
     root = createRoot(present(document.getElementById("host3"), "element \"host3\""));
     const failed = api([], {
-      workspace: laneOf([], { error: "bridge one" }),
+      project: laneOf([], { error: "bridge one" }),
       other: laneOf([], { error: "bridge two" }),
     });
     await mount(failed);
@@ -762,7 +776,7 @@ describe("SessionsBrowser journal section", () => {
     const result = act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -830,7 +844,7 @@ describe("SessionsBrowser journal section", () => {
       ),
       [closed({ title: "auth bug" }), closed({ sessionId: "s-2", title: "ci" })],
     );
-    const journal = workspaceRows(1);
+    const journal = projectRows(1);
     expect(journal).toHaveLength(1);
     expect(journal[0].textContent).toContain("auth bug");
     const below = otherRows(1);
@@ -846,7 +860,7 @@ describe("SessionsBrowser journal section", () => {
     // status instead.
     await mount(api([]), [closed(), closed({ sessionId: "s-2" })]);
     expect(document.querySelector(".history__delete")).toBeNull();
-    expect(workspaceRows(0)).toHaveLength(2);
+    expect(projectRows(0)).toHaveLength(2);
   });
 
   it("a live journal row and a gone dir hold Resume back, each saying why — Fork stays", async () => {
@@ -881,32 +895,40 @@ describe("SessionsBrowser journal section", () => {
     );
   });
 
-  it("in a team, draws every journal session — Resume only for one recorded in the team's directory, any other Fork only, saying why", async () => {
-    worktreeIpc.probeWorktree.mockResolvedValue({ exists: true, isWorktree: false, branch: null });
-    await act(async () =>
-      root.render(
-        createElement(SessionsBrowser, {
-          team: { cwd: "/repo/wt" },
-          api: api([]),
-          agents: [CAPABLE_AGENT],
-          ready: true,
-          rows: [closed({ title: "here", cwd: "/repo/wt/" })],
-          // The workspace's other journal record: the index knows nothing
-          // of it (api([])), and the list still draws it.
-          otherRecords: [closed({ sessionId: "s-2", title: "there", cwd: "/repo" })],
-          onResume: vi.fn(),
-          onFork: vi.fn(),
-        }),
-      ),
-    );
-    await act(async () => {});
-    const byText = (frag: string) =>
-      present([...document.querySelectorAll(".history__row")].find((r) => r.textContent?.includes(frag)), "history row containing frag");
-    const resumeOf = (row: Element) => present(row.querySelector<HTMLButtonElement>(".history__resume"), "element \".history__resume\"");
-    expect(resumeOf(byText("here")).disabled).toBe(false);
-    expect(resumeOf(byText("there")).disabled).toBe(true);
-    expect(resumeOf(byText("there")).title).toBe("recorded in another directory — fork a copy into this team");
-    expect(byText("there").querySelector(".history__fork")).not.toBeNull();
+  it("keeps a late offer for the previous team out of the list and the open session", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const batch = async (_project: string, team: string, candidates: ResumeCandidate[]): Promise<(ResumeIssue | null)[]> => {
+      if (team === TEAM.teamId) await pending;
+      if (team === "team-3") throw new Error("host unavailable");
+      return candidates.map(({ source }) => source.session === "s-2" && team !== TEAM.teamId ? "elsewhere" : null);
+    };
+    offers.mockImplementation(batch);
+    const props = {
+      api: api([]), agents: [CAPABLE_AGENT], ready: true,
+      rows: [closed({ title: "here", cwd: "/repo/wt/" })],
+      otherRecords: [closed({ sessionId: "s-2", title: "there", cwd: "/repo", transcriptPath: "/j/s-2" })],
+      onResume: vi.fn(), onFork: vi.fn(),
+    };
+    const show = (teamId: string) => act(async () => root.render(createElement(SessionsBrowser, {
+      ...props, team: { ...TEAM, teamId },
+    })));
+    await show(TEAM.teamId);
+    const there = present(listRows().find((row) => row.textContent?.includes("there")), "other session");
+    const resume = (el: Element) => present(el.querySelector<HTMLButtonElement>(".history__resume"), "resume");
+    expect(resume(there).disabled).toBe(true);
+    await act(async () => present(there.querySelector<HTMLButtonElement>(".browser__open"), "open").click());
+    await show("team-2");
+    expect(resume(present(listRows().find((row) => row.textContent?.includes("here")), "first session")).disabled).toBe(false);
+    await act(async () => release());
+    for (const surface of [there, present(document.querySelector(".browser__viewerbar"), "viewer")]) {
+      expect(resume(surface).disabled).toBe(true);
+      expect(resume(surface).title).toContain("recorded in another directory");
+      expect(surface.querySelector(".history__fork")).not.toBeNull();
+    }
+    await show("team-3");
+    expect(resume(present(listRows().find((row) => row.textContent?.includes("here")), "first session")).disabled).toBe(true);
+    expect(resume(there).title).toContain("unavailable");
   });
 
   it("a journal row OPENS on its joined read link — the journal path first, the index's reference in its absence", async () => {
@@ -917,7 +939,7 @@ describe("SessionsBrowser journal section", () => {
       closed({ title: "own title", transcriptPath: "/journal/s-1.jsonl" }),
       closed({ sessionId: "s-2" }),
     ]);
-    const openButtons = workspaceRows(0).map(
+    const openButtons = projectRows(0).map(
       (row) => present(row.querySelector<HTMLButtonElement>(".browser__open"), "element \".browser__open\""),
     );
     expect(openButtons).toHaveLength(2);
@@ -971,7 +993,7 @@ describe("SessionsBrowser journal section", () => {
 
   it("a failed search is named even while journal rows are on screen", async () => {
     // The error row must not hide behind the empty-state gate: that gate
-    // also requires the journal to be empty, so a workspace WITH journal
+    // also requires the journal to be empty, so a project WITH journal
     // rows would show a failed search as a quietly shorter list — the wrong
     // answer with no indication anywhere.
     await mount(
@@ -1134,7 +1156,7 @@ describe("SessionsBrowser journal join", () => {
         closed({ sessionId: "labelled", title: CAPABLE_AGENT.label }),
       ],
     );
-    const rows = workspaceRows(0);
+    const rows = projectRows(0);
     expect(rows[0].textContent).toContain("from the index");
     expect(rows[1].textContent).toContain("own meaningful title");
     expect(rows[2].textContent).toContain("the real one");
@@ -1196,7 +1218,7 @@ describe("SessionsBrowser journal join", () => {
       closed({ sessionId: "pathless" }),
       closed({ sessionId: "withpath", transcriptPath: "/journal/withpath.jsonl" }),
     ]);
-    const rows = workspaceRows(0);
+    const rows = projectRows(0);
     expect(chipOf(rows[0])?.textContent).toBe("index unreachable");
     expect(chipOf(rows[1])).toBeNull();
     await act(async () =>
@@ -1220,7 +1242,7 @@ describe("SessionsBrowser journal join", () => {
       api([], {}, { "claude:s-2": { kind: "hit", reference: "/r/2", title: "landed title", mtime: 7 } }),
       [closed({ title: "first" }), closed({ sessionId: "s-2" })],
     );
-    const rows = workspaceRows(0);
+    const rows = projectRows(0);
     expect(rows).toHaveLength(2);
     expect(rows[0].textContent).toContain("first");
     expect(rows[1].textContent).toContain("landed title");
@@ -1284,37 +1306,37 @@ describe("SessionsBrowser journal join", () => {
     // doubling a row already shown earlier in the list. The dedup is by
     // journal KEY, wherever the twin's cwd falls (or doesn't).
     const a = api([], {
-      workspace: laneOf([hit({ sessionId: "s-1", cwd: "", reference: "/store/s-1" })]),
+      project: laneOf([hit({ sessionId: "s-1", cwd: "", reference: "/store/s-1" })]),
       other: laneOf([hit({ sessionId: "s-1", cwd: "", reference: "/store/s-1" })]),
     });
     await mount(a, [closed({ sessionId: "s-1", transcriptPath: "/journal/s-1.jsonl" })]);
     const all = listRows();
     expect(all).toHaveLength(1); // once, not twice
-    expect(workspaceRows(0)).toHaveLength(1);
+    expect(projectRows(0)).toHaveLength(1);
     expect(otherRows(0)).toHaveLength(0);
   });
 
-  it("a journal record with its folder OUTSIDE the workspace set: ahead of every other row by binding fact, no twin in the tail", async () => {
+  it("a journal record with its folder OUTSIDE the project set: ahead of every other row by binding fact, no twin in the tail", async () => {
     // Guards the rule, not today's data: with the widest factory the
     // folder is usually IN the set by construction — but binding is a
     // recorded FACT, and no directory filter may unseat it.
     const a = api([], {
-      workspace: laneOf([hit({ sessionId: "s-1", cwd: "/foreign" })]),
+      project: laneOf([hit({ sessionId: "s-1", cwd: "/foreign" })]),
       other: laneOf([hit({ sessionId: "s-1", cwd: "/foreign" })]),
     });
     await mount(a, [closed({ sessionId: "s-1", cwd: "/foreign" })]);
     expect(listRows()).toHaveLength(1);
-    expect(workspaceRows(0)).toHaveLength(1);
+    expect(projectRows(0)).toHaveLength(1);
     expect(otherRows(0)).toHaveLength(0);
   });
 
-  it("the queue's head is a UNION: a workspace-folder hit the journal lacks rides it", async () => {
+  it("the queue's head is a UNION: a project-folder hit the journal lacks rides it", async () => {
     const a = api([], {
-      workspace: laneOf([hit({ sessionId: "w-1", title: "folder hit" })]),
+      project: laneOf([hit({ sessionId: "w-1", title: "folder hit" })]),
       other: laneOf([hit({ sessionId: "g-1", title: "global hit" })]),
     });
     await mount(a, [closed({ sessionId: "s-1", transcriptPath: "/journal/s-1.jsonl" })]);
-    const head = workspaceRows(1);
+    const head = projectRows(1);
     expect(head).toHaveLength(2); // the bound record AND the folder hit
     expect(head[0].textContent).toContain("s-1"); // nameless → its session id
     expect(head[1].textContent).toContain("folder hit");
@@ -1323,7 +1345,7 @@ describe("SessionsBrowser journal join", () => {
     expect(tail[0].textContent).toContain("global hit");
   });
 
-  it("the workspace lane stands on ONE axis: conversation time, journal marks for the rest", async () => {
+  it("the project lane stands on ONE axis: conversation time, journal marks for the rest", async () => {
     // An index row NEWER than every journal row sits ABOVE them; a
     // journal row the index knows stands by its CONVERSATION time (the
     // landed mtime), not its binding time; a row the index doesn't know
@@ -1331,7 +1353,7 @@ describe("SessionsBrowser journal join", () => {
     // all index rows.
     const a = api(
       [],
-      { workspace: laneOf([hit({ sessionId: "h", title: "newest hit", mtime: 400_000 })]) },
+      { project: laneOf([hit({ sessionId: "h", title: "newest hit", mtime: 400_000 })]) },
       {
         "claude:k": { kind: "hit", reference: "/store/k", title: "known", mtime: 300_000 },
       },
@@ -1352,7 +1374,7 @@ describe("SessionsBrowser journal join", () => {
         endedAt: new Date(200_000).toISOString(),
       }),
     ]);
-    const names = workspaceRows(0).map((r) => r.textContent ?? "");
+    const names = projectRows(0).map((r) => r.textContent ?? "");
     expect(names[0]).toContain("newest hit");
     expect(names[1]).toContain("known");
     expect(names[2]).toContain("unknown");
@@ -1370,7 +1392,7 @@ describe("SessionsBrowser journal join", () => {
       closed({ sessionId: "y", endedAt: new Date(300_000).toISOString() }),
     ];
     await mount(api([], {}, {}), rows);
-    let names = workspaceRows(0).map((r) => r.textContent ?? "");
+    let names = projectRows(0).map((r) => r.textContent ?? "");
     expect(names[0]).toContain("y");
     expect(names[1]).toContain("x");
 
@@ -1378,13 +1400,13 @@ describe("SessionsBrowser journal join", () => {
       api([], {}, { "claude:x": { kind: "hit", reference: "/s/x", title: null, mtime: 500_000 } }),
       rows,
     );
-    names = workspaceRows(0).map((r) => r.textContent ?? "");
+    names = projectRows(0).map((r) => r.textContent ?? "");
     expect(names[0]).toContain("x"); // re-seated by its landed time
     expect(names[1]).toContain("y");
-    expect(workspaceRows(0)).toHaveLength(2); // composition unchanged
+    expect(projectRows(0)).toHaveLength(2); // composition unchanged
   });
 
-  it("one session id in two workspaces' journals: both rows get the title and keep their own branch", async () => {
+  it("one session id in two projects' journals: both rows get the title and keep their own branch", async () => {
     const shared = api([], {}, {
       "claude:s-1": { kind: "hit", reference: "/r/1", title: "the shared truth", mtime: 7 },
     });
@@ -1416,7 +1438,7 @@ describe("SessionsBrowser journal join", () => {
         ]),
       ),
     );
-    const rows = workspaceRows(0);
+    const rows = projectRows(0);
     expect(rows).toHaveLength(2);
     for (const row of rows) {
       expect(row.textContent).toContain("the shared truth");
@@ -1759,7 +1781,7 @@ describe("virtualized list — the window, not the pile", () => {
     expect(mounted).toBeGreaterThan(0);
   });
 
-  it("B: the workspace threshold asks ONLY the workspace engine; the overall threshold ONLY the other", async () => {
+  it("B: the project threshold asks ONLY the project engine; the overall threshold ONLY the other", async () => {
     // The whole queue sits under one viewport: BOTH thresholds are in
     // range on the same position — each engine asked exactly once (the
     // engine guards repeats), and neither asked the other's engine.
@@ -1768,10 +1790,10 @@ describe("virtualized list — the window, not the pile", () => {
     // every re-CHECK as an ask. The mock here carries the guard: one
     // ask per landing, repeats swallowed — the count then measures the
     // THRESHOLD's behavior, not the mock's missing guard.
-    let wsAsked = false;
-    const workspaceLoad = vi.fn(() => {
-      if (wsAsked) return;
-      wsAsked = true;
+    let projectAsked = false;
+    const projectLoad = vi.fn(() => {
+      if (projectAsked) return;
+      projectAsked = true;
     });
     let otherAsked = false;
     const otherLoad = vi.fn(() => {
@@ -1780,10 +1802,10 @@ describe("virtualized list — the window, not the pile", () => {
     });
     await mountBrowser(
       api([], {
-        workspace: laneOf(manyHits(30, "w"), {
+        project: laneOf(manyHits(30, "w"), {
           total: 300,
           hasMore: true,
-          loadMore: workspaceLoad,
+          loadMore: projectLoad,
         }),
         other: laneOf(manyHits(5, "g"), {
           total: 500,
@@ -1797,36 +1819,36 @@ describe("virtualized list — the window, not the pile", () => {
     // Both in range: both engines asked — and the guards held the
     // re-checks (the raw call counts stay above the ASK count, proving
     // the component re-checked; the asks stayed at one).
-    expect(wsAsked).toBe(true);
+    expect(projectAsked).toBe(true);
     expect(otherAsked).toBe(true);
-    expect(workspaceLoad.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(projectLoad.mock.calls.length).toBeGreaterThanOrEqual(1);
     expect(otherLoad.mock.calls.length).toBeGreaterThanOrEqual(1);
     // Extra cycles (landing re-checks) must not double-ask — the
     // Extra cycles (landing re-checks) must not double-ASK — the
     // guards above are the engines' own contract; the call counts may
     // grow with re-checks, the asks cannot.
     for (let i = 0; i < 3; i++) await act(async () => {});
-    expect(wsAsked).toBe(true);
+    expect(projectAsked).toBe(true);
     expect(otherAsked).toBe(true);
   });
 
   it("B: the signal rides the RANGE, not a DOM node — a scrolled-past tail still pages", async () => {
     // The mutation this pins: reading the last DOM node instead of the
-    // range. After a scroll past the workspace lane's end, its last
+    // range. After a scroll past the project lane's end, its last
     // row is UNMOUNTED (that is what virtualization means) — a
-    // DOM-node signal finds no node and never asks, and the workspace
+    // DOM-node signal finds no node and never asks, and the project
     // lane's paging silently dies. The range signal asks: the range's
-    // end is beyond the workspace boundary, which IS the threshold.
-    const workspaceLoad = vi.fn();
+    // end is beyond the project boundary, which IS the threshold.
+    const projectLoad = vi.fn();
     const otherLoad = vi.fn();
     await mountBrowser(
       api([], {
-        // A long other lane pushes the workspace tail far above the
-        // scroll bottom; the workspace pages land first.
-        workspace: laneOf(manyHits(20, "w"), {
+        // A long other lane pushes the project tail far above the
+        // scroll bottom; the project pages land first.
+        project: laneOf(manyHits(20, "w"), {
           total: 200,
           hasMore: true,
-          loadMore: workspaceLoad,
+          loadMore: projectLoad,
         }),
         other: laneOf(manyHits(400, "g"), {
           total: 2000,
@@ -1838,12 +1860,12 @@ describe("virtualized list — the window, not the pile", () => {
     // Let the observer-driven range settle, then assert.
     for (let i = 0; i < 3; i++) await act(async () => {});
     // The window covers only the queue's HEAD (~15 rows of 420): the
-    // workspace tail (row 19) is beyond the window — UNMOUNTED, no DOM
-    // node to read — yet the workspace threshold FIRED from the range
-    // (ws asked). A DOM-node signal would find nothing and stay at 0.
+    // project tail (row 19) is beyond the window — UNMOUNTED, no DOM
+    // node to read — yet the project threshold FIRED from the range
+    // (project asked). A DOM-node signal would find nothing and stay at 0.
     expect(document.querySelectorAll(".browser__list > .history__row").length)
       .toBeLessThanOrEqual(40);
-    expect(workspaceLoad.mock.calls.length).toBeGreaterThanOrEqual(1);
+    expect(projectLoad.mock.calls.length).toBeGreaterThanOrEqual(1);
     // The overall tail is far below the window: the OTHER engine is
     // honestly OUT of range and must NOT have been asked.
     expect(otherLoad).toHaveBeenCalledTimes(0);
@@ -1990,7 +2012,7 @@ describe("virtualized list — the window, not the pile", () => {
   it("C-integration: the anchor lookup runs over the FULL QUEUE — the watched row is FOUND and HELD, not misread as vanished", async () => {
     // The stand-honest integration: the correction runs on the REAL
     // component. The watched row g-0 sits at the viewport top
-    // (anchor, offset 0); twenty workspace rows land ABOVE it. The
+    // (anchor, offset 0); twenty project rows land ABOVE it. The
     // effect resolves g-0's NEW index in the FULL queue (20) and asks
     // the library's offset API — which reads the complete measured
     // cache, window or no window — then moves the scroll by the
@@ -2031,8 +2053,8 @@ describe("virtualized list — the window, not the pile", () => {
     const beforeTop = rowTopOf("g-0");
     expect(beforeTop).not.toBeNull();
 
-    // Twenty workspace rows land ABOVE — AFTER the "before" capture.
-    a.workspace = laneOf(manyHits(20, "w"), { total: 20 });
+    // Twenty project rows land ABOVE — AFTER the "before" capture.
+    a.project = laneOf(manyHits(20, "w"), { total: 20 });
     // Refresh the pinned scroll geometry for the grown queue (the
     // pre-insertion pin 40×72 no longer bounds a 60-row list).
     Object.defineProperty(list, "scrollHeight", { value: 60 * 72, configurable: true });
@@ -2143,11 +2165,11 @@ describe("virtualized list — the window, not the pile", () => {
     const watchedBefore = rowTopOf(watchedKey);
     expect(watchedBefore).not.toBeNull();
 
-    // HALF TWO: twenty workspace rows land ABOVE the watched row —
+    // HALF TWO: twenty project rows land ABOVE the watched row —
     // the anchor must hold ITS key at ITS offset. Same-key/same-
     // offset survives height changes, paddings and any arithmetic;
     // a computed number would not.
-    a.workspace = laneOf(manyHits(20, "w"), { total: 20 });
+    a.project = laneOf(manyHits(20, "w"), { total: 20 });
     Object.defineProperty(list, "scrollHeight", { value: 100 * 72, configurable: true });
     await mountBrowser(a);
     for (let i = 0; i < 3; i++) await act(async () => {});
@@ -2340,7 +2362,7 @@ describe("unified row guard — both blocks, one markup", () => {
     act(async () =>
       root.render(
         createElement(SessionsBrowser, {
-          team: null,
+          team: TEAM,
           otherRecords: NO_RECORDS,
           api: a,
           agents: [CAPABLE_AGENT],
@@ -2588,7 +2610,7 @@ describe("unified row guard — both blocks, one markup", () => {
     );
     // No journal rows? There IS one — the queue's head carries the
     // nameless record showing its id too, not the agent label.
-    const head = workspaceRows(2);
+    const head = projectRows(2);
     expect(head).toHaveLength(1);
     expect(head[0].textContent).toContain("zz-9");
     // One queue: the journal row first, the other lane's rows after —

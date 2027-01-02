@@ -1,6 +1,6 @@
 //! The names the lifecycle gives and keeps.
 //!
-//! Workspace and team ids are random tokens, drawn by the door that sends the
+//! Project and team ids are random tokens, drawn by the door that sends the
 //! intent: `update` is pure and cannot draw one, and a counter in the state
 //! would hand an id out again after a restart. The door also draws pane
 //! numbers, and the machine skips ones it already knows. Operation, permit
@@ -16,7 +16,7 @@ use ts_rs::TS;
 
 // The PTY feature keys on a pane and an attempt too, and the arrangement's
 // frame door on a team and its panes, so they are the api crate's.
-pub use keepdeck_lifecycle_api::{AttemptId, PaneId, TeamId, WorkspaceId};
+pub use keepdeck_lifecycle_api::{AttemptId, PaneId, TeamId, ProjectId};
 
 /// One operation of the machine; its journal entry is `op-N.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, TS)]

@@ -3,6 +3,6 @@ import type { TeamName } from "./TeamName";
 
 /**
  * The teams a transfer is between. The target is a live team of the
- * workspace: the deck's to know, not the board's.
+ * project: the deck's to know, not the board's.
  */
 export type TransferTeams = { from: TeamName, to: TeamName, };

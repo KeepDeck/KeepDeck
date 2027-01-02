@@ -4,4 +4,4 @@
  * The one current status of a pane. Derived from the operation, start
  * and host evidence on each read. A removed pane has no entry.
  */
-export type AgentLifecycle = { "kind": "running" } | { "kind": "starting" } | { "kind": "restarting" } | { "kind": "stopped" } | { "kind": "suspended" } | { "kind": "provisioning-failed" } | { "kind": "agent-unavailable" } | { "kind": "worktree-missing" } | { "kind": "workspace-closed" } | { "kind": "workspace-archived" } | { "kind": "unconfirmed" } | { "kind": "exited" } | { "kind": "failed-to-start" } | { "kind": "closing" } | { "kind": "stopping" } | { "kind": "suspending" };
+export type AgentLifecycle = { "kind": "running" } | { "kind": "starting" } | { "kind": "restarting" } | { "kind": "stopped" } | { "kind": "suspended" } | { "kind": "provisioning-failed" } | { "kind": "agent-unavailable" } | { "kind": "worktree-missing" } | { "kind": "project-closed" } | { "kind": "project-archived" } | { "kind": "unconfirmed" } | { "kind": "exited" } | { "kind": "failed-to-start" } | { "kind": "closing" } | { "kind": "stopping" } | { "kind": "suspending" };

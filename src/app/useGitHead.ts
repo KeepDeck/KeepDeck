@@ -105,7 +105,7 @@ export function useGitHead(deck: Deck): ReadonlyMap<string, GitPosition> {
 
   useEffect(() => {
     if (!ready) return;
-    const current = gitWatchPaths(deck.workspaces);
+    const current = gitWatchPaths(deck.projects);
     for (const path of current) {
       if (!watches.has(path)) startWatch(path, () => record(path, null));
     }
@@ -116,7 +116,7 @@ export function useGitHead(deck: Deck): ReadonlyMap<string, GitPosition> {
       stopWatch(path, watch);
       record(path, null);
     }
-  }, [ready, deck.workspaces, record]);
+  }, [ready, deck.projects, record]);
 
   return heads;
 }

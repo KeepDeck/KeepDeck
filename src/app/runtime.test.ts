@@ -2,7 +2,7 @@ import { createCommandRegistry } from "./commands/registry";
 import { describe, expect, it, vi } from "vitest";
 import type { DownloadRequest } from "@keepdeck/plugin-api";
 import type { DownloadBackend } from "./downloadManager";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { armRefusals } from "./armRefusals";
 import { createDeckActions } from "./deckActions";
@@ -148,12 +148,12 @@ describe("createAppRuntime", () => {
     const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     const actions = createDeckActions(runtime.deckStore);
     for (const id of ["ws-1", "ws-2"]) {
-      actions.createWorkspace(
+      actions.createProject(
         seatOnRoot({
           id,
-          instance: createWorkspaceInstance(),
+          instance: createProjectInstance(),
           name: id,
-          cwd: `/repo/${id}`,
+          folders: [{ id: "root", path: `/repo/${id}` }],
           worktreeBaseDir: null,
           panes: [{ id: `${id}-pane`, agentType: "kimi" }],
         }),
@@ -164,17 +164,17 @@ describe("createAppRuntime", () => {
     const cancel = vi.spyOn(runtime.drags, "cancel");
     const other = () => (runtime.deckStore.getSnapshot().activeId === "ws-1" ? "ws-2" : "ws-1");
 
-    runtime.deckStore.dispatch({ type: "selectWorkspace", id: other() });
+    runtime.deckStore.dispatch({ type: "selectProject", id: other() });
     expect(cancel.mock.calls).toEqual([["deck"]]);
 
     runtime.dispose();
-    runtime.deckStore.dispatch({ type: "selectWorkspace", id: other() });
+    runtime.deckStore.dispatch({ type: "selectProject", id: other() });
     expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("keeps what was said about the deck only while what it is about stands", () => {
     // The lifecycle takes a closed team's plantings back and forgets a
-    // closed workspace; what the page said about them — an arming pass's
+    // closed project; what the page said about them — an arming pass's
     // refusals, a stage's trims — goes with them on the deck's next change.
     const runtime = createAppRuntime({ kind: "pageActivated", page: 1, revision: 0 }, backend(), createCommandRegistry());
     armRefusals.record("kimi", "/wt/closed", [{ path: ".k/mcp.json", reason: "yours" }]);
@@ -183,12 +183,12 @@ describe("createAppRuntime", () => {
       { scope: "global", skill: "review", kind: "omitted", path: null, count: 1 },
     ]);
 
-    createDeckActions(runtime.deckStore).createWorkspace(
+    createDeckActions(runtime.deckStore).createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [{ id: "pane-1", agentType: "kimi" }],
       }),

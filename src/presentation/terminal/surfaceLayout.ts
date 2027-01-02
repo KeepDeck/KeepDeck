@@ -65,7 +65,7 @@ export interface SurfaceLayout {
  * The layout the page's holes make, as `covers` covers them, on `stage`,
  * letting the views `gone` go: holes the page let go — taken out of it, not
  * hidden — since the layout sent last. A hole is shown while it is
- * visible — a hidden workspace keeps its holes' boxes — however small its
+ * visible — a hidden project keeps its holes' boxes — however small its
  * box: how many cells it holds, and whether it shows any, is the
  * terminal's to count. Each lists its hole's form as the hole has it,
  * which a tile's terminal is counted by at the stage's area, the stage's

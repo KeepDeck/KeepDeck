@@ -9,6 +9,8 @@
  * side can move alone.
  */
 
+import type { TeamSource } from "../deck/teams/model";
+
 export * from "./drafts";
 export * from "./facts";
 export * from "./ownerRefusals";
@@ -27,6 +29,20 @@ export type Refusal =
   | { kind: "locationHeld" }
   | { kind: "targetLeaving" }
   | { kind: "archived" }
+  | { kind: "projectNameRequired" }
+  | { kind: "folderUnavailable"; path: string }
+  | { kind: "duplicateFolder"; path: string }
+  | { kind: "linkedFolder"; path: string }
+  | { kind: "projectChanged" }
+  | { kind: "blankCwd" }
+  | { kind: "relativeCwd" }
+  | { kind: "directoryRequired" }
+  | { kind: "ambiguousDirectory"; path: string }
+  | { kind: "markTooLong" }
+  /** Git made no worktree. The team keeps its directory. */
+  | { kind: "worktreeNotCreated"; path: string; reason: string }
+  /** The team keeps its directory, and a new worktree may be at `path`. */
+  | { kind: "teamNotMoved"; path: string }
   /** The pane is not down: there is nothing to bring back. */
   | { kind: "alreadyUp" }
   | { kind: "cannotStop" }
@@ -65,6 +81,7 @@ export type NoAnswer = { kind: "unavailable" } | { kind: "unknown" };
  * session running there, a worktree being made there, or one being
  * removed. */
 export type Claim =
+  | { kind: "usageUnknown" }
   | { kind: "team"; team: string }
   | { kind: "session"; session: number }
   /** A launch admitted there, not yet a session. */
@@ -78,7 +95,7 @@ export type PanePhase = "live" | "leaving" | "restarting" | "stopping" | "suspen
 
 /** The ids the machine gave what an accepted intent makes. */
 export interface Minted {
-  workspace: string | null;
+  project: string | null;
   team: string | null;
   panes: string[];
 }
@@ -103,7 +120,7 @@ export interface Folder {
 /** What a close was consented to: exactly the folders the dialog showed,
  * and the creations still running it named — frozen when it opened. */
 export interface Consent {
-  /** The agents the dialog showed it ends: a disband or a workspace close
+  /** The agents the dialog showed it ends: a disband or a project close
    * that would now end one more is asked again. */
   stops: string[];
   folders: Folder[];
@@ -116,12 +133,31 @@ export interface Place {
   branch: string;
 }
 
-/** Where a new team runs: the workspace root, a folder that exists, or a
- * new worktree — at a place typed by hand, or the machine's next free one. */
+/** Where a new team runs: a folder that exists, or a new worktree — at a
+ * place typed by hand, or the machine's next free one. */
 export type Site =
-  | { kind: "root" }
   | { kind: "existing"; cwd: string }
-  | { kind: "new"; place: Place | null; base: string | null };
+  | { kind: "new"; place: Place | null; base: string | null; source: TreeSource };
+
+/** The project folder a new worktree is made from, as the place hint gave
+ * it: handed back unchanged. */
+export interface TreeSource {
+  instance: string;
+  folderId: string;
+  checkout: string;
+}
+
+/** Tells a linked worktree's registration from a later one at the same path.
+ * A team's source keeps the same one. */
+export type LinkedKey = NonNullable<TeamSource["registration"]>;
+
+/** Where a team's new sessions started when its next place was chosen. The
+ * lifecycle moves the team only while this still holds. */
+export interface PreviousTeamTarget {
+  cwd: string;
+  branch: string | null;
+  generation: number;
+}
 
 /** How the deck loaded at boot — what the handshake tells the machine, so
  * it never reconciles against a deck that is not the person's:
@@ -136,25 +172,25 @@ export type DeckLoad = "loaded" | "quarantined" | "newer" | "readFailed" | "quar
  * source is in it is refused at its commit; what was accepted before goes
  * with the cleanup of whatever forgot it. */
 export interface Forgotten {
-  workspaces: string[];
+  projects: string[];
   teams: string[];
   panes: string[];
 }
 
-/** Who a write is for: its workspace and, when it has them, its team and
+/** Who a write is for: its project and, when it has them, its team and
  * pane — as the app knows the writer, never in the writer's own words. */
 export interface WriteSource {
-  workspace: string;
+  project: string;
   team?: string | null;
   pane?: string | null;
 }
 
-/** Whether a write from `source` is refused: its workspace, its team or its
+/** Whether a write from `source` is refused: its project, its team or its
  * pane is forgotten. The page's one reading of the set — the same verdict
  * as Rust's `Forgotten::source`, held to it by the contract test. */
 export function isForgotten(forgotten: Forgotten, source: WriteSource): boolean {
   return (
-    forgotten.workspaces.includes(source.workspace) ||
+    forgotten.projects.includes(source.project) ||
     (source.team != null && forgotten.teams.includes(source.team)) ||
     (source.pane != null && forgotten.panes.includes(source.pane))
   );

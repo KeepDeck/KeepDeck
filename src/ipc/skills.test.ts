@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * (`worktreeRoots` vs `roots`: every stage call failed, panes spawned
  * without skills). Same guard idiom as notify.test.ts: mock the tauri
  * boundary, run the real module, pin the exact wire calls. Keys here are
- * the camelCase forms Tauri maps onto the Rust params (wsId → ws_id) —
+ * the camelCase forms Tauri maps onto the Rust params (projectId → project_id) —
  * skills commands take TOP-LEVEL params (Tauri converts case), unlike
  * pty_open's spec STRUCT (raw serde), whose pins live in the PTY feature's
  * wire.rs. Copy
@@ -35,17 +35,17 @@ import { recordOf } from "../testing/values.test-support";
 
 
 function wireSkillScope(value: unknown): {
-  scope: "global" | "workspace" | "bundled";
-  wsId: string | null;
+  scope: "global" | "project" | "bundled";
+  projectId: string | null;
 } {
   const record = recordOf(value, "invoke args");
-  if (record.scope !== "global" && record.scope !== "workspace" && record.scope !== "bundled") {
+  if (record.scope !== "global" && record.scope !== "project" && record.scope !== "bundled") {
     throw new Error("unexpected skill scope");
   }
-  if (record.wsId !== null && typeof record.wsId !== "string") {
-    throw new Error("unexpected skill workspace id");
+  if (record.projectId !== null && typeof record.projectId !== "string") {
+    throw new Error("unexpected skill project id");
   }
-  return { scope: record.scope, wsId: record.wsId };
+  return { scope: record.scope, projectId: record.projectId };
 }
 
 describe("the skills invoke-key contract", () => {
@@ -62,7 +62,7 @@ describe("the skills invoke-key contract", () => {
     await saveSkill({ kind: "global" }, "review", "content", false, null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_save", {
       scope: "global",
-      wsId: null,
+      projectId: null,
       name: "review",
       content: "content",
       expectNew: false,
@@ -72,20 +72,20 @@ describe("the skills invoke-key contract", () => {
     // A create says so, and the backend refuses a name already taken — the
     // guard that survives a library the dialog could not read. An agent's
     // write names it, as the store's gate reads a writer.
-    await saveSkill({ kind: "global" }, "fresh", "content", true, { workspace: "ws-2", pane: "pane-4" });
+    await saveSkill({ kind: "global" }, "fresh", "content", true, { project: "ws-2", pane: "pane-4" });
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_save", {
       scope: "global",
-      wsId: null,
+      projectId: null,
       name: "fresh",
       content: "content",
       expectNew: true,
-      writer: { workspaceId: "ws-2", team: null, pane: "pane-4" },
+      writer: { projectId: "ws-2", team: null, pane: "pane-4" },
     });
 
-    await deleteSkill({ kind: "workspace", wsId: "ws-2" }, "review", null);
+    await deleteSkill({ kind: "project", projectId: "ws-2" }, "review", null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_delete", {
-      scope: "workspace",
-      wsId: "ws-2",
+      scope: "project",
+      projectId: "ws-2",
       name: "review",
       writer: null,
     });
@@ -93,16 +93,16 @@ describe("the skills invoke-key contract", () => {
     await renameSkill({ kind: "global" }, "old", "new", null);
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_rename", {
       scope: "global",
-      wsId: null,
+      projectId: null,
       from: "old",
       to: "new",
       writer: null,
     });
 
-    const excluded = [{ scope: "global" as const, wsId: null, name: "bare" }];
+    const excluded = [{ scope: "global" as const, projectId: null, name: "bare" }];
     await stageSkills("ws-1", excluded);
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_stage", {
-      wsId: "ws-1",
+      projectId: "ws-1",
       excluded,
     });
   });
@@ -138,7 +138,7 @@ describe("the skills invoke-key contract", () => {
     // wire values could have met itself again only inside Rust.
     for (const scope of [
       { kind: "global" },
-      { kind: "workspace", wsId: "ws-1" },
+      { kind: "project", projectId: "ws-1" },
     ] as const) {
       await deleteSkill(scope, "review", null);
       const sent = wireSkillScope(tauri.invoke.mock.lastCall?.[1]);
@@ -148,7 +148,7 @@ describe("the skills invoke-key contract", () => {
     // marker for a MALFORMED row, so sending one would manufacture exactly the
     // thing `skillScopeOf` exists to keep out of every live library.
     await deleteSkill({ kind: "global" }, "review", null);
-    expect(tauri.invoke.mock.lastCall?.[1]).toMatchObject({ wsId: null });
+    expect(tauri.invoke.mock.lastCall?.[1]).toMatchObject({ projectId: null });
   });
 
   it("the storage adapter points each verb at the command its name promises", async () => {
@@ -162,16 +162,16 @@ describe("the skills invoke-key contract", () => {
 
   it("the adapter reads the wire's scope columns into a scope, both kinds", async () => {
     // `fetch` is the one verb that is not a bare re-export: the DTO's
-    // `scope`/`wsId` pair stops HERE, so nothing above the adapter carries the
+    // `scope`/`projectId` pair stops HERE, so nothing above the adapter carries the
     // wire's shape. This is the forward half of the round trip pinned above.
     tauri.invoke.mockResolvedValueOnce([
-      { scope: "global", wsId: null, name: "review", content: "a" },
-      { scope: "workspace", wsId: "ws-1", name: "review", content: "b" },
+      { scope: "global", projectId: null, name: "review", content: "a" },
+      { scope: "project", projectId: "ws-1", name: "review", content: "b" },
     ]);
 
     expect(await ipcSkillsStorage.fetch()).toEqual([
       { scope: { kind: "global" }, name: "review", content: "a" },
-      { scope: { kind: "workspace", wsId: "ws-1" }, name: "review", content: "b" },
+      { scope: { kind: "project", projectId: "ws-1" }, name: "review", content: "b" },
     ]);
     expect(tauri.invoke).toHaveBeenLastCalledWith("skills_list");
   });
@@ -202,8 +202,8 @@ describe("the bundled scope at the IPC boundary", () => {
 
   it("a bundled row ARRIVES from the wire and maps to the third kind", async () => {
     tauri.invoke.mockResolvedValueOnce([
-      { scope: "bundled", wsId: null, name: "artifacts", content: "x" },
-      { scope: "global", wsId: null, name: "artifacts", content: "user's" },
+      { scope: "bundled", projectId: null, name: "artifacts", content: "x" },
+      { scope: "global", projectId: null, name: "artifacts", content: "user's" },
     ]);
     const rows = await ipcSkillsStorage.fetch();
     expect(rows[0].scope).toEqual({ kind: "bundled" });
@@ -230,7 +230,7 @@ describe("the stage wire keeps its views apart from its report", () => {
     const stage = await stageSkills("ws-1", []);
 
     expect(tauri.invoke).toHaveBeenCalledWith("skills_stage", {
-      wsId: "ws-1",
+      projectId: "ws-1",
       excluded: [],
     });
     expect(Object.keys(stage).sort()).toEqual(["trims", "view"]);

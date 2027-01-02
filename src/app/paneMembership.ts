@@ -5,10 +5,10 @@ import type { Deck } from "./useDeck";
  * that key their sweeps on membership (tail teardown, store retention), so
  * "what counts as a member" can never drift between them. */
 export function paneMembershipKey(
-  deck: Pick<Deck, "workspaces">,
+  deck: Pick<Deck, "projects">,
 ): string {
-  return deck.workspaces
-    .flatMap((ws) => ws.panes.map((pane) => pane.id))
+  return deck.projects
+    .flatMap((project) => project.panes.map((pane) => pane.id))
     .sort()
     .join("\n");
 }

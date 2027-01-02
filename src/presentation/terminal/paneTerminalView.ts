@@ -48,6 +48,7 @@ export function keyboardTakenBy(fieldFocused: boolean): "input" | "field" {
 /** What a pane says while its agent is on its way up: on the card before the
  * launch, and on the overlay of the launch itself. */
 export const STARTING_LABEL = "Starting…";
+export const START_FRESH_LABEL = "Start fresh in the team’s current folder";
 
 /** What the launch overlay says: its status's name and its label, and once
  * the wait is judged slow, the notice and the fork's label. */

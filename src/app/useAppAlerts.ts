@@ -1,12 +1,12 @@
 import { useState, useSyncExternalStore } from "react";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import { reviewTaskOutcome, reviewTitle } from "../presentation/reviewNoticeWords";
 import type { createReviewNotices } from "./reviewNotices";
 import type { ReviewTaskAlert } from "./useReviewTasks";
 
 type Alert = { title: string; message: string } | ReviewTaskAlert;
 
-export function useAppAlerts(active: WorkspaceRef | null, visibility: ReturnType<typeof createReviewNotices>["visibility"]) {
+export function useAppAlerts(active: ProjectRef | null, visibility: ReturnType<typeof createReviewNotices>["visibility"]) {
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [alertSeq, setAlertSeq] = useState(0);
   const first = alerts[0] ?? null;
@@ -14,7 +14,7 @@ export function useAppAlerts(active: WorkspaceRef | null, visibility: ReturnType
   // Read the live selection only for the result on screen.
   const visible = useSyncExternalStore(visibility.subscribe, () =>
     !!first && "result" in first && first.result !== "revoked" &&
-    active?.id === first.workspace.id && active.instance === first.workspace.instance &&
+    active?.id === first.project.id && active.instance === first.project.instance &&
     visibility.current(first.selection));
   const error = first && "result" in first ? {
     title: reviewTitle(visible ? first.number : undefined),

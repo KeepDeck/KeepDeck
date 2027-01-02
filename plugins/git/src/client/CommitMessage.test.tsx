@@ -10,7 +10,7 @@ const session = { setDraft: vi.fn(), setMessageHeight: vi.fn() };
 const initial: SessionState = {
   facts: {
     place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+    project: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
   },
   draft: "", loading: false, watchLost: false,
 };

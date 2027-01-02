@@ -11,7 +11,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * The owner of every live PTY session, keyed by pane id. A pane's view is
  * only a view: it attaches to its pane's session on mount and detaches on
  * unmount — the process itself lives here and dies only through an explicit
- * [`closePane`] from a deck action (close agent / close workspace).
+ * [`closePane`] from a deck action (close agent / close project).
  *
  * Why ownership is out of React: a session acquired inside an effect lives and
  * dies with the *mount*, so a dev StrictMode double-mount spawned a throwaway
@@ -20,7 +20,7 @@ import { errorMessage } from "@keepdeck/plugin-api";
  * (pane, command, cwd) — correct under any effect ordering, with no timing
  * assumptions about React internals.
  *
- * One manager for the app, not one per workspace: pane ids are unique across
+ * One manager for the app, not one per project: pane ids are unique across
  * the deck (the lifecycle machine mints them), and the sessions machine behind
  * the IPC is already app-global. If remote hosts ever arrive, the key grows a
  * host part here. It is built by [`createPtyManager`] over the one door it
@@ -124,7 +124,7 @@ interface Entry {
   open: CommandId | null;
   /** The process has emitted at least one output chunk — the "CLI launched"
    * signal. Lives on the entry (not the view) so it survives a re-attach: a
-   * workspace switch back to a running agent must not replay the launch
+   * project switch back to a running agent must not replay the launch
    * animation. */
   launched: boolean;
   /**

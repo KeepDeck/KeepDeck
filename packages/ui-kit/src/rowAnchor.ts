@@ -7,7 +7,7 @@
  * decision, not a side effect: the anchor is the row that is READ, BY
  * KEY: the first that starts in view, or the one that fills the view when
  * none does — never an overscan row outside it, which rows landing between
- * it and the view leave where it was. A landed WORKSPACE page above a watched
+ * it and the view leave where it was. A landed PROJECT page above a watched
  * other-row shifts the row's INDEX by the page size while its KEY
  * stays — anchoring by index would hold a DIFFERENT row, the exact
  * jump this corrects.

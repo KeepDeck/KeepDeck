@@ -77,7 +77,7 @@ impl Assignments {
             let Some(fact) = facts.panes.get(&pane) else {
                 continue;
             };
-            if row.workspace != fact.workspace || row.team != fact.team {
+            if row.project != fact.project || row.team != fact.team {
                 continue;
             }
             match &fact.assignment_uuid {
@@ -139,7 +139,7 @@ impl Assignments {
             } => remember(*pane, uuid),
             Cmd::IdentifyAssignments { assignments } => {
                 for (&pane, uuid) in assignments {
-                    // A boot migration can finish after the workspace has closed.
+                    // A boot migration can finish after the project has closed.
                     if !world.panes.contains_key(&pane) {
                         continue;
                     }
@@ -197,9 +197,9 @@ impl State {
         let expected = self.assignments.0.get(&pane)?;
         let uuid = fact.assignment_uuid.as_deref()?;
         if expected.uuid != uuid
-            || self.roster().is_some_and(|roster| !roster.contains(uuid, pane, &row.workspace, &row.team))
+            || self.roster().is_some_and(|roster| !roster.contains(uuid, pane, &row.project, &row.team))
             || !valid(uuid)
-            || row.workspace != fact.workspace
+            || row.project != fact.project
             || row.team != fact.team
             || expected
                 .revision

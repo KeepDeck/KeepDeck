@@ -7,7 +7,7 @@ import { opencodePresentations } from "../plugins/opencode-common/src/presentati
 import { createDeckActions } from "../src/app/deckActions";
 import { createDeckStore } from "../src/app/deckStore";
 import { cleanAutoTitle, paneDisplayTitle } from "../src/domain/deck";
-import { deckState, teamedWorkspace } from "../src/domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../src/domain/deck/reducer.testSupport";
 import { activityBadge } from "../src/presentation/activityBadge";
 import { SPARE_SLOTS } from "../src/presentation/usagePalette";
 
@@ -51,9 +51,9 @@ describe("the bundled agents' presentation", () => {
   ])("%s spinner frames leave the title and deck revision unchanged", (agent, spinner) => {
     const frames = spinner.split(" ");
     const agents = Object.entries(PRESENTATIONS).map(([id, presentation]) => ({ id, label: id, titleGlyphs: presentation.oscLeadingGlyphs }));
-    const ws = teamedWorkspace("ws", ["pane"]);
-    ws.panes[0] = { ...ws.panes[0], agentType: agent, autoTitle: `${frames[0]} Fix the feed` };
-    const store = createDeckStore(deckState({ workspaces: [ws] }), () => agents);
+    const project = teamedProject("ws", ["pane"]);
+    project.panes[0] = { ...project.panes[0], agentType: agent, autoTitle: `${frames[0]} Fix the feed` };
+    const store = createDeckStore(deckState({ projects: [project] }), () => agents);
     const deck = createDeckActions(store);
     const title = (text: string) => deck.setPaneAutoTitle("ws", "pane", text);
     for (const frame of frames) {
@@ -64,7 +64,7 @@ describe("the bundled agents' presentation", () => {
 
     deck.renamePane("ws", "pane", "Custom");
     title(`${frames[0]} Review the feed`);
-    const displayed = () => paneDisplayTitle(store.getSnapshot().workspaces[0].panes[0], 0, agents);
+    const displayed = () => paneDisplayTitle(store.getSnapshot().projects[0].panes[0], 0, agents);
     expect(displayed()).toBe("Custom");
     deck.renamePane("ws", "pane", "");
     expect(displayed()).toBe("Review the feed");

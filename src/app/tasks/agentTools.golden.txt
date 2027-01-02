@@ -2,7 +2,7 @@
 Create a project task for your team by default
 - title (string, required): What to do, in one line (≤120 characters)
 - body (string): Task brief in Markdown (≤8192 characters). State the goal, what to do, the expected result and the details needed to get it right. Say how to verify the result. Attach lengthy supporting material.
-- to (string): Use "project" for no team or an exact team ID from workspace.list in this project. Defaults to your team. Other destinations require board management rights and no assignee
+- to (string): Use "project" for no team or an exact team ID from project.list in this project. Defaults to your team. Other destinations require board management rights and no assignee
 - assignment (string): Legacy "none" means to=project. Omit both to and assignee when using it
 - assignee (string): A role on your own team (impl-1). Omit for the team pool. Only yourself unless you manage tasks
 - priority (string): high | normal (default) | low. Only normal, unless you run the board
@@ -21,7 +21,7 @@ Copy a task on your team with its title, brief, priority, labels, artifacts and 
 ## task_transfer
 Board managers can transfer an open task from their team or take an open task without a team. Clears the role and keeps status, links and history. Notify the receiving team with mail.send
 - id (string, required): The task id (task-N)
-- to (string, required): Use "project" for no team or an exact team ID from workspace.list in this project. If teamId is null, use only your own team ID
+- to (string, required): Use "project" for no team or an exact team ID from project.list in this project. If teamId is null, use only your own team ID
 
 ## task_list
 List tasks by status. A null teamId means no team. With a team, a null assignee means the team pool. issuable means you can start it now

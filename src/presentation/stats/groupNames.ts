@@ -1,15 +1,15 @@
 import { cleanAutoTitle, type TitleAgent } from "../../domain/deck";
 import type { UsageGroup } from "../../ipc/generated/usage/UsageGroup";
 import type { UsageGroupOf } from "../../ipc/generated/usage/UsageGroupOf";
-import type { WorkspaceIdentity } from "../../ipc/generated/usage/WorkspaceIdentity";
+import type { ProjectIdentity } from "../../ipc/generated/usage/ProjectIdentity";
 import { formatDays } from "../format";
 import { groupModelNames, provenanceWords, shortSession, type GroupName } from "./statsNames";
-import { wholeName, workspaceKey } from "./workspaceNames";
+import { wholeName, projectKey } from "./projectNames";
 
 /** What naming the core's groups takes of the page. */
 export interface GroupNaming {
-  /** The workspaces' names (`workspaceNames`), by `workspaceKey`. */
-  workspaces: ReadonlyMap<string, GroupName>;
+  /** The projects' names (`projectNames`), by `projectKey`. */
+  projects: ReadonlyMap<string, GroupName>;
   /** The agents, for what each puts in front of its terminal titles. */
   agents: readonly TitleAgent[];
   /** The last day of the figures: dates leave its year out. */
@@ -26,8 +26,8 @@ export function groupNames(groups: readonly UsageGroup[], naming: GroupNaming): 
   return (group) => {
     const { of } = group;
     switch (of.kind) {
-      case "workspace":
-        return naming.workspaces.get(workspaceKey(of.identity)) ?? { name: of.name, source: null };
+      case "project":
+        return naming.projects.get(projectKey(of.identity)) ?? { name: of.name, source: null };
       case "team":
         return teamName(of, teams, naming);
       case "agent":
@@ -41,12 +41,12 @@ export function groupNames(groups: readonly UsageGroup[], naming: GroupNaming): 
   };
 }
 
-/** A team stands beside its workspace, for its name is only unique inside
+/** A team stands beside its project, for its name is only unique inside
  * one, and not always there: two of one name also say when each was used. */
 function teamName(team: Of<"team">, teams: readonly Of<"team">[], naming: GroupNaming): GroupName {
-  const twin = teams.some((other) => other !== team && other.name === team.name && other.name !== null && workspaceKey(other.workspace.identity) === workspaceKey(team.workspace.identity));
+  const twin = teams.some((other) => other !== team && other.name === team.name && other.name !== null && projectKey(other.project.identity) === projectKey(team.project.identity));
   const beside = [
-    placeName(team.workspace.identity, team.workspace.name, naming),
+    placeName(team.project.identity, team.project.name, naming),
     twin ? formatDays(team.first, team.last, "to", naming.today) : null,
     provenanceWords(team.provenance),
   ];
@@ -59,12 +59,12 @@ function sessionName(session: Of<"session">, naming: GroupNaming): GroupName {
   const glyphs = naming.agents.find((agent) => agent.id === session.agent)?.titleGlyphs;
   return {
     name: cleanAutoTitle(session.name ?? undefined, glyphs) ?? shortSession(session.id),
-    source: `${placeName(session.workspace, session.workspaceName, naming)} · ${session.agent}`,
+    source: `${placeName(session.project, session.projectName, naming)} · ${session.agent}`,
   };
 }
 
-/** By the name the ledger has where the list does not have the workspace. */
-function placeName(workspace: WorkspaceIdentity, inLedger: string, { workspaces }: GroupNaming): string {
-  const known = workspaces.get(workspaceKey(workspace));
+/** By the name the ledger has where the list does not have the project. */
+function placeName(project: ProjectIdentity, inLedger: string, { projects }: GroupNaming): string {
+  const known = projects.get(projectKey(project));
   return known === undefined ? inLedger : wholeName(known);
 }

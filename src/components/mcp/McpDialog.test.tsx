@@ -75,8 +75,8 @@ let root: Root;
 let host: HTMLDivElement;
 const onClose = vi.fn();
 
-const render = (activeWs: { id: string; name: string } | null = { id: "ws-1", name: "KeepDeck" }) =>
-  act(() => root.render(createElement(McpDialog, { activeWs, onClose })));
+const render = (activeProject: { id: string; name: string } | null = { id: "ws-1", name: "KeepDeck" }) =>
+  act(() => root.render(createElement(McpDialog, { activeProject, onClose })));
 
 const click = async (label: string) => act(async () => present(button(label), label).click());
 const saveByKeyboard = () => act(async () => {
@@ -130,7 +130,7 @@ vi.mock("../../app/runtimeContext", () => ({
 
 describe("McpDialog", () => {
   it("restarts the saved server it shows and says what came of it, for that server alone", async () => {
-    const mine: McpScope = { kind: "workspace", wsId: "ws-1" };
+    const mine: McpScope = { kind: "project", projectId: "ws-1" };
     lib.servers = [server("github"), server("fs", mine)];
     render();
     act(() => present(row("fs"), "row fs").click());
@@ -188,18 +188,18 @@ describe("McpDialog", () => {
   });
 
   it("keeps late restart results separate for servers with the same name in different scopes", async () => {
-    lib.servers = [server("fs"), server("fs", { kind: "workspace", wsId: "ws-1" })];
+    lib.servers = [server("fs"), server("fs", { kind: "project", projectId: "ws-1" })];
     render();
-    const [global, workspace] = document.querySelectorAll<HTMLButtonElement>(".library__item");
+    const [global, project] = document.querySelectorAll<HTMLButtonElement>(".library__item");
     act(() => present(global, "global").click());
     let finish = (_: number) => {};
     mcp.restart.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     await click("Restart");
-    act(() => present(workspace, "workspace").click());
+    act(() => present(project, "project").click());
     expect(document.querySelector(".library__outcome")?.textContent).toBe("");
     mcp.restart.mockResolvedValueOnce(1);
     await click("Restart");
-    expect(mcp.restart).toHaveBeenLastCalledWith({ kind: "workspace", wsId: "ws-1" }, "fs");
+    expect(mcp.restart).toHaveBeenLastCalledWith({ kind: "project", projectId: "ws-1" }, "fs");
     await act(async () => finish(3));
     expect(document.querySelector(".library__outcome")?.textContent).toBe(mcpRestartText({ phase: "done", restarted: 1 }));
   });
@@ -233,8 +233,8 @@ describe("McpDialog", () => {
     expect(outcome()).toBe(mcpRestartText({ phase: "done", restarted: 2 }));
   });
 
-  it("lists Global, the workspace and the Bundled tier, the tier without + New", () => {
-    lib.servers = [server("github"), server("fs", { kind: "workspace", wsId: "ws-1" })];
+  it("lists Global, the project and the Bundled tier, the tier without + New", () => {
+    lib.servers = [server("github"), server("fs", { kind: "project", projectId: "ws-1" })];
     render();
     const labels = Array.from(document.querySelectorAll(".library__group-label")).map(
       (el) => el.textContent,
@@ -244,7 +244,7 @@ describe("McpDialog", () => {
     expect(row("fs")).toBeDefined();
     expect(row("keepdeck")).toBeDefined();
     expect(buttonByTitle("New global server")).not.toBeNull();
-    expect(buttonByTitle("New workspace server")).not.toBeNull();
+    expect(buttonByTitle("New project server")).not.toBeNull();
     expect(document.querySelectorAll(".library__new")).toHaveLength(2);
   });
 
@@ -265,7 +265,7 @@ describe("McpDialog", () => {
     expect(document.querySelector("#mcp-share-connection")).toBeNull();
   });
 
-  it.each<McpScope>([{ kind: "global" }, { kind: "workspace", wsId: "ws-1" }])(
+  it.each<McpScope>([{ kind: "global" }, { kind: "project", projectId: "ws-1" }])(
     "keeps sharing independent of transport and the $kind scope",
     async (scope) => {
       const body: McpServerDraft["body"] = { transport: "stdio", command: "local", args: [], env: {} };
@@ -326,7 +326,7 @@ describe("McpDialog", () => {
 
   it("creates a remote server once the transport is switched", async () => {
     render();
-    act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
+    act(() => present(buttonByTitle("New project server"), "buttonByTitle \"New project server\"").click());
     type(input("mcp-name"), "gh-remote");
     act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
@@ -340,7 +340,7 @@ describe("McpDialog", () => {
     await act(async () => present(button("Create"), "button \"Create\"").click());
 
     expect(lib.save).toHaveBeenCalledWith(
-      { kind: "workspace", wsId: "ws-1" },
+      { kind: "project", projectId: "ws-1" },
       {
         name: "gh-remote",
         body: {
@@ -357,7 +357,7 @@ describe("McpDialog", () => {
 
   it("includes HTTP header edits when saving with the keyboard", async () => {
     render();
-    act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
+    act(() => present(buttonByTitle("New project server"), "buttonByTitle \"New project server\"").click());
     type(input("mcp-name"), "gh-remote");
     act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
@@ -483,7 +483,7 @@ describe("McpDialog", () => {
       .mockResolvedValueOnce(account);
     mcp.login.status.mockResolvedValue(account);
     render();
-    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    act(() => present(buttonByTitle("New project server"), "project").click());
     await click("Remote endpoint");
     type(input("mcp-url"), "https://example.test/mcp");
     act(() => input("mcp-url").blur());
@@ -502,7 +502,7 @@ describe("McpDialog", () => {
     type(textarea("mcp-headers"), "X-Test: discard");
     await click("Cancel");
     await click("Sign in…");
-    expect(mcp.login.run.mock.calls[1]?.[0]).toMatchObject({ workspace: "ws-1", selection: ["files:73"], confirmed: null });
+    expect(mcp.login.run.mock.calls[1]?.[0]).toMatchObject({ project: "ws-1", selection: ["files:73"], confirmed: null });
     expect(lib.save).not.toHaveBeenCalled();
     await click("Create");
     expect(lib.save.mock.calls[0]?.[1].body).toStrictEqual({
@@ -793,7 +793,7 @@ describe("McpDialog", () => {
     let resolve = (_: Awaited<ReturnType<typeof mcpLogin.run>>) => {};
     mcp.login.run.mockImplementationOnce(() => new Promise((land) => { resolve = land; }));
     render();
-    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    act(() => present(buttonByTitle("New project server"), "project").click());
     act(() => present(button("Remote endpoint"), "remote").click());
     type(input("mcp-name"), "server");
     type(input("mcp-url"), "https://example.test");

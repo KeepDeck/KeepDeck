@@ -33,7 +33,7 @@ export interface UsageLedgerDoors {
 const MESSAGE_EVERY_MS = 250;
 
 export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, "deck" | "bindings">, ledger: UsageLedgerDoors): UsageCallsLane {
-  const seatOf = (paneId: string) => usageSeat(deck.getSnapshot().workspaces, paneId);
+  const seatOf = (paneId: string) => usageSeat(deck.getSnapshot().projects, paneId);
   const notTold = (paneId: string, what: string) => (error: unknown) => {
     log.warn("web:usage", `${what} of ${paneId} did not reach the usage ledger: ${errorMessage(error)}`);
   };
@@ -83,7 +83,7 @@ export function createUsageCallsLane({ deck, bindings }: Pick<UsageLaneContext, 
         last.calls.push(...calls);
         return;
       }
-      const report = { agent: seat.pane.agentType, ...of, place: usagePlace(seat.workspace, seat.pane, deck.titleAgents()), at: Date.now(), calls: [...calls] };
+      const report = { agent: seat.pane.agentType, ...of, place: usagePlace(seat.project, seat.pane, deck.titleAgents()), at: Date.now(), calls: [...calls] };
       waiting.push(report);
       newest.set(paneId, report);
       later();

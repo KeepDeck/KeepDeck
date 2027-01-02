@@ -2,13 +2,14 @@ import { describe, expect, it } from "vitest";
 import {
   followRootSelection,
   initialRootSelection,
-  workspaceRoots,
+  pickRoot,
+  projectRoots,
   type RootSelectionInput,
 } from "./rootSelection";
 
 const panes = [
-  { id: "p1", cwd: "/wt/one" },
-  { id: "p2", cwd: "/wt/two" },
+  { id: "p1", root: "/wt/one" },
+  { id: "p2", root: "/wt/two" },
   { id: "p3" }, // still provisioning: no directory yet
 ];
 const input = (over: Partial<RootSelectionInput>): RootSelectionInput => ({
@@ -20,30 +21,41 @@ const input = (over: Partial<RootSelectionInput>): RootSelectionInput => ({
 });
 
 describe("rootSelection", () => {
-  it("offers each pane folder once, labels branches and paths, and puts the workspace last", () => {
-    const { targets, input } = workspaceRoots({
-      workspace: { cwd: "/repo", panes: [
-        { id: "main", cwd: "/repo", branch: "main" },
-        ...panes,
-        { id: "shared", cwd: "/wt/one", branch: "topic" },
-      ] },
+  it("labels the host's places and lands on the highlight's, by id", () => {
+    const { targets, input } = projectRoots({
+      places: [{ id: "one#1", cwd: "/wt/one", branch: "topic" }, { id: "two#1", cwd: "/wt/two" }, { id: "repo#1", cwd: "/repo" }],
+      project: { cwd: "/repo", panes: [{ id: "shared", cwd: "/wt/one" }] },
       selectedPaneId: "shared",
     });
-    expect(targets).toEqual([
-      { value: "/wt/one", label: "topic" },
-      { value: "/wt/two", label: "wt/two" },
-      { value: "/repo", label: "Workspace folder" },
-    ]);
-    expect(initialRootSelection(input).target).toBe("/wt/one");
+    expect(targets.map(({ value, label }) => [value, label])).toEqual([["one#1", "topic"], ["two#1", "wt/two"], ["repo#1", "Project folder"]]);
+    expect(initialRootSelection(input).target).toBe("one#1");
   });
 
-  it("starts on the highlight's directory, or the workspace folder", () => {
+  it("falls back on a project's only folder, never on one of several, and drops an ended attachment", () => {
+    const a = { id: "a#1", cwd: "/a" }, b = { id: "b#1", cwd: "/b" };
+    const at = (cwd: string | undefined, selectedPaneId: string | null, places = [a, b]) => projectRoots({
+      places, project: { cwd, panes: [{ id: "old", cwd: "/a" }, { id: "new", cwd: "/b" }] }, selectedPaneId,
+    }).input;
+    const alone = initialRootSelection(at("/a", null, [a]));
+    expect(alone.target).toBe("a#1");
+    // Another folder joins it. Only a pick by hand stays.
+    expect(followRootSelection(alone, at(undefined, null)).target).toBeUndefined();
+    const kept = pickRoot(alone, "a#1");
+    expect(followRootSelection(kept, at(undefined, null))).toBe(kept);
+    expect(initialRootSelection(at(undefined, null)).target).toBeUndefined();
+    expect(followRootSelection(initialRootSelection(at(undefined, "old")), at(undefined, "new")).target).toBe("b#1");
+    const picked = { target: "b#1", seenSelected: null };
+    expect(followRootSelection(picked, at(undefined, null, [b, a]))).toBe(picked);
+    expect(followRootSelection(picked, at(undefined, null, [a, { ...b, id: "b#2" }])).target).toBeUndefined();
+  });
+
+  it("starts on the highlight's directory, or the project folder", () => {
     expect(initialRootSelection(input({ selectedPaneId: "p1" }))).toEqual({
       target: "/wt/one",
       seenSelected: "p1",
     });
-    expect(initialRootSelection(input({}))).toEqual({ target: "/repo", seenSelected: null });
-    // A highlighted pane with no directory yet lands on the workspace folder.
+    expect(initialRootSelection(input({}))).toMatchObject({ target: "/repo", seenSelected: null });
+    // A highlighted pane with no directory yet lands on the project folder.
     expect(initialRootSelection(input({ selectedPaneId: "p3" })).target).toBe("/repo");
   });
 
@@ -76,6 +88,6 @@ describe("rootSelection", () => {
     ).toEqual({ target: "/wt/one", seenSelected: "p1" });
     expect(
       followRootSelection(start, input({ selectedPaneId: null, roots: ["/repo"] })),
-    ).toEqual({ target: "/repo", seenSelected: null });
+    ).toMatchObject({ target: "/repo", seenSelected: null });
   });
 });

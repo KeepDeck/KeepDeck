@@ -3,7 +3,7 @@
  * stage C on — the ONE directory every agent on it runs in.
  *
  * A team used to be nothing but a name written on each of its panes: the
- * workspace held panes, and "the team" was whichever panes happened to spell
+ * project held panes, and "the team" was whichever panes happened to spell
  * the same name. That made the name the key to membership, so renaming a
  * team meant rewriting every member, and nothing could own anything on the
  * team's behalf — a directory, a create in flight, a roster with nobody on
@@ -11,8 +11,8 @@
  * name lives here and is an ADDRESS people type, not a join key.
  *
  * Kept beside [`../panes/model`], not inside it, for the same reason the
- * pane model sits apart from its barrel: `Team` is a value the workspace
- * carries, and a workspace importing a barrel that re-exports the workspace
+ * pane model sits apart from its barrel: `Team` is a value the project
+ * carries, and a project importing a barrel that re-exports the project
  * is a cycle waiting for an import order to decide whether the app boots.
  */
 import type { WorktreeIntent } from "../panes/model";
@@ -21,8 +21,8 @@ import type { WorktreeIntent } from "../panes/model";
  * Where a team runs — ONE answer, and the only owner of a directory.
  *
  * Two placements name a directory: one the team is attached to (a worktree
- * the deck created, an existing folder, or the workspace root itself — any
- * directory, the team does not care which), or one still being created. A
+ * the deck created, a project folder, or any other directory — the team does
+ * not care which), or one still being created. A
  * team is never remote: that is a pane's own placement, until remote teams
  * are a decision of their own. A union cannot hold a directory beside a
  * create in flight, so neither the transitions nor the readers have to keep
@@ -58,7 +58,20 @@ export type TeamLocation =
  * worktree is created, in the shape the surfaces that draw it take. */
 export type TeamProvisioning = Extract<TeamLocation, { kind: "provisioning" }>;
 
+/** Which project folder a team's directory was verified through: the folder
+ * itself, or a checkout registered in its repository. Evidence for later
+ * checks, not a choice of place: the directory is the team's location. */
+export interface TeamSource {
+  folderId: string;
+  /** Absent: the directory is the folder itself. */
+  registration?: { checkout: string; admin: string };
+}
+
 export interface Team {
+  /** Null for a directory nothing ties to a project folder: the team keeps
+   * it, and nothing is granted on its account. Absent while the directory
+   * is being made, and until the lifecycle has placed an older deck's teams. */
+  source?: TeamSource | null;
   /** The join key every member holds, and what a mail address names —
    * `team-` and a random token, minted once by [`mintTeamId`] and kept
    * for the team's life. Never handed to another team: a disbanded team's

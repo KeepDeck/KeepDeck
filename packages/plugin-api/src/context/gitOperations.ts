@@ -3,7 +3,7 @@ import type {
   GitReviewRoundAction, ReviewRound,
 } from "./gitReview.ts";
 import type { GitReviewInputAction, GitReviewInputAnswer } from "./gitReviewInput.ts";
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 
 /** Never use a decoded display label as the identity of a raw Git name. */
 export type GitName = string | { bytes: number[] };
@@ -134,6 +134,43 @@ export interface GitWorktree {
   bare: boolean;
   locked: boolean;
   prunable: boolean;
+  /** Stable evidence of a linked registration, even when HEAD changes. */
+  registration?: string;
+}
+
+export interface GitProjectWorktrees {
+  repositories: GitProjectRepository[];
+  unavailable: string[];
+}
+
+export interface GitProjectRepository {
+  folderId: string | null;
+  folderPath: string;
+  current: boolean;
+  worktrees: GitProjectWorktree[];
+}
+
+export interface GitProjectWorktree {
+  path: string;
+  head: string | null;
+  branch: string | null;
+  main: boolean;
+  locked: boolean;
+  available: boolean;
+  projectFolder: boolean;
+  teams: string[];
+  /** Present when this row can be opened by a trusted click in this project. */
+  openId?: string;
+}
+
+export interface GitOpenedWorktree {
+  scope: GitScope;
+  /** Only present for a selection independent of the project's teams. */
+  worktree?: {
+    path: string;
+    /** An attached folder with no repository in it offers its setup. */
+    reopen(signal: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
+  };
 }
 
 export type GitWorktreeAction =
@@ -882,7 +919,7 @@ export interface GitCommitPlan {
 
 export type GitCommitResult = { kind: "committed"; oid: string } | { kind: "unknown" };
 
-export type GitNotice = "changed" | "lost";
+export type GitNotice = "changed" | "lost" | "projectFolders";
 export type GitFailure = "unavailable" | "revoked" | "changed" | "notCheckout" | "headUnavailable"
   | "worktreeMain" | "worktreeLocked" | "worktreeDestination" | "worktreeExists" | "worktreeUnsupported"
   | "worktreePathUnresolved" | "worktreeArchived"
@@ -903,6 +940,8 @@ export type GitResult<T> = { ok: true; value: T } | { ok: false; error: GitFailu
  * single-use. Reopen to inspect the outcome before another attempt. */
 export interface GitSetupAccess {
   readonly cwd: string;
+  /** Can only list or choose a registered project worktree. */
+  readonly projectScope?: string;
   run(request: { kind: "init" } | { kind: "clone"; url: string }, click: MouseEvent, signal: AbortSignal):
     Promise<GitResult<GitConflictOutcome>>;
   close(): void;
@@ -910,7 +949,7 @@ export interface GitSetupAccess {
 
 /** Available to the shipped Git plugin after activation. Each started discovery
  * supersedes the last selection, including when discovery fails. Omit the
- * team for the workspace folder. A missing team never selects its parent. */
+ * team for the project folder. A missing team never selects its parent. */
 export interface GitOperations {
   /** Use the exact comparison returned by this activation. Only list and reviews can start without a snapshot. */
   review(file: GitComparison, snapshot: string | null, action: GitReviewAction): Promise<GitReviewAnswer>;
@@ -933,7 +972,11 @@ export interface GitOperations {
   /** Abort pending discovery to release its selection before a scope is
    * available. An already aborted signal leaves the current selection intact.
    * After success, release the scope with close(scope). */
-  discover(workspace: WorkspaceRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
+  discover(project: ProjectRef, teamId?: string, signal?: AbortSignal): Promise<GitResult<GitScope> & { setup?: GitSetupAccess }>;
+  /** The project folder a view's `places` entry names, to open as the person's
+   * own choice. Null once it is detached, even if it is attached again. Nothing
+   * is read before reopen, and each reopen supersedes the last selection. */
+  folder?(project: ProjectRef, place: string): NonNullable<GitOpenedWorktree["worktree"]> | null;
   snapshot(scope: string): Promise<GitResult<GitSnapshot>>;
   /** Check the selected checkout without invoking hooks or a signing program.
    * Recheck at write time. An unsuccessful read leaves the requirements unknown. */
@@ -1038,10 +1081,17 @@ export interface GitOperations {
   /** Read configured names even before the first fetch. Local only. */
   remotes(scope: string): Promise<GitResult<GitRemote[]>>;
   worktrees(scope: string): Promise<GitResult<GitWorktree[]>>;
+  /** Read registered checkouts of the current project. Open IDs only select a checkout.
+   * A verified source for the active repository has current: true and an empty worktrees list.
+   * Use worktrees() for the active repository's registrations. */
+  projectWorktrees?(scope: string): Promise<GitResult<GitProjectWorktrees>>;
   /** Click a data-git-parent button. Only one new child of this folder may be planned. */
   pickWorktreeParent(scope: string, click: MouseEvent): Promise<GitResult<string | null>>;
-  /** Click a data-git-open button bearing the worktree ID. */
-  openWorktree(scope: string, id: string, click: MouseEvent): Promise<GitResult<void>>;
+  /** Click a data-git-open button bearing a local worktree ID or a project open ID.
+   * After replacing the old scope, gives the new selection (possibly a restored
+   * checkout on refusal), or null if no scope survived. */
+  openWorktree(scope: string, id: string, click: MouseEvent, signal?: AbortSignal):
+    Promise<GitResult<void> & { selection?: GitOpenedWorktree | null }>;
   planWorktree(scope: string, version: string, action: GitWorktreeAction): Promise<GitResult<GitWorktreePlan>>;
   /** Check affected tracking refs and local branches. Never contacts a server. */
   planRemote(scope: string, version: string, action: GitRemoteAction): Promise<GitResult<GitRemotePlan>>;

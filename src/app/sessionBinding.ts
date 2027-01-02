@@ -1,4 +1,4 @@
-import { findWorkspaceOfPane, remoteEndpointOf } from "../domain/deck";
+import { findProjectOfPane, remoteEndpointOf } from "../domain/deck";
 import { log } from "../ipc/log";
 import { onSessionBound } from "../ipc/sessions";
 import { bumpPostback } from "./postbacks";
@@ -14,7 +14,7 @@ import type { DeckStore } from "./deckStore";
  * CLI bridge (hook/plugin armed at spawn, correlated by the env-injected
  * pane id). EVERY agent's identity is reporter-based — claude included; its
  * SessionStart hook posts the self-minted id at startup. This service is a
- * thin subscriber: find the pane's workspace, ask whether the report may
+ * thin subscriber: find the pane's project, ask whether the report may
  * speak for it, record the binding. No discovery, no timers — the id comes
  * from the source.
  *
@@ -73,14 +73,14 @@ export function createSessionBinding(
         );
         return;
       }
-      // Counted even when the pane's workspace is already gone — the count
+      // Counted even when the pane's project is already gone — the count
       // answers "did this spawn's process ever report?", nothing else.
       bumpPostback(paneId);
       // The postback may outlive its pane (agent reported just as the pane
-      // closed) — no workspace match means there's nothing to bind.
-      const ws = findWorkspaceOfPane(state.workspaces, paneId);
-      if (!ws) return;
-      const pane = ws.panes.find((candidate) => candidate.id === paneId);
+      // closed) — no project match means there's nothing to bind.
+      const project = findProjectOfPane(state.projects, paneId);
+      if (!project) return;
+      const pane = project.panes.find((candidate) => candidate.id === paneId);
       // Remote panes run a local thin-client whose reporter fires too, but a
       // remote pane is fresh-session only — it must NOT bind a resumable
       // LOCAL session.
@@ -100,7 +100,7 @@ export function createSessionBinding(
           ? (pane?.session?.boundAt ?? new Date().toISOString())
           : new Date().toISOString();
       actions.setPaneSession(
-        ws.id,
+        project.id,
         paneId,
         { id: sessionId, boundAt },
         transcriptPath,

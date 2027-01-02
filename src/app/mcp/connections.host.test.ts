@@ -75,7 +75,7 @@ describe("library connections through a live terminal", () => {
 
       // A restart reaches the open terminal, and only the entry it names.
       const { mcp } = deck.runtime;
-      expect(await mcp.restart({ kind: "workspace", wsId: "ws-elsewhere" }, "memory")).toBe(0);
+      expect(await mcp.restart({ kind: "project", projectId: "ws-elsewhere" }, "memory")).toBe(0);
       expect(await mcp.restart({ kind: "global" }, "memory")).toBe(1);
       expect(await ask(paneId, "memory")).toMatchObject({ result: { content: [{ text: "connection-2" }] } });
     } finally {

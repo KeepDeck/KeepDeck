@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { ViewInstance, VisibleView } from "@keepdeck/plugin-api";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { createRunModel, type RunModel, type RunSnapshot } from "../runView";
-import { sameWorkspace } from "../domain";
+import { sameProject, type RunSession } from "../domain";
 import { RunRuntimeContext, useRunRuntime, type RunRuntime } from "../runtime";
 import { RunCommands } from "./RunCommands";
 import { RunLog, RunLogHeader } from "./RunLog";
@@ -28,12 +28,13 @@ export function createRunView(initial: VisibleView, runtime: RunRuntime): ViewIn
 }
 
 function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot }) {
-  const { workspace, targets, target, draft, picked, logOpen, interactive } = snapshot;
+  const { project, targets, target, draft, picked, logOpen, interactive } = snapshot;
   const { manager } = useRunRuntime();
-  const [presets, savePresets, ready] = usePresets(workspace);
-  const sessions = useRunSessions().filter((session) => sameWorkspace(session.workspace, workspace));
+  const [presets, savePresets, ready] = usePresets(project);
+  const sessions = useRunSessions().filter((session) => sameProject(session.project, project));
   const shown = !logOpen ? undefined
     : sessions.find((session) => session.id === picked) ?? sessions[sessions.length - 1];
+  const attached = (session: RunSession) => targets.some(({ value }) => value === session.place);
   const expanded = !!shown && snapshot.expanded;
 
   return (
@@ -41,19 +42,28 @@ function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot })
       {/* Keep the draft, list position and terminal view across expansion. */}
       <div className="run__config" hidden={expanded}>
         <span className="form__label">Run in</span>
-        <Dropdown className="run__target" options={targets} value={target} onChange={model.setTarget} ariaLabel="Run in" />
-        <RunOpenIn workspace={workspace} target={target} />
-        <RunCommands
-          workspace={workspace}
-          target={target}
-          presets={presets}
-          savePresets={savePresets}
-          sessions={sessions}
-          shownId={shown?.id}
-          model={model}
-          draft={draft}
-          ready={ready}
-        />
+        <Dropdown className="run__target" options={targets} value={target?.value ?? ""} onChange={model.setTarget} ariaLabel="Run in" />
+        {target === undefined ? (
+          <div className="run__empty">
+            <span className="run__empty-title">{targets.length ? "Choose a folder to run commands in" : "Start a team to run commands in its folder"}</span>
+          </div>
+        ) : (
+          <>
+            <RunOpenIn project={project} target={target.cwd} />
+            <RunCommands
+              project={project}
+              target={target}
+              attached={attached}
+              presets={presets}
+              savePresets={savePresets}
+              sessions={sessions}
+              shownId={shown?.id}
+              model={model}
+              draft={draft}
+              ready={ready}
+            />
+          </>
+        )}
       </div>
       {shown && (
         <div className="run__logbox">
@@ -62,6 +72,7 @@ function RunTab({ model, snapshot }: { model: RunModel; snapshot: RunSnapshot })
             expanded={expanded}
             toggle={model.toggleExpanded}
             ready={ready}
+            attached={attached(shown)}
             restart={() => void manager.restartRun(shown.id, presets.find((p) => p.id === shown.presetId))}
             hide={model.hideLog}
           />

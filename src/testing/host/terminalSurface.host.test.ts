@@ -108,7 +108,7 @@ describe("the page's terminal surface, on the app itself", () => {
     // The runtime claims at its start, in the page's theme and text.
     const start = host().tape.length;
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     expect(callsOf(host(), "term_claim", start)).toEqual([{ theme: terminalTheme(TERMINAL_THEME), text: TERMINAL_TEXT, facts: expect.any(String) }]);
 
     // The first layout — with no hole, empty — comes once the surface
@@ -138,15 +138,15 @@ while :; do sleep 0.05; done`),
     const titles = () => titlesFrom(host(), session.id, start);
     await until("its program is ready", () => titles().includes("ready"));
 
-    // A hole for it, in a workspace that is shown: placed at its box, its
+    // A hole for it, in a project that is shown: placed at its box, its
     // terminal sized in the display's cells as its view counts them, its
     // output shown in its view.
-    const workspace = document.createElement("div");
-    workspace.style.visibility = "visible";
-    const element = workspace.appendChild(document.createElement("div"));
+    const project = document.createElement("div");
+    project.style.visibility = "visible";
+    const element = project.appendChild(document.createElement("div"));
     // A word beside it, which a view changes in place.
-    const word = workspace.appendChild(document.createTextNode("Restart agent"));
-    document.body.append(workspace);
+    const word = project.appendChild(document.createTextNode("Restart agent"));
+    document.body.append(project);
     let rect: CssRect = { x: 12, y: 40, width: 800, height: 480 };
     element.getBoundingClientRect = () => new DOMRect(rect.x, rect.y, rect.width, rect.height);
     const holed = host().tape.length;
@@ -163,16 +163,16 @@ while :; do sleep 0.05; done`),
     await until("its program heard its hole's size", () => titles().includes("size 30 100"));
     expect(titles()).toEqual(["ready", "size 30 100"]);
 
-    // Its workspace hidden: the next layout lists it no more — and lets
+    // Its project hidden: the next layout lists it no more — and lets
     // nothing go: the hole is still the page's.
     const hidden = host().tape.length;
-    workspace.style.visibility = "hidden";
+    project.style.visibility = "hidden";
     await until("the hidden hole left the layout", () => laid(host(), hidden).length > 0);
     expect(laid(host(), hidden).map(({ layout, terminals }) => [layout.shown, terminals, layout.gone])).toEqual([[[], [], []]]);
 
     // Shown again: listed, and its terminal shown in its view anew.
     const shown = host().tape.length;
-    workspace.style.visibility = "visible";
+    project.style.visibility = "visible";
     await until("shown again", () => {
       const calls = displayed(host(), shown);
       const placed = calls.findIndex((call) => call.display === "place" && call.shown.some((hole) => hole.view === 1));
@@ -244,7 +244,7 @@ while :; do sleep 0.05; done`),
     ).toEqual([[{ view: 1, rect, clip: null }], one]);
     expect(watched.listening()).toBe(1);
     // A hole registered on a box already in the page, and let go.
-    const second = workspace.appendChild(document.createElement("div"));
+    const second = project.appendChild(document.createElement("div"));
     const secondRect = { x: 12, y: 440, width: 320, height: 160 };
     second.getBoundingClientRect = () => new DOMRect(secondRect.x, secondRect.y, secondRect.width, secondRect.height);
     let letGoSecond = () => {};
@@ -312,13 +312,13 @@ while :; do sleep 0.05; done`),
     expect(laid(host(), mark).map(({ layout }) => layout.blur)).toEqual([0]);
     await settle(() => overlay.remove());
 
-    // The pane's workspace on the stage, and the dock floating over the
+    // The pane's project on the stage, and the dock floating over the
     // stage's right 340 px. Every change to the stage and the marker, as
     // one task wrote them: what one frame wrote.
     const stage = document.body.appendChild(document.createElement("div"));
     stage.className = "deck__stage";
     stage.getBoundingClientRect = () => new DOMRect(0, 0, 1200, 800);
-    stage.append(workspace);
+    stage.append(project);
     const dock = document.createElement("aside");
     dock.className = "dock dock--floating";
     dock.getBoundingClientRect = () => new DOMRect(860, 0, 340, 800);

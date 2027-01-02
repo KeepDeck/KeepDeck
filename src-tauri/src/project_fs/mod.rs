@@ -9,7 +9,7 @@
 //! ## The scope boundary
 //!
 //! The `fs` capability declares a scope (`packages/plugin-api`
-//! `capabilities.ts`): `workspace` = the workspace folder and its panes'
+//! `capabilities.ts`): `project` = the project folder and its panes'
 //! worktrees, `everywhere` = no restriction (consent shouts it). The HOST
 //! resolves that scope into a concrete set of allowed roots from live deck
 //! state and passes them in with every call; this module enforces containment.
@@ -23,7 +23,7 @@
 //! difference between the two scopes is exactly whether the roots are
 //! consulted, nothing else.
 //!
-//! A workspace-scoped call with an EMPTY root set reads nothing: the safe
+//! A project-scoped call with an EMPTY root set reads nothing: the safe
 //! default for a plugin whose deck currently has no eligible folder open.
 //!
 //! Both halves answer to the SAME boundary — a directory a plugin may list is

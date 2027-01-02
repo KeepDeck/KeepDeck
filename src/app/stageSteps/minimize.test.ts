@@ -13,9 +13,9 @@ async function minimizeThree(deck: StageDeck) {
     minimizeOn(
       {
         ...steps,
-        minimize: (wsId, paneId) => {
-          asked.push(`${wsId}/${paneId}`);
-          steps.minimize(wsId, paneId);
+        minimize: (projectId, paneId) => {
+          asked.push(`${projectId}/${paneId}`);
+          steps.minimize(projectId, paneId);
         },
       },
       "ws-1",
@@ -38,7 +38,7 @@ describe("minimizeOn a member on loan to the maximize", () => {
     // The selection goes to the first member on the grid, in the deck's
     // order, as a member minimized away leaves it. Still minimized: a
     // minimize asked of it would have taken its reason off.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", minimized: ["pane-3"] });
   });
 
   it("keeps a sleeper's reason: it goes back to the shelf asleep, and only asleep", async () => {
@@ -49,7 +49,7 @@ describe("minimizeOn a member on loan to the maximize", () => {
     expect(refused).toBeNull();
     expect(asked).toEqual([]);
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", suspendedTray: ["pane-3"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-1", suspendedTray: ["pane-3"] });
   });
 
   it("refuses it as the last on its grid, the others off it", async () => {

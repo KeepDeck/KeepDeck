@@ -1,14 +1,18 @@
 import type { AgentRestartMode } from "../../domain/agents";
 import type { CwdArmAsk, McpAccessAsk, SpawnPlan } from "../spawnSpecs";
-import type { AgentLifecycle, Pane, RunningTeams, SpawnConfig, TeamActs, UnheldRemovalRequest, Workspace, WorkspacePatch, WorkspaceUpdateResult } from "../../domain/deck";
-import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, Site, SuspendResult } from "../../domain/lifecycle";
+import type { ProjectPatch } from "../../ipc/generated/lifecycle/ProjectPatch";
+import type { Site } from "../../ipc/generated/lifecycle/Site";
+import type { AgentLifecycle, Pane, RunningTeams, TeamActs, UnheldRemovalRequest, Project } from "../../domain/deck";
+import type { AgentDraft, Consent, IntentOutcome, MemberAnswer, MemberAsker, ResumeOutcome, SuspendResult } from "../../domain/lifecycle";
 import type { SessionHandle } from "../../domain/journal";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import type { TileAnswer } from "../../ipc/arrangement";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
+import type { FolderChangePlan } from "../../ipc/generated/lifecycle/FolderChangePlan";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import type { PaneActions } from "../../ipc/generated/lifecycle/PaneActions";
+import type { PreviousTeamTarget } from "../../ipc/generated/lifecycle/PreviousTeamTarget";
 import type { RestartTarget } from "../../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../../ipc/generated/lifecycle/RunId";
 import type { Snapshot } from "../../ipc/generated/lifecycle/Snapshot";
@@ -16,11 +20,14 @@ import type { DeckStore } from "../deckStore";
 import type { PaneRunState } from "../lifecycle/paneRunState";
 import type { StartFactsOwner } from "../lifecycle/startFacts";
 import type { ExitReport } from "../../ipc/generated/lifecycle/ExitReport";
+import type { ProjectCreationObserver } from "../lifecycleSnapshot";
 import type { PaneLaunch, PaneSessionState, PaneSpawnSpec } from "../ptyManager";
 import type { SpawnContextSource } from "../spawnContextSource";
 import type { SpawnPluginAccess } from "../spawnSpecs";
 import type { StagedSkills } from "../worktrees";
 import { createAgentOrchestratorRuntime } from "./runtime";
+
+export type { ProjectCreationObserver, ProjectCreationReceipt } from "../lifecycleSnapshot";
 
 /**
  * The page's side of an agent pane's run. Whether a process should be behind
@@ -28,7 +35,7 @@ import { createAgentOrchestratorRuntime } from "./runtime";
  * the facts of its panes and carries out each step of a start it commands.
  * Deliberately outside React: the processes it governs outlive any render.
  *
- * Every change to the deck's shape — a workspace, team or agent made or
+ * Every change to the deck's shape — a project, team or agent made or
  * closed, a suspend, a wake, an archive, a restart, a session continued, a
  * member moved — is an intent to the lifecycle machine through these doors,
  * answered by an [`IntentOutcome`]; what the machine then does reaches the
@@ -50,41 +57,53 @@ export interface AgentOrchestrator {
   /** Make a team that holds a place — with its first member, or nobody yet
    * for the "+ Team" door. */
   createTeam(request: CreateTeamRequest): Promise<IntentOutcome>;
-  /** Make a workspace, born empty. */
-  createWorkspace(config: SpawnConfig): Promise<IntentOutcome>;
+  /** Send this team's next starts to the checked place, or to a worktree to
+   * be made. Existing panes keep theirs. A new worktree needs `previous`,
+   * the target shown beside the choice. The answer comes once the deck has
+   * saved the change, and the work does not depend on who waits for it. */
+  changeTeamTarget(
+    project: ProjectRef, team: string, site: Extract<Site, { kind: "checked" | "new" }>, previous?: PreviousTeamTarget,
+  ): Promise<IntentOutcome>;
+  /** Make a project, born empty. The observer can hear application
+   * before the intent's final answer. */
+  createProject(
+    config: { name: string; folders: readonly string[]; worktreeBaseDir?: string | null },
+    observer?: ProjectCreationObserver,
+  ): Promise<IntentOutcome>;
+  changeFolder(plan: FolderChangePlan): Promise<IntentOutcome>;
+  detachFolder(project: ProjectRef, folderId: string): Promise<IntentOutcome>;
+  addFolder(project: ProjectRef, path: string): Promise<IntentOutcome>;
   /** Ask again for a team's worktree whose creation failed. */
-  retryProvisioning(wsId: string, teamId: string): Promise<IntentOutcome>;
+  retryProvisioning(projectId: string, teamId: string): Promise<IntentOutcome>;
   /** Stop an agent while preserving its resumable pane. */
-  stop(workspace: WorkspaceRef, paneId: string): Promise<IntentOutcome>;
-  suspend(wsId: string, paneId: string): Promise<SuspendResult>;
+  stop(project: ProjectRef, paneId: string): Promise<IntentOutcome>;
+  suspend(projectId: string, paneId: string): Promise<SuspendResult>;
   /** Suspend the members of a team its confirm NAMED that the team's Suspend
    * would still take now — never one it did not name — each answered by
    * name. */
-  suspendTeam(wsId: string, teamId: string, named: readonly string[]): Promise<MemberAnswer<SuspendResult>[]>;
+  suspendTeam(projectId: string, teamId: string, named: readonly string[]): Promise<MemberAnswer<SuspendResult>[]>;
   /** A confirmed close, with exactly what its dialog was consented to. */
   close(request: CloseRequest): Promise<IntentOutcome>;
-  /** Put a workspace away: its agents stopped and kept, its folders kept. */
-  archive(workspace: WorkspaceRef): Promise<IntentOutcome>;
-  /** Edit a workspace — its name, its letters, its folder while it holds
-   * nothing, its worktree base — and tell the machine, which names, roots
-   * and places what comes after by the edit. The deck's verdict, at once. */
-  updateWorkspace(workspace: WorkspaceRef, patch: WorkspacePatch): WorkspaceUpdateResult;
-  /** Bring an archived workspace back; nobody in it is woken. */
-  restore(workspace: WorkspaceRef): Promise<IntentOutcome>;
-  /** Remove a checkout of the workspace's repository nobody holds — one
+  /** Put a project away: its agents stopped and kept, its folders kept. */
+  archive(project: ProjectRef): Promise<IntentOutcome>;
+  /** Ask for one atomic edit against the settings the person saw. */
+  updateProject(project: Project, patch: ProjectPatch): Promise<IntentOutcome>;
+  /** Bring an archived project back; nobody in it is woken. */
+  restore(project: ProjectRef): Promise<IntentOutcome>;
+  /** Remove a checkout of the project's repository nobody holds — one
    * operation of the machine, which refuses one held by now. */
-  removeUnheld(workspace: WorkspaceRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
+  removeUnheld(project: ProjectRef, request: UnheldRemovalRequest): Promise<IntentOutcome>;
   /** Wake an exited agent through the same command as the Start button. */
-  start(wsId: string, paneId: string): Promise<IntentOutcome>;
+  start(projectId: string, paneId: string): Promise<IntentOutcome>;
   /** A UI action names the projection it showed. A direct request takes
    * the projection at the instant of the call. */
-  restart(wsId: string, paneId: string, mode: AgentRestartMode, target?: RestartTarget | null): Promise<IntentOutcome>;
+  restart(projectId: string, paneId: string, mode: AgentRestartMode, target?: RestartTarget | null): Promise<IntentOutcome>;
   /** A pane's process ended with `code`: whether the machine takes its end
    * up — a resume its agent rejected, retried once or offered as a choice —
    * for a launch it opened. Decided in the order the ends came, so whoever
    * speaks of them speaks in that order too. Never rejects: an end that
    * could not be decided is not taken up. */
-  exitObserved(wsId: string, paneId: string, code: number | null): Promise<boolean>;
+  exitObserved(projectId: string, paneId: string, code: number | null): Promise<boolean>;
   /** Ask the machine again for the plan whose build failed as the card
    * showed it — its attempt and its build: a click on a card shown before
    * names no newer failure. */
@@ -95,25 +114,23 @@ export interface AgentOrchestrator {
   dismissOccupied(paneId: string, run: RunId): void;
   /** Continue a journal session in a new pane on the team it names. `role`
    * is the pane's address on that team. */
-  resumeSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
+  resumeSession(projectId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
   /** Fork a journal session into a new pane on the team it names, in that
    * team's directory. */
-  forkSession(wsId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
-  /** Move a pane whose team's folder is gone onto the workspace root's team
-   * and start a fresh conversation there; `role` is the person's pick when
-   * its own cannot come along. */
-  startFresh(wsId: string, paneId: string, role?: string): Promise<IntentOutcome>;
+  forkSession(projectId: string, record: SessionHandle, opts: ContinueOptions): Promise<IntentOutcome>;
+  /** Start a new conversation in the current folder of the pane's team. */
+  startFresh(projectId: string, paneId: string): Promise<IntentOutcome>;
   /** Ask the machine for a stopped pane back: a suspended one resumed, any
    * other marked asked for. Refused up front when the pane cannot rise
    * now. */
-  resume(wsId: string, paneId: string): Promise<ResumeOutcome>;
+  resume(projectId: string, paneId: string): Promise<ResumeOutcome>;
   /** Ask back every member a team's Resume would take now, each answered
    * by name. */
-  resumeTeam(wsId: string, teamId: string): Promise<MemberAnswer<ResumeOutcome>[]>;
+  resumeTeam(projectId: string, teamId: string): Promise<MemberAnswer<ResumeOutcome>[]>;
   /** Whom a team's Suspend and Resume would take right now, and why each
    * other member stays — what its menu offers, read from the same facts its
-   * doors judge by. Null for a team (or workspace) that is not there. */
-  teamActs(wsId: string, teamId: string): TeamActs | null;
+   * doors judge by. Null for a team (or project) that is not there. */
+  teamActs(projectId: string, teamId: string): TeamActs | null;
   /** The owners of the machine's launch-state and fork-step commands: a
    * pane's plan ended before each stop, a continued session's plan built
    * for the pane the machine minted. */
@@ -133,7 +150,7 @@ export interface FailedPlan {
 }
 
 export interface AgentRunView {
-  /** Teams with at least one running agent across all workspaces. */
+  /** Teams with at least one running agent across all projects. */
   runningTeams: RunningTeams;
   /** paneId → missing directory. */
   blocked: Record<string, string>;
@@ -188,8 +205,8 @@ export interface OccupiedNote {
 /** A new agent for a team that stands: it runs where its team runs. A team
  * with its first agent is `CreateTeamRequest`'s, the one way to make one. */
 export interface CreatePaneRequest {
-  /** Exact workspace lifetime: a request that outlived it reaches nothing. */
-  workspace: WorkspaceRef;
+  /** Exact project lifetime: a request that outlived it reaches nothing. */
+  project: ProjectRef;
   pane: AgentDraft;
   /** Its role on the team — honoured or refused, never replaced. */
   role: string;
@@ -203,7 +220,7 @@ export interface CreatePaneRequest {
  * it seated or not at all — or, from the person's "+ Team" door, nobody on
  * it yet. */
 export interface CreateTeamRequest {
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   /** What the team is called; blank takes the deck's auto name. */
   name: string;
   site: Site;
@@ -225,19 +242,19 @@ export interface ContinueOptions {
 }
 
 /**
- * A confirmed close, addressed by `WorkspaceRef` — a confirmation that
- * outlived its workspace reaches nothing — and carrying exactly what its
+ * A confirmed close, addressed by `ProjectRef` — a confirmation that
+ * outlived its project reaches nothing — and carrying exactly what its
  * dialog was consented to.
  *
  * Three verbs, because they end three different things:
  * - `agent` ends ONE agent: its process, its session, its place on its team.
  * - `team` disbands: every member, the team, and the folders consented to.
- * - `workspace` disbands every team, then the workspace.
+ * - `project` disbands every team, then the project.
  */
 export type CloseRequest =
-  | { kind: "agent"; workspace: WorkspaceRef; paneId: string; consent: Consent }
-  | { kind: "team"; workspace: WorkspaceRef; teamId: string; consent: Consent }
-  | { kind: "workspace"; workspace: WorkspaceRef; consent: Consent };
+  | { kind: "agent"; project: ProjectRef; paneId: string; consent: Consent }
+  | { kind: "team"; project: ProjectRef; teamId: string; consent: Consent }
+  | { kind: "project"; project: ProjectRef; consent: Consent };
 
 /** Delay the MCP lookup until a spawn plan is actually built — and ask per
  * build, never once: the transport can go up or down between two spawns.
@@ -246,7 +263,7 @@ export type CloseRequest =
 export type { CwdArmAsk, McpAccessAsk };
 
 /** Delay staged-skill lookup until a spawn plan is actually built. */
-export type StagedSkillsAsk = (workspace: WorkspaceRef) => () => ReturnType<StagedSkills["skillsFor"]>;
+export type StagedSkillsAsk = (project: ProjectRef) => () => ReturnType<StagedSkills["skillsFor"]>;
 
 export interface AgentCatalogPort {
   /** Fallback executable and implemented launch hooks from the same contribution. */
@@ -283,7 +300,9 @@ export interface PaneLifecyclePort {
  * snapshot it publishes, the commands it still asks for, and the ends of
  * the processes it opened. */
 export interface LifecycleMachinePort {
+  published(): Promise<number | null>;
   send(intent: Intent): Promise<Reply>;
+  watchProjectCreation(project: string, observer: ProjectCreationObserver): () => void;
   /** The newest snapshot, or null before the first. */
   snapshot(): Snapshot | null;
   subscribe(listener: () => void): () => void;
@@ -312,12 +331,12 @@ export interface PlanInputsPort {
 /** The size a pane's terminal starts in — its tile's, as the arrangement
  * counts it — and the facts it waits on. */
 export interface FirstSizePort {
-  /** The first size of `pane`'s tile in `ws` as the facts stand now: its
+  /** The first size of `pane`'s tile in `project` as the facts stand now: its
    * grid, the fact it is not yet known without, or why none came. */
-  ask(ws: Workspace, pane: Pane): Promise<TileAnswer>;
+  ask(project: Project, pane: Pane): Promise<TileAnswer>;
   /** What `pane`'s first size is measured from now: a key that moves when
    * it does. */
-  key(ws: Workspace, pane: Pane): string;
+  key(project: Project, pane: Pane): string;
   /** Settles once this page life's terminals are claimed: a process opened
    * before would have no screen for good. */
   claimed(): Promise<void>;

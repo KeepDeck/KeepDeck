@@ -11,7 +11,7 @@
  * shelf. The deck's transitions only write: the minimized list, the tray,
  * the selection and the spotlights, each on its own.
  */
-import { findPane, findWorkspace, hiddenBy, stagePanes, type DeckState } from "../../domain/deck";
+import { findPane, findProject, hiddenBy, stagePanes, type DeckState } from "../../domain/deck";
 import { teamAsk } from "./frameKey";
 import { loneLoan, onLoan, resolveSelectedPaneId } from "./onStage";
 
@@ -20,30 +20,30 @@ import { loneLoan, onLoan, resolveSelectedPaneId } from "./onStage";
  * selected. */
 export interface UnhideSteps {
   getSnapshot(): DeckState;
-  unminimize(workspaceId: string, paneId: string): void;
-  unsuspend(workspaceId: string, paneId: string): void;
-  spotlight(workspaceId: string, paneId: string): void;
-  selectPane(workspaceId: string, paneId: string): void;
+  unminimize(projectId: string, paneId: string): void;
+  unsuspend(projectId: string, paneId: string): void;
+  spotlight(projectId: string, paneId: string): void;
+  selectPane(projectId: string, paneId: string): void;
 }
 
 /** Every reason `paneId` is off its grid taken off, each by its own step.
  * Whether one was. */
 function takeReasonsOff(
   steps: Pick<UnhideSteps, "getSnapshot" | "unminimize" | "unsuspend">,
-  workspaceId: string,
+  projectId: string,
   paneId: string,
 ): boolean {
-  const reasons = hiddenBy(steps.getSnapshot().viewByWs[workspaceId], paneId);
+  const reasons = hiddenBy(steps.getSnapshot().viewByProject[projectId], paneId);
   // A pane can carry both after a suspend from the grid — and the switch is
   // exhaustive, so a reason the layout learns to honour cannot be one a
   // "back" forgets.
   for (const reason of reasons) {
     switch (reason) {
       case "minimized":
-        steps.unminimize(workspaceId, paneId);
+        steps.unminimize(projectId, paneId);
         break;
       case "suspendedTray":
-        steps.unsuspend(workspaceId, paneId);
+        steps.unsuspend(projectId, paneId);
         break;
       default: {
         const unhandled: never = reason;
@@ -58,20 +58,20 @@ function takeReasonsOff(
  * (`takeReasonsOff`); then — when one was — the pane selected when it takes
  * the keyboard (`"take"`), and its grid's maximize ended, so it is seen. A
  * pane with no reason to be off the grid changes nothing. */
-export function unhideOn(steps: UnhideSteps, workspaceId: string, paneId: string, keyboard: "take" | "leave"): void {
-  if (!takeReasonsOff(steps, workspaceId, paneId)) return;
-  if (keyboard === "take") steps.selectPane(workspaceId, paneId);
+export function unhideOn(steps: UnhideSteps, projectId: string, paneId: string, keyboard: "take" | "leave"): void {
+  if (!takeReasonsOff(steps, projectId, paneId)) return;
+  if (keyboard === "take") steps.selectPane(projectId, paneId);
   // A maximized OTHER pane would keep the one brought back hidden the moment
   // its chip goes.
-  const team = findPane(steps.getSnapshot().workspaces, workspaceId, paneId)?.team.teamId;
-  if (team !== undefined) endMaximizeOn(steps, workspaceId, team);
+  const team = findPane(steps.getSnapshot().projects, projectId, paneId)?.team.teamId;
+  if (team !== undefined) endMaximizeOn(steps, projectId, team);
 }
 
 /** The pane maximized on `teamId`'s grid as the stage shows it — the
  * frame's own reading (`teamAsk`): a grid of one shows none — or null. */
-export function maximizedOn(state: DeckState, workspaceId: string, teamId: string): string | null {
-  const ws = findWorkspace(state.workspaces, workspaceId);
-  return ws ? teamAsk(ws, state.viewByWs[workspaceId], teamId).view.maximized : null;
+export function maximizedOn(state: DeckState, projectId: string, teamId: string): string | null {
+  const project = findProject(state.projects, projectId);
+  return project ? teamAsk(project, state.viewByProject[projectId], teamId).view.maximized : null;
 }
 
 /** The steps the spotlight is flipped by: the spotlight, and the selection
@@ -83,9 +83,9 @@ export type SpotlightSteps = Pick<UnhideSteps, "getSnapshot" | "spotlight" | "se
  * it back to the shelf. Read as the deck stands now — after whatever came
  * back — so a key a grid of one masked, which springs up the moment a pane
  * stands beside it, goes too. */
-export function endMaximizeOn(steps: SpotlightSteps, workspaceId: string, teamId: string): void {
-  const up = maximizedOn(steps.getSnapshot(), workspaceId, teamId);
-  if (up !== null) flipSpotlightOn(steps, workspaceId, up);
+export function endMaximizeOn(steps: SpotlightSteps, projectId: string, teamId: string): void {
+  const up = maximizedOn(steps.getSnapshot(), projectId, teamId);
+  if (up !== null) flipSpotlightOn(steps, projectId, up);
 }
 
 /**
@@ -97,8 +97,8 @@ export function endMaximizeOn(steps: SpotlightSteps, workspaceId: string, teamId
  * person sees. The one way the stage moves a spotlight: no end of a loan
  * is left to a caller to repair.
  */
-export function flipSpotlightOn(steps: SpotlightSteps, workspaceId: string, paneId: string): void {
-  steps.spotlight(workspaceId, paneId);
+export function flipSpotlightOn(steps: SpotlightSteps, projectId: string, paneId: string): void {
+  steps.spotlight(projectId, paneId);
 }
 
 /** Keep a member on loan to its grid's maximize (`onLoan`) on the stage:
@@ -107,10 +107,10 @@ export function flipSpotlightOn(steps: SpotlightSteps, workspaceId: string, pane
  * ends. Nothing for a member on no loan. */
 export function keepOn(
   steps: Pick<UnhideSteps, "getSnapshot" | "unminimize" | "unsuspend">,
-  workspaceId: string,
+  projectId: string,
   paneId: string,
 ): void {
-  if (onLoan(steps.getSnapshot().viewByWs[workspaceId], paneId)) takeReasonsOff(steps, workspaceId, paneId);
+  if (onLoan(steps.getSnapshot().viewByProject[projectId], paneId)) takeReasonsOff(steps, projectId, paneId);
 }
 
 /** A loan its grid shows no maximize for (`loneLoan` on `teamId`'s grid) —
@@ -126,16 +126,16 @@ export function keepOn(
  * beside it, and the keys still go where the person sees. */
 export function settleLoneLoanOn(
   steps: SpotlightSteps & Pick<UnhideSteps, "unminimize" | "unsuspend">,
-  workspaceId: string,
+  projectId: string,
   teamId: string,
   seen: DeckState = steps.getSnapshot(),
 ): void {
-  const ws = findWorkspace(seen.workspaces, workspaceId);
-  const held = ws ? loneLoan(ws, seen.viewByWs[workspaceId], teamId) : null;
-  if (ws === undefined || held === null) return;
-  const view = seen.viewByWs[workspaceId];
-  const selectedSeen = resolveSelectedPaneId(stagePanes(ws, view), view);
-  keepOn(steps, workspaceId, held);
-  flipSpotlightOn(steps, workspaceId, held);
-  if (selectedSeen === held && view?.select !== held) steps.selectPane(workspaceId, held);
+  const project = findProject(seen.projects, projectId);
+  const held = project ? loneLoan(project, seen.viewByProject[projectId], teamId) : null;
+  if (project === undefined || held === null) return;
+  const view = seen.viewByProject[projectId];
+  const selectedSeen = resolveSelectedPaneId(stagePanes(project, view), view);
+  keepOn(steps, projectId, held);
+  flipSpotlightOn(steps, projectId, held);
+  if (selectedSeen === held && view?.select !== held) steps.selectPane(projectId, held);
 }

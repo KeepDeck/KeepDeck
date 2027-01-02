@@ -26,7 +26,7 @@ function serving(...pages: unknown[]) {
     sentAt: 1,
   }));
   const rpc: PluginRpc = { request };
-  const list = () => codexModels(rpc)({ workspace: { id: "ws-1", instance: "i-1" }, cwd: "/repo" });
+  const list = () => codexModels(rpc)({ project: { id: "ws-1", instance: "i-1" }, cwd: "/repo" });
   return { request, list };
 }
 

@@ -39,10 +39,21 @@ function rig() {
 describe("the saved deck's report to the lifecycle", () => {
   it("reports every save", async () => {
     const r = rig();
+    const observed: (number | null)[] = [];
+    r.reporter.subscribe(() => observed.push(r.reporter.revision()));
+    const released = vi.fn();
+    const stop = r.reporter.subscribe(released);
     r.reporter.saved(3);
+    stop();
+    expect(observed).toEqual([]);
+    await Promise.resolve();
     r.reporter.saved(5);
+    expect(r.reporter.revision()).toBe(5);
+    expect(observed).toEqual([3]);
     await settle();
     expect(r.reported).toEqual([3, 5]);
+    expect(observed).toEqual([3, 5]);
+    expect(released).not.toHaveBeenCalled();
   });
 
   it("sends a failed report again, and drops the retry once a newer save says more", async () => {

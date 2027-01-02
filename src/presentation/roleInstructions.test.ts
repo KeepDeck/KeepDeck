@@ -30,7 +30,7 @@ describe("what a role is told", () => {
     // word, is refused, and learns from the refusal that mail rejects it —
     // which is how a teammate goes quiet. Asserted against the GATE rather
     // than a second copy of the rule.
-    const sender = (role: string) => ({ paneId: "pane-1", workspaceId: "ws-1", label: "Agent", role, team: { id: "team-1" } });
+    const sender = (role: string) => ({ paneId: "pane-1", projectId: "ws-1", label: "Agent", role, team: { id: "team-1" } });
     for (const role of shipped.roles) {
       const address = role.repeatable ? `${role.pseudonym}-1` : role.pseudonym;
       const may = sendRefusal(sender(address), null, "pane-2", "task", []) === null;

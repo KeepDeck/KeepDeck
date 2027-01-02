@@ -1,5 +1,5 @@
 //! One state of the ledger as its readers have it. The time to interpret
-//! old workspace numbers is fixed when told, even if nobody asks until later.
+//! old project numbers is fixed when told, even if nobody asks until later.
 
 use super::bucket::{Bucket, Slot};
 use super::ledger::{Contents, Session};

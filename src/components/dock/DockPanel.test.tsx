@@ -128,7 +128,7 @@ describe("DockPanel (controlled tab)", () => {
     const body = there.document.body.appendChild(there.document.createElement("div"));
     const bar = there.document.body.appendChild(there.document.createElement("div"));
     const popup: DockWindow = {
-      target: { id: "dock-1", workspace: "w", tab: list.id, bar, body }, pending: null, open: null, retryClose: false,
+      target: { id: "dock-1", project: "w", tab: list.id, bar, body }, pending: null, open: null, retryClose: false,
       abandon() {}, close() {}, returnToPanel() {}, route() {}, requestPreview() {},
     };
     const show = (window?: DockWindow) =>

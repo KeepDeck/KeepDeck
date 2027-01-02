@@ -4,13 +4,13 @@ import { connectLifecycle, type LifecycleConnectionPorts } from "../src/app/life
 import { createStartFacts } from "../src/app/lifecycle/startFacts";
 import { createLifecycleSnapshot } from "../src/app/lifecycleSnapshot";
 import { createGitOperations } from "../src/app/plugins/gitOperations";
-import { deckState, workspace } from "../src/domain/deck/reducer.testSupport";
+import { deckState, project as makeProject } from "../src/domain/deck/reducer.testSupport";
 import { gitOperations } from "../src/ipc/gitOperations";
 import { starts, versioned } from "../src/ipc/generated/lifecycle/examples";
 
 it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page's roots on %s", async mode => {
-  const ws = workspace("ws", []);
-  const deck = createDeckStore(deckState({ activeId: ws.id, workspaces: [ws] }));
+  const project = makeProject("ws", []);
+  const deck = createDeckStore(deckState({ activeId: project.id, projects: [project] }));
   const facts = createStartFacts({
     deck, agents: () => new Map(), catalogReady: () => true, contextReady: () => true,
     planInputs: vi.fn(), sizeKey: vi.fn(), planOf: vi.fn(), slot: vi.fn(), opened: vi.fn(),
@@ -30,7 +30,7 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
   const connection = connectLifecycle({
     page, ports: { subscribe, handshake, sendStartFacts: send },
     snapshot,
-    loaded: () => ({ workspaces: [ws], load: "loaded" }), subscribeLoaded: () => () => {},
+    loaded: () => ({ projects: [project], load: "loaded" }), subscribeLoaded: () => () => {},
     starts: facts, booted: vi.fn(), stopped: vi.fn(), warn: vi.fn(),
   });
   let version = 0;
@@ -43,14 +43,14 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
       scope: "new", extent: "checkout", linked: false, head: { kind: "unborn", branch: "main" },
     }),
   };
-  const git = createGitOperations(deck.workspaceRoots, ipc, { ...connection, requested: facts.seq })(() => true);
+  const git = createGitOperations(deck.projectRoots, ipc, { ...connection, requested: facts.seq })(() => true);
   try {
-    const pending = git.service.discover({ id: ws.id, instance: ws.instance });
+    const pending = git.service.discover({ id: project.id, instance: project.instance });
     if (mode === "reload") notify(1, 80);
     await vi.waitFor(() => expect(send.mock.calls.length + handshake.mock.calls.length).toBe(1));
     expect(ipc.bind).not.toHaveBeenCalled();
     const set = mode === "reload" ? send.mock.calls[0][0] : handshake.mock.calls[0][2];
-    expect(set.workspaces[ws.id].instance).toBe(ws.instance);
+    expect(set.projects[project.id].instance).toBe(project.instance);
     if (mode === "reload") {
       expect(set.seq).toBe(81);
       // The previous page's last publication has the same number as ours.
@@ -61,7 +61,7 @@ it.each(["restart", "reload"])("opens Git only after lifecycle accepts this page
     notify(page, set.seq);
     expect(await pending).toMatchObject({ ok: true, value: { scope: "new" } });
     expect(ipc.discover).toHaveBeenCalledExactlyOnceWith("owner", {
-      workspace: ws.id, instance: ws.instance, assignedAt: set.workspaces[ws.id].assignedAt, team: null,
+      project: project.id, instance: project.instance, assignedAt: set.projects[project.id].assignedAt, team: null, folderId: "root",
     }, 1);
   } finally {
     git.revoke();

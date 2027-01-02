@@ -276,12 +276,12 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   }
 
   function sync() {
-    const { snapshot, facts, teamId, scope: access, failure, loading, rechecking } = session.getSnapshot();
+    const { snapshot, facts, teamId, worktree, scope: access, failure, loading, rechecking } = session.getSnapshot();
     const current = snapshot?.repository?.graphVersion;
     const sameGraph = scope === snapshot?.scope && version === current;
     const sameScope = !!scope && scope === snapshot?.scope;
     const identity = current && access?.checkoutId
-      ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
+      ? JSON.stringify([targetOf(facts, teamId, worktree), access.checkoutId]) : undefined;
     const changedCheckout = !!checkout && !!identity && identity !== checkout;
     const tracking = snapshot?.repository?.upstream;
     const remote = tracking ? gitName(tracking) : undefined;

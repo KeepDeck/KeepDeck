@@ -61,8 +61,8 @@ and adds `--session <new id>`. The launch carries:
   staged there is no flag. What the flag still costs: Kimi lists the project's
   skills as the user's, and (by its code) does not read skills of additional
   workspace folders. `.agents/skills` also holds the links KeepDeck plants for
-  Codex: in one workspace they are the same skills, listed once; where two
-  workspaces share a folder, the other one's show up too, and win a name.
+  Codex: in one project they are the same skills, listed once; where two
+  projects share a folder, the other one's show up too, and win a name.
 
   Since 2.6.0 Kimi watches the folders: when KeepDeck restages the library
   under a running pane, the new listing reaches the model at its next turn.
@@ -99,7 +99,7 @@ absent, and `mcp.sh` is a server with no tools.
 - `keepdeck` (`KEEPDECK_KIMI_MCP`) is KeepDeck's own server. Its tools are
   `mcp__plugin-keepdeck_keepdeck__<tool>`.
 - `library` (`KEEPDECK_KIMI_LIBRARY`) is every library server of the pane's
-  workspace as one. The manifest asks the host for that: `integration.mcp`
+  project as one. The manifest asks the host for that: `integration.mcp`
   with `library: "joined"`. KeepDeck runs the servers and names a tool
   `<server>.<tool>`; Kimi makes that
   `mcp__plugin-keepdeck_library__<server>_<tool>`.

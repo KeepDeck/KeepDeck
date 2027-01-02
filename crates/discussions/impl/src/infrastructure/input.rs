@@ -11,8 +11,8 @@ pub(super) fn install(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch(
         "CREATE TEMP TABLE input_session (revision TEXT NOT NULL) STRICT;
          CREATE TEMP TABLE input_revisions (
-             workspace TEXT NOT NULL, source TEXT NOT NULL, author TEXT NOT NULL,
-             revision TEXT NOT NULL, PRIMARY KEY (workspace, source, author)
+             project TEXT NOT NULL, source TEXT NOT NULL, author TEXT NOT NULL,
+             revision TEXT NOT NULL, PRIMARY KEY (project, source, author)
          ) STRICT;",
     )?;
     tx.execute("INSERT INTO input_session VALUES (?1)", [uuid()])?;
@@ -20,7 +20,7 @@ pub(super) fn install(tx: &Transaction<'_>) -> rusqlite::Result<()> {
 }
 
 pub(super) struct Scope<'a> {
-    pub workspace: &'a str,
+    pub project: &'a str,
     pub source: &'a str,
     pub author: &'a str,
 }
@@ -29,9 +29,9 @@ impl Scope<'_> {
     fn revision(&self, tx: &Transaction<'_>) -> Result<String, Failure> {
         tx.query_row(
             "SELECT coalesce((SELECT revision FROM input_revisions
-                   WHERE workspace=?1 AND source=?2 AND author=?3), revision)
+                   WHERE project=?1 AND source=?2 AND author=?3), revision)
              FROM input_session",
-            params![self.workspace, self.source, self.author],
+            params![self.project, self.source, self.author],
             |row| row.get(0),
         )
         .map_err(unavailable)
@@ -41,8 +41,8 @@ impl Scope<'_> {
         let revision = uuid();
         tx.execute(
             "INSERT INTO input_revisions VALUES (?1,?2,?3,?4)
-             ON CONFLICT(workspace,source,author) DO UPDATE SET revision=excluded.revision",
-            params![self.workspace, self.source, self.author, revision],
+             ON CONFLICT(project,source,author) DO UPDATE SET revision=excluded.revision",
+            params![self.project, self.source, self.author, revision],
         )
         .map_err(unavailable)?;
         Ok(revision)
@@ -54,8 +54,8 @@ impl Scope<'_> {
     pub(super) fn forget(&self, tx: &Transaction<'_>, message: &str) -> Result<(), Failure> {
         let dropped = tx
             .execute(
-                "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND message=?4",
-                params![self.workspace, self.source, self.author, message],
+                "DELETE FROM review_inputs WHERE project=?1 AND source=?2 AND author=?3 AND message=?4",
+                params![self.project, self.source, self.author, message],
             )
             .map_err(unavailable)?;
         if dropped > 0 {
@@ -73,11 +73,11 @@ impl Scope<'_> {
         let (id, saving) = match request {
             InputRequest::PrivateInputs => {
                 let mut query = tx.prepare(
-                    "SELECT payload FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3
+                    "SELECT payload FROM review_inputs WHERE project=?1 AND source=?2 AND author=?3
                      ORDER BY rowid",
                 ).map_err(unavailable)?;
                 let items = query
-                    .query_map(params![self.workspace, self.source, self.author], |row| {
+                    .query_map(params![self.project, self.source, self.author], |row| {
                         row.get::<_, String>(0)
                     })
                     .map_err(unavailable)?
@@ -93,8 +93,8 @@ impl Scope<'_> {
         let (count, existing) = tx
             .query_row(
                 "SELECT count(*), coalesce(max(id=?4),0) FROM review_inputs
-             WHERE workspace=?1 AND source=?2 AND author=?3",
-                params![self.workspace, self.source, self.author, id],
+             WHERE project=?1 AND source=?2 AND author=?3",
+                params![self.project, self.source, self.author, id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .map_err(unavailable)?;
@@ -103,9 +103,9 @@ impl Scope<'_> {
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM revisions v JOIN messages m ON m.id=v.message
                             JOIN reviews r ON r.uid=m.review
-             WHERE v.request_key=?4 AND r.workspace=?1 AND r.source=?2 AND m.author=?3)",
+             WHERE v.request_key=?4 AND r.project=?1 AND r.source=?2 AND m.author=?3)",
                     params![
-                        self.workspace,
+                        self.project,
                         self.source,
                         self.author,
                         format!("{}{id}", input::SAVE_PREFIX)
@@ -120,10 +120,10 @@ impl Scope<'_> {
                 .map(|edit| {
                     tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM messages m JOIN reviews r ON r.uid=m.review
-                      WHERE r.workspace=?1 AND r.source=?2 AND m.author=?3 AND m.review=?4
+                      WHERE r.project=?1 AND r.source=?2 AND m.author=?3 AND m.review=?4
                         AND m.id=?5 AND m.discarded=1)",
                         params![
-                            self.workspace,
+                            self.project,
                             self.source,
                             self.author,
                             edit.message.review_uid,
@@ -155,16 +155,16 @@ impl Scope<'_> {
                 let payload = serde_json::to_string(input).map_err(unavailable)?;
                 tx.execute(
                     "INSERT INTO review_inputs VALUES (?1,?2,?3,?4,?5,?6,?7)
-                     ON CONFLICT(workspace,source,author,id) DO UPDATE SET
+                     ON CONFLICT(project,source,author,id) DO UPDATE SET
                        snapshot=excluded.snapshot,message=excluded.message,payload=excluded.payload",
-                    params![self.workspace, self.source, self.author, input.id, input.snapshot,
+                    params![self.project, self.source, self.author, input.id, input.snapshot,
                         input.edit.as_ref().map(|edit| &edit.message.message_id), payload],
                 ).map_err(unavailable)?;
             }
             InputRequest::DiscardInput { id, .. } => {
                 tx.execute(
-                    "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND id=?4",
-                    params![self.workspace, self.source, self.author, id],
+                    "DELETE FROM review_inputs WHERE project=?1 AND source=?2 AND author=?3 AND id=?4",
+                    params![self.project, self.source, self.author, id],
                 ).map_err(unavailable)?;
             }
             InputRequest::PrivateInputs => return Err(Failure::Unavailable),
@@ -190,20 +190,20 @@ pub(super) fn promoted(
     };
     let source = serde_json::to_string(&target.resource.source).map_err(unavailable)?;
     let scope = Scope {
-        workspace: &target.resource.workspace,
+        project: &target.resource.project,
         source: &source,
         author,
     };
     tx.execute(
-        "DELETE FROM review_inputs WHERE workspace=?1 AND source=?2 AND author=?3 AND id=?4 AND snapshot=?5",
-        params![scope.workspace, scope.source, author, id, snapshot],
+        "DELETE FROM review_inputs WHERE project=?1 AND source=?2 AND author=?3 AND id=?4 AND snapshot=?5",
+        params![scope.project, scope.source, author, id, snapshot],
     ).map_err(unavailable)?;
     if opened {
         tx.execute(
             "UPDATE review_inputs SET payload=json_set(payload,'$.round',json_object('reviewUid',?5,'number',?6))
-             WHERE workspace=?1 AND source=?2 AND author=?3 AND snapshot=?4
+             WHERE project=?1 AND source=?2 AND author=?3 AND snapshot=?4
                AND json_extract(payload,'$.round') IS NULL",
-            params![scope.workspace, scope.source, author, snapshot, draft.message.review_uid, draft.round],
+            params![scope.project, scope.source, author, snapshot, draft.message.review_uid, draft.round],
         ).map_err(unavailable)?;
     }
     scope.advance(tx)?;

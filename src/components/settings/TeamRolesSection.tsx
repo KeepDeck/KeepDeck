@@ -106,7 +106,7 @@ export function TeamRolesSection() {
     <>
       <span className="form__label">Team roles</span>
       <span className="settings__hint">{ROLE_FORM_WORDS.intro}</span>
-      {/* Where to actually build a team. The gesture is in the workspace
+      {/* Where to actually build a team. The gesture is in the project
           bar and nothing else announces it, so the page about roles is the
           one place guaranteed to be read by someone looking for it. */}
       <span className="settings__hint">{view.teamHint}</span>

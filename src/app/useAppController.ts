@@ -6,6 +6,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { intentOutcomeText } from "../presentation/lifecycleWords";
 import { useAgentDialog } from "./useAgentDialog";
 import { useAppAlerts } from "./useAppAlerts";
 import { useAgentRunView } from "./useAgentRunView";
@@ -32,7 +33,7 @@ import { useActivityNotifications } from "./useActivityNotifications";
 import { useUnconnectedLaunchNotifications } from "./useUnconnectedLaunchNotifications";
 import { usePaneActivities } from "./usePaneActivities";
 import { paneYoloReader } from "./usePaneRunsYolo";
-import { workspaceForNotification } from "./notificationNavigation";
+import { projectForNotification } from "./notificationNavigation";
 import { usePaneDrag } from "./usePaneDrag";
 import { usePersistence } from "./usePersistence";
 import { useBrowserSharedSeam } from "./useSessionsBrowser";
@@ -40,24 +41,25 @@ import { useSettings } from "./useSettings";
 import { useSpawnContext } from "./useSpawnContext";
 import { suspendResultText } from "../presentation/suspendWords";
 import { useUpdate } from "./useUpdate";
-import { toWorkspaceSnapshot } from "./pluginSnapshots";
+import { toProjectSnapshot } from "./pluginSnapshots";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import { artifactsDoorOpen } from "./artifacts/door";
 import { tasksDoorsOf } from "./tasks/tasksDoors";
 import {
   closeHotkeyTarget,
-  findWorkspace,
+  findTeam,
+  findProject,
+  findProjectByRef,
   paneHasProcess,
   openTeamOf,
   stagePanes,
-  visibleWorkspaces,
-  type SpawnConfig,
-  type Workspace,
-  type WorkspacePatch,
-  type WorkspacePlace,
-  type WorkspaceUpdateResult,
+  visibleProjects,
+  PROJECT_GONE_MESSAGE,
+  type Project,
+  type ProjectPlace,
 } from "../domain/deck";
 import type { SessionRecord } from "../domain/journal";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { AppInfo } from "../ipc/app";
 import { previewIntent } from "../ipc/lifecycle";
 import { readAppInfo } from "./appInfo";
@@ -70,21 +72,22 @@ import { log } from "../ipc/log";
 import { pluginCrashes, subscribePluginCrashes } from "./pluginHealth";
 import { addTeamDoorOpen, bellDoorOpen, dockDoorOpen, memberDoor } from "./doors";
 import { BAR_WORDS, type BarLevel } from "../presentation/barView";
+import type { PlaceStart } from "../presentation/newTeamPlace";
+import { changeDirectoryRefusal } from "../presentation/teamMenuView";
 import { agentMark, type MarkOf } from "../presentation/agentMark";
-import { layoutMark, type WorkspaceCrumbView } from "../presentation/workspaceCrumbView";
+import { layoutMark, PROJECT_WORDS, type ProjectCrumbView } from "../presentation/projectCrumbView";
 import { stripView } from "../presentation/stripView";
 import type { NeedsYouRow } from "../presentation/needsYouView";
 import { useNeedsYouRows } from "./useNeedsYouRows";
 import { teamBranchOf, teamHead } from "../presentation/teamCardView";
 import { teamMenuView, teamShapeOf } from "../presentation/teamMenuView";
-import { pickFolder } from "../ipc/dialogs";
 import { useWelcomeFlow } from "./useWelcomeFlow";
 import { useArchiveFlow } from "./useArchiveFlow";
 import { useTeamSuspendFlow } from "./useTeamSuspendFlow";
 import { deckPresence } from "../presentation/deckPresence";
 import { errorMessage } from "@keepdeck/plugin-api";
 
-/** The recorded sessions of a workspace with none: one array, whoever reads it. */
+/** The recorded sessions of a project with none: one array, whoever reads it. */
 const NO_RECORDS: readonly SessionRecord[] = [];
 
 /** Shell/application wiring kept separate from the rendered app tree. */
@@ -130,29 +133,35 @@ export function useAppController(runtime: AppRuntime) {
   const failedPanes = runView.planFailed;
   const usageLiveAgents = useMemo(() => {
     const ids = new Set<string>();
-    for (const ws of deck.workspaces) {
-      for (const pane of ws.panes) {
-        if (!paneHasProcess(ws, pane)) continue;
+    for (const project of deck.projects) {
+      for (const pane of project.panes) {
+        if (!paneHasProcess(project, pane)) continue;
         ids.add(pane.agentType);
       }
     }
     return ids;
-  }, [deck.workspaces]);
+  }, [deck.projects]);
   const gitHeads = useGitHead(deck);
   const [creating, setCreating] = useState(false);
-  // No workspace: the welcome screen, whose folder picker the New
-  // Workspace command opens too.
-  const welcome = useWelcomeFlow(pickFolder);
-  const presence = deckPresence(deck.workspaces, creating);
-  // The workspaces a person navigates and is called back to — every one
-  // not archived. Identity and retention keep reading `deck.workspaces`.
-  const shownWorkspaces = useMemo(() => visibleWorkspaces(deck.workspaces), [deck.workspaces]);
-  const noWorkspace = presence.welcome;
-  /** New Workspace (⌘N, the strip's «+»): the form over the deck, or — with
-   * no workspace yet — the welcome screen's folder picker. */
-  const newWorkspace = () =>
-    presence.newWorkspace === "welcome" ? welcome.openFolder() : setCreating(true);
-  const active = findWorkspace(deck.workspaces, deck.activeId) ?? null;
+  const welcome = useWelcomeFlow();
+  const presence = deckPresence(deck.projects, creating, welcome.state.step.kind === "confirm");
+  const welcomeEntry = presence.newProject === "welcome";
+  useLayoutEffect(() => {
+    if (welcomeEntry) setCreating(false);
+  }, [welcomeEntry]);
+  // The projects a person navigates and is called back to — every one
+  // not archived. Identity and retention keep reading `deck.projects`.
+  const shownProjects = useMemo(() => visibleProjects(deck.projects), [deck.projects]);
+  /** New Project (⌘N, the strip's «+»): the form over the deck or on Welcome. */
+  const newProject = () => {
+    if (welcomeEntry) {
+      welcome.startProject();
+    } else {
+      welcome.reset();
+      setCreating(true);
+    }
+  };
+  const active = findProject(deck.projects, deck.activeId) ?? null;
   const { error, alertSeq, pushAlert, pushReviewAlert, dismissAlert } = useAppAlerts(active, runtime.reviewVisibility);
   const runsYolo = useMemo(() => paneYoloReader(runtime.statusTracker, orchestrator), [runtime.statusTracker, orchestrator]);
   const agentFlow = useAgentDialog(deck, agents, {
@@ -161,16 +170,17 @@ export function useAppController(runtime: AppRuntime) {
     onForkFailed: (message) => pushAlert("Could not fork the session", message),
     onCreateFailed: (message) => pushAlert("Could not add the agent", message),
     onTeamFailed: (message) => pushAlert("Could not start the team", message),
+    onPlaceFailed: (message) => pushAlert("Could not change the working directory", message),
   }, runView.blocked, runtime.agentDoors, runtime.sessionIndex.storeId, runsYolo, runtime.modelCatalogs);
   const closeFlow = useAppCloseFlow(runtime, deck, runView.blocked, pushAlert);
   const archiveFlow = useArchiveFlow({
-    workspaces: deck.workspaces,
+    projects: deck.projects,
     preview: previewIntent,
     archive: orchestrator.archive,
     onRefused: pushAlert,
   });
   const teamSuspendFlow = useTeamSuspendFlow({
-    workspaces: deck.workspaces,
+    projects: deck.projects,
     agents,
     activities: paneActivities,
     teamActs: orchestrator.teamActs,
@@ -178,11 +188,11 @@ export function useAppController(runtime: AppRuntime) {
     onRefused: (message) => pushAlert("Can't suspend the team", message),
   });
   /** A rename asked for from a mark's menu, for the crumb to start — the
-   * workspace it names, until the crumb has taken it. */
+   * project it names, until the crumb has taken it. */
   const [renameAsk, setRenameAsk] = useState<string | null>(null);
   const transactions = [
     agentFlow.dialog,
-    // The "another team works here — create anyway?" question is a
+    // The question about sharing a folder in use is a
     // transaction like any other: it holds the keyboard and blocks the
     // settings layer while it stands.
     agentFlow.sharedAsk,
@@ -229,8 +239,16 @@ export function useAppController(runtime: AppRuntime) {
       const failure = dockCloseFailure(empty);
       pushAlert(failure.title, failure.message);
     });
-  const dockRequest = useDockRequest(runtime.plugins, dockWindow, active?.instance, runtime.application.selectWorkspace);
-  const showForm = presence.formOpen;
+  const dockRequest = useDockRequest(runtime.plugins, dockWindow, active?.instance, runtime.application.selectProject);
+  const showForm = presence.formOpen || modal.projectCreationOpen;
+  const closeProjectForm = () => setCreating(false);
+  const canCancelProjectForm = modal.projectCreationOpen ? modal.canCloseDialog : canOpenDialog;
+  const cancelProjectForm = modal.projectCreationOpen ? modal.cancelProjectCreation : closeProjectForm;
+  const projectForm = showForm ? {
+    focusName: true,
+    onCreated: modal.projectCreationOpen ? modal.finishInProjects : closeProjectForm,
+    onCancel: canCancelProjectForm ? cancelProjectForm : undefined,
+  } : null;
   // Resolved over the stage's slice: a highlight is only ever on a pane of
   // the open team.
   const selectedPaneId =
@@ -266,14 +284,14 @@ export function useAppController(runtime: AppRuntime) {
     onOpenPreview: dockWindow.requestPreview,
     crashes,
     instance: active.instance,
-    snapshot: () => toWorkspaceSnapshot(active),
+    snapshot: () => toProjectSnapshot(active),
     selectedPaneId,
     openTeamId,
   }), [owner, windows.previewOwner, active, pluginDockTabs, dockWindow.requestPreview, crashes, selectedPaneId, openTeamId]);
   const goTo = useGoTo({ deck, teamActs: orchestrator.teamActs, requestSuspendTeam: teamSuspendFlow.request, runningTeams: runView.runningTeams, openTeamId, markOf, modal, blocked: windows.modal, doors: runtime.application, pushAlert });
   // The one door to another member, for the bar, ⌘T and the cards alike.
-  const openMemberDoor = (ws: Workspace, teamId: string) =>
-    memberDoor(ws, teamId, orchestrator.teamActs(ws.id, teamId)?.gates ?? null, windows.modal);
+  const openMemberDoor = (project: Project, teamId: string) =>
+    memberDoor(project, teamId, orchestrator.teamActs(project.id, teamId)?.gates ?? null, windows.modal);
   const barMemberDoor = active && openTeam ? openMemberDoor(active, openTeam.id) : null;
   const canAddMember = barMemberDoor?.open ?? false;
   const canAddTeam = !!active && addTeamDoorOpen(active) && !windows.modal;
@@ -282,14 +300,14 @@ export function useAppController(runtime: AppRuntime) {
   // layer the probe knows about, with nothing to keep in step by hand.
   const visibilityRef = useRef({
     activeId: deck.activeId,
-    workspaces: deck.workspaces,
-    viewByWs: deck.viewByWs,
+    projects: deck.projects,
+    viewByProject: deck.viewByProject,
     windows,
   });
   visibilityRef.current = {
     activeId: deck.activeId,
-    workspaces: deck.workspaces,
-    viewByWs: deck.viewByWs,
+    projects: deck.projects,
+    viewByProject: deck.viewByProject,
     windows,
   };
   useEffect(() => {
@@ -301,15 +319,15 @@ export function useAppController(runtime: AppRuntime) {
         return statsDeepLinkOnScreen(visibilityRef.current.windows.stats, source.tab);
       }
       if (source.type === "tasks") {
-        // The Tasks dialog open on that workspace's boards: the move
+        // The Tasks dialog open on that project's boards: the move
         // happened in front of the person, and lands already read.
         // tasksBoardOnScreen matches the id; the LIFETIME (id + instance)
-        // is the resolve below — dropping it would let a dead workspace's
+        // is the resolve below — dropping it would let a dead project's
         // event land read under its successor.
         const now = visibilityRef.current;
         return (
-          tasksBoardOnScreen(now.windows.tasks, source.workspace.id, now.activeId) &&
-          workspaceForNotification(now.workspaces, source.workspace) !== null
+          tasksBoardOnScreen(now.windows.tasks, source.project.id, now.activeId) &&
+          projectForNotification(now.projects, source.project) !== null
         );
       }
       if (source.type !== "pane") return false;
@@ -317,16 +335,16 @@ export function useAppController(runtime: AppRuntime) {
       if (
         now.windows.modal ||
         now.windows.dockCovers ||
-        source.workspace.id !== now.activeId
+        source.project.id !== now.activeId
       ) {
         return false;
       }
-      const ws = workspaceForNotification(now.workspaces, source.workspace);
-      if (!ws) return false;
-      // On screen = the workspace is active AND its team is the open one AND
+      const project = projectForNotification(now.projects, source.project);
+      if (!project) return false;
+      // On screen = the project is active AND its team is the open one AND
       // the pane is on that team's grid: the slice is empty for a team that
       // is not open, so a pane there is never "in front of the person".
-      return paneInFront(ws, now.viewByWs[source.workspace.id], source.paneId);
+      return paneInFront(project, now.viewByProject[source.project.id], source.paneId);
     });
     return () => setSourceVisibilityProbe(null);
   }, []);
@@ -336,24 +354,24 @@ export function useAppController(runtime: AppRuntime) {
   );
   // Announce the transitions worth leaving the app for: needs-you, finished,
   // failed.
-  // Neither speaks for an archived workspace: nothing there is the person's
+  // Neither speaks for an archived project: nothing there is the person's
   // to answer until it is restored.
-  useActivityNotifications(shownWorkspaces, agents);
+  useActivityNotifications(shownProjects, agents);
   // And the launch that left an agent unable to report at all.
-  useUnconnectedLaunchNotifications(shownWorkspaces, agents);
+  useUnconnectedLaunchNotifications(shownProjects, agents);
   const needsYou = {
-    rows: useNeedsYouRows(runtime.tasks.feed, shownWorkspaces, paneActivities, agents),
+    rows: useNeedsYouRows(runtime.tasks.feed, shownProjects, paneActivities, agents),
     onOpen: (row: NeedsYouRow) =>
-      runtime.application.showPane(row.wsId, row.paneId),
+      runtime.application.showPane(row.projectId, row.paneId),
   };
   const ready = !restoring && !waitingForHost && !!spawnCtx && !!settings;
   useMenuHotkeys(ready ? {
     toggleTools: () => tools.current?.shortcut(),
     toggleToolsPin: () => tools.current?.pin(),
     openTasks: tasksDoors.open,
-    newWorkspace: () => {
+    newProject: () => {
       if (windows.modal) return;
-      newWorkspace();
+      newProject();
     },
     newAgent: () => {
       // What "new" means: a member on the open team, or a new team at the
@@ -371,26 +389,26 @@ export function useAppController(runtime: AppRuntime) {
     closeAgent: () => {
       if (windows.modal) return;
       const target = closeHotkeyTarget(
-        deck.workspaces,
+        deck.projects,
         deck.activeId,
-        paneHotkeyTarget(deck.workspaces, deck.activeId, deck.viewByWs, agents),
+        paneHotkeyTarget(deck.projects, deck.activeId, deck.viewByProject, agents),
       );
       if (!target) return;
-      if (target.kind === "workspace")
-        closeFlow.requestCloseWorkspace(target.wsId);
+      if (target.kind === "project")
+        closeFlow.requestCloseProject(target.projectId);
       else
-        closeFlow.requestCloseAgent(target.wsId, target.paneId, target.label);
+        closeFlow.requestCloseAgent(target.projectId, target.paneId, target.label);
     },
     suspendAgent: () => {
       if (windows.modal) return;
       const target = paneHotkeyTarget(
-        deck.workspaces,
+        deck.projects,
         deck.activeId,
-        deck.viewByWs,
+        deck.viewByProject,
         agents,
       );
       if (!target) return;
-      void orchestrator.suspend(target.wsId, target.paneId).then((result) => {
+      void orchestrator.suspend(target.projectId, target.paneId).then((result) => {
         const why = suspendResultText(result, target.label);
         if (why !== null) pushAlert("Can't suspend this agent", why);
       });
@@ -404,53 +422,60 @@ export function useAppController(runtime: AppRuntime) {
     toggleMaximize: () => {
       if (windows.modal) return;
       const target = maximizeHotkeyTarget(
-        deck.workspaces,
+        deck.projects,
         deck.activeId,
-        deck.viewByWs,
+        deck.viewByProject,
       );
-      if (target) paneViewActions.toggleMaximize(target.wsId, target.paneId);
+      if (target) paneViewActions.toggleMaximize(target.projectId, target.paneId);
     },
     openSettings: () => void modal.openSettings(),
   } : null);
-  const handleSelectWorkspace = (id: string) => {
-    runtime.application.selectWorkspace(id);
+  const handleSelectProject = (id: string) => {
+    runtime.application.selectProject(id);
   };
   const statsSessions = useStatsSessions({
     storeId: runtime.sessionIndex.storeId,
-    workspaces: deck.workspaces,
+    projects: deck.projects,
     blocked: runView.blocked,
     closeStats: modal.closeStats,
     showPane: runtime.application.showPane,
   });
-  /** A team row of the slid-open strip: that team, in its workspace. */
+  /** A team row of the slid-open strip: that team, in its project. */
   const handleEnterTeam = runtime.application.activateTeam;
   const notificationPrefs =
     settings?.notifications ?? DEFAULT_SETTINGS.notifications;
   const showBell = bellDoorOpen(notificationPrefs);
   const openNotification = runtime.application.openNotification;
-  const handleCreateWorkspace = runtime.application.createWorkspace;
-  const strip = stripView(deck.workspaces, markOf, deck.activeId, deck.viewByWs);
+  const handleCreateProject = runtime.application.createProject;
+  const strip = stripView(deck.projects, markOf, deck.activeId, deck.viewByProject);
   /** A card's "Add member": the same door as the bar's and ⌘T's. */
-  const addTeamMember = (wsId: string, teamId: string) => {
-    const ws = findWorkspace(deck.workspaces, wsId);
-    if (ws && openMemberDoor(ws, teamId).open) void agentFlow.openFor(ws, { kind: "member", teamId });
+  const addTeamMember = (projectId: string, teamId: string) => {
+    const project = findProject(deck.projects, projectId);
+    if (project && openMemberDoor(project, teamId).open) void agentFlow.openFor(project, { kind: "member", teamId });
   };
-  /** The bar's crumb for the workspace on screen: its name and its menu. */
-  const shownWs = strip.active;
-  const workspaceCrumb: WorkspaceCrumbView | null = shownWs && {
-    view: shownWs,
-    onRename: (name: string) => {
-      const ws = findWorkspace(deck.workspaces, shownWs.id);
-      if (ws) orchestrator.updateWorkspace({ id: ws.id, instance: ws.instance }, { name });
+  /** A card's or the crumb's "Change working directory…". */
+  const changeTeamDirectory = (projectId: string, teamId: string) => {
+    const project = findProject(deck.projects, projectId);
+    if (project) void agentFlow.openFor(project, { kind: "team-place", teamId });
+  };
+  /** The bar's crumb for the project on screen: its name and its menu. */
+  const shownProject = strip.active;
+  const projectCrumb: ProjectCrumbView | null = shownProject && {
+    view: shownProject,
+    onRename: async (name, from) => {
+      const project = findProject(deck.projects, shownProject.id);
+      if (!project) return;
+      const why = intentOutcomeText(await orchestrator.updateProject({ ...project, name: from }, { name }));
+      if (why !== null) pushAlert(PROJECT_WORDS.renameFailed, why);
     },
-    onMove: (place: WorkspacePlace) => deck.moveWorkspace(shownWs.id, place),
-    onArchive: () => archiveFlow.request(shownWs.id),
-    onSettings: () => modal.openWorkspaces(shownWs.id),
-    onClose: () => closeFlow.requestCloseWorkspace(shownWs.id),
-    renameAsked: renameAsk === shownWs.id,
+    onMove: (place: ProjectPlace) => deck.moveProject(shownProject.id, place),
+    onArchive: () => archiveFlow.request(shownProject.id),
+    onSettings: () => modal.openProjects(shownProject.id),
+    onClose: () => closeFlow.requestCloseProject(shownProject.id),
+    renameAsked: renameAsk === shownProject.id,
     onRenameAsked: () => setRenameAsk(null),
     // Inside a team the name is the way back up to the cards.
-    onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownWs.id) : null,
+    onUp: openTeam ? () => void runtime.stageActions.leaveTeam(shownProject.id) : null,
   };
 
   if (!ready) {
@@ -483,6 +508,7 @@ export function useAppController(runtime: AppRuntime) {
             openShape,
           ),
           onRename: (name: string) => deck.renameTeam(active.id, openTeam.id, name),
+          onChangeDirectory: () => changeTeamDirectory(active.id, openTeam.id),
           onResume: () => runtime.application.resumeTeam(active.id, openTeam.id),
           onSuspend: () => teamSuspendFlow.request(active.id, openTeam.id),
           onDisband: () => closeFlow.requestDisbandTeam(active.id, openTeam.id),
@@ -513,62 +539,77 @@ export function useAppController(runtime: AppRuntime) {
     hintHost: {
       onUndo: runtime.stageActions.undoPlaque,
     },
-    /** A mark's right-click menu: the crumb's acts, for any workspace in
+    /** A mark's right-click menu: the crumb's acts, for any project in
      * the strip — a rename goes to the crumb, where the name is. */
     markActs: {
-      rename: (wsId: string) => {
-        deck.selectWorkspace(wsId);
-        setRenameAsk(wsId);
+      rename: (projectId: string) => {
+        deck.selectProject(projectId);
+        setRenameAsk(projectId);
       },
-      settings: (wsId: string) => modal.openWorkspaces(wsId),
+      settings: (projectId: string) => modal.openProjects(projectId),
       archive: archiveFlow.request,
-      close: closeFlow.requestCloseWorkspace,
+      close: closeFlow.requestCloseProject,
     },
-    /** The Workspaces window: the router's dialog, and the acts its page
+    /** The Projects window: the router's dialog, and the acts its page
      * hands back to the flows that own them. */
-    workspacesWindow: {
-      open: modal.workspacesOpen,
-      focus: modal.workspacesFocus,
-      onFocus: modal.focusWorkspace,
-      onClose: modal.closeWorkspaces,
-      /** The strip foot's door: the window, on the archived workspace most
+    projectsWindow: {
+      open: modal.projectsOpen,
+      focus: modal.projectsFocus,
+      onFocus: modal.focusProject,
+      onClose: modal.closeProjects,
+      creationOpen: modal.projectCreationOpen,
+      onNewProject: modal.openProjectCreation,
+      /** The strip foot's door: the window, on the archived project most
        * recently put away. */
       openArchived: () => {
-        const latest = [...deck.workspaces]
-          .filter((ws) => ws.archived !== undefined)
+        const latest = [...deck.projects]
+          .filter((project) => project.archived !== undefined)
           .sort((a, b) => (Date.parse(b.archived?.at ?? "") || 0) - (Date.parse(a.archived?.at ?? "") || 0))[0];
-        modal.openWorkspaces(latest?.id ?? null);
+        modal.openProjects(latest?.id ?? null);
       },
-      onRestore: runtime.application.restoreWorkspace,
+      onRestore: runtime.application.restoreProject,
       onArchive: archiveFlow.request,
-      onCloseWorkspace: closeFlow.requestCloseWorkspace,
+      onCloseProject: closeFlow.requestCloseProject,
       /** The page's edits — one transition, the domain's answer handed back
        * so the page can say why one was refused. */
       /** A checkout nobody holds, removed by one operation of the machine. */
       onRemoveWorktree: orchestrator.removeUnheld,
-      /** "New team in a worktree": the "+ Team" door, on that workspace —
-       * brought on screen first, the window let go so the dialog is not
-       * behind it. */
-      onNewTeam: (wsId: string) => {
-        const ws = findWorkspace(deck.workspaces, wsId);
-        if (!ws || ws.archived) return;
-        modal.closeWorkspaces();
-        deck.selectWorkspace(ws.id);
-        void agentFlow.openFor(ws, { kind: "new-team" });
+      /** The "+ Team" of a folder or a worktree: the form over the window,
+       * which stays on that row until the team is made. Then the window goes
+       * and the team's project comes on screen. */
+      onNewTeam: (projectRef: ProjectRef, start: PlaceStart) => {
+        const project = findProjectByRef(deck.projects, projectRef);
+        if (!project || project.archived) return;
+        void agentFlow.openFor(project, {
+          kind: "new-team",
+          start,
+          onMade: () => {
+            modal.finishInProjects();
+            runtime.application.selectProject(project.id);
+          },
+        });
+      },
+      teamFormOpen: agentFlow.dialog !== null,
+      /** "Change working directory…" of a team's row: the same form as the
+       * card's, over the window. The project on screen stays there. Answers why
+       * it did not open, or null. */
+      onChangeTeamDirectory: (projectRef: ProjectRef, teamId: string, onDone: (watched: boolean) => void): string | null => {
+        const project = findProjectByRef(deck.projects, projectRef);
+        const team = project && !project.archived ? findTeam(project, teamId) : undefined;
+        if (!project || !team) return PROJECT_GONE_MESSAGE;
+        const refusal = changeDirectoryRefusal(team, orchestrator.teamActs(project.id, teamId)?.gates ?? null);
+        if (refusal === null) void agentFlow.openFor(project, { kind: "team-place", teamId, onDone });
+        return refusal;
       },
       /** A worktree's team, from its row: the window let go, the team
-       * open, its workspace on screen — as any team is activated. */
-      onOpenTeam: (wsId: string, teamId: string) => {
-        const ws = findWorkspace(deck.workspaces, wsId);
-        if (!ws || ws.archived) return;
-        modal.closeWorkspaces();
-        runtime.application.activateTeam(wsId, teamId);
+       * open, its project on screen — as any team is activated. */
+      onOpenTeam: (projectId: string, teamId: string) => {
+        const project = findProject(deck.projects, projectId);
+        if (!project || project.archived) return;
+        modal.closeProjects();
+        runtime.application.activateTeam(projectId, teamId);
       },
-      onUpdate: (wsId: string, patch: WorkspacePatch): WorkspaceUpdateResult => {
-        const ws = findWorkspace(deck.workspaces, wsId);
-        if (!ws) return { ok: false, refusal: { kind: "unknown-workspace" } };
-        return orchestrator.updateWorkspace({ id: ws.id, instance: ws.instance }, patch);
-      },
+      onUpdate: orchestrator.updateProject,
     },
     deck,
     dismissAlert,
@@ -584,8 +625,8 @@ export function useAppController(runtime: AppRuntime) {
     frozenAck,
     gitHeads,
     goTo,
-    handleCreateWorkspace,
-    handleSelectWorkspace,
+    handleCreateProject,
+    handleSelectProject,
     handleEnterTeam,
     info,
     openNotification,
@@ -597,11 +638,11 @@ export function useAppController(runtime: AppRuntime) {
     pushAlert,
     strip,
     markOf,
-    workspaceCrumb,
+    projectCrumb,
     addTeamMember,
+    changeTeamDirectory,
     runView,
     browserShared,
-    setCreating,
     setFrozenAck,
     canCloseDialog: modal.canCloseDialog,
     openSettings: modal.openSettings,
@@ -612,7 +653,7 @@ export function useAppController(runtime: AppRuntime) {
     closeMcp: modal.closeMcp,
     /** Three controls the top bar offers only sometimes, each composed
      * HERE rather than in the markup: whether a control exists is a
-     * policy about the app's state — a setting, a live workspace, a
+     * policy about the app's state — a setting, a live project, a
      * plugin's contribution — and the bar's whole say in it is a null
      * check. Each policy is a named door with one home (`doors.ts`, beside
      * the artifacts door), so a hotkey or a command asking the same
@@ -633,7 +674,7 @@ export function useAppController(runtime: AppRuntime) {
     openTasks: tasksDoors.open,
     /** A team's board, from its card's line; null with no door, as above. */
     openTeamBoard: tasksDoors.openTeamBoard,
-    /** A task of a workspace, from its agent's pane; null with no door. */
+    /** A task of a project, from its agent's pane; null with no door. */
     openTask: tasksDoors.openFromPane,
     /** A task that holds an artifact, from the Artifacts window; null as above. */
     openTaskFromArtifacts: tasksDoors.openFromArtifacts,
@@ -648,7 +689,7 @@ export function useAppController(runtime: AppRuntime) {
     /** The open team, or null at the team cards — the board the Tasks
      * dialog opens on. */
     stageTeamId: openTeamId,
-    /** What is folded on the active workspace's board — its view's — and
+    /** What is folded on the active project's board — its view's — and
      * its writes; the Tasks dialog folds through it. */
     boardFolds,
     /** The tasks opened last there, for the dialog's spotlight. */
@@ -663,17 +704,11 @@ export function useAppController(runtime: AppRuntime) {
     settingsOpen: modal.settingsOpen,
     settingsSection: modal.settingsSection,
     showBell,
-    showForm,
-    noWorkspace,
+    projectForm,
+    showWelcome: presence.welcome,
     allArchived: presence.allArchived,
     welcome,
-    newWorkspace,
-    /** The welcome screen's workspace: a form left open over a deck that
-     * lost its last workspace meanwhile must not come back over this one. */
-    createFromWelcome: (config: SpawnConfig) => {
-      setCreating(false);
-      handleCreateWorkspace(config);
-    },
+    newProject,
     skillsOpen: modal.skillsOpen,
     mcpOpen: modal.mcpOpen,
     artifactsOpen: modal.artifactsOpen,

@@ -1,11 +1,11 @@
 import { useMemo, useSyncExternalStore } from "react";
-import { type WorkspaceView } from "../domain/deck";
+import { type ProjectView } from "../domain/deck";
 import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
 
-/** An empty view — the defaults for a workspace with no view entry yet. Shared
- * so `viewOf` returns a stable reference for absent workspaces. */
-const EMPTY_VIEW: WorkspaceView = {};
+/** An empty view — the defaults for a project with no view entry yet. Shared
+ * so `viewOf` returns a stable reference for absent projects. */
+const EMPTY_VIEW: ProjectView = {};
 
 /** The deck surface the application hooks drive (state + bound actions). */
 export type Deck = ReturnType<typeof useDeck>;
@@ -31,10 +31,10 @@ export function useDeck(store: DeckStore) {
   const actions = useMemo(() => createDeckActions(store), [store]);
   return {
     ...state,
-    /** The workspace's view state (maximize, selection, dock, dock tab), or the
+    /** The project's view state (maximize, selection, dock, dock tab), or the
      * shared empty view when it has none yet — read through here so consumers
      * touch one selector, not the raw map shape. */
-    viewOf: (wsId: string): WorkspaceView => state.viewByWs[wsId] ?? EMPTY_VIEW,
+    viewOf: (projectId: string): ProjectView => state.viewByProject[projectId] ?? EMPTY_VIEW,
     ...actions,
   };
 }

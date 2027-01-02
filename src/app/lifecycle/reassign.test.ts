@@ -6,7 +6,7 @@ import type { PaneActivity } from "../../domain/status";
 import { createAssignmentPort } from "./reassign";
 
 const change = {
-  kind: "reassign" as const, workspace: "w", pane: "p",
+  kind: "reassign" as const, project: "w", pane: "p",
   assignment: { caller: "lead", from: "impl-1", fromRoleId: null, role: "reviewer", terminal: 7, activity: "done" as const },
 };
 
@@ -22,7 +22,7 @@ function setup() {
   const unbind = vi.fn();
   const send = vi.fn(async () => ({
     kind: "answered" as const,
-    answer: { kind: "accepted" as const, op: 42, minted: { workspace: null, team: null, panes: [] } },
+    answer: { kind: "accepted" as const, op: 42, minted: { project: null, team: null, panes: [] } },
   }));
   const port = createAssignmentPort({
     state: () => facts.process, activity: () => facts.activity, view: () => view,

@@ -7,6 +7,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
+import { flushed } from "../src/testing/host/stage";
 import { memoryFixture } from "./memoryFixture";
 
 /** Where the agent below reads its servers: one file for everyone in the
@@ -18,7 +19,7 @@ const CONFIG = ".file-fed/mcp.json";
 const AGENT = `
   const { spawn } = require("node:child_process");
   const { readFileSync, writeFileSync, renameSync } = require("node:fs");
-  const TOOLS = { keepdeck: "workspace_list", memory: "read" };
+  const TOOLS = { keepdeck: "project_list", memory: "read" };
   const ask = (name, { command, args }) => new Promise((answered) => {
     const server = spawn(command, args, { stdio: ["pipe", "pipe", "ignore"], detached: true });
     require("node:readline").createInterface({ input: server.stdout }).on("line", (line) => {
@@ -82,35 +83,41 @@ function fileFed(script: string): PluginInstall {
 describe("agents fed their servers by one file, on the host", () => {
   const host = useHost();
 
-  it("two workspaces on one folder: each agent reaches the deck and its own library as itself", async () => {
+  it("two projects on one folder: each agent reaches the deck and its own library as itself", async () => {
     const h = host();
     const script = join(h.trees, "file-fed.cjs");
     writeFileSync(script, AGENT);
     const d = await startDeck(h, {}, { plugins: [fileFed(script)] });
     try {
-      const first = await d.workspaceUp();
-      const second = await d.anotherWorkspace("two", h.work);
+      const first = await d.projectUp();
+      const second = await d.anotherProject("two", h.work);
       await h.until("the MCP socket is up", () => d.runtime.mcp.status().socket !== null);
       const fixture = memoryFixture(h.trees, true);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: first.id }, fixture("one"), null);
-      await d.runtime.mcpLibrary.create({ kind: "workspace", wsId: second.id }, fixture("two"), null);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: first.id }, fixture("one"), null);
+      await d.runtime.mcpLibrary.create({ kind: "project", projectId: second.id }, fixture("two"), null);
 
       const file = join(h.work, CONFIG);
       let planted: string | undefined;
       const panes: string[] = [];
-      for (const [workspace, tag] of [[first, "one"], [second, "two"]] as const) {
-        const pane = await d.addAgent({ role: "lead", agentType: "file-fed", workspace, asker: "user" });
+      for (const [project, tag] of [[first, "one"], [second, "two"]] as const) {
+        const pane = await d.addAgent({ role: "lead", agentType: "file-fed", project, share: true, asker: "user" });
         panes.push(pane);
+        // A Share is refused if anything moves while it is checked: the next
+        // one waits until this start is written, saved and decided on.
+        await h.until("the agent is up", () => d.slot(pane) === "live", 15_000);
+        await flushed(h, d);
+        await d.saveHandled();
+        await h.until("the machine has decided on the saved deck", () => d.decided(), 15_000);
         const answers = join(h.work, `answers-${pane}.json`);
         await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
         const said: unknown = JSON.parse(readFileSync(answers, "utf8"));
         expect(said).toEqual({
-          keepdeck: expect.stringContaining(workspace.id),
+          keepdeck: expect.stringContaining(project.id),
           memory: expect.stringMatching(new RegExp(`^${tag}-`)),
         });
         const journal = d.journal();
         expect(journal[journal.length - 1]).toMatchObject({
-          commandId: "workspace.list",
+          commandId: "project.list",
           source: { kind: "external", pane: { id: pane } },
         });
         const content = readFileSync(file, "utf8");
@@ -120,20 +127,20 @@ describe("agents fed their servers by one file, on the host", () => {
       }
 
       // The file stays for whoever is still in the folder, and goes with the
-      // last there: the workspace that planted it.
-      const closeWorkspace = async (workspace: typeof first) => {
+      // last there: the project that planted it.
+      const closeProject = async (project: typeof first) => {
         const mark = h.tape.length;
-        const consent = await d.consentFor({ kind: "closeWorkspace", workspace: workspace.id, consent: { stops: [], folders: [], tickets: [] } });
-        expect((await d.runtime.orchestrator.close({ kind: "workspace", workspace, consent })).kind).toBe("accepted");
-        await h.until("the workspace's close is over", () => d.over(mark), 15_000);
+        const consent = await d.consentFor({ kind: "closeProject", project: project.id, consent: { stops: [], folders: [], tickets: [] } });
+        expect((await d.runtime.orchestrator.close({ kind: "project", project, consent })).kind).toBe("accepted");
+        await h.until("the project's close is over", () => d.over(mark), 15_000);
       };
       const closing = h.tape.length;
       await d.closeAgent(present(panes[0], "the first pane"));
       await h.until("the agent's close is over", () => d.over(closing), 15_000);
       expect(existsSync(file)).toBe(true);
-      await closeWorkspace(second);
+      await closeProject(second);
       expect(existsSync(file)).toBe(true);
-      await closeWorkspace(first);
+      await closeProject(first);
       expect(existsSync(file)).toBe(false);
     } finally {
       d.dispose();

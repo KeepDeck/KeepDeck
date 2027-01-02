@@ -2,7 +2,7 @@ import { isJsonRecord } from "../json.ts";
 import armCaps from "./armCaps.json" with { type: "json" };
 import { hasUnsafeText } from "../manifest/text.ts";
 import type { Disposable } from "./disposable.ts";
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 import type { AgentStatus } from "./status.ts";
 import type { AgentUsage } from "./usage.ts";
 
@@ -288,7 +288,7 @@ function isModelText(value: unknown, rows?: readonly { id: string }[]): value is
 /** API 105. Where the models are asked for: a CLI can offer others in another
  * directory or release. */
 export interface ModelCatalogInput {
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   cwd: string;
   /** As in {@link SpawnPlanInput.cliVersion}. */
   cliVersion?: string;
@@ -363,7 +363,7 @@ export interface AgentHooks {
    *
    * The host plants, and owns everything that makes planting in a user's
    * directory safe: nothing of the user's is written over or removed, a
-   * symlink points only into this plugin's workspace directory or the plan's
+   * symlink points only into this plugin's project directory or the plan's
    * `skills.dir`, git is kept blind to it, and it is taken back with the
    * worktree. A path it would not plant is said to the user with the agent's
    * name. */
@@ -382,7 +382,7 @@ export interface AgentHooks {
 export type CwdArm =
   /** A file, written whole; KeepDeck's marker beside it claims it. */
   | { kind: "file"; path: string; content: string }
-  /** A symlink to `target` — inside this plugin's workspace directory or the
+  /** A symlink to `target` — inside this plugin's project directory or the
    * plan's `skills.dir`, nowhere else. */
   | { kind: "symlink"; path: string; target: string };
 
@@ -432,13 +432,13 @@ export interface SpawnPlanInput {
    * can open the conversation before the client enters its PTY. */
   serviceOperation?: { kind: "start" } | { kind: "resume" | "fork"; id: string };
   paneId: string;
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   cwd: string;
   branch?: string;
   /** The pane runs with permission prompts disabled: a supporting hook adds
    * its CLI's skip-permissions flag. */
   yolo?: boolean;
-  /** The user's staged shared skills for this pane's workspace: a hook adds
+  /** The user's staged shared skills for this pane's project: a hook adds
    * its CLI's way of loading them. Absent when there is nothing to inject. */
   skills?: SpawnSkillsInput;
   /** The MCP servers this pane's agent should be given: a hook renders them
@@ -470,12 +470,12 @@ export interface SpawnSkill {
   content: string;
 }
 
-/** The workspace's shared skills — staged under KeepDeck's own home
+/** The project's shared skills — staged under KeepDeck's own home
  * (absolute paths), never the user's dotfiles or repo.
  *
  * A plugin points a CLI that takes a skills directory at `dir`, and builds
- * any other layout its CLI reads in its own workspace directory
- * (`ctx.workspaces`), around a copy of `dir` (`fsWrite.copyDir`)
+ * any other layout its CLI reads in its own project directory
+ * (`ctx.projects`), around a copy of `dir` (`fsWrite.copyDir`)
  * that carries each skill's references, scripts and other files. */
 export interface SpawnSkillsInput {
   /** The bare standard layout: `<dir>/<name>/SKILL.md`. At its top it also

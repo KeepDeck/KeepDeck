@@ -6,7 +6,7 @@ use std::time::Duration;
 use keepdeck_model_catalog::infrastructure::doors::ModelCatalogs;
 use keepdeck_model_catalog::infrastructure::page::Page;
 use keepdeck_model_catalog::infrastructure::wire::{
-    AgeForm, AnswerForm, CatalogForm, EffortForm, GapForm, PlaceForm, ReadAsk, ReadForm, RowForm, WantForm, WorkspaceForm,
+    AgeForm, AnswerForm, CatalogForm, EffortForm, GapForm, PlaceForm, ReadAsk, ReadForm, RowForm, WantForm, ProjectForm,
 };
 use keepdeck_lifecycle_api::ModelChoice;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -21,7 +21,7 @@ impl Page for Listens {
 }
 
 fn place() -> PlaceForm {
-    PlaceForm { agent: "alpha".into(), workspace: WorkspaceForm { id: "ws".into(), instance: "ws-1".into() }, cwd: "/repo".into() }
+    PlaceForm { agent: "alpha".into(), project: ProjectForm { id: "ws".into(), instance: "ws-1".into() }, cwd: "/repo".into() }
 }
 
 /// Every field a list may have, so one lost on the way is seen.

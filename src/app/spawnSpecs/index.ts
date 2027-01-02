@@ -9,10 +9,10 @@ import type { ResumeOrigin } from "../../domain/agents";
 import { seatOf } from "../../domain/mail";
 import { launchRole } from "./role";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { sameCommand } from "../lifecycleSnapshot";
 import type { SpawnPlanContext } from "./plans";
-import { type Pane, type Workspace, remoteEndpointOf, paneBranch } from "../../domain/deck";
+import { type Pane, type Project, remoteEndpointOf, paneBranch } from "../../domain/deck";
 import { log } from "../../ipc/log";
 import {
   contributionSupportsFork,
@@ -196,21 +196,21 @@ export async function buildForkSpec(
 }
 
 /** What the plan of `pane`, a pane on the deck, is built from in `cwd`: its
- * workspace's life, its branch and mode, the asks it is handed — and the
+ * project's life, its branch and mode, the asks it is handed — and the
  * remote it runs on, when it does, so its plan is never a local one. */
 export function paneSpawnFacts(
-  ws: Workspace,
+  project: Project,
   pane: Pane,
   cwd: string,
   asks: Pick<PaneSpawnFacts, "stagedSkills" | "mcpAccess" | "armCwd">,
 ): PaneSpawnFacts {
-  const workspace: WorkspaceRef = { id: ws.id, instance: ws.instance };
+  const projectRef: ProjectRef = { id: project.id, instance: project.instance };
   const endpoint = remoteEndpointOf(pane);
   return {
     paneId: pane.id,
-    workspace,
+    project: projectRef,
     cwd,
-    branch: paneBranch(ws, pane),
+    branch: paneBranch(project, pane),
     ...launchRole(seatOf(pane)),
     yolo: pane.yolo,
     ...asks,

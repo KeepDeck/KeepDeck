@@ -23,12 +23,12 @@ impl Scope<'_> {
         key: &str,
         bounded: bool,
     ) -> Result<Facts> {
-        let workspace = &self.target.resource.workspace;
+        let project = &self.target.resource.project;
         // A key is per publisher. Never return the receipt or selection
         // from another target, even to the same author.
         let prior = tx
             .query_row(
-                "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.workspace=?5
+                "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.project=?5
                 AND r.source=?6 AND s.presentation=?7, b.message
              FROM publications p JOIN public_reviews n ON n.review=p.review
              JOIN reviews r ON r.uid=p.review
@@ -40,7 +40,7 @@ impl Scope<'_> {
                     key,
                     review,
                     round,
-                    workspace,
+                    project,
                     self.source,
                     self.presentation
                 ],
@@ -97,7 +97,7 @@ impl Scope<'_> {
         );
         let mut query = tx.prepare(&sql)?;
         let mut rows = query.query(params![
-            workspace,
+            project,
             self.source,
             self.presentation,
             self.author,
@@ -124,8 +124,8 @@ impl Scope<'_> {
         }
         let current = tx.query_row(
             "SELECT max(p.number) FROM rounds p JOIN reviews r ON r.uid=p.review
-             WHERE p.review=?1 AND r.workspace=?2 AND r.source=?3",
-            params![review, workspace, self.source],
+             WHERE p.review=?1 AND r.project=?2 AND r.source=?3",
+            params![review, project, self.source],
             |row| row.get(0),
         )?;
         Ok(Facts::Selection {
@@ -138,7 +138,7 @@ impl Scope<'_> {
 
 pub(super) fn receipt(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     author: &str,
     review: &str,
@@ -155,9 +155,9 @@ pub(super) fn receipt(
              JOIN reviews r ON r.uid=p.review
              JOIN public_reviews n ON n.review=p.review
              WHERE p.author=?1 AND p.{column}=?2 AND p.review=?3
-               AND r.workspace=?4 AND r.source=?5"
+               AND r.project=?4 AND r.source=?5"
         ),
-        params![author, value, review, workspace, source],
+        params![author, value, review, project, source],
         |row| {
             Ok(Facts::PublicationReceipt(Publication {
                 id: row.get(0)?,
@@ -173,7 +173,7 @@ pub(super) fn receipt(
 
 pub(super) fn publish(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     author: &str,
     review: &str,
     round: u32,
@@ -182,8 +182,8 @@ pub(super) fn publish(
 ) -> Result<Publication> {
     let existing = tx
         .query_row(
-            "SELECT number FROM public_reviews WHERE review=?1 AND workspace=?2",
-            params![review, workspace],
+            "SELECT number FROM public_reviews WHERE review=?1 AND project=?2",
+            params![review, project],
             |row| row.get(0),
         )
         .optional()?;
@@ -191,14 +191,14 @@ pub(super) fn publish(
         Some(number) => number,
         None => {
             let next: u32 = tx.query_row(
-                "INSERT INTO review_counters(workspace,last) VALUES(?1,1)
-                 ON CONFLICT(workspace) DO UPDATE SET last=last+1 RETURNING last",
-                [workspace],
+                "INSERT INTO review_counters(project,last) VALUES(?1,1)
+                 ON CONFLICT(project) DO UPDATE SET last=last+1 RETURNING last",
+                [project],
                 |row| row.get(0),
             )?;
             tx.execute(
-                "INSERT INTO public_reviews(review,workspace,number) VALUES(?1,?2,?3)",
-                params![review, workspace, next],
+                "INSERT INTO public_reviews(review,project,number) VALUES(?1,?2,?3)",
+                params![review, project, next],
             )?;
             next
         }
@@ -273,11 +273,11 @@ pub(in crate::infrastructure) fn read(
          JOIN published_versions v ON v.publication=p.id
          JOIN anchored_drafts d ON d.message=v.message AND d.version=v.version
             AND d.review=p.review AND d.round=p.round AND d.author=p.author
-         WHERE d.workspace=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4 AND (?5 IS NULL OR p.id=?5)
+         WHERE d.project=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4 AND (?5 IS NULL OR p.id=?5)
          ORDER BY p.rowid,v.rowid",
     )?;
     let mut rows = query.query(params![
-        target.resource.workspace,
+        target.resource.project,
         source,
         presentation,
         review,

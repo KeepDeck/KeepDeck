@@ -29,7 +29,7 @@ export function useLoginRequest() {
 
 export type LoginRequest = ReturnType<typeof useLoginRequest>;
 
-export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: string | null, savedName: string | null,
+export function useBrowserLogin(form: McpForm, savedOauth: string, project: string | null, savedName: string | null,
   onField: (key: keyof McpForm, value: string) => void, request: LoginRequest) {
   const { login } = useRuntimePart("mcp");
   const url = form.url.trim();
@@ -51,7 +51,7 @@ export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: st
       if (current.current) void login.cancel(current.current).catch(() => undefined);
       current.current = null;
     };
-  }, [login, workspace, url, enabled, form.oauth, setReview, setPending, select]);
+  }, [login, project, url, enabled, form.oauth, setReview, setPending, select]);
 
   // Sign-out keeps a replacement available for Undo. Once the draft and
   // saved credential agree, the replacement was either committed or abandoned.
@@ -83,7 +83,7 @@ export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: st
     }
     const refresh = async () => {
       try {
-        const result = await login.status(workspace, url, id);
+        const result = await login.status(project, url, id);
         if (!live) return;
         setAccount(result.kind === "account" ? result : { kind: "account", expired: true, id, granted: [], extra: [] });
       } catch {
@@ -93,7 +93,7 @@ export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: st
     void refresh();
     window.addEventListener("focus", refresh);
     return () => { live = false; window.removeEventListener("focus", refresh); };
-  }, [login, workspace, url, id, broadened]);
+  }, [login, project, url, id, broadened]);
 
   const endReview = () => {
     // Extra permissions belong to this request. A pre-login choice survives
@@ -122,7 +122,7 @@ export function useBrowserLogin(form: McpForm, savedOauth: string, workspace: st
     setPending(true);
     try {
       const result = await login.run({
-        attempt, workspace, savedName, url, previous: savedOauth || null,
+        attempt, project, savedName, url, previous: savedOauth || null,
         selection: inspect ? null : selection, inspect, confirmed: inspect ? null : review?.requested ?? null,
       });
       if (current.current !== attempt) {

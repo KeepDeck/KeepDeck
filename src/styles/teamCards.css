@@ -130,6 +130,44 @@
   white-space: nowrap;
 }
 
+/* The directory as the way to change it: a button drawn as the line it is. */
+.team-card__dir--door {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.team-card__dir-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-card__dir--door svg {
+  flex: none;
+}
+
+.team-card__dir--door:hover {
+  color: var(--kd-text-2);
+}
+
+.team-card__dir--door:hover .team-card__dir-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.team-card__dir--door:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: 1px;
+  border-radius: var(--kd-radius-mark);
+}
+
 /* The card's line about its board — what is open, what waits on a person.
    Dimmer than the meta above it. */
 .team-card__tasks {

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { teamedProject } from "../domain/deck/reducer.testSupport";
 import type { CornerAsk } from "../ipc/generated/arrangement/CornerAsk";
 import type { FrameAsk } from "../ipc/generated/arrangement/FrameAsk";
 import type { Intent } from "../ipc/generated/arrangement/Intent";
@@ -69,8 +69,8 @@ function stageOf() {
   const ends: (() => void)[] = [];
   return {
     stage: {
-      shape(workspaceId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
-        asked.push([workspaceId, team, ask]);
+      shape(projectId: string, team: string, ask: ShapeAsk): Promise<ShapeResult> {
+        asked.push([projectId, team, ask]);
         return new Promise((resolve) => ends.push(() => resolve({ kind: "unanswered" })));
       },
     },
@@ -137,7 +137,7 @@ describe("a divider's gesture over the stage", () => {
     const track = trackAt(1);
     expect(deck.gesture.getSnapshot()).toEqual({
       kind: "divider",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       ask: ASK,
       ...riddenFrame(doorFrame(ASK), track),
       track,
@@ -206,13 +206,13 @@ describe("a divider's gesture over the stage", () => {
     deck.frames.hold();
     deck.gesture.start(PRESS);
     await flush();
-    deck.gesture.start({ ...PRESS, workspaceId: "ws-2" });
+    deck.gesture.start({ ...PRESS, projectId: "ws-2" });
     await flush();
 
     deck.frames.release();
     await flush();
 
-    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.workspaceId]))).toEqual(["ws-2"]);
+    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.projectId]))).toEqual(["ws-2"]);
   });
 
   it.each(["answered", "lost"])("lets go of both the picture and the terminals when the resize reply is %s", async (reply) => {
@@ -368,7 +368,7 @@ describe("a corner's gesture over the stage", () => {
     const corner = cornerAt(1);
     expect(deck.gesture.getSnapshot()).toEqual({
       kind: "corner",
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       ask: ASK,
       ...cornerRidden(doorFrame(ASK), corner),
       corner,
@@ -567,7 +567,7 @@ describe("a tile's move by its header over the stage", () => {
 
     deck.zones.release();
     await flush();
-    expect(deck.gesture.getSnapshot()).toEqual({ kind: "move", workspaceId: "ws-1", ask: ASK, frame: ZONES.frame, rides: [], lines: [], zones: ZONES });
+    expect(deck.gesture.getSnapshot()).toEqual({ kind: "move", projectId: "ws-1", ask: ASK, frame: ZONES.frame, rides: [], lines: [], zones: ZONES });
     expect(deck.gesture.held()).toBe(true);
     expect(deck.zones.asked).toHaveLength(1);
     expect(deck.frames.calls).toEqual([]);
@@ -653,12 +653,12 @@ describe("a tile's move by its header over the stage", () => {
     const deck = rig();
     deck.zones.hold();
     deck.gesture.startMove(MOVE_PRESS);
-    deck.gesture.startMove({ ...MOVE_PRESS, workspaceId: "ws-2" });
+    deck.gesture.startMove({ ...MOVE_PRESS, projectId: "ws-2" });
 
     deck.zones.release();
     await flush();
 
-    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.workspaceId]))).toEqual(["ws-2"]);
+    expect(deck.heard.flatMap(([, picture]) => (picture === null ? [] : [picture.projectId]))).toEqual(["ws-2"]);
   });
 
   it("lets the picture and the hold go when called off, asking nothing", async () => {
@@ -715,14 +715,14 @@ describe("a tile's move by its header over the stage", () => {
   });
 });
 
-describe("the frame a workspace's stage shows", () => {
-  /** The frame the stage's frames hold for any workspace. */
+describe("the frame a project's stage shows", () => {
+  /** The frame the stage's frames hold for any project. */
   const HELD: StageFrame = { ask: ASK, frame: doorFrame(ASK) };
   const frames = { of: () => HELD };
 
-  it("is the press's picture on the stage of the gesture's workspace while one is pinned, else the frame held", async () => {
+  it("is the press's picture on the stage of the gesture's project while one is pinned, else the frame held", async () => {
     const deck = await pinned();
-    const [one, two] = [teamedWorkspace("ws-1", ["pane-1"]), teamedWorkspace("ws-2", ["pane-1"])];
+    const [one, two] = [teamedProject("ws-1", ["pane-1"]), teamedProject("ws-2", ["pane-1"])];
 
     expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(deck.gesture.getSnapshot());
     expect(shownFrame(frames, deck.gesture, two, undefined)).toBe(HELD);
@@ -733,12 +733,12 @@ describe("the frame a workspace's stage shows", () => {
 
   it("is a move's picture of the press while one is pinned: the stage as it stood, the frame its zones are laid in", async () => {
     const deck = await movePinned();
-    const one = teamedWorkspace("ws-1", ["pane-1"]);
+    const one = teamedProject("ws-1", ["pane-1"]);
 
     expect(shownFrame(frames, deck.gesture, one, undefined)).toBe(deck.gesture.getSnapshot());
   });
 
-  it("holds the press's picture as pinned on the gesture's workspace's stage alone", async () => {
+  it("holds the press's picture as pinned on the gesture's project's stage alone", async () => {
     const deck = await pinned();
     const picture = deck.gesture.getSnapshot();
     expect(pinnedOn(picture, "ws-1")).toBe(picture);

@@ -9,7 +9,7 @@ use keepdeck_usage_0_38_9 as older;
 use rusqlite::Connection;
 use serde_json::json;
 
-use super::rows::lines_of_calls;
+use super::rows::{as_then_place, lines_of_calls};
 use super::{place, session, App};
 
 pub const HOUR: f64 = 3_600_000.0;
@@ -46,7 +46,7 @@ pub struct OldEntry {
 
 impl Older {
     pub fn books(&mut self, session: &str, now: f64, calls: &[UsageCall]) -> Vec<OldEntry> {
-        let batch = json!({ "agent": "claude", "sessionId": session, "firstSeen": NINE, "place": place("pane-1"), "calls": calls });
+        let batch = json!({ "agent": "claude", "sessionId": session, "firstSeen": NINE, "place": as_then_place(&place("pane-1")), "calls": calls });
         let rows = self.0.book(&serde_json::from_value(batch).unwrap(), now).unwrap();
         rows.into_iter().map(|row| OldEntry { at: row.occurred_at, of_a_total: row.event_id.starts_with("tally-"), output: row.tokens.output.unwrap_or(0.0) }).collect()
     }

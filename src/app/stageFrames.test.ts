@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { deckReducer, type DeckAction, type DeckState, type Workspace } from "../domain/deck";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckReducer, type DeckAction, type DeckState, type Project } from "../domain/deck";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import type { arrangementFrame, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Feed } from "../ipc/generated/arrangement/Feed";
@@ -32,42 +32,42 @@ function fedAs(n: number): FeedAnswer {
   return { kind: "answered", fed: { kind: "numbered", n } };
 }
 
-const archived = (ws: Workspace): Workspace => ({ ...ws, archived: { at: "2026-01-01T00:00:00Z", phase: "archived" } });
+const archived = (project: Project): Project => ({ ...project, archived: { at: "2026-01-01T00:00:00Z", phase: "archived" } });
 
-/** Four workspaces: two with a team open, one at the cards level, and one
+/** Four projects: two with a team open, one at the cards level, and one
  * archived with its team open — the stage mounts the first three. */
 const DECK = deckState({
-  workspaces: [
-    teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1"),
-    teamedWorkspace("ws-2", ["pane-3"], "team-2"),
-    teamedWorkspace("ws-3", ["pane-4"], "team-3"),
-    archived(teamedWorkspace("ws-4", ["pane-5"], "team-4")),
+  projects: [
+    teamedProject("ws-1", ["pane-1", "pane-2"], "team-1"),
+    teamedProject("ws-2", ["pane-3"], "team-2"),
+    teamedProject("ws-3", ["pane-4"], "team-3"),
+    archived(teamedProject("ws-4", ["pane-5"], "team-4")),
   ],
   activeId: "ws-1",
-  viewByWs: { "ws-1": { teamOpen: "team-1" }, "ws-2": { teamOpen: "team-2" }, "ws-4": { teamOpen: "team-4" } },
+  viewByProject: { "ws-1": { teamOpen: "team-1" }, "ws-2": { teamOpen: "team-2" }, "ws-4": { teamOpen: "team-4" } },
 });
 
-/** One workspace, its team of two open. */
+/** One project, its team of two open. */
 const ONE = deckState({
-  workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1")],
+  projects: [teamedProject("ws-1", ["pane-1", "pane-2"], "team-1")],
   activeId: "ws-1",
-  viewByWs: { "ws-1": { teamOpen: "team-1" } },
+  viewByProject: { "ws-1": { teamOpen: "team-1" } },
 });
 
-const MINIMIZE_2: DeckAction = { type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" };
+const MINIMIZE_2: DeckAction = { type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" };
 
 const after = (state: DeckState, ...actions: DeckAction[]) => actions.reduce(deckReducer, state);
 
-const workspaceIn = (state: DeckState, wsId: string): Workspace => {
-  const ws = state.workspaces.find((candidate) => candidate.id === wsId);
-  if (ws === undefined) throw new Error(`no ${wsId} on the deck`);
-  return ws;
+const projectIn = (state: DeckState, projectId: string): Project => {
+  const project = state.projects.find((candidate) => candidate.id === projectId);
+  if (project === undefined) throw new Error(`no ${projectId} on the deck`);
+  return project;
 };
 
-/** The ask of `wsId`'s open team in `state`. */
-const askIn = (state: DeckState, wsId: string): FrameAsk => {
-  const ask = askOf(workspaceIn(state, wsId), state.viewByWs[wsId]);
-  if (ask === null) throw new Error(`no team open on ${wsId}`);
+/** The ask of `projectId`'s open team in `state`. */
+const askIn = (state: DeckState, projectId: string): FrameAsk => {
+  const ask = askOf(projectIn(state, projectId), state.viewByProject[projectId]);
+  if (ask === null) throw new Error(`no team open on ${projectId}`);
   return ask;
 };
 
@@ -127,8 +127,8 @@ function rig(initial: DeckState, door: typeof arrangementFrame, chrome: Chrome |
       if (onSnapshot === null) throw new Error("nothing subscribed to the snapshot");
       onSnapshot({ seen, read: true, teams: [], ...status });
     },
-    /** The frame `wsId` shows in `state`. */
-    frameIn: (state: DeckState, wsId: string) => frames.of(workspaceIn(state, wsId), state.viewByWs[wsId]),
+    /** The frame `projectId` shows in `state`. */
+    frameIn: (state: DeckState, projectId: string) => frames.of(projectIn(state, projectId), state.viewByProject[projectId]),
   };
 }
 
@@ -141,7 +141,7 @@ async function filled(initial: DeckState, door: typeof arrangementFrame) {
 }
 
 describe("the first fill", () => {
-  it("waits for the snapshot that says the machine took this page's deck, then gives every workspace on the stage its frame in one call", async () => {
+  it("waits for the snapshot that says the machine took this page's deck, then gives every project on the stage its frame in one call", async () => {
     const door = frameDoor();
     const deck = rig(DECK, door.door);
     await flush();
@@ -159,17 +159,17 @@ describe("the first fill", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(door.calls).toEqual([[askIn(DECK, "ws-1"), askIn(DECK, "ws-2")]]);
     expect(deck.frames.filled()).toBe(true);
-    for (const wsId of ["ws-1", "ws-2"]) {
-      const ask = askIn(DECK, wsId);
-      expect(deck.frameIn(DECK, wsId)).toEqual({ ask, frame: shownFrame(ask) });
+    for (const projectId of ["ws-1", "ws-2"]) {
+      const ask = askIn(DECK, projectId);
+      expect(deck.frameIn(DECK, projectId)).toEqual({ ask, frame: shownFrame(ask) });
     }
     expect(deck.frameIn(DECK, "ws-3")).toBeNull();
   });
 
-  it("leaves a switch of the workspace on screen a synchronous read: its frame is already in", async () => {
+  it("leaves a switch of the project on screen a synchronous read: its frame is already in", async () => {
     const door = frameDoor();
     const deck = await filled(DECK, door.door);
-    deck.store.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    deck.store.dispatch({ type: "selectProject", id: "ws-2" });
     const now = deck.store.getSnapshot();
     expect(now.activeId).toBe("ws-2");
     expect(deck.frameIn(now, "ws-2")).toEqual({ ask: askIn(now, "ws-2"), frame: shownFrame(askIn(now, "ws-2")) });
@@ -302,14 +302,14 @@ describe("prepare", () => {
     const attempt = writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
     await vi.advanceTimersByTimeAsync(5_100);
     expect(await attempt).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
-    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toBeUndefined();
+    expect(deck.store.getSnapshot().viewByProject["ws-1"]?.minimized).toBeUndefined();
 
     second.hold();
     const renew = retry === "new revision" ? { team: "team-1", rev: 2 } : undefined;
     second.rev = renew?.rev ?? first.rev;
     door = second;
     const pane = retry === "new key" ? "pane-1" : "pane-2";
-    const next = after(ONE, { type: "toggleMinimize", wsId: "ws-1", paneId: pane });
+    const next = after(ONE, { type: "toggleMinimize", projectId: "ws-1", paneId: pane });
     const retried = settled(writes.write((draft) => draft.toggleMinimize("ws-1", pane), renew));
     await vi.advanceTimersByTimeAsync(0);
     expect(second.calls).toEqual([[askIn(next, "ws-1")]]);
@@ -326,14 +326,14 @@ describe("prepare", () => {
       await vi.advanceTimersByTimeAsync(0);
     }
     expect(retried()).toMatchObject({ kind: "written", changed: true });
-    expect(deck.store.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual([pane]);
+    expect(deck.store.getSnapshot().viewByProject["ws-1"]?.minimized).toEqual([pane]);
     expect(second.calls).toHaveLength(1);
   });
 
   it("is ready in a microtask, without the door, when every frame of the next deck is in", async () => {
     const door = frameDoor();
     const deck = await filled(DECK, door.door);
-    const next = after(DECK, { type: "selectPane", wsId: "ws-1", paneId: "pane-2" }, { type: "selectWorkspace", id: "ws-2" });
+    const next = after(DECK, { type: "selectPane", projectId: "ws-1", paneId: "pane-2" }, { type: "selectProject", id: "ws-2" });
     const prepared = settled(deck.frames.prepare(next));
     await Promise.resolve();
     expect(prepared()).toEqual({ kind: "ready" });
@@ -350,7 +350,7 @@ describe("prepare", () => {
 
     // ws-1 hides a member, ws-3 opens its team, ws-2 is as it was — its
     // key is the fill's, still out.
-    const next = after(DECK, MINIMIZE_2, { type: "openTeam", wsId: "ws-3", teamId: "team-3" });
+    const next = after(DECK, MINIMIZE_2, { type: "openTeam", projectId: "ws-3", teamId: "team-3" });
     const prepared = settled<Prepared>(deck.frames.prepare(next));
     await flush();
     expect(door.calls).toEqual([
@@ -362,7 +362,7 @@ describe("prepare", () => {
     door.release();
     await flush();
     expect(prepared()).toEqual({ kind: "ready" });
-    for (const wsId of ["ws-1", "ws-2", "ws-3"]) expect(deck.frameIn(next, wsId)).not.toBeNull();
+    for (const projectId of ["ws-1", "ws-2", "ws-3"]) expect(deck.frameIn(next, projectId)).not.toBeNull();
   });
 
   it("asks the door nothing before the machine took this page's deck: a deck prepared before then is asked after", async () => {
@@ -385,7 +385,7 @@ describe("prepare", () => {
     const door = frameDoor();
     const deck = rig(ONE, door.door);
     await flush();
-    const next = after(ONE, { type: "renamePane", wsId: "ws-1", paneId: "pane-1", name: "Build" });
+    const next = after(ONE, { type: "renamePane", projectId: "ws-1", paneId: "pane-1", name: "Build" });
     expect(askIn(next, "ws-1")).toEqual(askIn(ONE, "ws-1"));
     const prepared = settled<Prepared>(deck.frames.prepare(next));
     await Promise.resolve();

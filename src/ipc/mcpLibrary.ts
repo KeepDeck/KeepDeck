@@ -6,8 +6,8 @@ import { writerWire } from "./writeSource";
 
 /** One stored library server (mirrors the Rust `McpServerDto`). */
 export interface StoredMcpServer {
-  scope: "global" | "workspace";
-  wsId: string | null;
+  scope: "global" | "project";
+  projectId: string | null;
   name: string;
   content: string;
   login?: McpAccountState;
@@ -17,10 +17,10 @@ export interface StoredMcpServer {
  * fields, not an inferred literal, so this and the domain's `mcpScopeOf` —
  * which is exactly its inverse — cannot drift apart silently; the round trip
  * is pinned in this module's suite. */
-const wire = (scope: McpScope): Pick<StoredMcpServer, "scope" | "wsId"> =>
+const wire = (scope: McpScope): Pick<StoredMcpServer, "scope" | "projectId"> =>
   scope.kind === "global"
-    ? { scope: "global", wsId: null }
-    : { scope: "workspace", wsId: scope.wsId };
+    ? { scope: "global", projectId: null }
+    : { scope: "project", projectId: scope.projectId };
 
 /** The raw library read — THROWS on a backend error, for callers that must
  * tell "empty" from "unreachable". */

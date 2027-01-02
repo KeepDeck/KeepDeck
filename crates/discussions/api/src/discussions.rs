@@ -45,7 +45,7 @@ pub struct DiscussionPlace {
     /// Conflict, and the reading starts over: what is new may stand before
     /// this place.
     pub revision: i64,
-    /// The review's number, permanent within the workspace.
+    /// The review's number, permanent within the project.
     pub review: u32,
     pub message: i64,
 }

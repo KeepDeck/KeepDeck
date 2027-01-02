@@ -9,7 +9,7 @@ import { LOADING, NEW_TASK_LABEL } from "./words";
  * rendering, so it lives here where it can be asserted without a DOM.
  */
 export type TasksLadder =
-  | { kind: "noWorkspace" }
+  | { kind: "noProject" }
   /** The boards are on their way. */
   | { kind: "opening" }
   | { kind: "loading" }
@@ -18,10 +18,10 @@ export type TasksLadder =
   | { kind: "empty" }
   | { kind: "board" };
 
-/** What every rung before the board's own decides: a workspace, the
+/** What every rung before the board's own decides: a project, the
  * boards open. */
 interface LadderTop {
-  workspaceId: string | null;
+  projectId: string | null;
   /** Whether the boards are open. */
   ownerUp: boolean;
   /** Why they are not, when they were refused. */
@@ -32,9 +32,9 @@ interface LadderTop {
 /** The ladder over the board as its machine publishes it: the rungs above
  * the board first, then its view, or why it was not opened. A board that
  * cannot be read says why, and shows no board; one being forgotten with
- * its workspace says so. */
+ * its project says so. */
 export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refused: Unread | null }): TasksLadder {
-  if (input.workspaceId === null) return { kind: "noWorkspace" };
+  if (input.projectId === null) return { kind: "noProject" };
   if (!input.ownerUp) {
     return input.enableRefusal !== null ? { kind: "refusal", message: notOpenWords(input.enableRefusal) } : { kind: "opening" };
   }
@@ -54,7 +54,7 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
 
 /** The words each rung shows — title and the line under it. */
 export const LADDER_WORDS: Record<Exclude<TasksLadder["kind"], "board" | "refusal">, { title: string; hint: string }> = {
-  noWorkspace: { title: "No workspace open", hint: "Tasks belong to a workspace — open one first" },
+  noProject: { title: "No project open", hint: "Tasks belong to a project — open one first" },
   opening: { title: "Opening the board…", hint: "" },
   loading: { title: LOADING, hint: "" },
   empty: {

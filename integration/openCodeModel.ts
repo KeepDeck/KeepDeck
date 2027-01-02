@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 
-// A deterministic local provider drives the same tool sequence for both workspaces.
+// A deterministic local provider drives the same tool sequence for both projects.
 export function openCodeModel() {
   const requests: string[] = [];
   const catalogs = new Map<string, string[]>();
@@ -21,7 +21,7 @@ export function openCodeModel() {
       const input: unknown = JSON.parse(raw);
       if (!isJsonRecord(input)) return res.end();
       const probe = ["alpha", "bravo"].find((key) => raw.includes("fixture-" + key));
-      const call = probe && !asked.has(probe) && raw.includes("keepdeck_workspace_list");
+      const call = probe && !asked.has(probe) && raw.includes("keepdeck_project_list");
       if (call) {
         firstSkills.set(probe, raw.match(/local-(?:alpha|bravo)-description/g) ?? []);
         const tools = Array.isArray(input.tools) ? input.tools.filter(isJsonRecord) : [];
@@ -59,7 +59,7 @@ export function openCodeModel() {
         id: "call_2", index: 0, type: "function", function: { name: "keepdeck_task_create",
           arguments: JSON.stringify({ title: "Test assignment", assignee: "lead" }) },
       }] } : call ? { role: "assistant", tool_calls: [{
-        id: "call_1", index: 0, type: "function", function: { name: "keepdeck_workspace_list", arguments: "{}" },
+        id: "call_1", index: 0, type: "function", function: { name: "keepdeck_project_list", arguments: "{}" },
       }] } : { role: "assistant", content: "fixture result" };
       const entry = { id: "chatcmpl-demo", created: 1, model: "synthetic", object: "chat.completion.chunk" };
       res.writeHead(200, { "Content-Type": "text/event-stream" });

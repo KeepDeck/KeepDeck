@@ -4,7 +4,7 @@ import { artifactDelete, type ArtifactDeleteResult, type ArtifactWriter } from "
  * row it showed — which incarnation of it. An agent's delete names its
  * team and pane for the store's gate. */
 export interface ArtifactDeleteRef extends ArtifactWriter {
-  workspaceId: string;
+  projectId: string;
   slug: string;
   expectedGeneration?: string;
 }

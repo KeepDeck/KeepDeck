@@ -1,17 +1,17 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeckState } from "../domain/deck";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckWrites } from "./deckWrites";
 import { arrivalFeed, deckQueue } from "./deckWrites.test-support";
 import { createStageFrames } from "./stageFrames";
 import { frameDoor, type FrameDoor } from "./stageFrames.test-support";
 
-/** One workspace, its team of three open. */
+/** One project, its team of three open. */
 const DECK = deckState({
-  workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"], "team-1")],
+  projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"], "team-1")],
   activeId: "ws-1",
-  viewByWs: { "ws-1": { teamOpen: "team-1" } },
+  viewByProject: { "ws-1": { teamOpen: "team-1" } },
 });
 
 /** Past every promise and timer queued so far. */
@@ -26,7 +26,7 @@ function settled<T>(promise: Promise<T>): () => T | undefined {
   return () => value;
 }
 
-const minimizedIn = (state: DeckState) => state.viewByWs["ws-1"]?.minimized;
+const minimizedIn = (state: DeckState) => state.viewByProject["ws-1"]?.minimized;
 
 const disposals: (() => void)[] = [];
 afterEach(() => {
@@ -88,7 +88,7 @@ describe("the queue", () => {
     const deck = await rig();
     const asked = deck.door.calls.length;
     const heard: string[][] = [];
-    deck.store.subscribe(() => heard.push(deck.store.getSnapshot().workspaces[0].panes.map((pane) => pane.id)));
+    deck.store.subscribe(() => heard.push(deck.store.getSnapshot().projects[0].panes.map((pane) => pane.id)));
 
     const written = await deck.writes.write((draft) => {
       draft.closeAgent("ws-1", "pane-1");
@@ -101,24 +101,37 @@ describe("the queue", () => {
     expect(deck.door.calls.slice(asked)).toEqual([[expect.objectContaining({ team: "team-1", members: ["pane-3"] })]]);
   });
 
+  it("acknowledges the revision that landed even when a listener dispatches another change", async () => {
+    const deck = await rig();
+    const stop = deck.store.subscribe(() => {
+      stop();
+      deck.store.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-3" });
+    });
+
+    const written = await deck.writes.write((draft) => draft.toggleMinimize("ws-1", "pane-2"));
+
+    expect(written).toMatchObject({ kind: "written", changed: true, revision: 1 });
+    expect(deck.store.revision()).toBe(2);
+  });
+
   it("plans a step again on the deck written past it while it waited, and the repeat's frame is already in", async () => {
     const deck = await rig();
     deck.door.hold();
     const selected: (string | undefined)[] = [];
     const written = deck.writes.write((draft) => {
-      selected.push(draft.getSnapshot().viewByWs["ws-1"]?.select);
+      selected.push(draft.getSnapshot().viewByProject["ws-1"]?.select);
       draft.toggleMinimize("ws-1", "pane-2");
       return selected.length;
     });
     await flush();
     expect(deck.door.calls).toHaveLength(2);
 
-    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.store.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-3" });
     deck.door.release();
     expect(await written).toEqual({ kind: "written", value: 2, changed: true, revision: 2 });
     expect(selected).toEqual([undefined, "pane-3"]);
     expect(deck.door.calls).toHaveLength(2);
-    expect(deck.store.getSnapshot().viewByWs["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
+    expect(deck.store.getSnapshot().viewByProject["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
     expect(deck.unframed).toEqual([]);
   });
 
@@ -347,12 +360,12 @@ describe("a step that seats a fork", () => {
       draft.arrive(FORK);
     });
     await flush();
-    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.store.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-3" });
     deck.arrivals.release();
 
     expect(await written).toMatchObject({ kind: "written", changed: true, revision: 2 });
     expect(deck.arrivals.told).toEqual([FORK, FORK]);
-    expect(deck.store.getSnapshot().viewByWs["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
+    expect(deck.store.getSnapshot().viewByProject["ws-1"]).toMatchObject({ select: "pane-3", minimized: ["pane-2"] });
     expect(deck.unframed).toEqual([]);
   });
 
@@ -442,13 +455,13 @@ describe("a step that renews a team", () => {
     const selected: (string | undefined)[] = [];
     const written = settled(
       deck.writes.write((draft) => {
-        selected.push(draft.getSnapshot().viewByWs["ws-1"]?.select);
+        selected.push(draft.getSnapshot().viewByProject["ws-1"]?.select);
         return selected.length;
       }, RENEW),
     );
     await flush();
 
-    deck.store.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-3" });
+    deck.store.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-3" });
     deck.door.give();
     await flush();
     expect(written()).toEqual({ kind: "written", value: 2, changed: false, revision: 1 });

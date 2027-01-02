@@ -74,9 +74,9 @@
         "sessionId": "s-1",
         "seen": 1772618400000,
         "place": {
-          "workspaceId": "ws-1",
-          "workspaceName": "ws",
-          "workspaceCwd": "/repo",
+          "projectId": "ws-1",
+          "projectName": "ws",
+          "projectCwd": "/repo",
           "paneId": "pane-1",
           "paneName": "",
           "team": {
@@ -97,9 +97,9 @@
         "sessionId": "s-2",
         "seen": 1772618415000,
         "place": {
-          "workspaceId": "ws-1",
-          "workspaceName": "ws",
-          "workspaceCwd": "/repo",
+          "projectId": "ws-1",
+          "projectName": "ws",
+          "projectCwd": "/repo",
           "paneId": "pane-1",
           "paneName": "",
           "team": {

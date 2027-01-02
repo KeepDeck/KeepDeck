@@ -9,19 +9,105 @@
 
 use super::command::{Command, Why};
 use super::dir::Dir;
-use super::ids::{OpId, PaneId, TeamId, WorkspaceId};
+use super::ids::{OpId, PaneId, TeamId, ProjectId};
 use super::model::{Consent, SessionKey};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-/// The worktree a creation makes: written before `git worktree add`, so a
-/// checkout found there after a crash is this ticket's.
+/// The step whose outcome prevents a new attempt or cleanup. Keep the
+/// code with the ticket. Detailed diagnostics stay in the host log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CreationIssue {
+    Add,
+    Metadata,
+    Verification,
+    Worker,
+}
+
+/// The exact Git and filesystem destinations of one attempt, established
+/// before journaling. An operation number can be reused after a cold start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CreationPlan {
+    pub attempt: String,
+    pub common: Dir,
+    pub common_id: (u64, u64),
+    pub root_id: (u64, u64),
+    pub destination: Dir,
+    pub commit: String,
+    pub base_ref: Option<String>,
+}
+
+/// Persistent identity, unlike a process-local listing id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Directory {
+    pub device: u64,
+    pub inode: u64,
+    pub created: Option<(u64, u32)>,
+}
+
+/// Only a successful add with a verified registration can supply this.
+/// A pre-existing empty directory can host Git but is never ours to reap.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Birth {
+    pub checkout: Directory,
+    pub admin: Directory,
+    pub made_directory: bool,
+    /// Earlier observations could describe a replacement made by a hook.
+    #[serde(default)]
+    pub branch_proven: bool,
+    pub branch_observation: Option<String>,
+}
+
+/// A request written before `git worktree add`. It does not identify a
+/// checkout found at the same path after a crash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ticket {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Box<CreationPlan>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birth: Option<Box<Birth>>,
     pub repo: Dir,
     pub path: Dir,
     pub branch: String,
     pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issue: Option<CreationIssue>,
+}
+
+impl Ticket {
+    pub fn same_request(&self, other: &Self) -> bool {
+        self.repo == other.repo && self.path == other.path && self.branch == other.branch && self.base == other.base
+    }
+}
+
+impl CreationPlan {
+    /// Identifies the repository this plan was made from, at `folder`.
+    pub fn checkout_key(&self, folder: &Dir) -> String {
+        checkout_key(folder, &self.common, self.common_id, self.root_id)
+    }
+}
+
+pub fn checkout_key(folder: &Dir, common: &Dir, common_id: (u64, u64), root_id: (u64, u64)) -> String {
+    format!("{}:{}:{}:{}:{}\n{}", common_id.0, common_id.1, root_id.0, root_id.1, folder.as_str(), common.as_str())
+}
+
+/// A successful creation outlives the operation's unfinished-work entry.
+/// The owner and attempt are fixed before the deck can settle the team.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub op: OpId,
+    pub project: ProjectId,
+    pub team: TeamId,
+    pub ticket: Ticket,
+}
+
+impl Receipt {
+    /// The creation it proves. None: a record that proves none.
+    pub fn attempt(&self) -> Option<&str> {
+        self.ticket.birth.as_ref()?;
+        self.ticket.plan.as_ref().map(|plan| plan.attempt.as_str()).filter(|attempt| !attempt.is_empty())
+    }
 }
 
 /// What a Close ends.
@@ -30,18 +116,19 @@ pub struct Ticket {
 pub enum Target {
     Agent { pane: PaneId },
     Team { team: TeamId },
-    Workspace,
+    Project,
 }
 
-/// The plan for removing one worktree, written before its first step: the
-/// checkout, and the branches born in it — read from its reflog, which git
-/// erases with the checkout. Whether a branch is still somebody's is git's
-/// word at the moment of its deletion, not the plan's.
+/// The plan for removing one worktree, written before its first step.
+/// Only the original branch with a matching creation observation can
+/// follow the checkout. Older lists still reserve all their names.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Removal {
     pub repo: Dir,
     pub path: Dir,
     pub branches: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<Box<Receipt>>,
     /// Git binds the tip to the repository and the branch's own reflog.
     /// Older plans (including OID-only `tips`) reserve names only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -49,7 +136,7 @@ pub struct Removal {
 }
 
 /// One step of an operation's tail that is done. What is not done yet is the
-/// plan minus these; a failed step stays undone and is retried at every launch.
+/// plan minus these; a refused deletion stays undone even when the user keeps it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Step {
@@ -57,7 +144,7 @@ pub enum Step {
     Branch { repo: Dir, name: String },
     /// The plantings taken out of a folder.
     Disarm { dir: Dir },
-    /// The workspace's data in the stores of Rust removed.
+    /// The project's data in the stores of Rust removed.
     Stores,
     /// A folder's HEAD kept as the tag `name` before it goes.
     Tag { path: Dir, name: String },
@@ -79,6 +166,47 @@ pub struct Discard {
     pub if_never_started: Vec<String>,
 }
 
+/// Why a team's move to a new worktree was given up. Kept on disk: a team
+/// that later returns to its old target must not resume it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MoveStop {
+    /// Nothing proves that this attempt made the worktree.
+    Unproven,
+    /// The deck holds neither the old target nor the new one.
+    TargetChanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum CloseGitReason {
+    Refused { code: keepdeck_lifecycle_api::worktree::Failure },
+    Partial,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum CloseGitFailure {
+    Checkout { path: Dir, reason: CloseGitReason },
+    Branch { repo: Dir, name: String, reason: CloseGitReason },
+}
+
+/// Keep the original consent and completed steps intact. A decision to
+/// keep the remaining checkouts and branches survives a failed unlink.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloseProgress {
+    pub name: Option<String>,
+    pub attempt: u32,
+    pub failures: Vec<CloseGitFailure>,
+    /// Failed cleanups whose folders the removed deck row no longer names.
+    #[serde(default)]
+    pub disarm: std::collections::BTreeSet<Dir>,
+    pub keep: bool,
+}
+
 /// The operation an entry keeps, with its frozen inputs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -87,22 +215,36 @@ pub enum Work {
     ManageWorktree { request: Box<keepdeck_lifecycle_api::worktree::Request>, space: Dir },
     /// A team whose worktree a ticket creates — a creation, its Retry.
     Create { team: TeamId, ticket: Ticket },
+    /// A standing team's next target, in a worktree a ticket creates. `from`
+    /// is what the deck held when the move began.
+    MoveTeam {
+        team: TeamId,
+        ticket: Ticket,
+        from: super::command::TeamDestination,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<MoveStop>,
+    },
     /// A Close, with its membership as final as the ops before it left it.
     Close {
+        #[serde(default)]
+        progress: CloseProgress,
         target: Target,
         teams: Vec<TeamId>,
         panes: Vec<PaneId>,
         consent: Consent,
         removals: Vec<Removal>,
         /// The repository its branch names are unique within: what they are
-        /// held against while its cleanup is owed, its workspace gone or not.
+        /// held against while its cleanup is owed, its project gone or not.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         space: Option<Dir>,
     },
     Archive { panes: Vec<PaneId> },
-    /// The repository is the one taken when it was accepted: it needs no
-    /// workspace row to finish. Absent only from an entry written before.
+    /// A legacy path alone can never authorize removal after a restart.
     RemoveUnheld {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<String>,
         path: Dir,
         tag: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -141,9 +283,9 @@ pub struct Sent {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub op: OpId,
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub work: Work,
-    /// Operations this one joined and waits for — a workspace close that
+    /// Operations this one joined and waits for — a project close that
     /// joined a disband already under way names it here before its first
     /// step.
     #[serde(default)]

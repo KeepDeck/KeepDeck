@@ -7,16 +7,16 @@
  * A plan is built from two things, each from its one owner. What the person
  * asked for THIS continuation — its member's draft, YOLO included — rides
  * the command: the machine holds it for the ask it took, and two
- * continuations of one conversation are each built from their own. What is
- * known of the conversation itself — where it was recorded, on what branch,
- * where its transcript is — is noted here by the door before its intent
- * goes, under the session it continues.
+ * continuations of one conversation are each built from their own. A history
+ * resume also carries its verified start. A fork uses the transcript noted
+ * here by the door before its intent goes.
  */
 import { paneDraftOf, type OwnerRefusal } from "../../domain/lifecycle";
 import { launchRole } from "../spawnSpecs/role";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { SessionKey } from "../../ipc/generated/lifecycle/SessionKey";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ResumeStart } from "../../ipc/generated/lifecycle/ResumeStart";
+import { projectInstanceOf, type ProjectRef } from "../../domain/projectInstance";
 import type { SpawnContextSource } from "../spawnContextSource";
 import {
   buildForkSpec,
@@ -29,12 +29,10 @@ import {
 } from "../spawnSpecs";
 import type { StagedSkillsAsk } from "../agentOrchestrator";
 
-/** What is known of a continued conversation, whichever ask continues it. */
+/** The source a fork copies, as read by its door. */
 export interface ContinuationFacts {
-  workspace: WorkspaceRef;
-  /** Where a resume runs: the folder the session was recorded in. */
+  project: ProjectRef;
   cwd: string;
-  branch?: string;
   /** The transcript a fork copies, when it is known. */
   transcriptPath?: string;
 }
@@ -51,16 +49,16 @@ export interface ContinuationPlansDeps {
 }
 
 export interface ContinuationPlans {
-  /** Note what is known of `source` in workspace `workspace` — before the
+  /** Note what is known of `source` in project `project` — before the
    * intent goes, so its command never arrives first. */
-  expect(workspace: string, source: SessionKey, facts: ContinuationFacts): void;
+  expect(project: string, source: SessionKey, facts: ContinuationFacts): void;
   /** `draft`: the member the command's own ask carried. */
   /** `plan`: the machine's command the plan is built for. */
-  buildResume(args: { workspace: string; pane: string; source: SessionKey; draft: unknown; plan: CommandId; stands?: () => boolean }): Promise<Built<null>>;
-  buildFork(args: { workspace: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId; stands?: () => boolean; preparation?: ForkScope }): Promise<Built<DeclaredDiscard>>;
+  buildResume(args: { project: string; pane: string; source: SessionKey; start?: ResumeStart; draft: unknown; plan: CommandId; stands?: () => boolean }): Promise<Built<null>>;
+  buildFork(args: { project: string; pane: string; source: SessionKey; cwd: string; draft: unknown; plan: CommandId; stands?: () => boolean; preparation?: ForkScope }): Promise<Built<DeclaredDiscard>>;
 }
 
-const keyOf = (workspace: string, source: SessionKey) => `${workspace}\u0000${source.agent}\u0000${source.session}`;
+const keyOf = (project: string, source: SessionKey) => `${project}\u0000${source.agent}\u0000${source.session}`;
 
 export function createContinuationPlans(deps: ContinuationPlansDeps): ContinuationPlans {
   /** What is known of each conversation continued in this run. Kept, not
@@ -68,19 +66,12 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
    * machine's retry of the same step, read it too. */
   const known = new Map<string, ContinuationFacts>();
 
-  /** What a build is made from: the facts noted of its source and the YOLO of
-   * its own ask — or why it is not built. A build is asked only in the launch
-   * whose door noted its source (the machine never asks again one a launch
-   * that ended had asked); one with nothing noted has nothing to be built
-   * from, and is refused in words rather than guessed at. */
-  function inputsOf(workspace: string, source: SessionKey, draft: unknown): { facts: ContinuationFacts; yolo: boolean | undefined; role: string } | OwnerRefusal {
-    const facts = known.get(keyOf(workspace, source));
-    if (!facts || facts.workspace.id !== workspace) return { kind: "notAsked" };
+  function inputsOf(source: SessionKey, draft: unknown, how: "resume" | "fork"): { yolo: boolean | undefined; role: string } | OwnerRefusal {
     const member = paneDraftOf(draft);
-    if (!member || member.agentType !== source.agent || member.location || (member.session && member.session.id !== source.session)) {
+    if (!member || member.agentType !== source.agent || member.location || (how === "resume" && !member.session) || (member.session && member.session.id !== source.session)) {
       return { kind: "unreadable", what: "agent" };
     }
-    return { facts, yolo: member.yolo, role: member.role };
+    return { yolo: member.yolo, role: member.role };
   }
 
   function context() {
@@ -90,36 +81,35 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
   }
 
   return {
-    expect(workspace, source, facts) {
-      // A note adds to what is known and never takes a field away: a resume
-      // knows no transcript, and must not take a fork's from it.
-      const key = keyOf(workspace, source);
+    expect(project, source, facts) {
+      // A later fork may have missed the transcript the first one found.
+      const key = keyOf(project, source);
       const previous = known.get(key);
-      const was = previous?.workspace.instance === facts.workspace.instance ? previous : undefined;
-      const branch = facts.branch ?? was?.branch;
+      const was = previous?.project.instance === facts.project.instance ? previous : undefined;
       const transcriptPath = facts.transcriptPath ?? was?.transcriptPath;
       known.set(key, {
-        workspace: facts.workspace,
+        project: facts.project,
         cwd: facts.cwd,
-        ...(branch !== undefined && { branch }),
         ...(transcriptPath !== undefined && { transcriptPath }),
       });
     },
-    async buildResume({ workspace, pane, source, draft, plan, stands }) {
-      const inputs = inputsOf(workspace, source, draft);
+    async buildResume({ project, pane, source, draft, plan, stands, start }) {
+      // An older command without a verified start cannot borrow a fork's source.
+      if (!start) return { kind: "refused", why: { kind: "notAsked" } };
+      const inputs = inputsOf(source, draft, "resume");
       if ("kind" in inputs) return { kind: "refused", why: inputs };
-      const { facts, yolo } = inputs;
+      const at = { id: project, instance: projectInstanceOf(start.instance) };
       const built = await buildResumeSpec(
         deps.plugins,
         source.agent,
         {
           paneId: pane,
-          workspace: facts.workspace,
-          cwd: facts.cwd,
-          branch: facts.branch,
+          project: at,
+          cwd: start.cwd,
+          branch: start.branch,
           ...launchRole(inputs.role),
-          yolo,
-          stagedSkills: deps.skillsAsk(facts.workspace),
+          yolo: inputs.yolo,
+          stagedSkills: deps.skillsAsk(at),
           mcpAccess: deps.mcpAccess,
           armCwd: deps.armCwd,
         },
@@ -133,20 +123,21 @@ export function createContinuationPlans(deps: ContinuationPlansDeps): Continuati
       if (!built) throw new Error("the agent could not prepare a resume plan");
       return { kind: "built", value: null };
     },
-    async buildFork({ workspace, pane, source, cwd, draft, plan, stands, preparation }) {
-      const inputs = inputsOf(workspace, source, draft);
+    async buildFork({ project, pane, source, cwd, draft, plan, stands, preparation }) {
+      const facts = known.get(keyOf(project, source));
+      if (!facts || facts.project.id !== project) return { kind: "refused", why: { kind: "notAsked" } };
+      const inputs = inputsOf(source, draft, "fork");
       if ("kind" in inputs) return { kind: "refused", why: inputs };
-      const { facts, yolo } = inputs;
       const discard = await buildForkSpec(
         deps.plugins,
         source.agent,
         {
           paneId: pane,
-          workspace: facts.workspace,
+          project: facts.project,
           cwd,
           ...launchRole(inputs.role),
-          yolo,
-          stagedSkills: deps.skillsAsk(facts.workspace),
+          yolo: inputs.yolo,
+          stagedSkills: deps.skillsAsk(facts.project),
           mcpAccess: deps.mcpAccess,
           armCwd: deps.armCwd,
         },

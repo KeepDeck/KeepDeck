@@ -6,7 +6,7 @@ import { readManifest } from "./manifest.ts";
 describe("isCommandId", () => {
   it("accepts namespaced ids", () => {
     expect(isCommandId("team.create")).toBe(true);
-    expect(isCommandId("workspace.switch")).toBe(true);
+    expect(isCommandId("project.switch")).toBe(true);
     expect(isCommandId("keepdeck.voice.listen")).toBe(true);
     expect(isCommandId("pane.writeText")).toBe(true);
     // A hyphenated plugin id is a namespace verbatim.
@@ -69,7 +69,7 @@ describe("commandsCover", () => {
   it("covers a namespace wildcard across the rest of the id", () => {
     expect(commandsCover(commands("agent.*"), "agent.focus")).toBe(true);
     expect(commandsCover(commands("agent.*"), "agent.x.y")).toBe(true);
-    expect(commandsCover(commands("agent.*"), "workspace.switch")).toBe(false);
+    expect(commandsCover(commands("agent.*"), "project.switch")).toBe(false);
   });
 
   it("does not let a wildcard cover a sibling namespace by prefix", () => {

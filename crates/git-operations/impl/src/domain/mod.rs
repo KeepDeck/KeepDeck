@@ -26,7 +26,7 @@ pub mod wire;
 pub(crate) const GRAPH_PAGE_SIZE: usize = 128;
 
 use keepdeck_fsm::{stay, to, Next, Owed};
-use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveProject};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use wire::{
@@ -46,18 +46,31 @@ impl Roots {
     }
 
     pub(crate) fn resolve(&self, target: &GitTarget) -> Option<&LiveDirectory> {
-        let ws = self.live.0.get(&target.workspace)?;
-        if ws.instance != target.instance || ws.directory.assigned_at != target.assigned_at {
+        let project = self.live.0.get(&target.project)?;
+        if project.instance != target.instance || project.assigned_at != target.assigned_at {
             return None;
         }
-        match &target.team {
-            None => Some(&ws.directory),
-            Some(team) => ws
-                .teams
-                .get(&team.id)
-                .filter(|at| at.assigned_at == team.assigned_at),
-        }
+        let folder = target.folder_id.as_deref();
+        let at = match (&target.linked, &target.team) {
+            (Some(_), Some(_)) => return None,
+            // Its own grant is the source folder's. Losing that loses this.
+            (Some(_), None) => project.linked_source(folder?)?,
+            (None, team) => project.git_directory(team.as_ref().map(|t| &t.id), folder)?,
+        };
+        target.team.as_ref().is_none_or(|team| team.assigned_at == at.assigned_at).then_some(at)
     }
+}
+
+/// Whether what Git shows of a project is no longer the same. Directories
+/// held by panes alone are not Git's: every other field counts.
+fn project_changed(before: Option<&Arc<LiveProject>>, now: Option<&Arc<LiveProject>>) -> bool {
+    let (Some(before), Some(now)) = (before, now) else {
+        return before.is_some() || now.is_some();
+    };
+    let LiveProject { instance, assigned_at, generation, folders, teams, git_folders, unproven, starts: _ } = &**before;
+    *instance != now.instance || *assigned_at != now.assigned_at || *generation != now.generation
+        || *folders != now.folders || *teams != now.teams
+        || *git_folders != now.git_folders || *unproven != now.unproven
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,7 +81,8 @@ pub(crate) enum Catalog {
         preferences: wire::GitSyncPreferences,
     },
     Remotes,
-    Worktrees { opening: Option<String> },
+    Worktrees,
+    ProjectWorktrees,
     Reflog(Option<String>),
     DiscardPoints { version: String },
     ResetPoints { version: String },
@@ -83,6 +97,7 @@ pub(crate) enum CatalogSlot {
     Sync,
     Remotes,
     Worktrees,
+    ProjectWorktrees,
     Reflog,
     DiscardPoints,
     ResetPoints,
@@ -96,7 +111,8 @@ impl Catalog {
         match self {
             Self::Sync { .. } => CatalogSlot::Sync,
             Self::Remotes => CatalogSlot::Remotes,
-            Self::Worktrees { .. } => CatalogSlot::Worktrees,
+            Self::Worktrees => CatalogSlot::Worktrees,
+            Self::ProjectWorktrees => CatalogSlot::ProjectWorktrees,
             Self::Reflog(_) => CatalogSlot::Reflog,
             Self::DiscardPoints { .. } => CatalogSlot::DiscardPoints,
             Self::ResetPoints { .. } => CatalogSlot::ResetPoints,
@@ -119,6 +135,7 @@ struct Selection {
     setup: Setup,
     waiting: Option<u64>,
     notice: Notice,
+    project_changed: bool,
     graph: graph::Graph,
     comparison: comparison::Comparison,
     conflict: conflict::Conflict,
@@ -141,6 +158,7 @@ enum Notice {
     Grouping,
     Ready,
     Lost,
+    Stopped,
 }
 
 impl Selection {
@@ -157,6 +175,11 @@ impl Selection {
 
     fn deliver(&mut self, effects: &mut Vec<Effect>) {
         let Some(ask) = self.waiting else { return };
+        if std::mem::take(&mut self.project_changed) {
+            self.waiting = None;
+            effects.push(Effect::Answer(ask, Ok(Observed::Notice(GitNotice::ProjectFolders))));
+            return;
+        }
         let notice = match self.notice {
             Notice::Ready => {
                 self.notice = Notice::Quiet;
@@ -164,7 +187,10 @@ impl Selection {
                 effects.push(Effect::Listen(self.key.clone()));
                 GitNotice::Changed
             }
-            Notice::Lost => GitNotice::Lost,
+            Notice::Lost => {
+                self.notice = Notice::Stopped;
+                GitNotice::Lost
+            }
             _ => return,
         };
         self.waiting = None;
@@ -213,6 +239,7 @@ pub(crate) enum Observed {
     Submodules(Vec<wire::GitSubmodule>),
     Tag(wire::GitTag),
     Worktrees(Vec<wire::GitWorktree>),
+    ProjectWorktrees(wire::GitProjectWorktrees),
     CommitResult(wire::GitCommitResult),
     Page(GitGraphPage),
     Window(Option<wire::GitGraphWindowPage>),
@@ -228,7 +255,11 @@ pub(crate) enum Observed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Read {
-    Open(String),
+    Open {
+        path: String,
+        folder: Option<Box<keepdeck_lifecycle_api::LiveGitFolder>>,
+        linked: Option<wire::GitLinked>,
+    },
     Snapshot { include_shared: bool, preload: bool },
 }
 
@@ -408,6 +439,7 @@ pub(crate) enum Event {
         owner: String,
         key: String,
         target: GitTarget,
+        expected_folder_path: Option<String>,
         roots: Roots,
     },
     Snapshot {
@@ -421,6 +453,12 @@ pub(crate) enum Event {
         ask: u64,
         owner: String,
         key: String,
+        roots: Roots,
+    },
+    VacantProjectWorktrees {
+        ask: u64,
+        owner: String,
+        selection: u64,
         roots: Roots,
     },
     CommitRequirements {
@@ -598,6 +636,7 @@ pub(crate) enum Effect {
         catalog: Catalog,
         ask: u64,
         key: String,
+        project: Option<Arc<LiveProject>>,
     },
     StopCatalog(CatalogSlot),
     StopRequirements,
@@ -653,6 +692,10 @@ impl State {
             roots,
             ..Self::default()
         }
+    }
+
+    pub(crate) fn admits_write(&self, key: &str) -> bool {
+        self.selected.as_ref().is_some_and(|s| s.key == key)
     }
 
     fn reader(
@@ -718,10 +761,23 @@ impl State {
         if roots.version <= self.roots.version {
             return;
         }
-        self.roots = roots;
-        if let Some(selected) = &self.selected {
+        let previous = std::mem::replace(&mut self.roots, roots);
+        if let Some(selected) = &mut self.selected {
             if !self.roots.matches_generation(&selected.target, selected.generation) {
                 self.clear(GitFailure::Revoked, effects);
+                return;
+            }
+            let project = &selected.target.project;
+            if project_changed(previous.live.0.get(project), self.roots.live.0.get(project)) {
+                let slot = CatalogSlot::ProjectWorktrees;
+                if let Some(ask) = selected.catalogs.remove(&slot) {
+                    effects.push(Effect::StopCatalog(slot));
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                }
+                if selected.extent == Some(GitExtent::Checkout) {
+                    selected.project_changed = true;
+                    selected.wake(effects);
+                }
             }
         }
     }
@@ -1031,6 +1087,7 @@ impl State {
                 owner,
                 key,
                 target,
+                expected_folder_path,
                 roots,
             } => {
                 // A watch update can overtake the request between sampling
@@ -1052,6 +1109,16 @@ impl State {
                     effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
                     return;
                 };
+                if expected_folder_path.as_ref().is_some_and(|path| path != &at.cwd) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Changed)));
+                    return;
+                }
+                // A folder resolved as unproven has no recorded repository to
+                // hold the checkout to.
+                let folder = target.folder_id.as_ref()
+                    .and_then(|id| self.roots.live.0[&target.project].git_folders.get(id))
+                    .map(|folder| Box::new(folder.clone()));
+                let linked = target.linked.clone();
                 self.selected = Some(Selection {
                     key: key.clone(),
                     target,
@@ -1063,6 +1130,7 @@ impl State {
                     setup: Setup::Closed,
                     waiting: None,
                     notice: Notice::Quiet,
+                    project_changed: false,
                     graph: graph::Graph::default(),
                     comparison: comparison::Comparison::default(),
                     conflict: conflict::Conflict::default(),
@@ -1073,7 +1141,7 @@ impl State {
                 effects.push(Effect::Probe {
                     ask,
                     key,
-                    read: Read::Open(at.cwd.clone()),
+                    read: Read::Open { path: at.cwd.clone(), folder, linked },
                 });
             }
             Event::Invalidate { key, lost } => {
@@ -1168,11 +1236,17 @@ impl State {
                             return;
                         }
                     }
-                    if let Some(old) = current.catalogs.insert(catalog.slot(), ask) {
-                        effects.push(Effect::StopCatalog(catalog.slot()));
-                        effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
-                    }
-                    effects.push(Effect::ReadCatalog { catalog, ask, key });
+                    self.read_catalog(catalog, ask, effects);
+                }
+            }
+            Event::VacantProjectWorktrees { ask, owner, selection, roots } => {
+                self.observe(roots, effects);
+                if self.owner.as_ref() != Some(&owner) || self.last_selection != selection {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+                } else if !self.selected.as_ref().is_some_and(|current| matches!(current.setup, Setup::Ready)) {
+                    effects.push(Effect::Answer(ask, Err(GitFailure::NotCheckout)));
+                } else {
+                    self.read_catalog(Catalog::ProjectWorktrees, ask, effects);
                 }
             }
             Event::CommitRequirements {
@@ -1208,6 +1282,12 @@ impl State {
                 {
                     current.catalogs.remove(&catalog);
                     effects.push(Effect::StopCatalog(catalog));
+                    if catalog == CatalogSlot::ProjectWorktrees && current.extent.is_none()
+                        && !matches!(current.setup, Setup::Ready)
+                    {
+                        effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
+                        return;
+                    }
                     if let Ok(Observed::SyncOptions(offers)) = &result {
                         if !current.comparison.matches(&offers.options.version) {
                             effects.push(Effect::Answer(ask, Err(GitFailure::Stale)));
@@ -1416,6 +1496,22 @@ impl State {
             }
         }
     }
+
+    fn read_catalog(&mut self, catalog: Catalog, ask: u64, effects: &mut Vec<Effect>) {
+        let Some(current) = self.selected.as_mut() else {
+            effects.push(Effect::Answer(ask, Err(GitFailure::Revoked)));
+            return;
+        };
+        let slot = catalog.slot();
+        if let Some(old) = current.catalogs.insert(slot, ask) {
+            effects.push(Effect::StopCatalog(slot));
+            effects.push(Effect::Answer(old, Err(GitFailure::Stale)));
+        }
+        let project = (catalog == Catalog::ProjectWorktrees)
+            .then(|| self.roots.live.0.get(&current.target.project).cloned())
+            .flatten();
+        effects.push(Effect::ReadCatalog { catalog, ask, key: current.key.clone(), project });
+    }
 }
 
 pub(crate) fn update(state: &State, event: Event) -> Next<State, Effect> {
@@ -1463,33 +1559,38 @@ mod tests {
     mod index;
     mod sync;
     use super::*;
-    use keepdeck_lifecycle_api::{LiveWorkspace, WorkspaceId};
+    use keepdeck_lifecycle_api::{LiveProject, ProjectId};
     use std::collections::BTreeMap;
 
     fn target() -> GitTarget {
         GitTarget {
-            workspace: WorkspaceId("ws-1".into()),
+            project: ProjectId("ws-1".into()),
             instance: "first".into(),
             assigned_at: 4,
-            team: None,
+            team: None, folder_id: Some("root".into()), linked: None,
         }
     }
 
     fn roots(version: u64) -> Roots {
-        let ws = LiveWorkspace {
+        let project = LiveProject {
             instance: target().instance,
             teams: BTreeMap::new(),
-            directory: LiveDirectory {
+            git_folders: BTreeMap::new(),
+            unproven: ["root".to_owned()].into(),
+            starts: BTreeMap::new(),
+            assigned_at: 4,
+            generation: 1,
+            folders: [("root".to_owned(), LiveDirectory {
                 cwd: "/selected".into(),
                 assigned_at: 4,
                 generation: version,
-            },
+            })].into(),
         };
         Roots {
             version,
             live: LiveRoots(Arc::new(BTreeMap::from([(
-                target().workspace,
-                Arc::new(ws),
+                target().project,
+                Arc::new(project),
             )]))),
         }
     }
@@ -1501,6 +1602,7 @@ mod tests {
             selection: n,
             key: n.to_string(),
             target: target(),
+            expected_folder_path: None,
             roots: roots(1),
         }
     }
@@ -1571,6 +1673,30 @@ mod tests {
                 &Effect::Answer(2, Err(failure))
             ));
         }
+    }
+
+    #[test]
+    fn a_vacant_catalog_cannot_publish_after_discovery_replaces_its_selection() {
+        let vacant = update(&reading(1), Event::Observed {
+            ask: 1, key: "1".into(), roots: roots(1), result: Ok(Observed::Vacant),
+        }).state.unwrap();
+        let catalog = |owner: &str, selection| Event::VacantProjectWorktrees {
+            ask: 2, owner: owner.into(), selection, roots: roots(1),
+        };
+        for request in [catalog("other", 1), catalog("owner", 0)] {
+            assert_eq!(update(&vacant, request).effects, [Effect::Answer(2, Err(GitFailure::Revoked))]);
+        }
+        let started = update(&vacant, catalog("owner", 1));
+        assert!(matches!(started.effects.as_slice(), [Effect::ReadCatalog { ask: 2, .. }]));
+        let switched = update(&started.state.unwrap(), discover(3));
+        assert!(switched.effects.contains(&Effect::Answer(2, Err(GitFailure::Revoked))));
+        let late = update(&switched.state.unwrap(), Event::ReadFinished {
+            key: "1".into(), ask: 2, roots: roots(1),
+            result: Ok(Observed::ProjectWorktrees(wire::GitProjectWorktrees {
+                repositories: Vec::new(), unavailable: Vec::new(),
+            })),
+        });
+        assert!(late.effects.is_empty());
     }
 
     #[test]
@@ -1653,6 +1779,8 @@ mod tests {
             .effects
             .contains(&Effect::Answer(1, Err(GitFailure::Revoked))));
         let state = moved.state.unwrap();
+        // The old pin may still be alive until the Release effect runs.
+        assert!(!state.admits_write("1"));
         let late = update(&state, discover(2));
         assert!(late.state.is_none());
         assert_eq!(late.effects, [Effect::Answer(2, Err(GitFailure::Revoked))]);
@@ -1972,6 +2100,74 @@ mod tests {
             key: "1".into(),
             roots: roots(1),
         }
+    }
+
+    #[test]
+    fn a_catalog_started_before_a_folder_was_rebound_cannot_publish_after_it_returns() {
+        fn project_roots(version: u64, generation: u64) -> Roots {
+            let mut state = roots(1);
+            state.version = version;
+            let project = Arc::make_mut(&mut state.live.0)
+                .get_mut(&target().project)
+                .unwrap();
+            let other = LiveDirectory { cwd: "/other".into(), assigned_at: 4, generation };
+            Arc::make_mut(project).folders.insert("other".into(), other);
+            state
+        }
+
+        let opened = update(&reading(1), finish(1, 1)).state.unwrap();
+        let original = project_roots(2, 4);
+        let opened = update(&opened, Event::Roots(original.clone())).state.unwrap();
+        let opened = update(&opened, wait(2)).state.unwrap();
+        let started = update(
+            &opened,
+            Event::Catalog {
+                catalog: Catalog::ProjectWorktrees,
+                ask: 3,
+                owner: "owner".into(),
+                key: "1".into(),
+                roots: original.clone(),
+            },
+        )
+        .state
+        .unwrap();
+        let waiting = update(&started, wait(4)).state.unwrap();
+        let completed = |roots| Event::ReadFinished {
+            ask: 3,
+            key: "1".into(),
+            roots,
+            result: Ok(Observed::ProjectWorktrees(wire::GitProjectWorktrees {
+                repositories: Vec::new(),
+                unavailable: Vec::new(),
+            })),
+        };
+        // A pane holding its own directory is nothing Git reads here.
+        let mut held = original.clone();
+        held.version = 3;
+        let project = Arc::make_mut(&mut held.live.0).get_mut(&target().project).unwrap();
+        let start = LiveDirectory { cwd: "/old".into(), assigned_at: 4, generation: 9 };
+        Arc::make_mut(project).starts.insert(start.cwd.clone(), start);
+        let next = update(&waiting, Event::Roots(held));
+        assert!(next.effects.is_empty());
+        let waiting = next.state.unwrap();
+        // The intermediate revocation was coalesced by the lifecycle watch.
+        let rebound = project_roots(4, 5);
+        let next = update(&waiting, completed(rebound.clone()));
+        assert_eq!(
+            next.effects,
+            [
+                Effect::StopCatalog(CatalogSlot::ProjectWorktrees),
+                Effect::Answer(3, Err(GitFailure::Stale)),
+                Effect::Check { key: "1".into(), ask: 4 },
+            ]
+        );
+        let active = next.state.unwrap();
+        assert!(active.admits_write("1"));
+        assert!(update(&active, completed(original)).effects.is_empty());
+        assert_eq!(
+            update(&active, Event::Checked { key: "1".into(), ask: 4, roots: rebound }).effects,
+            [Effect::Answer(4, Ok(Observed::Notice(GitNotice::ProjectFolders)))]
+        );
     }
 
     #[test]

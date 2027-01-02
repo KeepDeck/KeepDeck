@@ -15,7 +15,7 @@
 //! life's `Gone` before any message of the next: the registry starts a new
 //! life only once the old one is let go, after `publish` returned. So a page
 //! that drops what comes for a life it has seen gone drops nothing current.
-//! Lives only rise for a workspace in a run, so dropping what names a lower
+//! Lives only rise for a project in a run, so dropping what names a lower
 //! life than the one the page holds does not even need that order.
 
 use std::sync::Arc;
@@ -40,7 +40,7 @@ pub enum Published {
     /// rises with every state of the life: the page's view of the board
     /// starts here, or starts over.
     Board {
-        ws: String,
+        project: String,
         #[ts(type = "number")]
         life: u64,
         #[ts(type = "number")]
@@ -53,14 +53,14 @@ pub enum Published {
     /// and no view to land on: they are told whether or not the page holds
     /// the board — of a life seen only at its end too.
     Withdrawn {
-        ws: String,
+        project: String,
         #[ts(type = "number")]
         life: u64,
         notices: Vec<Notice>,
     },
     /// The board's life is over: the page lets go of its view of it.
     Gone {
-        ws: String,
+        project: String,
         #[ts(type = "number")]
         life: u64,
     },
@@ -79,7 +79,7 @@ pub enum BoardStage {
     /// The board could not be read whole.
     Unreadable { fault: LoadFault },
     Ready { board: Box<Snapshot> },
-    /// The workspace was forgotten: the board is being deleted.
+    /// The project was forgotten: the board is being deleted.
     Forgetting,
 }
 
@@ -89,7 +89,7 @@ pub enum BoardStage {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "tasks/")]
 pub struct Delta {
-    pub ws: String,
+    pub project: String,
     #[ts(type = "number")]
     pub life: u64,
     #[ts(type = "number")]
@@ -178,7 +178,7 @@ pub async fn publish(mut states: watch::Receiver<At<State>>, hub: Arc<Hub>, show
             }
         }
     }
-    hub.send(Published::Gone { ws: sent.ws, life: sent.life });
+    hub.send(Published::Gone { project: sent.project, life: sent.life });
 }
 
 /// Tells the page the store as its `facts` say: at once, at each change of
@@ -253,7 +253,7 @@ enum Kind {
 /// What the page was last sent of a board's life.
 #[derive(Debug)]
 struct Sent {
-    ws: String,
+    project: String,
     life: u64,
     /// The state version its view stands at.
     version: u64,
@@ -266,7 +266,7 @@ struct Sent {
 
 impl Sent {
     fn of(state: &State) -> Sent {
-        Sent { ws: state.ws.clone(), life: state.life, version: 0, stage: None, shown: None, notice: 0 }
+        Sent { project: state.project.clone(), life: state.life, version: 0, stage: None, shown: None, notice: 0 }
     }
 
     /// A new page, which holds nothing of the life: the next word starts its
@@ -291,7 +291,7 @@ impl Sent {
                         // A revision rises only with what changes a view: an
                         // intent taken, or a team assignment cleared.
                         if !changes.is_empty() {
-                            let delta = Delta { ws: self.ws.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), changes };
+                            let delta = Delta { project: self.project.clone(), life: self.life, from: self.version, to: seen.version, rev: next.rev(), changes };
                             messages.push(Published::Delta(Box::new(delta)));
                             self.version = seen.version;
                         }
@@ -313,7 +313,7 @@ impl Sent {
         }
         if let Some(last) = seen.notices.last() {
             self.notice = last.id;
-            messages.push(Published::Withdrawn { ws: self.ws.clone(), life: self.life, notices: seen.notices });
+            messages.push(Published::Withdrawn { project: self.project.clone(), life: self.life, notices: seen.notices });
         }
         messages
     }
@@ -330,7 +330,7 @@ impl Sent {
 
     fn board(&mut self, version: u64, stage: BoardStage) -> Published {
         self.version = version;
-        Published::Board { ws: self.ws.clone(), life: self.life, version, stage }
+        Published::Board { project: self.project.clone(), life: self.life, version, stage }
     }
 }
 

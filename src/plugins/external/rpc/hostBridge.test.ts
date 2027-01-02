@@ -58,9 +58,9 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
     },
     agents: { register: () => disposable },
     resources: { path: async () => null },
-    workspaces: { dir: async () => "/plugin-workspaces/p/ws" },
+    projects: { dir: async () => "/plugin-workspaces/p/ws" },
     storage: {
-      workspace: () => ({
+      project: () => ({
         get: async () => undefined,
         set: async () => {},
         delete: async () => {},
@@ -72,7 +72,7 @@ function makeStub(): { ctx: PluginContext; infos: string[] } {
       },
     },
     events: {
-      onWorkspaceClosed: () => disposable,
+      onProjectClosed: () => disposable,
       onPaneSelected: () => disposable,
       onDeckChanged: () => disposable,
     },
@@ -191,15 +191,6 @@ function driver(ctx: PluginContext, handshake = true) {
 }
 
 describe("createHostBridge", () => {
-  it("accepts a guest built for revision 100 and echoes its unchanged wire", async () => {
-    const ctx = makeStub().ctx;
-    const old = { ...ctx.manifest, minApiVersion: 100 };
-    const { inbox, send } = driver({ ...ctx, manifest: old }, false);
-    send({ kind: "ready", apiVersion: 100 });
-    await flush();
-    expect(inbox).toEqual([{ kind: "init", apiVersion: 100, manifest: old }]);
-  });
-
   it("answers ready only once with the negotiated revision and manifest", async () => {
     const { inbox, send } = driver(makeStub().ctx);
     send({ kind: "ready", apiVersion: PLUGIN_WIRE_VERSION });

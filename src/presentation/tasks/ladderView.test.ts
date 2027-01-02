@@ -5,13 +5,13 @@ import { loadFaultWords, notOpenWords, unreadWords } from "./boardWords";
 import { heldAt } from "./published.test-support";
 
 describe("the ladder over what the board publishes", () => {
-  const top = { workspaceId: "ws-1", ownerUp: true, enableRefusal: null, taskCount: 2 };
-  const at = (stage: BoardView["stage"]): BoardView => ({ ws: "ws-1", life: 1, version: 1, stage });
+  const top = { projectId: "ws-1", ownerUp: true, enableRefusal: null, taskCount: 2 };
+  const at = (stage: BoardView["stage"]): BoardView => ({ project: "ws-1", life: 1, version: 1, stage });
   const { board } = heldAt(1, 9);
 
-  it("climbs the rungs above the board first: no workspace, the boards not open (why), on their way", () => {
+  it("climbs the rungs above the board first: no project, the boards not open (why), on their way", () => {
     const shown = at({ kind: "ready", board });
-    expect(tasksLadderOf({ ...top, workspaceId: null, view: shown, refused: null })).toEqual({ kind: "noWorkspace" });
+    expect(tasksLadderOf({ ...top, projectId: null, view: shown, refused: null })).toEqual({ kind: "noProject" });
     expect(tasksLadderOf({ ...top, ownerUp: false, enableRefusal: "owned elsewhere", view: shown, refused: null })).toEqual({ kind: "refusal", message: notOpenWords("owned elsewhere") });
     expect(tasksLadderOf({ ...top, ownerUp: false, view: shown, refused: null })).toEqual({ kind: "opening" });
     expect(LADDER_WORDS.empty.hint).toContain("You can assign a team later");

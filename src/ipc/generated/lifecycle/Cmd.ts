@@ -3,6 +3,7 @@ import type { Assignment } from "./Assignment";
 import type { CommandId } from "./CommandId";
 import type { Dir } from "./Dir";
 import type { Draft } from "./Draft";
+import type { FreshStart } from "./FreshStart";
 import type { LaunchOwner } from "./LaunchOwner";
 import type { Member } from "./Member";
 import type { OpId } from "./OpId";
@@ -10,22 +11,42 @@ import type { PaneId } from "./PaneId";
 import type { Pass } from "./Pass";
 import type { PermitId } from "./PermitId";
 import type { PlanMode } from "./PlanMode";
+import type { PreviousTeamTarget } from "./PreviousTeamTarget";
+import type { ProjectDraft } from "./ProjectDraft";
+import type { ProjectFolder } from "./ProjectFolder";
+import type { ProjectId } from "./ProjectId";
+import type { ProjectSettings } from "./ProjectSettings";
+import type { ResumeStart } from "./ResumeStart";
 import type { SeatActivity } from "./SeatActivity";
 import type { SessionId } from "./SessionId";
 import type { SessionKey } from "./SessionKey";
 import type { StartIdle } from "./StartIdle";
 import type { StartTarget } from "./StartTarget";
+import type { TeamDestination } from "./TeamDestination";
 import type { TeamId } from "./TeamId";
 import type { TeamPlace } from "./TeamPlace";
+import type { TeamSource } from "./TeamSource";
 import type { WakeEdit } from "./WakeEdit";
-import type { WorkspaceId } from "./WorkspaceId";
 
 /**
  * One command, by its owner.
  */
-export type Cmd = { "kind": "addWorkspace", workspace: WorkspaceId, draft: Draft, } | { "kind": "addTeam", workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Array<Member>, } | { "kind": "retryTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "settleTeam", workspace: WorkspaceId, team: TeamId, cwd: Dir, branch: string | null, } | { "kind": "failTeam", workspace: WorkspaceId, team: TeamId, reason: string, } | { "kind": "addPane", workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft, assignmentUuid?: string, } | { "kind": "movePane", workspace: WorkspaceId, pane: PaneId, to: TeamId, newRoot: boolean, assignmentUuid?: string, role: string | null, } | { "kind": "assignSeat", workspace: WorkspaceId, pane: PaneId, assignment: Assignment, assignmentUuid?: string, } | { "kind": "identifyAssignments", assignments: { [key in PaneId]: string }, } | { "kind": "removePane", workspace: WorkspaceId, pane: PaneId, } | { "kind": "removeTeam", workspace: WorkspaceId, team: TeamId, } | { "kind": "removeWorkspace", workspace: WorkspaceId, } | { "kind": "markArchived", workspace: WorkspaceId, panes: Array<PaneId>, park: Array<PaneId>, } | { "kind": "settleArchive", workspace: WorkspaceId, disarmOwed: boolean, } | { "kind": "clearArchived", workspace: WorkspaceId, } | { "kind": "markStopped", workspace: WorkspaceId, instance: string, pane: PaneId, } | { "kind": "markSuspended", workspace: WorkspaceId, pane: PaneId, putBack?: boolean, } | { "kind": "clearSuspended", workspace: WorkspaceId, pane: PaneId, } | { "kind": "setWake", target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: SessionKey | null, } | { "kind": "deleteTeamTasks", workspace: WorkspaceId, team: TeamId, } | { "kind": "forgetBoards", workspace: WorkspaceId, } | { "kind": "retainTeams", teams: Array<TeamId>, } | { "kind": "forgetPaneMail", workspace: WorkspaceId, pane: PaneId, } | { "kind": "retainPanes", panes: Array<PaneId>, } | { "kind": "retire", workspace: WorkspaceId, pane: PaneId, expectedOpen?: CommandId, } | { "kind": "retireSeat", pane: PaneId, terminal: SessionId, expectedOpen: CommandId, activity: SeatActivity, } | { "kind": "probeDir", target: StartTarget, dir: Dir, } | { "kind": "preparePlan", target: StartTarget, mode: PlanMode, cwd: Dir, } | { "kind": "measure", target: StartTarget, plan: CommandId, pass: Pass, epoch: number, } | { "kind": "openPane", target: StartTarget, 
+export type Cmd = { "kind": "addProject", project: ProjectId, draft: ProjectDraft, } | { "kind": "addFolder", project: ProjectId, instance: string | null, expected: Array<ProjectFolder>, folder: ProjectFolder, } | { "kind": "changeFolder", project: ProjectId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, target: Array<ProjectFolder>, 
+/**
+ * Every team that runs in the folder itself, to follow it when it
+ * was only moved. None: another folder takes its place.
+ */
+movedTeams?: Array<TeamId>, } | { "kind": "detachFolder", project: ProjectId, instance: string | null, expected: Array<ProjectFolder>, folderId: string, } | { "kind": "applyProjectEdit", project: ProjectId, 
+/**
+ * Only a replay on a replacement page has no instance.
+ */
+instance: string | null, expected: ProjectSettings, target: ProjectSettings, } | { "kind": "addTeam", project: ProjectId, team: TeamId, draft: Draft, place: TeamPlace, members: Array<Member>, } | { "kind": "changeTeamTarget", project: ProjectId, team: TeamId, place: TeamPlace, previous: PreviousTeamTarget, } | { "kind": "moveTeam", project: ProjectId, team: TeamId, from: TeamDestination, to: TeamDestination, } | { "kind": "retryTeam", project: ProjectId, team: TeamId, } | { "kind": "settleTeam", project: ProjectId, team: TeamId, cwd: Dir, branch: string | null, 
+/**
+ * The project folder the new worktree belongs to, once proven.
+ */
+source?: TeamSource, } | { "kind": "failTeam", project: ProjectId, team: TeamId, reason: string, } | { "kind": "addPane", start?: ResumeStart, project: ProjectId, team: TeamId, pane: PaneId, draft: Draft, assignmentUuid?: string, } | { "kind": "movePane", project: ProjectId, pane: PaneId, to: TeamId, assignmentUuid?: string, role: string | null, } | { "kind": "assignSeat", project: ProjectId, pane: PaneId, assignment: Assignment, assignmentUuid?: string, } | { "kind": "identifyAssignments", assignments: { [key in PaneId]: string }, } | { "kind": "removePane", project: ProjectId, pane: PaneId, } | { "kind": "removeTeam", project: ProjectId, team: TeamId, } | { "kind": "removeProject", project: ProjectId, } | { "kind": "markArchived", project: ProjectId, panes: Array<PaneId>, park: Array<PaneId>, } | { "kind": "settleArchive", project: ProjectId, disarmOwed: boolean, } | { "kind": "clearArchived", project: ProjectId, } | { "kind": "markStopped", project: ProjectId, instance: string, pane: PaneId, } | { "kind": "markSuspended", project: ProjectId, pane: PaneId, putBack?: boolean, } | { "kind": "clearSuspended", project: ProjectId, pane: PaneId, } | { "kind": "beginFresh", change: FreshStart, } | { "kind": "setWake", target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: SessionKey | null, } | { "kind": "deleteTeamTasks", project: ProjectId, team: TeamId, } | { "kind": "forgetBoards", project: ProjectId, } | { "kind": "retainTeams", teams: Array<TeamId>, } | { "kind": "forgetPaneMail", project: ProjectId, pane: PaneId, } | { "kind": "retainPanes", panes: Array<PaneId>, } | { "kind": "retire", project: ProjectId, pane: PaneId, expectedOpen?: CommandId, } | { "kind": "retireSeat", pane: PaneId, terminal: SessionId, expectedOpen: CommandId, activity: SeatActivity, } | { "kind": "probeDir", target: StartTarget, dir: Dir, } | { "kind": "preparePlan", target: StartTarget, mode: PlanMode, cwd: Dir, } | { "kind": "measure", target: StartTarget, plan: CommandId, pass: Pass, epoch: number, } | { "kind": "openPane", target: StartTarget, 
 /**
  * Reports for terminals through this id predate this open, even
  * when the page never received the previous spawn's reply.
  */
-afterTerminal?: SessionId, plan: CommandId, mode: PlanMode, permit: PermitId, owner: LaunchOwner, dir: Dir | null, cols: number, rows: number, epoch: number, } | { "kind": "release", workspace: WorkspaceId, pane: PaneId, inPlace: boolean, expectedOpen?: CommandId, } | { "kind": "readRegistry", target: StartTarget, open: CommandId, source: SessionKey, } | { "kind": "prepareResume", workspace: WorkspaceId, pane: PaneId, source: SessionKey, draft: Draft, } | { "kind": "dropBuild", op: OpId, } | { "kind": "reportBinding", workspace: WorkspaceId, pane: PaneId, op: OpId, } | { "kind": "releasePlugins", workspace: WorkspaceId, } | { "kind": "worktreeNotDeleted", workspace: WorkspaceId, path: Dir, reason: string, } | { "kind": "worktreeRecovery", workspace: WorkspaceId, path: Dir, partial: boolean, } | { "kind": "fork", workspace: WorkspaceId, pane: PaneId, source: SessionKey, cwd: Dir, draft: Draft, };
+afterTerminal?: SessionId, plan: CommandId, mode: PlanMode, permit: PermitId, owner: LaunchOwner, dir: Dir | null, cols: number, rows: number, epoch: number, } | { "kind": "release", project: ProjectId, pane: PaneId, inPlace: boolean, expectedOpen?: CommandId, } | { "kind": "readRegistry", target: StartTarget, open: CommandId, source: SessionKey, } | { "kind": "prepareResume", start?: ResumeStart, project: ProjectId, pane: PaneId, source: SessionKey, draft: Draft, } | { "kind": "dropBuild", op: OpId, } | { "kind": "reportBinding", project: ProjectId, pane: PaneId, op: OpId, } | { "kind": "releasePlugins", project: ProjectId, } | { "kind": "worktreeNotDeleted", project: ProjectId, path: Dir, reason: string, } | { "kind": "worktreeRecovery", project: ProjectId, path: Dir, partial: boolean, } | { "kind": "fork", project: ProjectId, pane: PaneId, source: SessionKey, cwd: Dir, draft: Draft, };

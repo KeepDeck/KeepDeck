@@ -3,7 +3,7 @@ import type { McpAccountState } from "../ipc/generated/mcp/McpAccountState";
 /**
  * The MCP-server library's owner: every read and every write, wherever it
  * comes from — the editor, an agent's command, the spawn path asking what a
- * workspace gets.
+ * project gets.
  *
  * The twin of `skillsLibrary.ts`, and the same shape for the same reason: a
  * library that existed only inside a React hook could not be reached by a
@@ -106,10 +106,10 @@ export interface McpLibrary extends McpServerSource {
   subscribe(listener: (change?: IdentityChange) => void): () => void;
 }
 
-/** How a scope reads inside a refusal. Without the workspace id: no surface
- * shows one, and the caller already knows which workspace it asked about. */
+/** How a scope reads inside a refusal. Without the project id: no surface
+ * shows one, and the caller already knows which project it asked about. */
 const describeScope = (scope: McpScope): string =>
-  scope.kind === "global" ? "the global library" : "this workspace's library";
+  scope.kind === "global" ? "the global library" : "this project's library";
 
 export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   const notifier = createLibraryNotifier<[change?: IdentityChange]>();
@@ -249,14 +249,14 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
     subscribe: notifier.subscribe,
 
     /**
-     * The workspace's effective set: every global server, then the
-     * workspace's own, a workspace entry replacing a global one of the same
+     * The project's effective set: every global server, then the
+     * project's own, a project entry replacing a global one of the same
      * name — the library's precedence rule, decided once here. A file the
      * codec cannot read is skipped with a warning rather than failing the
-     * spawn — and skipped BEFORE the merge, so a broken workspace twin does
+     * spawn — and skipped BEFORE the merge, so a broken project twin does
      * not also cost the pane the global server it was meant to replace.
      */
-    serversFor: async (workspaceId) => {
+    serversFor: async (projectId) => {
       const all = await rows();
       const readable = (scope: McpScope) =>
         all
@@ -271,12 +271,12 @@ export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
           });
       const effective = new Map<string, McpServerDraft & { scope: McpScope }>();
       for (const server of readable({ kind: "global" })) effective.set(server.name, server);
-      for (const server of readable({ kind: "workspace", wsId: workspaceId })) {
+      for (const server of readable({ kind: "project", projectId })) {
         effective.set(server.name, server);
       }
       const servers: McpInjectable[] = [...effective.values()].map((server) => ({
         ...injectableOf(server.name, server.body),
-        ...(server.scope.kind === "workspace" && { workspace: server.scope.wsId }),
+        ...(server.scope.kind === "project" && { project: server.scope.projectId }),
       }));
       // Two servers naming one variable would leave the pane with whichever
       // value was written last — worth a line in the log, since the losing

@@ -120,7 +120,7 @@ describe("the words for the boards' codes", () => {
     ];
     expect(new Set(refusals.map(boardRefusalWords)).size).toBe(refusals.length);
     expect(boardRefusalWords({ kind: "unknown-task", id: "task-9" })).toBe("no such task: task-9");
-    expect(boardRefusalWords({ kind: "unknown-team", team: "web" })).toBe('no team "web" in this workspace to hand it to');
+    expect(boardRefusalWords({ kind: "unknown-team", team: "web" })).toBe('no team "web" in this project to hand it to');
     expect(boardRefusalWords({ kind: "loading" })).toBe("the board is still loading — ask again");
     expect(boardRefusalWords({ kind: "closing" })).toBe(BEING_CLOSED_WORDS);
     expect(boardRefusalWords({ kind: "unreadable", fault: { kind: "failed", cause: { code: "busy" } } })).toContain(loadFaultWords({ kind: "failed", cause: { code: "busy" } }));

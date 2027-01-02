@@ -10,6 +10,7 @@
 
 mod commands;
 mod doors;
+mod folder_usage;
 mod forgetting;
 mod stores;
 #[cfg(test)]
@@ -32,8 +33,8 @@ use std::sync::Arc;
 /// The owners whose commands the app carries in Rust, each by a link to its
 /// own machine. The page carries the rest and is shown only those, so no
 /// command has two carriers. The boards' are their machines'
-/// (`tasks::link`): a forgotten workspace's board, and a board held to the
-/// teams its workspace has.
+/// (`tasks::link`): a forgotten project's board, and a board held to the
+/// teams its project has.
 pub use keepdeck_lifecycle::domain::command::CARRIED;
 
 /// The running machine, in the app's managed state, with the claim it runs

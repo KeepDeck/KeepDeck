@@ -15,16 +15,16 @@ import { openUrl } from "../../ipc/app";
 import { artifactResolveUrls } from "../../ipc/artifacts";
 import type {
   NotificationSource,
-  NotificationWorkspace,
+  NotificationProject,
 } from "../../domain/notifications";
-import type { WorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ProjectInstance } from "../../domain/projectInstance";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 /** The first-publish / delete notification inputs. */
 export interface ArtifactEvent {
   kind: "published" | "deleted";
-  workspaceId: string;
-  workspaceInstance: WorkspaceInstance;
+  projectId: string;
+  projectInstance: ProjectInstance;
   slug: string;
   paneLabel: string;
 }
@@ -36,9 +36,9 @@ export function artifactSource(event: ArtifactEvent): Extract<
 > {
   return {
     type: "artifacts",
-    workspace: {
-      id: event.workspaceId,
-      instance: event.workspaceInstance,
+    project: {
+      id: event.projectId,
+      instance: event.projectInstance,
     },
     ...(event.kind === "published" ? { artifactId: event.slug } : {}),
   };
@@ -50,7 +50,7 @@ export function artifactSource(event: ArtifactEvent): Extract<
  * The address is resolved at the moment of the click and never stored:
  * the display server's port is fresh on every launch, so a url a surface
  * kept from last time is a url that answers nothing. `slug === null`
- * names no artifact and goes straight to the workspace index (the
+ * names no artifact and goes straight to the project index (the
  * delete-built notification source); a named artifact that has since
  * died falls back to the same index.
  *
@@ -58,10 +58,10 @@ export function artifactSource(event: ArtifactEvent): Extract<
  * it, a dialog shows it, and neither has to know the other's answer.
  */
 export async function openArtifactByRef(
-  workspaceId: string,
+  projectId: string,
   slug: string | null,
 ): Promise<string> {
-  const resolved = await artifactResolveUrls({ workspaceId }, slug ?? "");
+  const resolved = await artifactResolveUrls({ projectId }, slug ?? "");
   const target =
     slug === null ? resolved.indexUrl : (resolved.url ?? resolved.indexUrl);
   await openUrl(target);
@@ -72,31 +72,31 @@ export async function openArtifactByRef(
  * resolution so tests can assert the fallback ladder without a browser. */
 export async function openArtifactFromNotification(
   source: NotificationSource,
-  isWorkspaceLive: (workspace: NotificationWorkspace) => boolean,
+  isProjectLive: (project: NotificationProject) => boolean,
 ): Promise<{ opened: string } | { silent: "unresolved" }> {
   if (source.type !== "artifacts") {
     return { silent: "unresolved" };
   }
-  if (!isWorkspaceLive(source.workspace)) {
+  if (!isProjectLive(source.project)) {
     return { silent: "unresolved" };
   }
   try {
-    // The workspace INSTANCE resolves the lifetime first — the id alone
-    // would resolve a workspace this notification was not raised in (an
+    // The project INSTANCE resolves the lifetime first — the id alone
+    // would resolve a project this notification was not raised in (an
     // older deck's ws-N was a reused slot); every other router case resolves lifetimes
-    // via findWorkspaceByRef, and this case owed the same discipline. A
+    // via findProjectByRef, and this case owed the same discipline. A
     // stale instance is a silent no-op: the notification outlived its
-    // workspace, there is nothing true to open.
+    // project, there is nothing true to open.
     // (The lifetime check lives with the caller's deck knowledge — the
-    // workspace existence is verifiable Rust-side too, but the INSTANCE
+    // project existence is verifiable Rust-side too, but the INSTANCE
     // comparison is deck-model knowledge.)
     const opened = await openArtifactByRef(
-      source.workspace.id,
+      source.project.id,
       source.artifactId ?? null,
     );
     return { opened };
   } catch (error) {
-    // Toggle off, server down, workspace gone — notifications outlive
+    // Toggle off, server down, project gone — notifications outlive
     // all three. Silent no-op + log; never an error dialog off a click.
     log.warn(
       "web:artifacts",

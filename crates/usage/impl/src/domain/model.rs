@@ -334,9 +334,9 @@ pub enum InferredBy {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/")]
 pub struct Place {
-    pub workspace_id: String,
-    pub workspace_name: String,
-    pub workspace_cwd: String,
+    pub project_id: String,
+    pub project_name: String,
+    pub project_cwd: String,
     pub pane_id: String,
     pub pane_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -355,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_place_stored_before_teams_reads_back_with_none_and_is_not_on_no_team() {
-        let old = r#"{"workspaceId":"ws","workspaceName":"W","workspaceCwd":"/w","paneId":"p","paneName":"claude"}"#;
+        let old = r#"{"projectId":"ws","projectName":"W","projectCwd":"/w","paneId":"p","paneName":"claude"}"#;
         let place: Place = serde_json::from_str(old).unwrap();
         assert_eq!(place.team, None);
         assert_eq!(serde_json::to_string(&place).unwrap(), old);
@@ -366,9 +366,9 @@ mod tests {
     fn a_team_is_written_with_the_place_and_so_is_that_there_was_none() {
         let written = |team: TeamPlace| {
             let place = Place {
-                workspace_id: "ws".into(),
-                workspace_name: "W".into(),
-                workspace_cwd: "/w".into(),
+                project_id: "ws".into(),
+                project_name: "W".into(),
+                project_cwd: "/w".into(),
                 pane_id: "p".into(),
                 pane_name: "claude".into(),
                 worktree: None,

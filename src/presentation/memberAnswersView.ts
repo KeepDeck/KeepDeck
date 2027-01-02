@@ -5,15 +5,15 @@
  * is about what the person clicked.
  */
 import type { AgentInfo } from "../domain/agents";
-import { findWorkspace, paneDisplayTitle, type Workspace } from "../domain/deck";
+import { findProject, paneDisplayTitle, type Project } from "../domain/deck";
 import type { MemberAnswer } from "../domain/lifecycle";
 
 /** The label for a pane the deck no longer shows. */
 export const UNKNOWN_PANE = "That agent";
 
-/** Every pane of the workspace by the title the person sees it under. */
-export function paneLabelsIn(workspaces: Workspace[], agents: AgentInfo[], wsId: string): Map<string, string> {
-  const panes = findWorkspace(workspaces, wsId)?.panes ?? [];
+/** Every pane of the project by the title the person sees it under. */
+export function paneLabelsIn(projects: Project[], agents: AgentInfo[], projectId: string): Map<string, string> {
+  const panes = findProject(projects, projectId)?.panes ?? [];
   return new Map(panes.map((pane, index) => [pane.id, paneDisplayTitle(pane, index, agents)]));
 }
 

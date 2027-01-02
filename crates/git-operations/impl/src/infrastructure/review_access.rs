@@ -5,9 +5,10 @@ pub use recorded::RecordedRound;
 
 use super::review::{ReviewFile, Selection};
 use super::{Event, GitFailure, GitOperations, GitTarget, Observed, Pin, Roots};
+use keepdeck_fsm_runtime::supervised;
 use keepdeck_git::checkout::Checkout;
 use keepdeck_git::compare::shelf::Shared;
-use keepdeck_lifecycle_api::LiveRoots;
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots};
 use std::sync::{atomic::AtomicBool, Arc, Mutex, MutexGuard, Weak};
 
 #[derive(Default)]
@@ -50,6 +51,12 @@ impl Registry {
     }
 }
 
+/// The directory the scope was opened at. A linked checkout is live through
+/// its source folder, but is not that folder.
+fn requested<'a>(target: &'a GitTarget, live: &'a LiveDirectory) -> &'a str {
+    target.linked.as_ref().map_or(&live.cwd, |linked| &linked.path)
+}
+
 #[derive(Clone)]
 pub struct ReviewAccess {
     registry: Registry,
@@ -88,7 +95,7 @@ impl ReviewAccess {
             live: live.clone(),
         };
         let live = roots.resolve(&self.target)?;
-        if live.generation != self.generation || live.cwd != self.requested {
+        if live.generation != self.generation || requested(&self.target, live) != self.requested {
             return None;
         }
         Some(Held {
@@ -108,6 +115,7 @@ impl ReviewAccess {
             return None;
         }
         original.verify().ok()?;
+        pin.registered().ok()?;
         drop(self.current()?);
         Some(checkout)
     }
@@ -157,7 +165,7 @@ impl GitOperations {
         };
         let roots = (self.latest)();
         let access = ReviewAccess {
-            requested: roots.resolve(&target).ok_or(GitFailure::Revoked)?.cwd.clone(),
+            requested: requested(&target, roots.resolve(&target).ok_or(GitFailure::Revoked)?).to_owned(),
             registry: self.reviews.clone(),
             owner,
             key,
@@ -165,6 +173,13 @@ impl GitOperations {
             generation,
             recorded: None,
         };
+        // Callers take access again once their own read is over, before they
+        // show it. A registration lost meanwhile has to refuse them here.
+        let pin = access.current().and_then(|held| held.selected.as_ref()?.1.upgrade());
+        let pin = pin.ok_or(GitFailure::Revoked)?;
+        supervised(move || Ok(pin.registered()))
+            .await
+            .unwrap_or(Err(GitFailure::Unavailable))?;
         access
             .hold(&roots.live)
             .ok_or(GitFailure::Revoked)?;

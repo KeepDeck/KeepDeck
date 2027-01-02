@@ -1,5 +1,5 @@
 /**
- * The Files built-in plugin — a dock tab that browses the workspace file tree
+ * The Files built-in plugin — a dock tab that browses the project file tree
  * and previews file contents over the plugin API's `fs` service, plus a
  * file-open handler that routes the host's terminal file links into that
  * preview. `activate` stashes the context (the host-mounted tab tree reads it

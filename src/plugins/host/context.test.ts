@@ -42,7 +42,7 @@ const spyDisposable = () => ({ dispose: vi.fn() });
 function fakeDeps() {
   const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const storage: PluginStorage = {
-    workspace: vi.fn(() => storage.global),
+    project: vi.fn(() => storage.global),
     global: { get: vi.fn(), set: vi.fn(), delete: vi.fn() },
   };
   const settingsView = {
@@ -104,7 +104,7 @@ function fakeDeps() {
     },
   };
   const events = {
-    onWorkspaceClosed: vi.fn(spyDisposable),
+    onProjectClosed: vi.fn(spyDisposable),
     onPaneSelected: vi.fn(spyDisposable),
     onDeckChanged: vi.fn(spyDisposable),
   };
@@ -116,7 +116,7 @@ function fakeDeps() {
   };
   const deps: PluginHostDeps = {
     storage: vi.fn(() => storage),
-    workspaces: vi.fn(() => ({ dir: vi.fn(async () => "/plugin-workspaces/p/ws") })),
+    projects: vi.fn(() => ({ dir: vi.fn(async () => "/plugin-workspaces/p/ws") })),
     settings: vi.fn(() => settingsView),
     events,
     services: vi.fn(() => services),
@@ -234,9 +234,9 @@ describe("buildPluginContext", () => {
     ).toThrow('contribution not declared in the manifest: commands "ghost"');
 
     // Execute/list forward untouched — permissions live in the port.
-    void ctx.commands.execute("agent.spawn", { workspace: "w" });
+    void ctx.commands.execute("agent.spawn", { project: "w" });
     expect(commandsPort.execute).toHaveBeenCalledWith("agent.spawn", {
-      workspace: "w",
+      project: "w",
     });
   });
 

@@ -4,7 +4,7 @@ import {
   type CommandArgs,
   type CommandArgSpec,
 } from "@keepdeck/plugin-api";
-import type { WorkspaceInstance } from "../../domain/workspaceInstance";
+import type { ProjectInstance } from "../../domain/projectInstance";
 import { toolNameOf } from "../../domain/mcp";
 import { builtinCatalog } from "../../plugins/host/enabledPolicy";
 
@@ -14,8 +14,8 @@ export interface BuiltinCaller {
   readonly session: number;
   readonly conversation: string | null;
   readonly agentType: string;
-  readonly workspaceId: string;
-  readonly workspaceInstance: WorkspaceInstance;
+  readonly projectId: string;
+  readonly projectInstance: ProjectInstance;
   readonly teamId: string;
   readonly role: string;
   readonly roleId: string | null;

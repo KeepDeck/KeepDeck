@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { layering, statsDeepLinkOnScreen, tasksBoardOnScreen, type LayeringInput } from "./layering";
 
-/** Nothing up: one workspace, no form, no dialog, no dock drawn. */
+/** Nothing up: one project, no form, no dialog, no dock drawn. */
 const quiet: LayeringInput = {
   formOpen: false,
   dialogOpen: false,
@@ -108,12 +108,12 @@ describe("statsDeepLinkOnScreen — the probe's stats branch", () => {
 });
 
 describe("tasksBoardOnScreen — the probe's tasks branch", () => {
-  it("sees a board when the dialog is open on the active workspace and nothing covers it", () => {
+  it("sees a board when the dialog is open on the active project and nothing covers it", () => {
     const open = at({ tasksOpen: true, anyDialogOpen: true });
     // Its own router-dialog layer does not cover it — the stats mistake.
     expect(open.modal).toBe(true);
     expect(tasksBoardOnScreen(open.tasks, "ws-1", "ws-1")).toBe(true);
-    // Another workspace's board is not what the dialog shows.
+    // Another project's board is not what the dialog shows.
     expect(tasksBoardOnScreen(open.tasks, "ws-2", "ws-1")).toBe(false);
     expect(tasksBoardOnScreen(open.tasks, "ws-1", null)).toBe(false);
   });

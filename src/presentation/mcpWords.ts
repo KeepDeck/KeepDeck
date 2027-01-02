@@ -1,9 +1,26 @@
-import type { BundledMcpState, McpPageRefusal } from "../domain/mcp";
+import type { BundledMcpState, McpPageRefusal, McpScope } from "../domain/mcp";
 
 /** The server dialog's standing framing for a server KeepDeck ships: what
  * the row is, and that it is not the user's to edit. */
 export const MCP_BUNDLED_NOTICE =
   "Ships with KeepDeck and updates with it — every agent already has it. Read-only.";
+
+/** The heading of a project's library when no group names the project. */
+export const MCP_PROJECT_LABEL = "Project";
+
+export const mcpCreateTitle = (kind: McpScope["kind"]): string =>
+  `New ${kind === "global" ? "global" : "project"} server`;
+
+export function mcpEmptyCopy(kind: McpScope["kind"] | "bundled"): string {
+  if (kind === "bundled") return "Servers KeepDeck ships with";
+  return kind === "global"
+    ? "Nothing here yet — a global server reaches every project"
+    : "Nothing here yet — these stay with this project";
+}
+
+/** What the settings row says the server is for. */
+export const MCP_ROW_PURPOSE =
+  "Exposes the deck’s commands (list projects, spawn agents, send text…) to the agents in KeepDeck panes over a local socket, so they can drive KeepDeck.";
 
 /** What a shipped server's state means — said under its row and in its
  * panel alike, from here. */

@@ -85,7 +85,7 @@ export function useRowAnchoring<Row>({
   // top: the regression the review caught live.
   // The lookup runs over the FULL QUEUE, never the window: the target
   // case is a watched other-row near the viewport's top, twenty
-  // workspace rows landing ABOVE it — after the insertion it sits
+  // project rows landing ABOVE it — after the insertion it sits
   // ~twenty heights further down and OUTSIDE the new window. A
   // window-only lookup would misread the SAME key as vanished and
   // hand the anchor to an inserted row — the very jump this exists to

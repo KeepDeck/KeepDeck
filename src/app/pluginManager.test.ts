@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest } from "@keepdeck/plugin-api";
+import { API_VERSION, MIN_COMPATIBLE_API_VERSION, type PluginContext, type PluginManifest, type ViewContribution } from "@keepdeck/plugin-api";
+import { present } from "@keepdeck/plugin-api/testing";
 import { connectPluginGuest } from "../../packages/plugin-guest/src/connect";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { initialDeckState, type Workspace } from "../domain/deck";
+import { createProjectInstance } from "../domain/projectInstance";
+import { hydrateDeck, initialDeckState, type Team, type Project } from "../domain/deck";
 import { createDeckStore } from "./deckStore";
+import { createPluginDeckBridge } from "./pluginDeckBridge";
 import { createFileAccess, createFileOpenManager } from "./fileOpenManager";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import * as previewIpc from "../ipc/filePreview";
+import * as accessIpc from "../ipc/projectAccess";
 import * as fsIpc from "../ipc/projectFs";
 import * as gitIpc from "../ipc/projectGit";
 import * as agents from "../ipc/agents";
@@ -21,6 +24,7 @@ import { domRealm } from "../plugins/external/realmPlugin";
 import { commands } from "./commandRegistry";
 import { DownloadManager, tauriDownloadBackend } from "./downloadManager";
 import { createPluginManager } from "./pluginManager";
+import { toProjectSnapshot } from "./pluginSnapshots";
 import * as settings from "./settingsManager";
 
 vi.mock("../ipc/log", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -60,7 +64,7 @@ it.each(["missing", "wrong source", "injected"])("reserves built-ins before gran
   vi.mocked(log.error).mockClear();
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
     scenario === "injected" ? async () => [{ source: "files", manifest: {
       ...manifest, capabilities: [{ kind: "legacyDownloads", migrations: [{ source: "old", target: "new", stripSingleRoots: true }] }],
     }, load }] : undefined,
@@ -95,7 +99,7 @@ it.each([undefined, false])("boots required Git with preference %s without rewri
   const activate = vi.fn();
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
     async () => [{
       source: "git",
       manifest: { id, name: "Git", version: "1.0.0", minApiVersion: API_VERSION, category: "deck", capabilities: [], contributes: {} },
@@ -125,7 +129,7 @@ it("keeps an optional built-in disabled and discards both candidates for a dupli
   const duplicate = { source: "git", manifest: { ...manifest, id: "keepdeck.git" }, load };
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
     async () => [duplicate, { source: "files", manifest, load }, duplicate],
   );
   await manager.bootstrapPlugins();
@@ -175,7 +179,7 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   }));
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
     async () => [{
       manifest: {
         ...manifest, id: "dev.old", category: "cli", minApiVersion: MIN_COMPATIBLE_API_VERSION - 1,
@@ -239,6 +243,126 @@ it("quarantines an incompatible package and rechecks consent when a supported bu
   expect(host.getInstalled().filter((entry) => entry.source === "external")).toEqual([]);
 });
 
+it("gives a plugin a project's only folder and its panes' present starts, and none of several folders", async () => {
+  const session = { id: "uart", boundAt: "2026-12-30T10:00:00Z" };
+  const restored = hydrateDeck(JSON.stringify({
+    version: 19, minVersion: 19, activeId: "ws",
+    workspaces: [{
+      id: "ws", name: "Mi Pad", cwd: "/kernel", worktreeBaseDir: "/trees",
+      folders: [
+        { id: "kernel", path: "/kernel" }, { id: "k0", path: "/k0" }, { id: "notes", path: "/notes" },
+      ],
+      teams: [{ id: "team", name: "k0 team", cwd: "/k0", target: { kind: "main", folderId: "k0" } }],
+      panes: [
+        {
+          id: "old", agentType: "claude", team: { teamId: "team", role: "lead" }, session,
+          start: { kind: "fixed", cwd: "/trees/debug", branch: "debug/uart" },
+        },
+        {
+          id: "unknown", agentType: "claude", team: { teamId: "team", role: "reviewer" },
+          session: { id: "missing", boundAt: session.boundAt },
+          start: { kind: "unresolved", original: { agent: "claude", sessionId: "missing", cwd: "/unverified" } },
+        },
+      ],
+    }],
+  }));
+  if (restored.kind !== "ok") throw new Error(restored.kind);
+  const idle: Team = { id: "idle", name: "Review", location: { kind: "attached", cwd: "/trees/review", branch: "review" } };
+  const deck = createDeckStore({
+    ...restored.deck.state,
+    projects: restored.deck.state.projects.map((project) => ({ ...project, teams: [...project.teams ?? [], idle] })),
+  });
+  deck.dispatch({ type: "setPaneSession", projectId: "ws", paneId: "old", session, at: session.boundAt });
+
+  const prefs = structuredClone(DEFAULT_SETTINGS);
+  prefs.plugins.enabled["dev.reader"] = true;
+  prefs.plugins.enabled["keepdeck.files"] = true;
+  vi.spyOn(settings, "getSettings").mockReturnValue(prefs);
+  const manager = createPluginManager(
+    new DownloadManager(tauriDownloadBackend),
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
+  );
+  const bridge = createPluginDeckBridge(deck, manager);
+  const activate = vi.fn<(ctx: PluginContext) => void>();
+  manager.pluginHost.install({
+    manifest: {
+      id: "dev.reader", name: "Reader", version: "1.0.0", minApiVersion: MIN_COMPATIBLE_API_VERSION,
+      category: "deck", contributes: {}, capabilities: [{ kind: "fs", scope: "project" }],
+    },
+    load: async () => ({ activate }),
+  }, "external");
+  await manager.pluginHost.activate("dev.reader");
+  const fs = activate.mock.calls[0][0].services.fs;
+  const access = vi.spyOn(accessIpc, "projectAccess").mockRejectedValue("denied");
+  async function expectRoots(path: string, expected: string[]) {
+    await expect(fs.readDir(path)).rejects.toBe("denied");
+    const [, projects] = access.mock.calls[0];
+    const roots = projects.flatMap(({ folders, panes }) => [...folders, ...Object.values(panes).filter(Boolean)]);
+    expect(new Set(roots)).toEqual(new Set(expected));
+    access.mockClear();
+  }
+
+  // Asking for a free sibling worktree cannot grant it or the base directory.
+  await expectRoots("/trees/review", ["/trees/debug"]);
+  deck.dispatch({ type: "addAgentPane", id: "ws", pane: {
+    id: "new", agentType: "claude", team: { teamId: "team", role: "impl", roleId: null },
+    start: { kind: "fixed", cwd: "/k0" },
+  } });
+  await expectRoots("/k0", ["/trees/debug", "/k0"]);
+
+  // Every folder is offered to a built-in that runs the shell, to start a
+  // terminal in. An external plugin with the same capability learns of none.
+  const shell = [{ kind: "exec" as const, commands: ["$SHELL"] }];
+  // The app's file browser offers what it may read: not a team's worktree
+  // that nobody works in.
+  const reads = [{ kind: "fs" as const, scope: "project" as const }];
+  const offered = ([
+    ["keepdeck.run", "builtin", shell], ["keepdeck.tree", "builtin", reads], ["keepdeck.git", "builtin", []], ["keepdeck.notes", "builtin", []],
+    ["dev.shell", "external", shell], ["dev.tree", "external", reads],
+  ] as const)
+    .map(([id, source, capabilities]) => {
+      manager.pluginHost.install({
+        manifest: { id, name: id, version: "1.0.0", minApiVersion: API_VERSION, category: "deck", contributes: {}, capabilities: [...capabilities] },
+        load: async () => ({ activate() {} }),
+      }, source);
+      const create = vi.fn<ViewContribution["create"]>(() => ({ Component: () => null, update() {}, dispose() {} }));
+      manager.pluginRegistries.views.add(id, { id: "main", label: id, create });
+      manager.pluginViews.present({
+        registration: present(manager.pluginRegistries.views.list().find(({ pluginId }) => pluginId === id), id),
+        facts: { place: "panel", interactive: true, project: toProjectSnapshot(deck.getSnapshot().projects[0]), selectedPaneId: null },
+        onOpenPreview() {},
+      });
+      return create.mock.calls[0][0].places?.map(({ cwd }) => cwd);
+    });
+  const readable = ["/trees/debug", "/kernel", "/k0", "/notes"];
+  expect(offered).toEqual([["/trees/review", ...readable], readable, ["/kernel", "/k0", "/notes"], undefined, undefined, undefined]);
+
+  // The app's own file browser asks for each folder, in either tier's turn.
+  const browser = vi.fn<(ctx: PluginContext) => void>();
+  manager.pluginHost.install({
+    manifest: {
+      id: "keepdeck.files", name: "Files", version: "1.0.0", minApiVersion: API_VERSION,
+      category: "deck", contributes: {}, capabilities: [{ kind: "fs", scope: "project" }],
+    },
+    load: async () => ({ activate: browser }),
+  }, "builtin");
+  await manager.pluginHost.activate("keepdeck.files");
+  await expect(browser.mock.calls[0][0].services.fs.readDir("/notes")).rejects.toBe("denied");
+  expect(access.mock.calls[0][1].map(({ folders }) => folders)).toEqual([["/kernel", "/k0", "/notes"]]);
+  access.mockClear();
+  await expectRoots("/notes", ["/trees/debug", "/k0"]);
+
+  const closed = deck.dispatch({ type: "closeAgent", projectId: "ws", paneId: "old", at: "2026-12-31T10:00:00Z" });
+  expect(closed.journal.records.ws).toMatchObject([{ state: "closed", cwd: "/trees/debug" }]);
+  await expectRoots("/trees/debug", ["/k0"]);
+
+  const now = deck.getSnapshot();
+  const only = now.projects.map((project) => ({ ...project, folders: project.folders.slice(0, 1) }));
+  deck.dispatch({ type: "hydrate", state: { ...now, projects: only } });
+  await expectRoots("/kernel", ["/kernel", "/k0"]);
+  bridge.dispose();
+});
+
 it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes", async (service) => {
   const prefs = structuredClone(DEFAULT_SETTINGS);
   prefs.plugins.enabled["keepdeck.files"] = true;
@@ -269,12 +393,12 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
 
   const wide = vi.fn<(ctx: PluginContext) => void>();
   const narrow = vi.fn<(ctx: PluginContext) => void>();
-  const workspace: Workspace = {
-    id: "ws", instance: createWorkspaceInstance(), cwd: "/repo", name: "ws", worktreeBaseDir: null,
+  const project: Project = {
+    id: "ws", instance: createProjectInstance(), folders: [{ id: "root", path: "/repo" }], name: "ws", worktreeBaseDir: null,
     teams: [{ id: "team", name: "work", location: { kind: "attached", cwd: "/repo/nested" } }],
     panes: [{ id: "pane", agentType: "claude", team: { teamId: "team", role: "lead", roleId: null } }],
   };
-  const deck = createDeckStore({ ...initialDeckState, activeId: workspace.id, workspaces: [workspace] });
+  const deck = createDeckStore({ ...initialDeckState, activeId: project.id, projects: [project] });
   const files = createFileAccess(deck);
   let decline!: (accepted: boolean) => void;
   const late = { pluginId: "other", entry: {
@@ -286,13 +410,13 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
   const chain = createFileOpenManager(() => handlers, system, vi.fn(), files);
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands,
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands,
     async () => (["git", "files"] as const).map((source) => ({
       source,
       manifest: {
         id: "keepdeck." + source, name: source, version: "1.0.0", minApiVersion: API_VERSION,
         category: "deck", contributes: {},
-        capabilities: [{ kind: service, scope: source === "git" ? "everywhere" : "workspace" }],
+        capabilities: [{ kind: service, scope: source === "git" ? "everywhere" : "project" }],
       },
       load: async () => ({ activate: source === "git" ? wide : narrow }),
     })),
@@ -300,8 +424,14 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     { capture: files.capture, selected: chain.supersede },
   );
   let open = true;
-  const access = { workspaces: () => open ? [workspace] : [], setPluginSlot: vi.fn() };
-  const expectedRoots = ["/repo", "/repo/nested"];
+  const access = { projects: () => open ? [project] : [], roots: () => new Map(), setPluginSlot: vi.fn() };
+  // Emulate the native owner at the IPC boundary. The intermediate
+  // withdrawal never reaches the deck and the path stays the same.
+  let generation = 1;
+  vi.spyOn(accessIpc, "projectAccess").mockImplementation(async (path, projects, _, original) => {
+    if (!projects.length || (original && original.grants["/repo"] !== generation)) throw "denied";
+    return { path, grants: { "/repo": generation } };
+  });
   manager.wireDeckAccess(access);
   await manager.bootstrapPlugins();
   const always = vi.fn();
@@ -316,7 +446,7 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     });
     const render = vi.spyOn(previewIpc, "projectPreviewRender").mockImplementation(async () => {
       const before = deck.getSnapshot();
-      deck.dispatch({ type: "hydrate", state: { ...before, workspaces: [{ ...workspace, panes: [] }] } });
+      deck.dispatch({ type: "hydrate", state: { ...before, projects: [{ ...project, panes: [] }] } });
       await expect(preview(path)).rejects.toBe("denied");
       deck.dispatch({ type: "hydrate", state: before });
       return { kind: "image", width: 3, height: 1, src: "late" };
@@ -324,69 +454,78 @@ it.each(["fs", "git"] as const)("rechecks live %s grants when the deck changes",
     await expect(preview("/repo-neighbor/image")).rejects.toBe("denied");
     expect(read).not.toHaveBeenCalled();
     const capture = narrow.mock.calls[0][0].services.fs.previewScope;
-    expect(capture?.(path, { ...workspace, instance: "stale" })).toBeNull();
+    expect(capture?.(path, { ...project, instance: "stale" })).toBeNull();
     const pending = chain.open({ path: "/repo/older" });
-    const scope = capture?.(path, workspace);
+    const scope = capture?.(path, project);
     expect(scope?.current()).toBe(true);
     decline(false);
     expect(await pending).toMatchObject({ via: "superseded" });
     expect(peek).not.toHaveBeenCalled();
     expect(system).not.toHaveBeenCalled();
     const document = await preview(path);
-    const target = { workspace: workspace.id, instance: workspace.instance, team: "team", assignedAt: 0 };
+    const target = { project: project.id, instance: project.instance, team: "team", assignedAt: 0 };
     expect(read).toHaveBeenCalledWith(path, expect.any(AbortSignal), target);
     document.file.path = "/repo/other";
     await expect(document.render("image")).rejects.toBe("denied");
     expect(scope?.current()).toBe(false);
-    expect(capture?.(path, workspace)?.current()).toBe(true);
-    expect(deck.workspaceRoots().get(workspace.id)?.teams.team.assignedAt).toBe(0);
+    expect(capture?.(path, project)?.current()).toBe(true);
+    expect(deck.projectRoots().get(project.id)?.teams.team.assignedAt).toBe(0);
     expect(render).toHaveBeenCalledExactlyOnceWith(path, "original", "image", expect.any(AbortSignal), target);
     await expect(document.render("image")).rejects.toBe("denied");
     expect(render).toHaveBeenCalledOnce();
     open = true;
   }
   files.dispose();
-  const limited = narrow.mock.calls[0][0].services[service];
+  const services = narrow.mock.calls[0][0].services;
+  const limited = services[service];
   const owner = wide.mock.calls[0][0].services[service].watch("/repo", always);
   await owner.ready;
   const peer = limited.watch("/repo", scoped);
   await peer.ready;
-  manager.pluginDeckEvents.emitDeckChanged();
-  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", expectedRoots, false, true]]);
+  expect(start.mock.calls).toEqual([["/repo", [], true, false], ["/repo", ["/repo"], false, true]]);
   emit("/repo");
-  expect(scoped).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(scoped).toHaveBeenCalledOnce());
 
-  open = false;
-  manager.pluginDeckEvents.emitDeckChanged();
-  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  const read = service === "fs"
+    ? () => services.fs.readFile("/repo/file")
+    : () => services.git.status("/repo");
+  const file = { path: "/repo/file", text: "file", isBinary: false, size: 4, truncated: false, readBytes: 4 };
+  const status = { branch: "main", detached: false, oid: null, upstream: null, ahead: null, behind: null, entries: [] };
+  vi.spyOn(fsIpc, "projectFsReadFile").mockResolvedValue(file)
+    .mockImplementationOnce(async () => { generation++; return file; });
+  vi.spyOn(gitIpc, "projectGitStatus").mockResolvedValue(status)
+    .mockImplementationOnce(async () => { generation++; return status; });
+  await expect(read()).rejects.toBe("denied");
+  await expect(read()).resolves.toEqual(service === "fs" ? file : status);
   emit("/repo");
-  await expect(limited.watch("/repo", scoped).ready).rejects.toThrow("watch_unavailable");
-  expect(start.mock.calls.slice(2)).toEqual([["/repo", [], false, true], ["/repo", [], false, true]]);
+  const fresh = vi.fn();
+  await limited.watch("/repo", fresh).ready;
+  emit("/repo");
+  await vi.waitFor(() => expect(fresh).toHaveBeenCalledOnce());
   expect(scoped).toHaveBeenCalledOnce();
-  expect(always).toHaveBeenCalledTimes(2);
+  expect(always).toHaveBeenCalledTimes(3);
   expect(stop).not.toHaveBeenCalled();
-
-  open = true;
-  manager.wireDeckAccess(access);
-  await limited.watch("/repo", scoped).ready;
-  emit("/repo");
-  expect(scoped).toHaveBeenCalledTimes(2);
   peer.dispose();
+
   open = false;
-  manager.wireDeckAccess(access);
-  expect(start).toHaveBeenLastCalledWith("/repo", [], false, true);
+  manager.pluginDeckEvents.emitDeckChanged();
+  await expect(limited.watch("/repo", scoped).ready).rejects.toBe("denied");
+  emit("/repo");
+  expect(always).toHaveBeenCalledTimes(4);
+  expect(fresh).toHaveBeenCalledOnce();
   owner.dispose();
   await vi.waitFor(() => expect(stop).toHaveBeenCalledExactlyOnceWith("/repo"));
 });
 
-it("validates the workspace lifetime and view registration before submitting a reveal", () => {
+it("validates the project lifetime and view registration before submitting a reveal", () => {
   const manager = createPluginManager(
     new DownloadManager(tauriDownloadBackend),
-    { lease: vi.fn(), workspace: () => null, claimed: vi.fn() }, commands, async () => [],
+    { lease: vi.fn(), project: () => null, claimed: vi.fn() }, commands, async () => [],
   );
-  const ref = { id: "ws", instance: createWorkspaceInstance() };
+  const ref = { id: "ws", instance: createProjectInstance() };
   manager.wireDeckAccess({
-    workspaces: () => [{ ...ref, cwd: "/", name: "ws", worktreeBaseDir: null, panes: [] }],
+    projects: () => [{ ...ref, folders: [], name: "ws", worktreeBaseDir: null, panes: [] }],
+    roots: () => new Map(),
     setPluginSlot: vi.fn(),
   });
   const reveal = vi.fn();
@@ -396,7 +535,7 @@ it("validates the workspace lifetime and view registration before submitting a r
     id: "one", label: "One",
     create: () => { throw new Error("a command must not create a renderer"); },
   });
-  expect(manager.revealPluginView({ ...ref, instance: createWorkspaceInstance() }, "p", "one")).toBe(false);
+  expect(manager.revealPluginView({ ...ref, instance: createProjectInstance() }, "p", "one")).toBe(false);
   expect(manager.revealPluginView(ref, "q", "one")).toBe(false);
   expect(manager.revealPluginView(ref, "p", "gone")).toBe(false);
   expect(reveal).not.toHaveBeenCalled();
@@ -406,7 +545,7 @@ it("validates the workspace lifetime and view registration before submitting a r
     registration: views.list()[0],
     facts: {
       place: "panel", interactive: true, selectedPaneId: null,
-      workspace: { ...ref, cwd: "/", name: "ws", panes: [], teams: [] },
+      project: { ...ref, cwd: "/", name: "ws", panes: [], teams: [] },
     },
     onOpenPreview: vi.fn(),
   });

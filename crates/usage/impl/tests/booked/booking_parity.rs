@@ -21,7 +21,7 @@ use keepdeck_usage_0_38_9::pricing::{Price, PriceRow, Rates, Tier};
 use keepdeck_usage_0_38_9::{self as older, UsageStore};
 use rusqlite::Connection;
 use serde_json::json;
-use crate::support::rows::{lines_of_calls, rows};
+use crate::support::rows::{as_now_text, as_then_place, lines_of_calls, rows};
 use crate::support::{place, App};
 
 const MINUTE: f64 = 60_000.0;
@@ -160,7 +160,7 @@ fn drawn(draw: &mut Draw, now: f64) -> (Batch, f64) {
 /// The batch as 0.38.9 reads it. All its numbers are whole.
 fn sent(batch: &Batch, first_seen: f64) -> older::CallBatch {
     let batch = json!({
-        "agent": batch.agent, "sessionId": batch.session, "firstSeen": first_seen, "place": batch.place, "calls": batch.calls
+        "agent": batch.agent, "sessionId": batch.session, "firstSeen": first_seen, "place": as_then_place(&batch.place), "calls": batch.calls
     });
     serde_json::from_value(batch).expect("a batch the release reads")
 }
@@ -225,6 +225,10 @@ fn same_figures(older: &[older::LedgerRow], ours: &[older::LedgerRow], but: &BTr
 /// store may be somebody's own. What the sessions of `but` booked is left out.
 fn same_rows(older: &Path, ours: &Path, but: &BTreeSet<String>) {
     let (mut older, mut ours) = (stored(older), stored(ours));
+    // The release's store is never brought over: its places keep its keys.
+    for row in older.get_mut("bucket").expect("a table of the dump") {
+        *row = as_now_text(row);
+    }
     for (table, rows) in older.iter_mut().chain(&mut ours) {
         // What stands ahead of the session in a row.
         let ahead = match *table {

@@ -1,9 +1,9 @@
-/** Pure hit-test geometry for drag-reordering the workspace strip — mirrors
+/** Pure hit-test geometry for drag-reordering the project strip — mirrors
  * the pane hit-test of `presentation/stage/dropZones.ts`. The DOM read
  * feeding it lives in `ui/stripDnd.ts`, exactly as `app/dragDrop.ts` feeds
  * the pane hit-test, so this module needs no DOM to test. */
 
-import type { WorkspacePlace } from "./workspaces";
+import type { ProjectPlace } from "./projects";
 
 export interface MarkRect {
   id: string;
@@ -36,7 +36,7 @@ export function dropPlace(
   order: readonly string[],
   draggedId: string,
   overId: string,
-): WorkspacePlace | null {
+): ProjectPlace | null {
   const from = order.indexOf(draggedId);
   const over = order.indexOf(overId);
   if (from < 0 || over < 0 || from === over) return null;

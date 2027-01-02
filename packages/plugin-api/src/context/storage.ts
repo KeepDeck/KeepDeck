@@ -1,4 +1,4 @@
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 
 /**
  * Plugin persistence, namespaced by plugin id at both scopes. Async by
@@ -6,27 +6,27 @@ import type { WorkspaceRef } from "./snapshots.ts";
  * the API must survive the move to the RPC boundary unchanged.
  */
 export interface PluginStorage {
-  /** Per-workspace slot, persisted with the deck — dies with the workspace,
+  /** Per-project slot, persisted with the deck — dies with the project,
    * survives restarts. The lifetime ref prevents a delayed operation from
    * attaching to a replacement that reused the same public id. */
-  workspace(workspace: WorkspaceRef): PluginKV;
+  project(project: ProjectRef): PluginKV;
   /** App-global store in the host's data dir — survives plugin reinstalls
    * (data never lives in the plugin's install folder). */
   readonly global: PluginKV;
 }
 
 /**
- * A private directory for this plugin and one workspace, outside
+ * A private directory for this plugin and one project, outside
  * every repository, so nothing in it needs a git exclude. Made on the first
  * `dir()` call, never at activation; the plugin may write inside it through
  * `services.fsWrite` without declaring a write capability, and nowhere else
- * on its strength. It goes with the workspace. Ask each time rather than
+ * on its strength. It goes with the project. Ask each time rather than
  * keeping the path: the host's home may move between launches.
  */
-export interface PluginWorkspaces {
-  /** The directory, created when missing. Rejects a workspace the deck no
+export interface PluginProjects {
+  /** The directory, created when missing. Rejects a project the deck no
    * longer holds. */
-  dir(workspace: WorkspaceRef): Promise<string>;
+  dir(project: ProjectRef): Promise<string>;
 }
 
 export interface PluginKV {

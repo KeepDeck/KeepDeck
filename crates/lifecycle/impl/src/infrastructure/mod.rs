@@ -8,3 +8,4 @@ mod journal;
 pub mod machine;
 pub mod memberships;
 pub mod requester;
+pub mod session_history;

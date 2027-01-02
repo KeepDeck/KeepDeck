@@ -4,7 +4,7 @@ import { fetchAppInfo, pathsAreImages } from "../../ipc/app";
 import type { Heard } from "../../ipc/generated/lifecycle/Heard";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import type { Versioned } from "../../ipc/generated/lifecycle/Versioned";
-import type { WorkspaceFacts } from "../../ipc/generated/lifecycle/WorkspaceFacts";
+import type { ProjectFacts } from "../../ipc/generated/lifecycle/ProjectFacts";
 import type { NotDriven } from "../../ipc/generated/pty/NotDriven";
 import { askLease, bootHandshake, claimsOn, reportDeckSaved, sendStartFacts, subscribeLifecycle } from "../../ipc/lifecycle";
 import { connectDeck, loadDeckState, quarantineDeckState, saveDeckState } from "../../ipc/state";
@@ -23,10 +23,11 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   const snapshots = (heard: Heard[]): Versioned[] => heard.flatMap((message) => (message.kind === "snapshot" ? [message.versioned] : []));
 
-  const workspace = (cwd: string): WorkspaceFacts => ({
+  const project = (cwd: string): ProjectFacts => ({
     id: "ws-1",
     name: "ws",
-    cwd,
+    mark: null,
+    folders: [{ id: "root", path: cwd }],
     worktreeBase: null,
     archived: false,
     archiving: false,
@@ -36,7 +37,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   /** The page's first facts of its panes: its catalog not read yet, so the
    * machine starts nothing of its own. */
-  const STARTS: StartFacts = { seq: 1, deckRev: 0, active: "ws-1", catalogReady: false, contextReady: false, workspaces: {}, panes: {} };
+  const STARTS: StartFacts = { seq: 1, deckRev: 0, active: "ws-1", catalogReady: false, contextReady: false, projects: {}, panes: {} };
 
   it("answers a command the page calls by its name", async () => {
     expect(await fetchAppInfo()).toMatchObject({ name: "KeepDeck" });
@@ -65,7 +66,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
     await subscribeLifecycle((message) => heard.push(message));
     await host().until("the first snapshot", () => snapshots(heard).length > 0);
     expect(snapshots(heard)[0]?.snapshot.open).toBe(false);
-    await bootHandshake(page, { workspaces: [workspace(host().work)] }, "loaded", STARTS);
+    await bootHandshake(page, { projects: [project(host().work)] }, "loaded", STARTS);
     await host().until("the barrier down", () => snapshots(heard).some(({ snapshot }) => snapshot.open));
     const versions = snapshots(heard).map(({ version }) => version);
     expect(versions).toEqual([...versions].sort((a, b) => a - b));
@@ -74,7 +75,7 @@ describe("the host harness — the page's IPC against the app itself", () => {
 
   it("rejects delayed deck writes and facts after a page takes over the same machine", async () => {
     const a = await connectDeck();
-    const deck = { workspaces: [workspace(host().work)] };
+    const deck = { projects: [project(host().work)] };
     await bootHandshake(a.page, deck, "loaded", { ...STARTS, seq: 80, deckRev: 80 });
     await saveDeckState("first", a.page, 80, []);
     const held = host().hold({ request: "deck_state_save" });
@@ -123,11 +124,11 @@ describe("the host harness — the page's IPC against the app itself", () => {
   it("starts a real process on the machine's lease, and the page's registry hears it speak and end", async () => {
     const { page } = await connectDeck();
     await subscribeLifecycle(() => {});
-    await bootHandshake(page, { workspaces: [workspace(host().work)] }, "loaded", STARTS);
+    await bootHandshake(page, { projects: [project(host().work)] }, "loaded", STARTS);
     // A pane's process is let in by the machine's own start: a plugin's is
     // leased at the door.
-    const owner = { kind: "plugin", plugin: "host-harness", workspace: "ws-1" } as const;
-    const lease = await askLease({ kind: "launch", workspace: "ws-1", owner, dir: host().work });
+    const owner = { kind: "plugin", plugin: "host-harness", project: "ws-1" } as const;
+    const lease = await askLease({ kind: "launch", project: "ws-1", owner, dir: host().work });
     if (lease.kind !== "answered" || lease.answer.kind !== "leased") throw new Error(`no lease: ${JSON.stringify(lease)}`);
     const registry = createPtyManager(openSession);
     let spoke = false;

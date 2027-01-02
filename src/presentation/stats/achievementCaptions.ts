@@ -131,7 +131,7 @@ const METRIC_SPECS: Record<UsageMetric, MetricSpec> = {
   streakDays: countSpec((t) => `${t} active days in a row`),
   providers: countSpec((t) => `${t} providers used`),
   models: countSpec((t) => `${t} models used`),
-  workspaces: countSpec((t) => `${t} workspaces used`),
+  projects: countSpec((t) => `${t} projects used`),
 };
 
 /** The requirement line under a badge title. Accepts anything carrying a

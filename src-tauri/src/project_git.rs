@@ -691,7 +691,7 @@ fn arm_watch(
     }
 }
 
-/// Stop watching a repo (tab switched away, workspace closed). An unknown path
+/// Stop watching a repo (tab switched away, project closed). An unknown path
 /// is a no-op.
 #[tauri::command]
 pub fn project_git_unwatch(watchers: State<ProjectGitWatchers>, path: String) {
@@ -818,14 +818,14 @@ mod tests {
 
     #[test]
     fn project_errors_hide_missing_paths_and_symlink_escapes_across_reads_and_watch() {
-        let workspace = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
         git(outside.path(), &["init", "-q", "-b", "main"]);
-        let link = workspace.path().join("private-link");
+        let link = project.path().join("private-link");
         std::os::unix::fs::symlink(outside.path(), &link).unwrap();
-        let allowed = roots(workspace.path());
+        let allowed = roots(project.path());
         let registry = fswatch::WatchRegistry::default();
-        for target in [link, workspace.path().join("private-missing")] {
+        for target in [link, project.path().join("private-missing")] {
             let path = target.to_string_lossy().into_owned();
             let request = DiffRequest {
                 file: "a".into(),
@@ -945,7 +945,7 @@ mod tests {
     fn empty_roots_authorize_nothing() {
         let repo = init_repo();
         let err = project_git_status(repo.to_string_lossy().into_owned(), vec![], false)
-            .expect_err("empty workspace roots must refuse");
+            .expect_err("empty project roots must refuse");
         assert_eq!(err, "git_path_unavailable");
         fs::remove_dir_all(&repo).ok();
     }

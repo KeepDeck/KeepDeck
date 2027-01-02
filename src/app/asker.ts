@@ -6,7 +6,7 @@
  * Rust — never the page's.
  */
 import type { CommandSource } from "../domain/commands";
-import { findWorkspaceOfPane, teamOfPane, type Pane, type Team, type Workspace } from "../domain/deck";
+import { findProjectOfPane, teamOfPane, type Pane, type Team, type Project } from "../domain/deck";
 import { seatOf } from "../domain/mail";
 import type { Asker } from "../ipc/generated/shell/Asker";
 
@@ -21,9 +21,9 @@ export function agentAsker(pane: Pane, team: Team): Asker {
  * acts for the person who installed it — or the agent in the pane an
  * outside call came from; null for an outside call no pane on the deck
  * holds. */
-export function commandAsker(source: CommandSource, workspaces: readonly Workspace[]): Asker | null {
+export function commandAsker(source: CommandSource, projects: readonly Project[]): Asker | null {
   if (source.kind === "plugin") return { kind: "user" };
-  const workspace = findWorkspaceOfPane(workspaces, source.pane.id);
-  const pane = workspace?.panes.find((candidate) => candidate.id === source.pane.id);
-  return workspace && pane ? agentAsker(pane, teamOfPane(workspace, pane)) : null;
+  const project = findProjectOfPane(projects, source.pane.id);
+  const pane = project?.panes.find((candidate) => candidate.id === source.pane.id);
+  return project && pane ? agentAsker(pane, teamOfPane(project, pane)) : null;
 }

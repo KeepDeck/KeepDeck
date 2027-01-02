@@ -1,5 +1,5 @@
 /* The inline-rename field (ui/RenameInput.tsx) — ONE look for every
-   surface that renames something in place: the workspace crumb, a pane's
+   surface that renames something in place: the project crumb, a pane's
    title, a team card's name. It was three copies, and they drifted: a
    canvas hole on one, a tile on another, two radii, one without a focus
    state. Each site keeps only its size and place (its own class). */

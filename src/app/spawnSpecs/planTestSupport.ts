@@ -14,12 +14,12 @@ import type {
   AgentContribution,
   Disposable,
   SpawnSkillsInput,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { EMPTY_SPAWN_CONTEXT, type SpawnPlan } from "./plans";
-import { paneExecutionCwd, type Team, type Workspace } from "../../domain/deck";
+import { paneExecutionCwd, type Team, type Project } from "../../domain/deck";
 import { seatOnRoot, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import type { InstalledPlugin } from "../../plugins/model/installed";
 import {
   createContributionRegistries,
@@ -145,7 +145,7 @@ export const ctx = {
   bridgeSocket: "/bridge/a1b2c",
   paneBridgeDir: (paneId: string) => Promise.resolve(`/bridge/run-1/${paneId}`),
 };
-export const W1: WorkspaceRef = { id: "ws-1", instance: "workspace-instance-1" };
+export const W1: ProjectRef = { id: "ws-1", instance: "project-instance-1" };
 
 /** A claude-shaped agent: reporter args on spawn, --resume on resume. */
 export const adopting: AgentContribution = {
@@ -162,14 +162,14 @@ export const adopting: AgentContribution = {
   },
 };
 
-/** One workspace on /repo holding `teams`; a pane that names no seat sits
+/** One project on /repo holding `teams`; a pane that names no seat sits
  * on its root team (`seatOnRoot`). */
-export const ws = (panes: SeatedPane[], teams?: Team[]): Workspace[] => [
+export const project = (panes: SeatedPane[], teams?: Team[]): Project[] => [
   seatOnRoot({
     id: "ws-1",
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name: "ws",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     ...(teams && { teams }),
     panes,
@@ -186,17 +186,17 @@ export const settle = async () => {
  * pane's folder is known. */
 export async function buildFreshPlans(
   access: SpawnPluginAccess,
-  workspaces: Workspace[],
+  projects: Project[],
   context: SpawnPlanContext,
   asks: Pick<PaneSpawnFacts, "stagedSkills" | "mcpAccess" | "armCwd">,
 ): Promise<void> {
   let op = 0;
-  for (const workspace of workspaces) {
-    for (const pane of workspace.panes) {
-      const cwd = paneExecutionCwd(workspace, pane);
+  for (const project of projects) {
+    for (const pane of project.panes) {
+      const cwd = paneExecutionCwd(project, pane);
       if (cwd === null) continue;
       op += 1;
-      await buildStartPlan(access, pane.agentType, paneSpawnFacts(workspace, pane, cwd, asks), context, null, null, { op, index: 0 }, () => true);
+      await buildStartPlan(access, pane.agentType, paneSpawnFacts(project, pane, cwd, asks), context, null, null, { op, index: 0 }, () => true);
     }
   }
 }
@@ -220,11 +220,11 @@ export function planHarness() {
     },
     /** Build every pane's plan fresh, as the machine asks for a start,
      * and collect what landed in the cache. */
-    async mount(workspaces: Workspace[], context: typeof ctx = ctx) {
-      await buildFreshPlans(plugins, workspaces, context, { stagedSkills, mcpAccess, armCwd });
+    async mount(projects: Project[], context: typeof ctx = ctx) {
+      await buildFreshPlans(plugins, projects, context, { stagedSkills, mcpAccess, armCwd });
       harness.seen = {};
-      for (const workspace of workspaces) {
-        for (const pane of workspace.panes) {
+      for (const project of projects) {
+        for (const pane of project.panes) {
           const spec = peekPaneSpawnSpec(pane.id);
           if (spec) harness.seen[pane.id] = spec;
         }

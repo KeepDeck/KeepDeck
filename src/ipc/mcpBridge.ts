@@ -27,7 +27,7 @@ export function onMcpRequest(
 export interface ReviewSeat {
   pane: string;
   session: number;
-  workspace: string;
+  project: string;
   instance: string;
   team: string;
   assignment: string;

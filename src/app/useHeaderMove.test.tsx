@@ -14,7 +14,7 @@ import { createStageGesture, type StageGesture } from "./stageGesture";
 import { GESTURE_TEAM as ASK, trackDoor, zonesDoor, type ZonesDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 import { cancelDragOnDeck } from "./deckDragCancel";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import type { ZonesAsk } from "../ipc/generated/arrangement/ZonesAsk";
 import type { AskAnswer } from "../ipc/arrangement";
 import type { StageArea } from "../ipc/generated/terminal/StageArea";
@@ -156,9 +156,9 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     focus = createPaneInputFocusController();
     deck = createDeckStore(
       deckState({
-        workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"])],
+        projects: [teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"])],
         activeId: "ws-1",
-        viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-3" } },
+        viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-3" } },
       }),
     );
     // The deck's own watch over the drag, as the app runs it.
@@ -171,9 +171,9 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       frame: () => Promise.reject(new Error("no frame is asked of a move")),
       zones: zones.door,
       stage: {
-        shape: (workspaceId, team, ask): Promise<ShapeResult> => {
-          shapes.push([workspaceId, team, ask]);
-          return writeShape(workspaceId, team, ask);
+        shape: (projectId, team, ask): Promise<ShapeResult> => {
+          shapes.push([projectId, team, ask]);
+          return writeShape(projectId, team, ask);
         },
       },
       measure,
@@ -408,8 +408,8 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     let writing: Promise<ShapeResult> | undefined;
     writeShape = (...args) => (writing = stage.shape(...args));
     const frame = () => {
-      const { workspaces, viewByWs } = deck.getSnapshot();
-      return queue.frames.of(workspaces[0], viewByWs["ws-1"]);
+      const { projects, viewByProject } = deck.getSnapshot();
+      return queue.frames.of(projects[0], viewByProject["ws-1"]);
     };
     try {
       await moved(AT_RIGHT);
@@ -423,7 +423,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       expect(focus.getSnapshot().version).toBe(0);
 
       if (target === "selection") {
-        act(() => void deck.dispatch({ type: "selectPane", wsId: "ws-1", paneId: "pane-2" }));
+        act(() => void deck.dispatch({ type: "selectPane", projectId: "ws-1", paneId: "pane-2" }));
       }
 
       let draft: HTMLInputElement | undefined;
@@ -446,7 +446,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
       });
 
       expect(present(frame(), "the frame after the move")).not.toBe(before);
-      expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe(target === "selection" ? "pane-2" : "pane-3");
+      expect(deck.getSnapshot().viewByProject["ws-1"]?.select).toBe(target === "selection" ? "pane-2" : "pane-3");
       expect(commit).not.toHaveBeenCalled();
       expect(focus.getSnapshot()).toEqual(target === "terminal"
         ? { paneId: "pane-3", version: 1 }
@@ -485,8 +485,8 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
     ["the window lost", () => window.dispatchEvent(new Event("blur"))],
     ["the window resized", () => window.dispatchEvent(new Event("resize"))],
     ["a context menu", () => window.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))],
-    ["another team in front", () => deck.dispatch({ type: "closeTeam", wsId: "ws-1" })],
-    ["the tile moved off the grid", () => deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-3" })],
+    ["another team in front", () => deck.dispatch({ type: "closeTeam", projectId: "ws-1" })],
+    ["the tile moved off the grid", () => deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-3" })],
   ])("is called off by %s: nothing asked, the picture, the hold and the chip gone", async (_, end) => {
     await moved(AT_RIGHT);
     act(() => void end());
@@ -500,7 +500,7 @@ describe("useHeaderMove — a tile moved by its header on the stage, through the
 
   it("goes on when the deck takes another tile off the grid", async () => {
     await moved(AT_RIGHT);
-    act(() => void deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" }));
+    act(() => void deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" }));
     expect(gesture.held()).toBe(true);
   });
 

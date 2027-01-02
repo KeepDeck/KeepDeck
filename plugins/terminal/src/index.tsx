@@ -12,7 +12,7 @@ const plugin: KeepDeckPlugin = {
     if (!sessions.spawnTerminal || !TerminalView) throw new Error("Terminal needs the host's terminal view");
     const manager = createShellManager(sessions.spawnTerminal.bind(sessions), ctx.log);
     dispose = manager.dispose;
-    ctx.events.onWorkspaceClosed(({ workspace }) => manager.closeWorkspace(workspace));
+    ctx.events.onProjectClosed(({ project }) => manager.closeProject(project));
     ctx.ui.registerView({
       id: "terminal",
       label: "Terminal",

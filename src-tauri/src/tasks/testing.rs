@@ -2,28 +2,28 @@
 //! and a board's first write as the page makes it.
 
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::ids::{AskId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AskId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::machine::{update, Event, Load, State};
-use keepdeck_lifecycle::domain::world::{DeckFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, TeamAtFacts, TeamFacts, ProjectFacts};
 use keepdeck_tasks::infrastructure::store::{BoardChange, ChangeSet, TaskWrite};
 
 /// The deck: `ws-a` with team-1 and team-2, `ws-b` with team-x.
 pub fn deck() -> DeckFacts {
-    let workspace = |id: &str, teams: &[&str]| WorkspaceFacts {
-        id: WorkspaceId(id.into()),
+    let project = |id: &str, teams: &[&str]| ProjectFacts {
+        mark: None,
+        id: ProjectId(id.into()),
         name: id.into(),
-        cwd: Dir::new(&format!("/{id}")),
+        folders: vec![crate::lifecycle::testing::folder("root", &format!("/{id}"))],
         worktree_base: None,
         archived: false,
         archiving: false,
-        repo: None,
         teams: teams
             .iter()
-            .map(|team| TeamFacts { id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })
+            .map(|team| TeamFacts { common: None, id: TeamId((*team).into()), at: TeamAtFacts::Attached { cwd: Dir::new(&format!("/{id}/{team}")), branch: None } })
             .collect(),
         panes: vec![],
     };
-    DeckFacts { workspaces: vec![workspace("ws-a", &["team-1", "team-2"]), workspace("ws-b", &["team-x"])] }
+    DeckFacts { projects: vec![project("ws-a", &["team-1", "team-2"]), project("ws-b", &["team-x"])] }
 }
 
 /// The lifecycle past its handshake, the deck loaded whole.
@@ -32,8 +32,8 @@ pub fn booted() -> State {
     update(&started, Event::Handshake { ask: AskId(1), deck: deck(), load: Load::Loaded, starts: None }).state.expect("booted")
 }
 
-/// The first write of `workspace`'s board: one task, `task-1`, of `team`.
-pub fn new_board(request: &str, workspace: &str, team: Option<&str>) -> ChangeSet {
+/// The first write of `project`'s board: one task, `task-1`, of `team`.
+pub fn new_board(request: &str, project: &str, team: Option<&str>) -> ChangeSet {
     let task = TaskWrite {
         uid: format!("u-{request}"),
         board_pos: 0,
@@ -60,8 +60,8 @@ pub fn new_board(request: &str, workspace: &str, team: Option<&str>) -> ChangeSe
     ChangeSet {
         request_id: request.into(),
         board: BoardChange {
-            board: format!("b-{workspace}"),
-            workspace: workspace.into(),
+            board: format!("b-{project}"),
+            project: project.into(),
             expected_rev: 0,
             next_id: 2,
             tasks: vec![task],

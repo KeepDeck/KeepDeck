@@ -3,7 +3,8 @@
 //! owner answers; it is never withdrawn.
 
 use crate::domain::dir::Dir;
-use crate::domain::ids::{CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{CommandId, OpId, PaneId, PermitId, TeamId, ProjectId};
+use crate::domain::machine::history::ResumeStart;
 use crate::domain::machine::LaunchOwner;
 use crate::domain::journal::Discard;
 use crate::domain::model::{Draft, RunId, SessionKey, StartIdle, WakeOrigin};
@@ -34,14 +35,89 @@ pub enum Owner {
 /// Native command owners. All other owners answer from the active page.
 pub const CARRIED: &[Owner] = &[Owner::Boards];
 
+/// Which project folder a team's directory was verified through: the folder
+/// itself, or a checkout registered in its repository. Evidence for later
+/// checks, not a choice of place: without it the team keeps its directory,
+/// and nothing may be granted on its account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamSource {
+    pub folder_id: String,
+    /// Absent: the directory is the folder itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<super::doors::LinkedKey>,
+}
+
+/// The shape entries had while a team's target was one of several modes.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum EarlierTarget {
+    Main { folder_id: String },
+    Linked { folder_id: String, registration: super::doors::LinkedKey },
+    Legacy,
+}
+
+fn read_source<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<TeamSource>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Kept {
+        Earlier(EarlierTarget),
+        Source(TeamSource),
+    }
+    Ok(match Option::<Kept>::deserialize(from)? {
+        None | Some(Kept::Earlier(EarlierTarget::Legacy)) => None,
+        Some(Kept::Earlier(EarlierTarget::Main { folder_id })) => Some(TeamSource { folder_id, registration: None }),
+        Some(Kept::Earlier(EarlierTarget::Linked { folder_id, registration })) => {
+            Some(TeamSource { folder_id, registration: Some(registration) })
+        }
+        Some(Kept::Source(source)) => Some(source),
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export, export_to = "lifecycle/")]
+pub struct TeamDestination {
+    pub cwd: Dir,
+    pub branch: Option<String>,
+    #[serde(alias = "target", deserialize_with = "read_source")]
+    pub source: Option<TeamSource>,
+}
+
 /// Where a team row says it runs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum TeamPlace {
-    Attached { cwd: Dir, branch: Option<String> },
+    Checking {
+        #[serde(rename = "folderId")]
+        folder_id: String,
+        instance: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        attach: Option<Box<super::world::ProjectFolder>>,
+        replay: Option<Box<TeamDestination>>,
+    },
+    Attached {
+        cwd: Dir,
+        branch: Option<String>,
+        /// The project folder it was chosen by. Older entries name none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        source: Option<TeamSource>,
+    },
     /// Its worktree is being created by the ticket of `op`.
-    Provisioning { op: OpId, path: Dir, branch: String, base: Option<String> },
+    Provisioning {
+        op: OpId,
+        /// The folder its repository was chosen by. Older entries name none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        repo: Option<Dir>,
+        path: Dir,
+        branch: String,
+        base: Option<String>,
+    },
 }
 
 /// A pane added with its team.
@@ -56,17 +132,33 @@ pub struct Member {
 }
 
 /// The pane a start's step is for, as the facts it was read from name it.
-/// The owner acts only on that pane: of that instance of its workspace,
+/// The owner acts only on that pane: of that instance of its project,
 /// with its inputs as they were — what moved since is not this step's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub struct StartTarget {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     pub pane: PaneId,
     pub run: RunId,
     pub input: u32,
+}
+
+/// Compare the stopped pane and its team to the ones whose new directory
+/// was probed. The old conversation must already be saved at its own start.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct FreshStart {
+    pub target: StartTarget,
+    pub team: TeamId,
+    pub assignment_uuid: Option<String>,
+    pub expected: StartIdle,
+    pub conversation: Option<SessionKey>,
+    pub from: Dir,
+    pub cwd: Dir,
+    pub branch: Option<String>,
 }
 
 /// A change of a pane's idle marker a start asks of the deck.
@@ -118,38 +210,98 @@ fn is_false(value: &bool) -> bool {
     !value
 }
 
+/// One complete project.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct ProjectDraft {
+    pub name: String,
+    pub worktree_base_dir: Option<Dir>,
+    pub folders: Vec<crate::domain::world::ProjectFolder>,
+}
+
 /// One command, by its owner.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
 pub enum Cmd {
     // ------------------------------------------------------------ the deck
-    AddWorkspace { workspace: WorkspaceId, draft: Draft },
+    AddProject { project: ProjectId, draft: ProjectDraft },
+    AddFolder {
+        project: ProjectId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder: Box<crate::domain::world::ProjectFolder>,
+    },
+    /// The deck must obtain a fresh check for this command before writing.
+    ChangeFolder {
+        project: ProjectId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder_id: String,
+        target: Vec<crate::domain::world::ProjectFolder>,
+        /// Every team that runs in the folder itself, to follow it when it
+        /// was only moved. None: another folder takes its place.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        moved_teams: Option<Vec<TeamId>>,
+    },
+    DetachFolder {
+        project: ProjectId,
+        instance: Option<String>,
+        expected: Vec<crate::domain::world::ProjectFolder>,
+        folder_id: String,
+    },
+    ApplyProjectEdit {
+        project: ProjectId,
+        /// Only a replay on a replacement page has no instance.
+        instance: Option<String>,
+        expected: Box<crate::domain::model::ProjectSettings>,
+        target: Box<crate::domain::model::ProjectSettings>,
+    },
     /// A new team with its first members — applied whole or not at all.
-    AddTeam { workspace: WorkspaceId, team: TeamId, draft: Draft, place: TeamPlace, members: Vec<Member> },
+    AddTeam { project: ProjectId, team: TeamId, draft: Draft, place: TeamPlace, members: Vec<Member> },
+    /// Only the team's destination changes. Its members retain their starts.
+    ChangeTeamTarget {
+        project: ProjectId, team: TeamId, place: TeamPlace,
+        previous: Box<super::machine::queries::PreviousTeamTarget>,
+    },
+    /// The team's next target becomes the worktree made for it, if the deck
+    /// still holds `from`. Members retain their starts.
+    MoveTeam { project: ProjectId, team: TeamId, from: Box<TeamDestination>, to: Box<TeamDestination> },
     /// A failed creation is tried again: the card shows it creating.
-    RetryTeam { workspace: WorkspaceId, team: TeamId },
+    RetryTeam { project: ProjectId, team: TeamId },
     /// The team's worktree is there: it runs from now on.
-    SettleTeam { workspace: WorkspaceId, team: TeamId, cwd: Dir, branch: Option<String> },
+    SettleTeam {
+        project: ProjectId,
+        team: TeamId,
+        cwd: Dir,
+        branch: Option<String>,
+        /// The project folder the new worktree belongs to, once proven.
+        #[serde(default, alias = "target", deserialize_with = "read_source", skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        source: Option<TeamSource>,
+    },
     /// The team's creation failed; its card offers Retry.
-    FailTeam { workspace: WorkspaceId, team: TeamId, reason: String },
+    FailTeam { project: ProjectId, team: TeamId, reason: String },
     /// A new pane. The applicator asks the role rule and the session check
     /// in the same step, and answers «rejected» with their kind.
     AddPane {
-        workspace: WorkspaceId, team: TeamId, pane: PaneId, draft: Draft,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        start: Option<Box<ResumeStart>>,
+        project: ProjectId, team: TeamId, pane: PaneId, draft: Draft,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         assignment_uuid: Option<String>,
     },
-    /// A member moves to the workspace's root team — made by the deck under
-    /// the id `to` when `new_root` — and its old session is reset in the
+    /// A member moves to the team `to`, and its old session is reset in the
     /// same step. `role` is the person's pick on that team; none carries the
     /// member's own.
     MovePane {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         to: TeamId,
-        new_root: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         assignment_uuid: Option<String>,
@@ -158,55 +310,56 @@ pub enum Cmd {
     },
     /// Change the seat and clear its previous conversation in one write.
     AssignSeat {
-        workspace: WorkspaceId, pane: PaneId, assignment: crate::domain::model::Assignment,
+        project: ProjectId, pane: PaneId, assignment: crate::domain::model::Assignment,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         assignment_uuid: Option<String>,
     },
     /// Fill legacy memberships in one deck revision without replacing any existing identity.
     IdentifyAssignments { assignments: std::collections::BTreeMap<PaneId, String> },
-    RemovePane { workspace: WorkspaceId, pane: PaneId },
-    RemoveTeam { workspace: WorkspaceId, team: TeamId },
-    RemoveWorkspace { workspace: WorkspaceId },
+    RemovePane { project: ProjectId, pane: PaneId },
+    RemoveTeam { project: ProjectId, team: TeamId },
+    RemoveProject { project: ProjectId },
     /// Suspend the local agents in `panes` and park the remote clients in
-    /// `park` with the workspace. The agents on their servers keep running.
+    /// `park` with the project. The agents on their servers keep running.
     MarkArchived {
-        workspace: WorkspaceId,
+        project: ProjectId,
         panes: Vec<PaneId>,
         #[serde(default)]
         park: Vec<PaneId>,
     },
-    /// The archive is over: the workspace is put away, no longer being put
+    /// The archive is over: the project is put away, no longer being put
     /// away — and whether taking KeepDeck's files out of its folders is still
     /// owed, which a next launch tries again and settles again.
-    SettleArchive { workspace: WorkspaceId, disarm_owed: bool },
-    ClearArchived { workspace: WorkspaceId },
+    SettleArchive { project: ProjectId, disarm_owed: bool },
+    ClearArchived { project: ProjectId },
     /// An explicit stop keeps the pane and its conversation in place.
-    MarkStopped { workspace: WorkspaceId, instance: String, pane: PaneId },
+    MarkStopped { project: ProjectId, instance: String, pane: PaneId },
     /// `put_back`: a pane whose wake failed, put back down as it was — the
     /// date it was suspended at kept, its place among the chips unmoved.
     MarkSuspended {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         #[serde(default, skip_serializing_if = "is_false")]
         #[ts(as = "Option<bool>", optional)]
         put_back: bool,
     },
-    ClearSuspended { workspace: WorkspaceId, pane: PaneId },
+    ClearSuspended { project: ProjectId, pane: PaneId },
+    BeginFresh { change: Box<FreshStart> },
     /// A start's change of the target's idle marker — made only while the
     /// marker is still `expected`, and the conversation it clears still
     /// `conversation`: one changed since answers rejected.
     SetWake { target: StartTarget, edit: WakeEdit, expected: StartIdle, conversation: Option<SessionKey> },
     // ------------------------------------------------------------ the boards
     /// Legacy journal command. The board acknowledges it without deleting tasks.
-    DeleteTeamTasks { workspace: WorkspaceId, team: TeamId },
-    ForgetBoards { workspace: WorkspaceId },
+    DeleteTeamTasks { project: ProjectId, team: TeamId },
+    ForgetBoards { project: ProjectId },
     /// Legacy journal command. Membership facts now drive reconciliation.
     RetainTeams { teams: Vec<TeamId> },
     // ------------------------------------------------------------ mail
-    /// A closed pane's mail goes — every pane of a closed team or workspace
+    /// A closed pane's mail goes — every pane of a closed team or project
     /// is named, as its teardown captured them.
-    ForgetPaneMail { workspace: WorkspaceId, pane: PaneId },
+    ForgetPaneMail { project: ProjectId, pane: PaneId },
     /// Boot's reconciliation: the mail of panes no longer on the deck goes.
     RetainPanes { panes: Vec<PaneId> },
     // ------------------------------------------------------------ launch state
@@ -215,7 +368,7 @@ pub enum Cmd {
     /// slot still holds that launch — a recovery's, which a launch that took
     /// the slot since must not lose.
     Retire {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
@@ -261,7 +414,7 @@ pub enum Cmd {
     /// `in_place`: the pane stays and its process is replaced (a restart).
     /// `expected_open`: as for [`Cmd::Retire`].
     Release {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         in_place: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -277,7 +430,10 @@ pub enum Cmd {
     /// are each built from their own. An entry journaled before the draft
     /// rode here reads with none.
     PrepareResume {
-        workspace: WorkspaceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        start: Option<Box<ResumeStart>>,
+        project: ProjectId,
         pane: PaneId,
         source: SessionKey,
         #[serde(default)]
@@ -287,20 +443,20 @@ pub enum Cmd {
     DropBuild { op: OpId },
     /// Say whether the pane's launch is bound to its fork conversation — the
     /// binding the binding lane accepted.
-    ReportBinding { workspace: WorkspaceId, pane: PaneId, op: OpId },
+    ReportBinding { project: ProjectId, pane: PaneId, op: OpId },
     // ------------------------------------------------------------ the plugins
-    /// The workspace is forgotten and its plugins' sessions are over: let go
+    /// The project is forgotten and its plugins' sessions are over: let go
     /// of every terminal a plugin kept in it.
-    ReleasePlugins { workspace: WorkspaceId },
+    ReleasePlugins { project: ProjectId },
     // ------------------------------------------------------------ notices
-    WorktreeNotDeleted { workspace: WorkspaceId, path: Dir, reason: String },
-    WorktreeRecovery { workspace: WorkspaceId, path: Dir, partial: bool },
+    WorktreeNotDeleted { project: ProjectId, path: Dir, reason: String },
+    WorktreeRecovery { project: ProjectId, path: Dir, partial: bool },
     // ------------------------------------------------------------ the fork step
     /// Carry `source` into `cwd` for `pane`, by the agent plugin's hook, as
     /// its own ask's `draft` says. An entry journaled before the draft rode
     /// here reads with none.
     Fork {
-        workspace: WorkspaceId,
+        project: ProjectId,
         pane: PaneId,
         source: SessionKey,
         cwd: Dir,
@@ -327,8 +483,14 @@ impl Cmd {
 
     pub fn owner(&self) -> Owner {
         match self {
-            Cmd::AddWorkspace { .. }
+            Cmd::AddProject { .. }
+            | Cmd::AddFolder { .. }
+            | Cmd::ChangeFolder { .. }
+            | Cmd::DetachFolder { .. }
+            | Cmd::ApplyProjectEdit { .. }
             | Cmd::AddTeam { .. }
+            | Cmd::ChangeTeamTarget { .. }
+            | Cmd::MoveTeam { .. }
             | Cmd::RetryTeam { .. }
             | Cmd::SettleTeam { .. }
             | Cmd::FailTeam { .. }
@@ -338,12 +500,13 @@ impl Cmd {
             | Cmd::IdentifyAssignments { .. }
             | Cmd::RemovePane { .. }
             | Cmd::RemoveTeam { .. }
-            | Cmd::RemoveWorkspace { .. }
+            | Cmd::RemoveProject { .. }
             | Cmd::MarkArchived { .. }
             | Cmd::SettleArchive { .. }
             | Cmd::ClearArchived { .. }
             | Cmd::MarkStopped { .. }
             | Cmd::MarkSuspended { .. }
+            | Cmd::BeginFresh { .. }
             | Cmd::ClearSuspended { .. }
             | Cmd::SetWake { .. } => Owner::Deck,
             Cmd::DeleteTeamTasks { .. } | Cmd::ForgetBoards { .. } | Cmd::RetainTeams { .. } => Owner::Boards,
@@ -520,38 +683,49 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn ws() -> WorkspaceId {
-        WorkspaceId("ws-a1".into())
+    fn test_project_id() -> ProjectId {
+        ProjectId("ws-a1".into())
     }
 
     #[test]
     fn every_command_names_the_one_owner_that_carries_it_out() {
         let pane = PaneId(3);
         let team = TeamId("team-b2".into());
-        assert_eq!(Cmd::RemoveTeam { workspace: ws(), team: team.clone() }.owner(), Owner::Deck);
-        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane, run: RunId(OpId(5)), input: 1 };
+        assert_eq!(Cmd::RemoveTeam { project: test_project_id(), team: team.clone() }.owner(), Owner::Deck);
+        let target = StartTarget { project: test_project_id(), instance: "i-1".into(), pane, run: RunId(OpId(5)), input: 1 };
         assert_eq!(Cmd::SetWake { target: target.clone(), edit: WakeEdit::Park, expected: StartIdle::Ready, conversation: None }.owner(), Owner::Deck);
-        assert_eq!(Cmd::MarkSuspended { workspace: ws(), pane, put_back: true }.owner(), Owner::Deck);
+        assert_eq!(Cmd::MarkSuspended { project: test_project_id(), pane, put_back: true }.owner(), Owner::Deck);
         assert_eq!(Cmd::ProbeDir { target: target.clone(), dir: Dir::new("/wt") }.owner(), Owner::RunState);
         assert_eq!(Cmd::PreparePlan { target: target.clone(), mode: PlanMode::Fresh { choice: None }, cwd: Dir::new("/wt") }.owner(), Owner::RunState);
         let plan = CommandId { op: OpId(6), index: 0 };
         assert_eq!(Cmd::Measure { target: target.clone(), plan, pass: Pass::Before, epoch: 1 }.owner(), Owner::RunState);
         let open = Cmd::OpenPane { target, after_terminal: None, plan, mode: PlanMode::Fresh { choice: None }, permit: PermitId(1), owner: LaunchOwner::Pane { pane }, dir: Some(Dir::new("/wt")), cols: 80, rows: 24, epoch: 1 };
         assert_eq!(open.owner(), Owner::RunState);
-        assert_eq!(Cmd::DeleteTeamTasks { workspace: ws(), team }.owner(), Owner::Boards);
-        assert_eq!(Cmd::ForgetPaneMail { workspace: ws(), pane }.owner(), Owner::Mail);
-        assert_eq!(Cmd::Retire { workspace: ws(), pane, expected_open: None }.owner(), Owner::RunState);
+        assert_eq!(Cmd::DeleteTeamTasks { project: test_project_id(), team }.owner(), Owner::Boards);
+        assert_eq!(Cmd::ForgetPaneMail { project: test_project_id(), pane }.owner(), Owner::Mail);
+        assert_eq!(Cmd::Retire { project: test_project_id(), pane, expected_open: None }.owner(), Owner::RunState);
         assert_eq!(Cmd::DropBuild { op: OpId(1) }.owner(), Owner::RunState);
         let path = Dir::new("/repo/wt");
-        assert_eq!(Cmd::WorktreeNotDeleted { workspace: ws(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
+        assert_eq!(Cmd::WorktreeNotDeleted { project: test_project_id(), path: path.clone(), reason: "busy".into() }.owner(), Owner::Notices);
         let source = SessionKey { agent: "claude".into(), session: "s".into() };
-        assert_eq!(Cmd::Fork { workspace: ws(), pane, source, cwd: path, draft: crate::domain::model::Draft::default() }.owner(), Owner::ForkStep);
+        assert_eq!(Cmd::Fork { project: test_project_id(), pane, source, cwd: path, draft: crate::domain::model::Draft::default() }.owner(), Owner::ForkStep);
     }
 
     #[test]
-    fn an_archive_from_an_older_journal_names_no_clients_to_park() {
-        let wire = json!({ "kind": "markArchived", "workspace": "ws-a1", "panes": ["pane-3"] });
-        assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), Cmd::MarkArchived { workspace: ws(), panes: vec![PaneId(3)], park: vec![] });
+    fn a_team_place_from_an_older_journal_keeps_its_directory_and_what_proved_it() {
+        let registration = json!({ "checkout": "1:2", "admin": "1:3" });
+        for (target, source) in [
+            (json!({ "kind": "main", "folderId": "f-1" }), json!({ "folderId": "f-1" })),
+            (json!({ "kind": "linked", "folderId": "f-1", "path": "/wt/a", "registration": registration }), json!({ "folderId": "f-1", "registration": registration })),
+            (json!({ "kind": "legacy" }), json!(null)),
+        ] {
+            let old = json!({ "cwd": "/wt/a", "branch": "kd/a", "target": target });
+            let read: TeamDestination = serde_json::from_value(old).unwrap();
+            let now = json!({ "cwd": "/wt/a", "branch": "kd/a", "source": source });
+            assert_eq!(serde_json::to_value(&read).unwrap(), now);
+            assert_eq!(serde_json::from_value::<TeamDestination>(now).unwrap(), read);
+        }
+        assert!(serde_json::from_value::<TeamDestination>(json!({ "cwd": "/wt/a", "branch": null })).is_err(), "evidence lost is not evidence absent");
     }
 
     #[test]
@@ -569,11 +743,11 @@ mod tests {
 
     #[test]
     fn a_starts_change_of_a_marker_names_its_target_and_the_marker_it_expects() {
-        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let target = StartTarget { project: test_project_id(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
         let cmd = Cmd::SetWake { target, edit: WakeEdit::BeginManual, expected: StartIdle::Parked, conversation: None };
         let wire = json!({
             "kind": "setWake",
-            "target": { "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
+            "target": { "project": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
             "edit": "beginManual",
             "expected": { "kind": "parked" },
             "conversation": null,
@@ -584,12 +758,12 @@ mod tests {
 
     #[test]
     fn a_plan_asked_for_and_its_answer_cross_the_wire_as_the_page_spells_them() {
-        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let target = StartTarget { project: test_project_id(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
         let source = SessionKey { agent: "claude".into(), session: "s-1".into() };
         let cmd = Cmd::PreparePlan { target, mode: PlanMode::Resume { source, origin: WakeOrigin::Restore, retry: false }, cwd: Dir::new("/wt/a") };
         let wire = json!({
             "kind": "preparePlan",
-            "target": { "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
+            "target": { "project": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 },
             "mode": { "kind": "resume", "source": { "agent": "claude", "session": "s-1" }, "origin": "restore", "retry": false },
             "cwd": "/wt/a",
         });
@@ -606,8 +780,8 @@ mod tests {
 
     #[test]
     fn a_size_asked_for_a_launch_opened_and_their_answers_cross_the_wire_as_the_page_spells_them() {
-        let target = StartTarget { workspace: ws(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
-        let wire_target = json!({ "workspace": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 });
+        let target = StartTarget { project: test_project_id(), instance: "i-1".into(), pane: PaneId(3), run: RunId(OpId(5)), input: 2 };
+        let wire_target = json!({ "project": "ws-a1", "instance": "i-1", "pane": "pane-3", "run": 5, "input": 2 });
         let plan = CommandId { op: OpId(9), index: 0 };
         let measure = Cmd::Measure { target: target.clone(), plan, pass: Pass::After { permit: PermitId(4) }, epoch: 3 };
         let wire = json!({ "kind": "measure", "target": wire_target, "plan": { "op": 9, "index": 0 }, "pass": { "kind": "after", "permit": 4 }, "epoch": 3 });
@@ -650,37 +824,37 @@ mod tests {
 
     #[test]
     fn a_suspend_mark_written_before_a_put_back_existed_still_reads_and_one_that_is_none_is_written_as_before() {
-        let old = json!({ "kind": "markSuspended", "workspace": "ws-a1", "pane": "pane-3" });
+        let old = json!({ "kind": "markSuspended", "project": "ws-a1", "pane": "pane-3" });
         let read: Cmd = serde_json::from_value(old.clone()).unwrap();
-        assert_eq!(read, Cmd::MarkSuspended { workspace: ws(), pane: PaneId(3), put_back: false });
+        assert_eq!(read, Cmd::MarkSuspended { project: test_project_id(), pane: PaneId(3), put_back: false });
         assert_eq!(serde_json::to_value(&read).unwrap(), old);
-        let back = Cmd::MarkSuspended { workspace: ws(), pane: PaneId(3), put_back: true };
+        let back = Cmd::MarkSuspended { project: test_project_id(), pane: PaneId(3), put_back: true };
         assert_eq!(serde_json::to_value(&back).unwrap()["putBack"], json!(true));
     }
 
     #[test]
     fn a_retire_or_a_release_written_before_a_launch_was_named_still_reads_and_one_that_names_none_is_written_as_before() {
         for (cmd, old) in [
-            (Cmd::Retire { workspace: ws(), pane: PaneId(3), expected_open: None }, json!({ "kind": "retire", "workspace": "ws-a1", "pane": "pane-3" })),
+            (Cmd::Retire { project: test_project_id(), pane: PaneId(3), expected_open: None }, json!({ "kind": "retire", "project": "ws-a1", "pane": "pane-3" })),
             (
-                Cmd::Release { workspace: ws(), pane: PaneId(3), in_place: true, expected_open: None },
-                json!({ "kind": "release", "workspace": "ws-a1", "pane": "pane-3", "inPlace": true }),
+                Cmd::Release { project: test_project_id(), pane: PaneId(3), in_place: true, expected_open: None },
+                json!({ "kind": "release", "project": "ws-a1", "pane": "pane-3", "inPlace": true }),
             ),
         ] {
             assert_eq!(serde_json::from_value::<Cmd>(old.clone()).unwrap(), cmd);
             assert_eq!(serde_json::to_value(&cmd).unwrap(), old);
         }
-        let named = Cmd::Release { workspace: ws(), pane: PaneId(3), in_place: true, expected_open: Some(CommandId { op: OpId(11), index: 0 }) };
-        let wire = json!({ "kind": "release", "workspace": "ws-a1", "pane": "pane-3", "inPlace": true, "expectedOpen": { "op": 11, "index": 0 } });
+        let named = Cmd::Release { project: test_project_id(), pane: PaneId(3), in_place: true, expected_open: Some(CommandId { op: OpId(11), index: 0 }) };
+        let wire = json!({ "kind": "release", "project": "ws-a1", "pane": "pane-3", "inPlace": true, "expectedOpen": { "op": 11, "index": 0 } });
         assert_eq!(serde_json::to_value(&named).unwrap(), wire);
         assert_eq!(serde_json::from_value::<Cmd>(wire).unwrap(), named);
     }
 
     #[test]
     fn a_command_crosses_the_wire_under_its_exact_id() {
-        let command = Command { id: CommandId { op: OpId(4), index: 2 }, cmd: Cmd::RemovePane { workspace: ws(), pane: PaneId(9) } };
+        let command = Command { id: CommandId { op: OpId(4), index: 2 }, cmd: Cmd::RemovePane { project: test_project_id(), pane: PaneId(9) } };
         let wire = serde_json::to_value(&command).unwrap();
-        let expected = json!({ "id": { "op": 4, "index": 2 }, "cmd": { "kind": "removePane", "workspace": "ws-a1", "pane": "pane-9" } });
+        let expected = json!({ "id": { "op": 4, "index": 2 }, "cmd": { "kind": "removePane", "project": "ws-a1", "pane": "pane-9" } });
         assert_eq!(wire, expected);
         assert_eq!(serde_json::from_value::<Command>(wire).unwrap(), command);
     }

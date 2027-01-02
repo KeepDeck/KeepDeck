@@ -11,7 +11,7 @@ describe("resumeRefusalText", () => {
       "No installed agent",
     );
     expect(resumeRefusalText("gone", "Agent 1")).toContain("no longer open");
-    expect(resumeRefusalText("archived", "Agent 1")).toContain("restore the workspace first");
+    expect(resumeRefusalText("archived", "Agent 1")).toContain("restore the project first");
   });
 
   it("does not tell a pane mid-create that it is already running", () => {

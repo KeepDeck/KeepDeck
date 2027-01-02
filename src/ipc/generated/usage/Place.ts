@@ -6,7 +6,7 @@ import type { Worktree } from "./Worktree";
  * Where usage happened: the deck's facts about the pane, read back whole and
  * never queried.
  */
-export type Place = { workspaceId: string, workspaceName: string, workspaceCwd: string, paneId: string, paneName: string, worktree?: Worktree, 
+export type Place = { projectId: string, projectName: string, projectCwd: string, paneId: string, paneName: string, worktree?: Worktree, 
 /**
  * Absent only in a place stored before teams were recorded — which reads
  * back unchanged.

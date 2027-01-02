@@ -13,7 +13,7 @@ import {
 } from "./stripExpand";
 import { present } from "@keepdeck/plugin-api/testing";
 
-describe("which workspaces list their teams", () => {
+describe("which projects list their teams", () => {
   const at = (
     expanded: string[],
     leaving: string[] = [],
@@ -21,7 +21,7 @@ describe("which workspaces list their teams", () => {
     held: string | null = null,
   ): ExpandedTeams => ({ expanded, leaving, kept, held });
 
-  it("opens on the active workspace, if it has teams to list", () => {
+  it("opens on the active project, if it has teams to list", () => {
     expect(expandTeams(NOTHING_LISTED, { kind: "open", activeId: "ws-a", listable: ["ws-a"] })).toEqual(
       at(["ws-a"]),
     );
@@ -32,13 +32,13 @@ describe("which workspaces list their teams", () => {
 
   it("opens and folds any number of lists, each on its own chevron", () => {
     let state = at(["ws-a"]);
-    state = expandTeams(state, { kind: "toggle", wsId: "ws-b" });
-    state = expandTeams(state, { kind: "toggle", wsId: "ws-c" });
+    state = expandTeams(state, { kind: "toggle", projectId: "ws-b" });
+    state = expandTeams(state, { kind: "toggle", projectId: "ws-c" });
     expect(state.expanded).toEqual(["ws-a", "ws-b", "ws-c"]);
-    state = expandTeams(state, { kind: "toggle", wsId: "ws-b" });
+    state = expandTeams(state, { kind: "toggle", projectId: "ws-b" });
     expect(state).toEqual(at(["ws-a", "ws-c"], ["ws-b"]));
     // Reopened mid-fold: listed again, no longer folding.
-    expect(expandTeams(state, { kind: "toggle", wsId: "ws-b" })).toEqual(at(["ws-a", "ws-c", "ws-b"]));
+    expect(expandTeams(state, { kind: "toggle", projectId: "ws-b" })).toEqual(at(["ws-a", "ws-c", "ws-b"]));
   });
 
   it("folds every list away with the strip and keeps them for its next open", () => {
@@ -47,24 +47,24 @@ describe("which workspaces list their teams", () => {
     // Reopened from somewhere else: the kept lists, and the active one.
     const reopened = expandTeams(shut, { kind: "open", activeId: "ws-d", listable: ["ws-a", "ws-c", "ws-d"] });
     expect(reopened).toEqual(at(["ws-a", "ws-c", "ws-d"], [], ["ws-a", "ws-c"]));
-    // A kept workspace emptied of teams (or gone) does not come back.
+    // A kept project emptied of teams (or gone) does not come back.
     const emptied = expandTeams(shut, { kind: "open", activeId: "ws-d", listable: ["ws-c", "ws-d"] });
     expect(emptied).toEqual(at(["ws-c", "ws-d"], [], ["ws-c"]));
   });
 
-  it("folds a dragged workspace's own list away, and reopens it on release", () => {
+  it("folds a dragged project's own list away, and reopens it on release", () => {
     // Folding, as a chevron folds it: the drag carries a mark, not a hole.
-    const held = expandTeams(at(["ws-a", "ws-b"]), { kind: "hold", wsId: "ws-b" });
+    const held = expandTeams(at(["ws-a", "ws-b"]), { kind: "hold", projectId: "ws-b" });
     expect(held).toEqual(at(["ws-a"], ["ws-b"], [], "ws-b"));
     expect(expandTeams(held, { kind: "release" })).toEqual(at(["ws-a", "ws-b"]));
-    // A workspace with no list open holds nothing.
-    expect(expandTeams(at(["ws-a"]), { kind: "hold", wsId: "ws-c" })).toEqual(at(["ws-a"]));
+    // A project with no list open holds nothing.
+    expect(expandTeams(at(["ws-a"]), { kind: "hold", projectId: "ws-c" })).toEqual(at(["ws-a"]));
     // Shut mid-drag: the held list is kept for the next open.
     expect(expandTeams(held, { kind: "close" }).kept).toEqual(["ws-a", "ws-b"]);
   });
 
   it("forgets a fold once it lands", () => {
-    expect(expandTeams(at([], ["ws-a", "ws-b"]), { kind: "settled", wsId: "ws-a" })).toEqual(at([], ["ws-b"]));
+    expect(expandTeams(at([], ["ws-a", "ws-b"]), { kind: "settled", projectId: "ws-a" })).toEqual(at([], ["ws-b"]));
   });
 });
 
@@ -86,7 +86,7 @@ describe("the scroll an opening list needs", () => {
     expect(revealScrollTarget(0, 400, { top: 200, bottom: 244 }, 100, 120)).toBe(64);
   });
 
-  it("never scrolls the workspace's own row off the top for a tall list", () => {
+  it("never scrolls the project's own row off the top for a tall list", () => {
     // 392px of teams under a row at 200: the overflow is 236, but the row
     // may only rise to the top — 200.
     expect(revealScrollTarget(0, 400, { top: 200, bottom: 244 }, 392)).toBe(200);
@@ -102,10 +102,10 @@ describe("keeping the row under the pointer still", () => {
   });
 });
 
-describe("a workspace's teams toggle", () => {
+describe("a project's teams toggle", () => {
   const teams = [{ id: "t1", name: "api", dot: "idle" as const, open: false, label: "" }];
 
-  it("is not there for a workspace without teams", () => {
+  it("is not there for a project without teams", () => {
     expect(teamsToggleView({ name: "KeepDeck", teams: [] }, false, true)).toBeNull();
   });
 
@@ -127,16 +127,16 @@ describe("a workspace's teams toggle", () => {
   });
 });
 
-describe("a workspace's group in the column", () => {
+describe("a project's group in the column", () => {
   const teams = [{ id: "t1", name: "api", dot: "idle" as const, open: false, label: "" }];
   const strip = { open: true, draggedId: null };
 
-  it("is the empty slot only for the workspace a drag holds", () => {
+  it("is the empty slot only for the project a drag holds", () => {
     expect(stripGroupView({ id: "a", name: "A", teams }, { expanded: true, drawn: true }, { open: true, draggedId: "a" }).placeholder).toBe(true);
     expect(stripGroupView({ id: "b", name: "B", teams }, { expanded: true, drawn: true }, { open: true, draggedId: "a" }).placeholder).toBe(false);
   });
 
-  it("draws no list for a workspace left with no teams, even one still listed", () => {
+  it("draws no list for a project left with no teams, even one still listed", () => {
     // Its last team disbanded while the list was open: nothing to draw,
     // and no chevron to close an empty list with.
     const emptied = stripGroupView({ id: "a", name: "A", teams: [] }, { expanded: true, drawn: true }, strip);

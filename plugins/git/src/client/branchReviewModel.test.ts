@@ -833,7 +833,7 @@ it.each([true, false])("reconciles a revoked Discard response (committed %s) wit
 it("keeps recovery visible across team views of one checkout and never attaches it to a new snapshot", async () => {
   const panel: VisibleView = {
     place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { id: "workspace", instance: "instance", cwd: "/repo", name: "Reviews", panes: [], teams: [
+    project: { id: "workspace", instance: "instance", cwd: "/repo", name: "Reviews", panes: [], teams: [
       { id: "first", name: "First", cwd: "/repo" },
       { id: "second", name: "Second", cwd: "/repo" },
       { id: "other", name: "Other", cwd: "/other" },
@@ -843,7 +843,7 @@ it("keeps recovery visible across team views of one checkout and never attaches 
   const second = targetOf(panel, "second");
   const other = targetOf(panel, "other");
   assert(first && second && other && first !== second);
-  const checkout = (target: string) => reviewInputCheckout(panel.workspace.id, target === other ? "other" : "shared", target);
+  const checkout = (target: string) => reviewInputCheckout(panel.project.id, target === other ? "other" : "shared", target);
   const inputs = new BranchReviewInputs();
   let allowed = true;
   const privateInputs: GitOperations["reviewInputs"] = async (scope, action) => {

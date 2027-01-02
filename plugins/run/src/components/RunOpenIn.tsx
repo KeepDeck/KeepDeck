@@ -1,13 +1,13 @@
-import type { WorkspaceRef } from "@keepdeck/plugin-api";
+import type { ProjectRef } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { openInTitle, resolveOpenApp } from "../domain";
 import { useOpenApp } from "./useOpenApp";
 import { useOpenApps } from "./useOpenApps";
 
-export function RunOpenIn({ workspace, target }: { workspace: WorkspaceRef; target: string }) {
+export function RunOpenIn({ project, target }: { project: ProjectRef; target: string }) {
   const apps = useOpenApps();
-  const { pick, setPick, open } = useOpenApp(workspace);
+  const { pick, setPick, open } = useOpenApp(project);
   const app = resolveOpenApp(pick, apps);
   if (!app) return null;
   return (

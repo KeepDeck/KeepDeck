@@ -9,7 +9,7 @@ const entries: McpAccess["entries"] = [
     envPassthrough: ["KEEPDECK_BRIDGE"], deckSocket: { path: "/sock", client: "pane" } }, env: [] },
   { spec: { name: "one", transport: "stdio", command: "external", args: ["run"] }, env: [["KEY", "first"]] },
   { spec: { name: "two", transport: "http", url: "https://example.test", headers: { test: "header" },
-    shareConnection: true, bearerTokenEnv: "KEY" }, workspace: "workspace", env: [["KEY", "second"]] },
+    shareConnection: true, bearerTokenEnv: "KEY" }, project: "project", env: [["KEY", "second"]] },
 ];
 
 /** A local CLI of its own, in a pane that has its bridge. */
@@ -39,7 +39,7 @@ describe("the host's library connections", () => {
     const { injected, library } = routeMcp(entries, { ...plain, managed: true });
     expect(library).toEqual([
       { name: "one", transport: "stdio", command: "external", args: ["run"], env: { KEY: "first" } },
-      { name: "two", workspace: "workspace", shareConnection: true, transport: "http",
+      { name: "two", project: "project", shareConnection: true, transport: "http",
         url: "https://example.test", headers: { test: "header" }, bearerToken: "second" },
     ]);
     expect(injected[0]).toBe(entries[0]);

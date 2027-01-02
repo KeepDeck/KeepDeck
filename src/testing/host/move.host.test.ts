@@ -113,18 +113,18 @@ describe("a tile moved by its header, on the host", () => {
    * (`shown`), and what each program said of its tile's grid there
    * (`pressed`). */
   async function fiveAsLeadOthers(d: Deck) {
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await d.upAndBound(lead);
     const team = d.pane(lead).team.teamId;
-    expect(await d.runtime.stageActions.enterTeam(ws.id, team)).toEqual(DONE);
+    expect(await d.runtime.stageActions.enterTeam(project.id, team)).toEqual(DONE);
     const impl1 = await d.memberUp(team, "impl-1");
     const impl2 = await d.memberUp(team, "impl-2");
     const reviewer = await d.memberUp(team, "reviewer");
     const analyst = await d.memberUp(team, "analyst");
     await host().until("the five are up, nothing of them owed", () => d.settled(), 15_000);
     const even = await shapeOf(d, team);
-    expect(await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({
+    expect(await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "leadOthers" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "applied", step: { kind: "leadOthers", lead } },
     });
@@ -132,7 +132,7 @@ describe("a tile moved by its header, on the host", () => {
     expect(shape).toMatchObject({ team, custom: true, places: [lead, impl1, impl2, reviewer, analyst], undo: { kind: "leadOthers", lead } });
     // The lead 102 × 52 on the left, the four others 67 × 11 each, one
     // over another on the right.
-    const shown = shownNow(d, ws);
+    const shown = shownNow(d, project);
     const grids = await gridsOf(shown.ask, WIDE);
     const stack = { cols: 67, rows: 11 };
     expect(grids).toEqual(
@@ -145,7 +145,7 @@ describe("a tile moved by its header, on the host", () => {
       ]),
     );
     const pressed = await saidAt(host(), d, grids);
-    return { ws, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed };
+    return { project, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed };
   }
 
   /** What `pane`'s program said of its terminal in `said`. */
@@ -157,11 +157,11 @@ describe("a tile moved by its header, on the host", () => {
 
   it("moves a tile beside another as one step of the team's shape — the zones over the tiles as the stage draws them, the terminals held until the step is written, the machine's tree the one the zone laid, the keyboard on the tile moved, no plaque — each tile laid anew hearing one resize, to the grid its zone said, and the lead none; Undo from the team's ⋯ takes it back in one step", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: WIDE, lay: "tiles" }));
-    const { ws, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed } = await fiveAsLeadOthers(d);
+    const { project, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed } = await fiveAsLeadOthers(d);
     const gesture = d.runtime.stageGesture;
-    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const view = () => d.runtime.deckStore.getSnapshot().viewByProject[project.id];
     // Lead + others' plaque is up, and the keyboard is not on analyst.
-    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "leadOthers", lead } });
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "leadOthers", lead } });
     expect(view()?.select).not.toBe(analyst);
 
     // What the stage shows as the move's picture goes.
@@ -169,7 +169,7 @@ describe("a tile moved by its header, on the host", () => {
     let shownAsItWent: StageFrame | null = null;
     const stop = gesture.subscribe(() => {
       if (gesture.getSnapshot() !== null) pictured = true;
-      else if (pictured && shownAsItWent === null) shownAsItWent = shownNow(d, ws);
+      else if (pictured && shownAsItWent === null) shownAsItWent = shownNow(d, project);
     });
     let moved: TeamShape | null = null;
     const mark = host().tape.length;
@@ -181,7 +181,7 @@ describe("a tile moved by its header, on the host", () => {
       // Pressed by analyst's header: every terminal's size held at once, its
       // zones asked of the zones door, the move's picture pinned — the stage
       // as it stood.
-      const ask: MoveGestureAsk = { workspaceId: ws.id, team, ask: shown.ask, source: analyst };
+      const ask: MoveGestureAsk = { projectId: project.id, team, ask: shown.ask, source: analyst };
       gesture.startMove(ask);
       expect(gesture.held()).toBe(true);
       const picture = movePicture(await pictureOf(host(), d));
@@ -253,7 +253,7 @@ describe("a tile moved by its header, on the host", () => {
     // tile the zone laid anew drawn where it said, the lead where it was.
     if (shownAsItWent === null) throw new Error("the move's picture never went");
     const went: StageFrame = shownAsItWent;
-    expect(shownNow(d, ws)).toEqual(went);
+    expect(shownNow(d, project)).toEqual(went);
     const now = drawn(went.frame);
     for (const [pane, tile] of landed) expectAt(now.get(pane), tile.rect, pane);
     expectAt(now.get(lead), was.get(lead), lead);
@@ -271,13 +271,13 @@ describe("a tile moved by its header, on the host", () => {
     // step — lead + others as it stood, no plaque — each of the four one
     // resize back to its grid there, the lead none.
     const undoMark = host().tape.length;
-    expect(await d.runtime.stageActions.shape(ws.id, team, { intent: { kind: "undo" }, asker: "crumb" })).toEqual({
+    expect(await d.runtime.stageActions.shape(project.id, team, { intent: { kind: "undo" }, asker: "crumb" })).toEqual({
       kind: "done",
       outcome: { kind: "undone", unhide: [] },
     });
     expect(callsOf(host(), "arrangement_ask", undoMark)).toEqual([{ team, intent: { kind: "undo" } }]);
     expect(await shapeMovedFrom(host(), d, team, moved)).toMatchObject({ team, custom: true, places: shape?.places, undo: null });
-    expect(shownNow(d, ws).frame).toEqual(shown.frame);
+    expect(shownNow(d, project).frame).toEqual(shown.frame);
     expect(d.runtime.hints.current()).toBeNull();
     const back = await saidAt(host(), d, new Map(stack.map((pane) => [pane, saidOf(pressed, pane).grid])));
     expect(resizesFrom(released, back, stack)).toEqual([1, 1, 1, 1]);
@@ -286,11 +286,11 @@ describe("a tile moved by its header, on the host", () => {
 
   it("trades a tile's place with the one whose centre it is released on, as one step of the team's shape — the two drawn where the zone said, the keyboard on the tile moved — each of the two hearing one resize, to the grid its zone said, and no other tile any", async () => {
     const d = (deck = await startDeck(host(), { sizes: true }, { stage: WIDE, lay: "tiles" }));
-    const { ws, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed } = await fiveAsLeadOthers(d);
+    const { project, team, lead, impl1, impl2, reviewer, analyst, shape, shown, pressed } = await fiveAsLeadOthers(d);
     const gesture = d.runtime.stageGesture;
-    const view = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const view = () => d.runtime.deckStore.getSnapshot().viewByProject[project.id];
     // Lead + others' plaque is up, and the keyboard is not on impl-2.
-    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", workspaceId: ws.id, team, step: { kind: "leadOthers", lead } });
+    expect(d.runtime.hints.current()).toEqual({ kind: "shaped", projectId: project.id, team, step: { kind: "leadOthers", lead } });
     expect(view()?.select).not.toBe(impl2);
     const was = drawn(shown.frame);
 
@@ -299,7 +299,7 @@ describe("a tile moved by its header, on the host", () => {
     // impl-2 102 × 52 where the lead stood, the lead 67 × 11 where impl-2
     // stood — and no other tile changes.
     const mark = host().tape.length;
-    gesture.startMove({ workspaceId: ws.id, team, ask: shown.ask, source: impl2 });
+    gesture.startMove({ projectId: project.id, team, ask: shown.ask, source: impl2 });
     const { zones } = movePicture(await pictureOf(host(), d));
     const aim = aimAt(zones, middleOf(was.get(lead)));
     expect(aim).toMatchObject({ target: lead, how: "swap" });
@@ -332,7 +332,7 @@ describe("a tile moved by its header, on the host", () => {
     expect(view()?.select).toBe(impl2);
 
     // The two drawn where each other stood, the rest where they were.
-    const now = drawn(shownNow(d, ws).frame);
+    const now = drawn(shownNow(d, project).frame);
     expectAt(now.get(impl2), was.get(lead), "impl-2");
     expectAt(now.get(lead), was.get(impl2), "the lead");
     for (const pane of [impl1, reviewer, analyst]) expectAt(now.get(pane), was.get(pane), pane);

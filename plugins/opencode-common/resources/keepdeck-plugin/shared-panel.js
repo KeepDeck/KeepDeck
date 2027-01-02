@@ -38,7 +38,7 @@ export function skillGate(context) {
       const title = "KeepDeck skills";
       const message = state === "conflict"
         ? "This directory already uses different KeepDeck skills. Open another directory or worktree."
-        : "KeepDeck could not verify the skills for this directory. Check the workspace skills and reopen this pane.";
+        : "KeepDeck could not verify the skills for this directory. Check the project skills and reopen this pane.";
       const alert = context.ui?.dialog?.alert({ title, message });
       if (alert) {
         void alert.then(() => {

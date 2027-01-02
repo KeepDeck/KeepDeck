@@ -149,7 +149,7 @@ export async function treeHealth(
  * failure here — an unreadable dir, a missing CLI, a refused run — costs a
  * log line and today's un-warmed boot.
  *
- * Concurrency is the host's: two panes of one workspace reaching this at
+ * Concurrency is the host's: two panes of one project reaching this at
  * the same moment both ask, and the run they get is the same run. That is
  * why there is no "already warmed" memory here — the dir's own condition
  * answers it, and a memory would go on answering after the dir changed.

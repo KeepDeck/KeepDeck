@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
     forgotten::testing::Forget,
-    lifecycle::testing::{deck, ws},
+    lifecycle::testing::{attached, deck, test_project_id},
 };
 use keepdeck_discussions_api::{anchor::Side, Resource};
 use keepdeck_fsm_runtime::step;
@@ -15,7 +15,7 @@ use keepdeck_lifecycle::domain::{
     dir::Dir,
     ids::{AskId, AttemptId, CommandId, OpId},
     machine::{
-        start::{StartDirectory, StartFacts, StartPane, StartWorkspace},
+        start::{StartDirectory, StartFacts, StartPane, StartProject},
         update, Attempt, Event, Load,
     },
     model::StartIdle,
@@ -72,17 +72,19 @@ impl Host {
             active: None,
             catalog_ready: true,
             context_ready: true,
-            workspaces: [(
-                ws(),
-                StartWorkspace {
+            projects: [(
+                test_project_id(),
+                StartProject {
+                    archived: None,
                     instance: instance.clone(),
-                    cwd: root.into(),
+                    folders: attached(root, 1),
                     assigned_at: Revision(1),
                     teams: [(
                         team.clone(),
                         StartDirectory {
                             cwd: root.into(),
                             assigned_at: Revision(1),
+                            source: None,
                         },
                     )]
                     .into(),
@@ -95,7 +97,7 @@ impl Host {
                     let seat = StartPane {
                         choice: None,
                         assignment_uuid: Some(uuid.into()),
-                        workspace: ws(),
+                        project: test_project_id(),
                         instance: instance.clone(),
                         team: team.clone(),
                         agent: "cli-a".into(),
@@ -121,9 +123,9 @@ impl Host {
                 })
                 .collect(),
         };
-        let mut workspace = deck();
-        workspace.workspaces[0].cwd = Dir::new(root);
-        workspace.workspaces[0].teams[0].at = TeamAtFacts::Attached {
+        let mut project = deck();
+        project.projects[0].folders[0].path = Dir::new(root);
+        project.projects[0].teams[0].at = TeamAtFacts::Attached {
             cwd: Dir::new(root),
             branch: None,
         };
@@ -132,7 +134,7 @@ impl Host {
             &mut state,
             Event::Handshake {
                 ask: AskId(1),
-                deck: workspace,
+                deck: project,
                 load: Load::Loaded,
                 starts: Some(starts),
             },
@@ -145,7 +147,7 @@ impl Host {
             state.attempts.insert(
                 attempt,
                 Attempt {
-                    workspace: ws(),
+                    project: test_project_id(),
                     owner: owner.clone(),
                     dir: None,
                     by: None,
@@ -222,7 +224,7 @@ fn grant() -> ResourceGrant {
     ResourceGrant {
         pane: "pane-1".into(),
         session: 7,
-        workspace: ws().0,
+        project: test_project_id().0,
         instance: "ws-a#1".into(),
         team: "team-r".into(),
         role: "impl".into(),
@@ -243,7 +245,7 @@ fn deadline() -> Instant {
 fn target() -> Target {
     Target {
         resource: Resource {
-            workspace: ws().0,
+            project: test_project_id().0,
             instance: "ws-a#1".into(),
             source: keepdeck_discussions_api::Source::Git {
                 repository: "repo".into(),
@@ -737,8 +739,8 @@ fn the_storage_page_cannot_be_substituted_and_only_aggregates_cross_the_wire() {
         panic!()
     };
     let wire = serde_json::to_value(&report).unwrap();
-    assert_eq!(wire["workspaces"][0]["workspace"], ws().0);
-    assert_eq!(wire["limits"]["workspaceMib"], 128);
+    assert_eq!(wire["projects"][0]["project"], test_project_id().0);
+    assert_eq!(wire["limits"]["projectMib"], 128);
     assert_eq!(wire["limits"]["profileMib"], 512);
     for hidden in [FIRST, "private", "checkout", "snapshot", "ws-a#1"] {
         assert!(!wire.to_string().contains(hidden));
@@ -749,7 +751,7 @@ fn the_storage_page_cannot_be_substituted_and_only_aggregates_cross_the_wire() {
         operation: Operation::Storage(StorageRequest::Set {
             version: report.version,
             limits: StorageLimits {
-                workspace_mib: 1,
+                project_mib: 1,
                 profile_mib: 1,
             },
         }),
@@ -760,7 +762,7 @@ fn the_storage_page_cannot_be_substituted_and_only_aggregates_cross_the_wire() {
 }
 
 #[test]
-fn storage_hides_a_closed_workspace_while_its_cleanup_is_pending() {
+fn storage_hides_a_closed_project_while_its_cleanup_is_pending() {
     use keepdeck_discussions_api::{StorageLimits, StorageRequest};
     use keepdeck_lifecycle::domain::journal::{Entry, Target, Work};
 
@@ -783,16 +785,17 @@ fn storage_hides_a_closed_workspace_while_its_cleanup_is_pending() {
         report
     };
     let before = storage(StorageRequest::Read);
-    assert_eq!(before.workspaces[0].workspace, ws().0);
+    assert_eq!(before.projects[0].project, test_project_id().0);
     assert!(before.profile.used > 0);
 
     // Recover a journaled close without running the pending cleanup.
     host.lifecycle.send_modify(|at| {
         at.value = State::start(vec![Entry {
             op: OpId(9),
-            workspace: ws(),
+            project: test_project_id(),
             work: Work::Close {
-                target: Target::Workspace,
+                progress: Default::default(),
+                target: Target::Project,
                 teams: vec![TeamId("team-r".into())],
                 panes: vec![PaneId(1)],
                 consent: Default::default(),
@@ -805,20 +808,20 @@ fn storage_hides_a_closed_workspace_while_its_cleanup_is_pending() {
         }]);
     });
     let pending = storage(StorageRequest::Read);
-    assert!(pending.workspaces.is_empty());
+    assert!(pending.projects.is_empty());
     assert_eq!(pending.profile.used, before.profile.used);
     let saved = storage(StorageRequest::Set {
         version: pending.version,
         limits: StorageLimits {
-            workspace_mib: 256,
+            project_mib: 256,
             profile_mib: 512,
         },
     });
-    assert!(saved.workspaces.is_empty());
+    assert!(saved.projects.is_empty());
     assert_eq!(saved.profile.used, before.profile.used);
 
-    host.db.forget(&ws().0).unwrap();
+    host.db.forget(&test_project_id().0).unwrap();
     let after = storage(StorageRequest::Read);
-    assert!(after.workspaces.is_empty());
+    assert!(after.projects.is_empty());
     assert!(after.profile.used < before.profile.used);
 }

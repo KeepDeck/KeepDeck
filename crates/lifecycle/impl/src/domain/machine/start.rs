@@ -8,12 +8,15 @@
 //! Until the page's first set of facts — its handshake brings it — all of
 //! this is off.
 
-use super::snapshot::{PanePhase, Reading, TeamPhase, WorkspacePhase};
-use super::create::ForkStage;
+mod fresh;
+pub(super) use fresh::{advance_fresh, begin_fresh};
+
+use super::snapshot::{PanePhase, Reading, TeamPhase, ProjectPhase};
+use super::create::{self, ForkStage};
 use super::{launch, Fx, Kind, LaunchOwner, LeaseAsk, Op, Permit, Sent, State};
 use crate::domain::command::{Cmd, MeasureResult, Outcome, Pass, PlanMode, PlanResult, ProbeResult, RegistryResult, Revision, StartResult, StartTarget, WakeEdit};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, WorkspaceId};
+use crate::domain::ids::{AskId, AttemptId, CommandId, OpId, PaneId, PermitId, TeamId, ProjectId};
 use crate::domain::model::{Answer, ExitAction, ExitReport, Minted, Refusal, RestartMode, RunId, SessionKey, StartIdle, WakeFrom, WakeOrigin};
 use crate::domain::world::TeamAt;
 use keepdeck_lifecycle_api::{ModelChoice, SessionId};
@@ -30,30 +33,44 @@ pub struct StartFacts {
     pub seq: u32,
     /// The deck's revision the set was read at.
     pub deck_rev: Revision,
-    /// The workspace on screen.
-    pub active: Option<WorkspaceId>,
+    /// The project on screen.
+    pub active: Option<ProjectId>,
     /// The agents' catalog is read: an agent missing from it is unavailable.
     pub catalog_ready: bool,
     /// What a plan's build needs of the app is there.
     pub context_ready: bool,
-    /// Includes workspaces with no panes. A missing entry cannot identify
-    /// an open workspace, even if its directory is known.
+    /// Includes projects with no panes. A missing entry cannot identify
+    /// an open project, even if its directory is known.
     #[serde(default)]
-    pub workspaces: BTreeMap<WorkspaceId, StartWorkspace>,
+    pub projects: BTreeMap<ProjectId, StartProject>,
     pub panes: BTreeMap<PaneId, StartPane>,
 }
 
-/// Identity of one assignment of a workspace to its root. Kept only for
-/// this page lifetime, including when two moves are sent as one update.
+/// Identity of one stay of a project on the page. Kept only for this page
+/// lifetime, including when two moves are sent as one update.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub struct StartWorkspace {
+pub struct StartProject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub archived: Option<bool>,
     pub instance: String,
-    pub cwd: String,
+    /// Moves when it is opened, archived or restored, never with a folder.
     pub assigned_at: Revision,
+    /// Its attached folders by their ids.
+    pub folders: BTreeMap<String, StartFolder>,
     #[serde(default)]
     pub teams: BTreeMap<TeamId, StartDirectory>,
+}
+
+/// One attachment of a folder, kept across archive and restore.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct StartFolder {
+    pub cwd: String,
+    pub assigned_at: Revision,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -62,6 +79,8 @@ pub struct StartWorkspace {
 pub struct StartDirectory {
     pub cwd: String,
     pub assigned_at: Revision,
+    /// What the deck keeps of how the directory was verified, if anything.
+    pub source: Option<crate::domain::command::TeamSource>,
 }
 
 /// One pane, as the page has it.
@@ -72,8 +91,8 @@ pub struct StartPane {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub assignment_uuid: Option<String>,
-    pub workspace: WorkspaceId,
-    /// Which instance of its workspace the page holds: one closed and made
+    pub project: ProjectId,
+    /// Which instance of its project the page holds: one closed and made
     /// again is another.
     pub instance: String,
     pub team: TeamId,
@@ -168,7 +187,7 @@ pub struct StartRow {
 /// what was made of it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exit {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub run: RunId,
     pub open: CommandId,
     pub action: ExitAction,
@@ -342,7 +361,7 @@ pub enum Cause {
     Restoring,
     Creating,
     ProvisionFailed,
-    /// The workspace on screen is not the machine's yet.
+    /// The project on screen is not the machine's yet.
     Active,
     Context,
     Catalog,
@@ -397,6 +416,8 @@ pub enum NextStart {
     SetWake(WakeEdit),
     /// Suspended again, as it was before the wake that failed.
     PutBack,
+    /// A named Fresh restart after the team changed directories.
+    BeginFresh,
     ProbeDir,
     Prepare(PlanMode),
     /// Its first size: before its permit, or under it.
@@ -509,6 +530,14 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !state.open() {
         return wait(Cause::Barrier);
     }
+    if state.usage.holds_pane(&pane) {
+        return wait(Cause::Placement);
+    }
+    // A replacement may already show up on the page before its save.
+    // Keep Missing until that one write settles, including a same-cwd wake.
+    if state.ops.values().any(|op| matches!(&op.kind, Kind::Fresh(change) if change.target.pane == pane)) {
+        return wait(Cause::InFlight);
+    }
     // Nothing is let in while the sessions are gone: a launch not handed
     // over yet gives its permit back, its open left out as it was.
     if state.sessions_down || super::launch::unconfirmed(state, pane) {
@@ -546,7 +575,7 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let (Some(row), Some(fact)) = (row, fact) {
         if let Some(target) = &row.target {
             let held = matches!(row.stage, Stage::Held { .. });
-            if target.workspace != fact.workspace || target.instance != fact.instance || (!held && target.input != fact.input) {
+            if target.project != fact.project || target.instance != fact.instance || (!held && target.input != fact.input) {
                 return then(Cause::Facts, NextStart::Cancel);
             }
         }
@@ -555,7 +584,7 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if let Some(cause) = held_down(read, pane) {
         return wait(cause);
     }
-    if !facts.active.as_ref().is_some_and(|active| state.world.workspaces.contains_key(active)) {
+    if !facts.active.as_ref().is_some_and(|active| state.world.projects.contains_key(active)) {
         return wait(Cause::Active);
     }
     if !facts.context_ready {
@@ -564,15 +593,8 @@ fn judge(read: &Reading, pane: PaneId, row: Option<&StartRow>) -> Decision {
     if !facts.catalog_ready {
         return wait(Cause::Catalog);
     }
-    let (Some(world), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
-    // Where the page would run it is where the machine has it: its team's
-    // folder — a remote pane's client too.
-    let Some(TeamAt::Attached { cwd, .. }) = state.world.teams.get(&world.team).map(|team| &team.at) else {
-        return wait(Cause::Placement);
-    };
-    if fact.workspace != world.workspace || fact.team != world.team || fact.remote != world.remote || fact.cwd.as_ref() != Some(cwd) {
-        return wait(Cause::Placement);
-    }
+    let (Some(_), Some(fact)) = (world, fact) else { return wait(Cause::Gone) };
+    let Some(cwd) = placed_in(state, pane, fact) else { return wait(Cause::Placement) };
     if let Some(decision) = continued(state, pane, row, fact) {
         return decision;
     }
@@ -631,7 +653,7 @@ pub struct StartProjection {
     pub seq: u32,
     pub teams: BTreeMap<TeamId, super::teams::TeamControls>,
     /// Teams with a member confirmed running in this snapshot, including
-    /// workspaces off screen. Activity and previous turns have no say.
+    /// projects off screen. Activity and previous turns have no say.
     pub running_teams: BTreeMap<TeamId, Vec<PaneId>>,
     pub panes: BTreeMap<PaneId, StartView>,
 }
@@ -719,9 +741,9 @@ pub enum AgentLifecycle {
     AgentUnavailable,
     /// The folder it runs in is gone.
     WorktreeMissing,
-    /// Its workspace is not on screen, and nothing runs or is owed there.
-    WorkspaceClosed,
-    WorkspaceArchived,
+    /// Its project is not on screen, and nothing runs or is owed there.
+    ProjectClosed,
+    ProjectArchived,
     /// The session watcher is gone. There is no confirmed process status.
     Unconfirmed,
     /// Its process ended.
@@ -848,6 +870,11 @@ fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> 
             StartIdle::Ready | StartIdle::Waking { .. } => {}
         }
     }
+    // A cold-read hold cannot make progress in this launch. Advertising a
+    // start in flight would also keep the rest of the team waiting for it.
+    if state.usage.holds_pane(&pane) && fact.is_some_and(|fact| fact.slot == Slot::Empty) {
+        return Some(AgentLifecycle::Stopped);
+    }
     status_for(fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(cause))
 }
 
@@ -856,12 +883,10 @@ fn status(read: &Reading, pane: PaneId, cause: Cause) -> Option<AgentLifecycle> 
 pub(super) fn restart_target(state: &State, pane: PaneId, status: AgentLifecycle) -> Option<RestartTarget> {
     let facts = state.starts.facts.as_ref()?;
     let fact = facts.panes.get(&pane)?;
-    let owner = state.world.panes.get(&pane)?;
     let row = state.starts.rows.get(&pane)?;
-    if state.sessions_down || launch::unconfirmed(state, pane) || !facts.catalog_ready || !facts.context_ready || !fact.available || fact.remote || owner.remote
-        || owner.workspace != fact.workspace || owner.team != fact.team || fact.idle != StartIdle::Ready
-        || fact.cwd.is_none() || fact.cwd != state.world.team_cwd(&owner.team) || row.step.is_some()
-        || row.target.as_ref().is_none_or(|t| t.instance != fact.instance || t.workspace != fact.workspace)
+    if state.sessions_down || launch::unconfirmed(state, pane) || !facts.catalog_ready || !facts.context_ready || !fact.available || fact.remote
+        || fact.idle != StartIdle::Ready || placed_in(state, pane, fact).is_none() || row.step.is_some()
+        || row.target.as_ref().is_none_or(|t| t.instance != fact.instance || t.project != fact.project)
         || state.attempts.values().any(|a| a.owner.pane() == Some(pane)) {
         return None;
     }
@@ -905,7 +930,7 @@ pub(super) fn restart_stands(state: &State, pane: PaneId, expected: &RestartTarg
 fn status_for(cause: Cause) -> Option<AgentLifecycle> {
     match cause {
         Cause::Gone => None,
-        Cause::Archived => Some(AgentLifecycle::WorkspaceArchived),
+        Cause::Archived => Some(AgentLifecycle::ProjectArchived),
         Cause::Leaving => Some(AgentLifecycle::Closing),
         Cause::Stopping => Some(AgentLifecycle::Stopping),
         Cause::Suspending => Some(AgentLifecycle::Suspending),
@@ -915,7 +940,7 @@ fn status_for(cause: Cause) -> Option<AgentLifecycle> {
         Cause::Parked => Some(AgentLifecycle::Stopped),
         Cause::MissingDir => Some(AgentLifecycle::WorktreeMissing),
         // Owed nothing off screen: see `inactive`.
-        Cause::Inactive => Some(AgentLifecycle::WorkspaceClosed),
+        Cause::Inactive => Some(AgentLifecycle::ProjectClosed),
         Cause::Exited | Cause::Occupied => Some(AgentLifecycle::Exited),
         Cause::Failed | Cause::WakeFailed | Cause::PutBackRefused | Cause::PlanFailed | Cause::Choose => Some(AgentLifecycle::FailedToStart),
         Cause::Running => Some(AgentLifecycle::Running),
@@ -943,16 +968,16 @@ fn status_for(cause: Cause) -> Option<AgentLifecycle> {
     }
 }
 
-/// What the lifecycle is doing to the pane, its team or its workspace that
+/// What the lifecycle is doing to the pane, its team or its project that
 /// holds any start of it, first cause first.
 fn held_down(read: &Reading, pane: PaneId) -> Option<Cause> {
     let state = read.state;
     let world = state.world.panes.get(&pane)?;
-    let workspace = read.workspace_phase(&world.workspace);
-    match workspace {
-        Some(WorkspacePhase::Archiving | WorkspacePhase::Archived) => return Some(Cause::Archived),
-        Some(WorkspacePhase::Closing) => return Some(Cause::Leaving),
-        Some(WorkspacePhase::Live | WorkspacePhase::Restoring) | None => {}
+    let project = read.project_phase(&world.project);
+    match project {
+        Some(ProjectPhase::Archiving | ProjectPhase::Archived) => return Some(Cause::Archived),
+        Some(ProjectPhase::Closing) => return Some(Cause::Leaving),
+        Some(ProjectPhase::Live | ProjectPhase::Restoring) | None => {}
     }
     match read.pane_phase(&pane) {
         Some(PanePhase::Leaving) => return Some(Cause::Leaving),
@@ -962,7 +987,7 @@ fn held_down(read: &Reading, pane: PaneId) -> Option<Cause> {
         Some(PanePhase::Restarting) => return Some(Cause::Restarting),
         Some(PanePhase::Live) | None => {}
     }
-    if workspace == Some(WorkspacePhase::Restoring) {
+    if project == Some(ProjectPhase::Restoring) {
         return Some(Cause::Restoring);
     }
     match read.team_phase(&world.team) {
@@ -986,7 +1011,7 @@ fn held_down(read: &Reading, pane: PaneId) -> Option<Cause> {
 fn launching(read: &Reading, pane: PaneId, row: &StartRow, fact: Option<&StartPane>) -> Option<Decision> {
     let state = read.state;
     let cause = fact.and_then(|fact| shown(state, pane, fact)).unwrap_or(Cause::Starting);
-    let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.workspace != fact.workspace || target.instance != fact.instance));
+    let another = fact.is_some_and(|fact| row.target.as_ref().is_some_and(|target| target.project != fact.project || target.instance != fact.instance));
     match &row.stage {
         Stage::Opening { handed: true, .. } | Stage::Started { .. } | Stage::Registry { .. } | Stage::Releasing { .. } if another => {
             Some(then(cause, NextStart::Cancel))
@@ -1107,12 +1132,12 @@ fn shown(state: &State, pane: PaneId, fact: &StartPane) -> Option<Cause> {
             // The page can see the open result before the host's session
             // watcher. Neither half alone establishes a running agent.
             let Some(process) = state.sessions.get(session) else { return Some(Cause::Starting) };
-            if process.owner != launch_owner(pane, fact) || process.workspace.as_ref() != Some(&fact.workspace) {
+            if process.owner != launch_owner(pane, fact) || process.project.as_ref() != Some(&fact.project) {
                 return Some(Cause::SessionsDown);
             }
             match state.starts.rows.get(&pane) {
                 Some(StartRow { stage: Stage::Started { launch, attempt }, target, .. }) => {
-                    let same = target.as_ref().is_some_and(|t| t.workspace == fact.workspace && t.instance == fact.instance);
+                    let same = target.as_ref().is_some_and(|t| t.project == fact.project && t.instance == fact.instance);
                     if !same || launch.open != *open || process.attempt != Some(*attempt) {
                         return Some(Cause::SessionsDown);
                     }
@@ -1152,11 +1177,11 @@ fn replaces(row: &StartRow, slot: &Slot) -> bool {
         && !matches!(&row.stage, Stage::Opening { launch, .. } if Some(launch.open) == slot.open())
 }
 
-/// Nothing asked for the pane, its slot empty, and its workspace not the
+/// Nothing asked for the pane, its slot empty, and its project not the
 /// one on screen: it waits to be.
 fn inactive(facts: &StartFacts, row: Option<&StartRow>, fact: &StartPane) -> bool {
     let asked = row.is_some_and(|row| row.debt.is_some()) || matches!(fact.idle, StartIdle::Waking { origin: WakeOrigin::Manual, .. });
-    facts.active.as_ref() != Some(&fact.workspace) && !asked && fact.slot == Slot::Empty
+    facts.active.as_ref() != Some(&fact.project) && !asked && fact.slot == Slot::Empty
 }
 
 /// The slot is free for the launch: empty — facts that do not show the
@@ -1165,20 +1190,26 @@ fn free_for(slot: &Slot, launch: &Launch) -> bool {
     *slot == Slot::Empty || *slot == Slot::Starting { open: launch.open }
 }
 
+/// The page must name the same member and the saved local start, even
+/// when its team now seats new members in a different folder.
+pub(super) fn placed_in<'a>(state: &'a State, pane: PaneId, fact: &StartPane) -> Option<&'a Dir> {
+    let owner = state.world.panes.get(&pane)?;
+    let team = state.world.teams.get(&owner.team)?;
+    if owner.project != fact.project || owner.team != fact.team || owner.remote != fact.remote
+        || team.project != fact.project || !matches!(team.at, TeamAt::Attached { .. }) {
+        return None;
+    }
+    owner.start.as_ref().filter(|cwd| Some(*cwd) == fact.cwd.as_ref())
+}
+
 /// A command still names this attempt and the same placement in both
 /// the page's facts and the machine's deck. Shared by writing and opening.
 pub(super) fn owns_target(state: &State, target: &StartTarget, row: &StartRow, fact: &StartPane) -> bool {
-    let Some(owner) = state.world.panes.get(&target.pane) else { return false };
-    let Some(team) = state.world.teams.get(&owner.team) else { return false };
     row.run == target.run
-        && target.workspace == fact.workspace
+        && target.project == fact.project
         && target.instance == fact.instance
         && target.input == fact.input
-        && owner.workspace == fact.workspace
-        && owner.team == fact.team
-        && owner.remote == fact.remote
-        && team.workspace == fact.workspace
-        && matches!(&team.at, TeamAt::Attached { cwd, .. } if fact.cwd.as_ref() == Some(cwd))
+        && placed_in(state, target.pane, fact).is_some()
 }
 
 fn owns_launch(state: &State, pane: PaneId, row: &StartRow, fact: &StartPane, launch: &Launch, permit: PermitId) -> bool {
@@ -1236,7 +1267,7 @@ fn launch_target(pane: PaneId, fact: &StartPane) -> (LaunchOwner, Option<Dir>) {
 /// The permit `permit` is still out, for the launch the pane would have now.
 fn holds(state: &State, permit: PermitId, pane: PaneId, fact: &StartPane) -> bool {
     let (owner, dir) = launch_target(pane, fact);
-    state.permits.get(&permit).is_some_and(|given| given.workspace == fact.workspace && given.owner.as_ref() == Some(&owner) && given.dir == dir)
+    state.permits.get(&permit).is_some_and(|given| given.project == fact.project && given.owner.as_ref() == Some(&owner) && given.dir == dir)
 }
 
 /// A launch of a pane brought up here is admitted only as the launch its
@@ -1303,11 +1334,21 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
             // server, which only ever starts anew, of a binding it was left
             // with.
             let fresh = matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, .. }));
+            // It begins where the team runs, which a move has yet to settle.
+            if fresh && create::moving_team(state, &fact.team) {
+                return wait(Cause::Busy);
+            }
+            let away = state.world.team_cwd(&fact.team).as_ref() != Some(cwd);
+            if away && matches!(debt, Some(Debt::Restart { mode: RestartMode::Fresh, pinned: true, .. })) {
+                // Check the new directory before releasing the old conversation.
+                return then(Cause::Ready, NextStart::BeginFresh);
+            }
             if fresh && bound(fact) || fact.remote && fact.bound {
                 return then(Cause::Ready, NextStart::SetWake(WakeEdit::ClearConversation));
             }
-            // Waking in a folder of this machine: is it still there?
-            if waking && !fact.remote {
+            // A saved start away from the team must still exist, even
+            // for a local client connecting to a remote agent.
+            if (waking && !fact.remote) || away {
                 return then(Cause::Ready, NextStart::ProbeDir);
             }
             then(Cause::Ready, NextStart::Prepare(mode_for(debt, fact)))
@@ -1350,7 +1391,7 @@ fn prepare(read: &Reading, pane: PaneId, row: Option<&StartRow>, fact: &StartPan
         // be refused is not asked for.
         Stage::Sized { .. } => {
             let (owner, dir) = launch_target(pane, fact);
-            match launch::lease_refusal(read, &fact.workspace, Some(&owner), dir.as_ref()) {
+            match launch::lease_refusal(read, &fact.project, Some(&owner), dir.as_ref()) {
                 Some(_) => wait(Cause::Lease),
                 None => then(Cause::Ready, NextStart::Lease),
             }
@@ -1586,14 +1627,13 @@ fn plan_of(op: OpId, row: &Op, makes: impl Fn(&Cmd) -> bool) -> Option<CommandId
 /// out.
 fn prepared_by(state: &State, op: OpId, pane: PaneId) -> Option<Stage> {
     let row = state.ops.get(&op)?;
-    let resumes = |source: &Option<SessionKey>| {
-        let plan = plan_of(op, row, |cmd| matches!(cmd, Cmd::PrepareResume { .. }))?;
-        let mode = PlanMode::Resume { source: source.clone()?, origin: WakeOrigin::Manual, retry: false };
-        Some(Stage::AwaitPlan { plan, mode })
-    };
     match &row.kind {
-        Kind::Seat(seat) if seat.pane == pane => resumes(&seat.resume),
-        Kind::Create(create) if create.members.first().is_some_and(|member| member.pane == pane) => resumes(&create.resume),
+        Kind::Seat(seat) if seat.pane == pane => {
+            let source = seat.resume.as_ref()?.source.clone();
+            let plan = plan_of(op, row, |cmd| matches!(cmd, Cmd::PrepareResume { .. }))?;
+            let mode = PlanMode::Resume { source, origin: WakeOrigin::Manual, retry: false };
+            Some(Stage::AwaitPlan { plan, mode })
+        }
         Kind::Fork(fork) if fork.pane == pane => {
             plan_of(op, row, |cmd| matches!(cmd, Cmd::Fork { .. })).map(|plan| Stage::AwaitPlan { plan, mode: PlanMode::Fork })
         }
@@ -1605,7 +1645,7 @@ fn prepared_by(state: &State, op: OpId, pane: PaneId) -> Option<Stage> {
 /// longer show it — or show it, lagging, as something forgotten.
 fn gone(state: &State, facts: &StartFacts, pane: PaneId) -> bool {
     !state.world.panes.contains_key(&pane)
-        && facts.panes.get(&pane).is_none_or(|fact| state.forgotten.source(&fact.workspace, Some(&fact.team), Some(&pane)))
+        && facts.panes.get(&pane).is_none_or(|fact| state.forgotten.source(&fact.project, Some(&fact.team), Some(&pane)))
 }
 
 /// A newer whole set replaces the last one; none is taken when the handshake
@@ -1686,6 +1726,7 @@ pub fn reconcile(state: &mut State) {
             NextStart::Drop => forsake(state, pane),
             NextStart::Move(stage) => moved(state, pane, stage),
             NextStart::PutBack => put_back(state, pane),
+            NextStart::BeginFresh => fresh::restart(state, pane),
             next => {
                 let id = state.mint_op();
                 issue(state, pane, id, &next);
@@ -1726,9 +1767,9 @@ fn give_back(state: &mut State, pane: PaneId, cause: Cause) {
 fn lease(state: &mut State, pane: PaneId) {
     let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)) else { return };
     let (owner, dir) = launch_target(pane, fact);
-    let workspace = fact.workspace.clone();
+    let project = fact.project.clone();
     let Some(Stage::Sized { plan, mode, .. }) = state.starts.rows.get(&pane).map(|row| row.stage.clone()) else { return };
-    let Ok(permit) = launch::try_lease(state, LeaseAsk::Launch { workspace, owner, dir }) else { return };
+    let Ok(permit) = launch::try_lease(state, LeaseAsk::Launch { project, owner, dir }) else { return };
     if let Some(row) = state.starts.rows.get_mut(&pane) {
         row.stage = Stage::Leased { plan, mode, permit };
     }
@@ -1740,7 +1781,7 @@ fn cancel(state: &mut State, pane: PaneId) {
     let (Some(fact), Some(row)) = (state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)), state.starts.rows.get(&pane)) else { return };
     // Another instance is another pane: what the last one was owed goes, and
     // nothing made for it carries over.
-    let same = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
+    let same = row.target.as_ref().is_some_and(|target| target.project == fact.project && target.instance == fact.instance);
     // A recovery is decided for the pane as it was: for the same pane, moved
     // since, it is the person's to bring back.
     let recovering = matches!(row.stage, Stage::Registry { .. } | Stage::Releasing { .. }) || matches!(row.debt, Some(Debt::StartAgain | Debt::Recovery { .. }));
@@ -1833,8 +1874,8 @@ fn moved(state: &mut State, pane: PaneId, stage: Stage) {
 /// A pane whose wake from a suspension failed is suspended again, by the
 /// machine: no one asked, so a refusal is the start's to hold.
 fn put_back(state: &mut State, pane: PaneId) {
-    let Some(workspace) = state.world.panes.get(&pane).map(|row| row.workspace.clone()) else { return };
-    if super::capture::put_back(state, workspace, pane).is_some() {
+    let Some(project) = state.world.panes.get(&pane).map(|row| row.project.clone()) else { return };
+    if super::capture::put_back(state, project, pane).is_some() {
         put_back_refused(state, pane);
     }
 }
@@ -1856,7 +1897,7 @@ pub fn put_back_refused(state: &mut State, pane: PaneId) {
 
 /// The pane as `fact` has it, for the attempt `run`.
 fn target_of(fact: &StartPane, pane: PaneId, run: RunId) -> StartTarget {
-    StartTarget { workspace: fact.workspace.clone(), instance: fact.instance.clone(), pane, run, input: fact.input }
+    StartTarget { project: fact.project.clone(), instance: fact.instance.clone(), pane, run, input: fact.input }
 }
 
 /// Send the pane's step as `id`, addressed to the pane as the facts have it
@@ -1899,15 +1940,15 @@ fn issue(state: &mut State, pane: PaneId, id: OpId, next: &NextStart) {
         // Only while the slot is still the replaced launch's.
         NextStart::Retire | NextStart::Release => {
             let Stage::Releasing { previous, .. } = &row.stage else { unreachable!("let go of once replaced") };
-            let (workspace, expected_open) = (fact.workspace.clone(), Some(*previous));
+            let (project, expected_open) = (fact.project.clone(), Some(*previous));
             match next {
-                NextStart::Retire => Cmd::Retire { workspace, pane, expected_open },
-                _ => Cmd::Release { workspace, pane, in_place: true, expected_open },
+                NextStart::Retire => Cmd::Retire { project, pane, expected_open },
+                _ => Cmd::Release { project, pane, in_place: true, expected_open },
             }
         }
-        NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
+        NextStart::Wait | NextStart::Cancel | NextStart::Drop | NextStart::PutBack | NextStart::BeginFresh | NextStart::Lease | NextStart::Move(_) => unreachable!("not a command: {next:?}"),
     };
-    let op = Op { workspace: fact.workspace.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
+    let op = Op { project: fact.project.clone(), ask: None, book: None, sent: vec![Sent::new(cmd)], kind: Kind::Start { pane, run: row.run }, owed: false };
     state.ops.insert(id, op);
 }
 
@@ -2036,7 +2077,7 @@ fn registered(row: &mut StartRow, fact: Option<&StartPane>, held: bool, result: 
     if held {
         return Registered::Kept;
     }
-    let same = |fact: &&StartPane| row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
+    let same = |fact: &&StartPane| row.target.as_ref().is_some_and(|target| target.project == fact.project && target.instance == fact.instance);
     if !fact.filter(same).is_some_and(|fact| stands(row, fact)) {
         return Registered::GiveUp;
     }
@@ -2082,13 +2123,13 @@ pub fn exit_observed(state: &mut State, ask: AskId, report: ExitReport, fx: &mut
 fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
     let pane = report.pane;
     let Some(row) = state.starts.rows.get(&pane) else { return ExitAction::Leave };
-    if let Some(exit) = row.exits.iter().find(|exit| exit.workspace == report.workspace && exit.run == report.run && exit.open == report.open) {
+    if let Some(exit) = row.exits.iter().find(|exit| exit.project == report.project && exit.run == report.run && exit.open == report.open) {
         return exit.action;
     }
-    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).filter(|fact| fact.workspace == report.workspace) else {
+    let Some(fact) = state.starts.facts.as_ref().and_then(|facts| facts.panes.get(&pane)).filter(|fact| fact.project == report.project) else {
         return ExitAction::Leave;
     };
-    let named = row.target.as_ref().is_some_and(|target| target.workspace == fact.workspace && target.instance == fact.instance);
+    let named = row.target.as_ref().is_some_and(|target| target.project == fact.project && target.instance == fact.instance);
     let Stage::Started { launch, .. } = &row.stage else { return ExitAction::Leave };
     if !named || row.run != report.run || launch.open != report.open {
         return ExitAction::Leave;
@@ -2109,7 +2150,7 @@ fn taken_up(state: &mut State, report: &ExitReport) -> ExitAction {
         _ => {}
     }
     if let Some(row) = state.starts.rows.get_mut(&pane) {
-        row.exits.push(Exit { workspace: report.workspace.clone(), run: report.run, open: report.open, action });
+        row.exits.push(Exit { project: report.project.clone(), run: report.run, open: report.open, action });
     }
     action
 }
@@ -2468,7 +2509,7 @@ fn start_again(read: &Reading, pane: PaneId, fact: &StartPane) -> Result<Woken, 
     }
     let known = state.starts.rows.get(&pane);
     if known.is_some_and(|row| row.step.is_some() || row.target.as_ref().is_some_and(|target| {
-        target.workspace != fact.workspace || target.instance != fact.instance
+        target.project != fact.project || target.instance != fact.instance
     }) || for_the_person(row, fact).is_some() || !matches!(row.stage,
         Stage::Started { .. } | Stage::Held { cause: Hold::OpenFailed | Hold::PlanFailed { .. } })) {
         return Err(Refusal::Busy);

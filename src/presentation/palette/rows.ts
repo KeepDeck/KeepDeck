@@ -1,6 +1,6 @@
 import type { TeamChoice } from "../tasks/teamOnScreen";
 import type { GoToFacts } from "../goTo/goToView";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import type { RowSection } from "../rowSearch";
 import type { HeldBoard } from "../tasks/boardView";
 import type { TextAnswer } from "../tasks/foundView";
@@ -24,7 +24,7 @@ export interface Row extends Omit<PaletteRowView, "sure"> {
 export interface PaletteContext {
   frame: Frame;
   facts: GoToFacts;
-  workspace?: Workspace;
+  project?: Project;
   board: HeldBoard | null;
   life: number;
   startAt: number;

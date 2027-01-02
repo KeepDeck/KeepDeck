@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::domain::catalog::{Catalog, Effort, Gap, Row};
-use crate::domain::lists::{Age, Answer, Place, Want, WorkspaceRef};
+use crate::domain::lists::{Age, Answer, Place, Want, ProjectRef};
 
 /// Read the agent's models at this place, and answer by this attempt.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
@@ -23,13 +23,13 @@ pub struct ReadAsk {
 pub struct PlaceForm {
     pub agent: String,
     #[ts(inline)]
-    pub workspace: WorkspaceForm,
+    pub project: ProjectForm,
     pub cwd: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspaceForm {
+pub struct ProjectForm {
     pub id: String,
     pub instance: String,
 }
@@ -133,14 +133,14 @@ pub struct EffortForm {
 }
 
 impl From<Place> for PlaceForm {
-    fn from(Place { agent, workspace: WorkspaceRef { id, instance }, cwd }: Place) -> PlaceForm {
-        PlaceForm { agent, workspace: WorkspaceForm { id, instance }, cwd }
+    fn from(Place { agent, project: ProjectRef { id, instance }, cwd }: Place) -> PlaceForm {
+        PlaceForm { agent, project: ProjectForm { id, instance }, cwd }
     }
 }
 
 impl From<PlaceForm> for Place {
-    fn from(PlaceForm { agent, workspace: WorkspaceForm { id, instance }, cwd }: PlaceForm) -> Place {
-        Place { agent, workspace: WorkspaceRef { id, instance }, cwd }
+    fn from(PlaceForm { agent, project: ProjectForm { id, instance }, cwd }: PlaceForm) -> Place {
+        Place { agent, project: ProjectRef { id, instance }, cwd }
     }
 }
 

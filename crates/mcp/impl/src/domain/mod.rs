@@ -32,7 +32,7 @@ pub(crate) enum Target {
 #[serde(rename_all = "camelCase")]
 pub struct Definition {
     name: String,
-    pub(crate) workspace: Option<String>,
+    pub(crate) project: Option<String>,
     #[serde(default)]
     share_connection: bool,
     #[serde(flatten)]
@@ -42,7 +42,7 @@ pub struct Definition {
 #[derive(PartialEq, Eq)]
 pub(crate) struct Recipe {
     pub(crate) name: String,
-    pub(crate) workspace: Option<String>,
+    pub(crate) project: Option<String>,
     pub(crate) cwd: Option<String>,
     pub(crate) target: Target,
 }
@@ -98,11 +98,11 @@ impl State {
     }
 
     /// The bindings of one library entry, each once however many share it.
-    pub fn bindings(&self, server: &str, workspace: Option<&str>) -> BTreeMap<u64, Arc<Binding>> {
+    pub fn bindings(&self, server: &str, project: Option<&str>) -> BTreeMap<u64, Arc<Binding>> {
         self.terminals
             .values()
             .filter_map(|terminal| terminal.servers.get(server))
-            .filter(|binding| binding.recipe.workspace.as_deref() == workspace)
+            .filter(|binding| binding.recipe.project.as_deref() == project)
             .map(|binding| (binding.id, binding.clone()))
             .collect()
     }
@@ -145,7 +145,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                 }
                 let recipe = Recipe {
                     name: entry.name.clone(),
-                    workspace: entry.workspace,
+                    project: entry.project,
                     cwd: matches!(entry.target, Target::Stdio { .. }).then(|| cwd.to_owned()),
                     target: entry.target,
                 };

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { team, teamedWorkspace, workspace } from "../domain/deck/reducer.testSupport";
-import type { Workspace } from "../domain/deck";
+import { team, teamedProject, project } from "../domain/deck/reducer.testSupport";
+import type { Project } from "../domain/deck";
 import type { PaneActivity } from "../domain/status";
 import {
   bellTrigger,
@@ -26,9 +26,9 @@ const failed = (minsAgo: number): PaneActivity => ({
   error: "rate_limit",
 });
 
-const TEAM: Workspace = teamedWorkspace("ws-a", ["p1", "p2", "p3", "p4"]);
-const LOOSE: Workspace = {
-  ...workspace("ws-b", []),
+const TEAM: Project = teamedProject("ws-a", ["p1", "p2", "p3", "p4"]);
+const LOOSE: Project = {
+  ...project("ws-b", []),
   teams: [team("t-b")],
   panes: [
     { id: "p5", agentType: "claude", name: "scout", team: { roleId: null, teamId: "t-b", role: "lead" } },
@@ -37,10 +37,10 @@ const LOOSE: Workspace = {
 };
 
 const rows = (activities: Record<string, PaneActivity>, boards: Record<string, HeldBoard> = {}) =>
-  needsYouRows([TEAM, LOOSE], new Map(Object.entries(activities)), AGENTS, (ws) => boards[ws] ?? null);
+  needsYouRows([TEAM, LOOSE], new Map(Object.entries(activities)), AGENTS, (project) => boards[project] ?? null);
 
 describe("needsYouRows", () => {
-  it("lists only waiting and failed agents, across every workspace", () => {
+  it("lists only waiting and failed agents, across every project", () => {
     const found = rows({
       p1: { state: "working", since: NOW },
       p2: { state: "done", at: NOW, interrupted: false },
@@ -62,7 +62,7 @@ describe("needsYouRows", () => {
   it("names the agent, where it is, why and for how long", () => {
     const [teamed] = rows({ p3: waiting(4) });
     expect(teamed).toEqual({
-      wsId: "ws-a",
+      projectId: "ws-a",
       paneId: "p3",
       tone: "waiting",
       title: "Claude 3",
@@ -100,7 +100,7 @@ describe("the task a blocked agent is on", () => {
     expect(several.tip).toHaveLength(2);
   });
 
-  it("is not named with none under way, with the board not held, nor from another workspace's board", () => {
+  it("is not named with none under way, with the board not held, nor from another project's board", () => {
     const boards = { "ws-a": heldBy("p3", ["task-2"]) };
     expect(rows({ p1: waiting(1) }, boards)[0]).toMatchObject({ about: "ws-a · team-1 · p1", tip: null });
     expect(rows({ p5: failed(1) }, boards)[0]).toMatchObject({ about: "ws-b · t-b · lead", tip: null });

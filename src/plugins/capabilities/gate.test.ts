@@ -694,7 +694,7 @@ describe("createCapabilityGate — fs", () => {
   it("only offers document images to built-ins declaring fs", async () => {
     const { backend } = fakeBackend();
     const opts = { diagnostics: "silent" as const, log: fakeLog(), permissions: NO_PERMISSIONS, builtin: true };
-    const files = manifest([{ kind: "fs", scope: "workspace" }]);
+    const files = manifest([{ kind: "fs", scope: "project" }]);
     backend.fs.preview = vi.fn();
     backend.fs.previewScope = vi.fn();
     expect(createCapabilityGate(files, backend, { ...opts, builtin: false }).fs.previewScope).toBeUndefined();
@@ -710,11 +710,11 @@ describe("createCapabilityGate — fs", () => {
     expect(backend.fs.readImage).toHaveBeenCalledWith("/repo/docs/index.md", "../logo.png");
   });
 
-  it("forwards a declared call and passes the derived scope, defaulting to workspace", async () => {
+  it("forwards a declared call and passes the derived scope, defaulting to project", async () => {
     const { backend } = fakeBackend();
     const log = fakeLog();
     const gate = createCapabilityGate(
-      manifest([{ kind: "fs", scope: "workspace" }]),
+      manifest([{ kind: "fs", scope: "project" }]),
       backend,
       { diagnostics: "silent", log, permissions: NO_PERMISSIONS },
     );
@@ -724,13 +724,22 @@ describe("createCapabilityGate — fs", () => {
 
     // The plugin never supplies the scope — the gate injects it from the
     // manifest as the backend's second argument.
-    expect(backend.fs.readDir).toHaveBeenCalledWith("/repo/src", "workspace");
+    expect(backend.fs.readDir).toHaveBeenCalledWith("/repo/src", "project");
     expect(backend.fs.readFile).toHaveBeenCalledWith(
       "/repo/src/main.rs",
-      "workspace",
+      "project",
       { maxBytes: 100 },
     );
     expect(log.warn).not.toHaveBeenCalled();
+    // Each of the project's folders, for the app's own file browser alone.
+    const own = createCapabilityGate(
+      manifest([{ kind: "fs", scope: "project" }, { kind: "git", scope: "project" }]), backend,
+      { diagnostics: "silent", log, permissions: NO_PERMISSIONS, builtin: true },
+    );
+    await own.fs.readDir("/other");
+    expect(backend.fs.readDir).toHaveBeenLastCalledWith("/other", "folders");
+    await own.git.status("/other");
+    expect(backend.git.status).toHaveBeenLastCalledWith("/other", "project");
   });
 
   it("passes the everywhere scope through when the manifest declares it", async () => {
@@ -775,7 +784,7 @@ describe("createCapabilityGate — fs", () => {
     const { backend } = fakeBackend();
     const log = fakeLog();
     const gate = createCapabilityGate(
-      manifest([{ kind: "fs", scope: "workspace" }]),
+      manifest([{ kind: "fs", scope: "project" }]),
       backend,
       { diagnostics: "silent", log, permissions: NO_PERMISSIONS },
     );
@@ -785,7 +794,7 @@ describe("createCapabilityGate — fs", () => {
 
     expect(backend.fs.watch).toHaveBeenCalledWith(
       "/repo/src",
-      "workspace",
+      "project",
       onChange,
     );
     expect(log.warn).not.toHaveBeenCalled();
@@ -816,7 +825,7 @@ describe("createCapabilityGate — git", () => {
     const { backend } = fakeBackend();
     const log = fakeLog();
     const gate = createCapabilityGate(
-      manifest([{ kind: "git", scope: "workspace" }]),
+      manifest([{ kind: "git", scope: "project" }]),
       backend,
       { diagnostics: "silent", log, permissions: NO_PERMISSIONS },
     );
@@ -826,16 +835,16 @@ describe("createCapabilityGate — git", () => {
     await gate.git.diffFile("/repo", "src/main.rs", { staged: true });
     gate.git.watch("/repo", onChange);
 
-    expect(backend.git.status).toHaveBeenCalledWith("/repo", "workspace");
+    expect(backend.git.status).toHaveBeenCalledWith("/repo", "project");
     expect(backend.git.diffFile).toHaveBeenCalledWith(
       "/repo",
       "src/main.rs",
-      "workspace",
+      "project",
       { staged: true },
     );
     expect(backend.git.watch).toHaveBeenCalledWith(
       "/repo",
-      "workspace",
+      "project",
       onChange,
     );
     expect(log.warn).not.toHaveBeenCalled();
@@ -854,7 +863,7 @@ describe("createCapabilityGate — git", () => {
   it("gates history and changedFiles like the other git reads, scope included", async () => {
     const { backend } = fakeBackend();
     const gate = createCapabilityGate(
-      manifest([{ kind: "git", scope: "workspace" }]),
+      manifest([{ kind: "git", scope: "project" }]),
       backend,
       { diagnostics: "silent", log: fakeLog(), permissions: NO_PERMISSIONS },
     );
@@ -862,14 +871,14 @@ describe("createCapabilityGate — git", () => {
     await gate.git.history("/repo", { base: "main" });
     await gate.git.changedFiles("/repo", "abc123", "def456");
 
-    expect(backend.git.history).toHaveBeenCalledWith("/repo", "workspace", {
+    expect(backend.git.history).toHaveBeenCalledWith("/repo", "project", {
       base: "main",
     });
     expect(backend.git.changedFiles).toHaveBeenCalledWith(
       "/repo",
       "abc123",
       "def456",
-      "workspace",
+      "project",
     );
 
     const bare = fakeBackend();
@@ -889,15 +898,15 @@ describe("createCapabilityGate — git", () => {
   it("gates fileAt like the other git reads, scope and revision included", async () => {
     const { backend } = fakeBackend();
     const gate = createCapabilityGate(
-      manifest([{ kind: "git", scope: "workspace" }]),
+      manifest([{ kind: "git", scope: "project" }]),
       backend,
       { diagnostics: "silent", log: fakeLog(), permissions: NO_PERMISSIONS },
     );
     await gate.git.fileAt("/repo", "src/a.ts", "HEAD");
     await gate.git.fileAt("/repo", "src/a.ts");
     expect(vi.mocked(backend.git.fileAt).mock.calls).toEqual([
-      ["/repo", "src/a.ts", "HEAD", "workspace"],
-      ["/repo", "src/a.ts", undefined, "workspace"],
+      ["/repo", "src/a.ts", "HEAD", "project"],
+      ["/repo", "src/a.ts", undefined, "project"],
     ]);
 
     const bare = fakeBackend();
@@ -914,7 +923,7 @@ describe("createCapabilityGate — git", () => {
     const { backend } = fakeBackend();
     const gate = createCapabilityGate(
       manifest([
-        { kind: "fs", scope: "workspace" },
+        { kind: "fs", scope: "project" },
         { kind: "git", scope: "everywhere" },
       ]),
       backend,

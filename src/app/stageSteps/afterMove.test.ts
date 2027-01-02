@@ -25,7 +25,7 @@ describe("afterMoveOn", () => {
 
     await deck.write((steps) => afterMoveOn(steps, "ws-1", { kind: "applied", step }));
 
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
   });
 
   it.each(noMove)("leaves the keyboard where it is after %s", async (_, outcome) => {

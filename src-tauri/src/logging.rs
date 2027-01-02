@@ -1,6 +1,6 @@
 //! The app-wide log sink.
 //!
-//! Every `log::*!` call in the workspace — library crates included — lands
+//! Every `log::*!` call in the project — library crates included — lands
 //! here via `tauri-plugin-log`. One file per run (`keepdeck-<pid>.log` under
 //! `<keepdeck_home>/logs`), so concurrent instances (dev build + bundled app,
 //! several windows) never race each other's rotation: a file has exactly one
@@ -13,15 +13,18 @@
 //!
 //! Logging must never break the app: no target if the folder can't be
 //! created, GC failures are ignored, and the panic hook delegates to the
-//! default hook after recording.
+//! default hook after recording. The dev terminal may stop taking writes
+//! (closed, or the process that read it gone): a line for it is then dropped,
+//! where fern's own stdout target panics once stderr fails too.
 
 use std::cmp::Reverse;
 use std::fs;
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime};
 
 use log::LevelFilter;
-use tauri_plugin_log::{RotationStrategy, Target, TargetKind, TimezoneStrategy};
+use tauri_plugin_log::{fern, RotationStrategy, Target, TargetKind, TimezoneStrategy};
 
 use crate::paths;
 
@@ -56,7 +59,7 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         }
     }
     if cfg!(debug_assertions) {
-        targets.push(Target::new(TargetKind::Stdout));
+        targets.push(terminal_target());
         targets.push(Target::new(TargetKind::Webview));
     }
     tauri_plugin_log::Builder::new()
@@ -66,6 +69,14 @@ pub fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .rotation_strategy(RotationStrategy::KeepAll)
         .timezone_strategy(TimezoneStrategy::UseLocal)
         .build()
+}
+
+/// The dev terminal: stdout, whose failures nobody is told of.
+fn terminal_target() -> Target {
+    let stdout = fern::Output::call(|record| {
+        let _ = writeln!(io::stdout().lock(), "{}", record.args());
+    });
+    Target::new(TargetKind::Dispatch(fern::Dispatch::new().chain(stdout)))
 }
 
 fn level() -> LevelFilter {
@@ -189,6 +200,88 @@ mod tests {
     fn now() -> SystemTime {
         // Fixed, deterministic "now" far from the epoch.
         SystemTime::UNIX_EPOCH + Duration::from_secs(2_000_000_000)
+    }
+
+    /// Set in the copy of this binary that plays the lost terminal.
+    /// The terminal is a target of a dev build alone, so the tests of its loss
+    /// are too.
+    #[cfg(all(unix, debug_assertions))]
+    const LOST_TERMINAL: &str = "KEEPDECK_TEST_LOST_TERMINAL";
+
+    /// A quit logs through every target: a terminal that takes no more writes
+    /// must neither stop it nor turn a panic's record into an abort.
+    #[cfg(all(unix, debug_assertions))]
+    #[test]
+    fn a_lost_terminal_neither_ends_the_app_nor_costs_the_file_its_log() {
+        let copy = std::process::Command::new(std::env::current_exe().expect("this test binary"))
+            .args([
+                "logging::tests::copy_loses_its_terminal",
+                "--exact",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(LOST_TERMINAL, "1")
+            .env_remove("KEEPDECK_LOG")
+            .output()
+            .expect("a copy of this test binary runs");
+        let said = String::from_utf8_lossy(&copy.stdout);
+        assert!(copy.status.success(), "{:?}: {said}", copy.status);
+        for line in ["with the terminal", "the copy checked its file"] {
+            assert!(said.contains(line), "{said}");
+        }
+    }
+
+    /// Run by the test above in a copy of this binary; anywhere else it
+    /// returns at once. The copy's logger is global to it. It takes its
+    /// streams back before it asserts: the test harness reports to them.
+    #[cfg(all(unix, debug_assertions))]
+    #[test]
+    fn copy_loses_its_terminal() {
+        use std::os::fd::{AsFd, AsRawFd};
+
+        if std::env::var_os(LOST_TERMINAL).is_none() {
+            return;
+        }
+        let _app = tauri::test::mock_builder()
+            .plugin(plugin())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("an app with the log plugin");
+        install_panic_hook();
+        log::info!("with the terminal");
+
+        let (reader, writer) = io::pipe().expect("a pipe");
+        drop(reader);
+        let kept = [
+            io::stdout().as_fd().try_clone_to_owned().expect("stdout"),
+            io::stderr().as_fd().try_clone_to_owned().expect("stderr"),
+        ];
+        let point = |stream, to: &dyn AsRawFd| {
+            // SAFETY: both descriptors are open, and this copy's alone.
+            assert_eq!(unsafe { libc::dup2(to.as_raw_fd(), stream) }, stream);
+        };
+        let streams = [libc::STDOUT_FILENO, libc::STDERR_FILENO];
+        for stream in streams {
+            point(stream, &writer);
+        }
+        log::info!("without the terminal");
+        let panicked = std::panic::catch_unwind(|| panic!("a panic without the terminal"));
+        for (stream, kept) in streams.into_iter().zip(&kept) {
+            point(stream, kept);
+        }
+        panicked.expect_err("the panic unwinds");
+
+        let path = paths::logs_dir()
+            .expect("a test home")
+            .join(format!("{}.log", run_file_name()));
+        let logged = fs::read_to_string(path).expect("the run's file");
+        for line in [
+            "with the terminal",
+            "without the terminal",
+            "a panic without the terminal",
+        ] {
+            assert!(logged.contains(line), "{logged}");
+        }
+        println!("the copy checked its file");
     }
 
     #[test]

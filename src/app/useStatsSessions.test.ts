@@ -8,7 +8,7 @@ import { useStatsSessions } from "./useStatsSessions";
 import type { StatsSessions } from "./useStatsView";
 
 const live: Pane = { id: "p1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" }, session: { id: "s-1", boundAt: "t" } };
-const WORKSPACES = [{ id: "ws-1", panes: [] as Pane[] }, { id: "ws-2", panes: [live] }];
+const PROJECTS = [{ id: "ws-1", panes: [] as Pane[] }, { id: "ws-2", panes: [live] }];
 const NONE_BLOCKED: Record<string, string> = {};
 
 let root: Root;
@@ -20,18 +20,18 @@ afterEach(() => act(() => root.unmount()));
 function door() {
   const calls: string[] = [];
   let latest: StatsSessions | null = null;
-  const Host = ({ workspaces, blocked }: { workspaces: typeof WORKSPACES; blocked: Record<string, string> }) => {
+  const Host = ({ projects, blocked }: { projects: typeof PROJECTS; blocked: Record<string, string> }) => {
     // Fresh closures each render, as the app's controller hands them.
     latest = useStatsSessions({
-      workspaces,
+      projects,
       blocked,
       closeStats: () => void calls.push("close"),
-      showPane: (wsId, paneId) => void calls.push(`show ${wsId}/${paneId}`),
+      showPane: (projectId, paneId) => void calls.push(`show ${projectId}/${paneId}`),
     });
     return null;
   };
-  const render = (workspaces = WORKSPACES, blocked = NONE_BLOCKED) => {
-    act(() => root.render(createElement(Host, { workspaces, blocked })));
+  const render = (projects = PROJECTS, blocked = NONE_BLOCKED) => {
+    act(() => root.render(createElement(Host, { projects, blocked })));
     return present(latest, "the door");
   };
   return { sessions: render(), calls, render };
@@ -44,7 +44,7 @@ describe("Statistics' door to a session's pane", () => {
     expect(sessions.held({ agent: "codex", sessionId: "s-1" })).toBe(false);
   });
 
-  it("closes the dialog first, then brings the pane in front in its workspace", () => {
+  it("closes the dialog first, then brings the pane in front in its project", () => {
     const { sessions, calls } = door();
     sessions.reveal({ agent: "claude", sessionId: "s-1" });
     expect(calls).toEqual(["close", "show ws-2/p1"]);
@@ -64,7 +64,7 @@ describe("Statistics' door to a session's pane", () => {
     const closed = render([{ id: "ws-2", panes: [] }]);
     expect(closed.held).not.toBe(held);
     expect(closed.held({ agent: "claude", sessionId: "s-1" })).toBe(false);
-    expect(render(WORKSPACES, { p1: "/gone" }).held).not.toBe(held);
+    expect(render(PROJECTS, { p1: "/gone" }).held).not.toBe(held);
   });
 
   it("brings a pane in front by one function for good, wherever the pane is by then", () => {

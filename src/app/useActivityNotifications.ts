@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AgentInfo } from "../domain/agents";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { initActivityNotifications } from "./notificationProducers";
 import { useRuntimePart } from "./runtimeContext";
 
@@ -12,12 +12,12 @@ import { useRuntimePart } from "./runtimeContext";
  * feature's, not the root's.
  */
 export function useActivityNotifications(
-  workspaces: Workspace[],
+  projects: Project[],
   agents: AgentInfo[],
 ): void {
   const statusTracker = useRuntimePart("statusTracker");
-  const facts = useRef({ workspaces, agents });
-  facts.current = { workspaces, agents };
+  const facts = useRef({ projects, agents });
+  facts.current = { projects, agents };
   useEffect(
     () => initActivityNotifications(statusTracker, () => facts.current),
     [statusTracker],

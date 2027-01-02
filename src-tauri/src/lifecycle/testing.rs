@@ -1,5 +1,5 @@
 //! The machine as the app's tests hold it: booted behind a claim on a test
-//! home, on the deck of one workspace, with doors that do what is asked and
+//! home, on the deck of one project, with doors that do what is asked and
 //! owners a test plays.
 
 use super::Lifecycle;
@@ -7,12 +7,13 @@ use keepdeck_fsm_runtime::request::Response;
 use keepdeck_lifecycle::domain::command::{Outcome, Owner, Revision};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::doors::Doors;
-use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{AttemptId, PaneId, TeamId, ProjectId};
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::snapshot::snapshot;
+use keepdeck_lifecycle::domain::machine::start::StartFolder;
 use keepdeck_lifecycle::domain::machine::{Clean, Event, Load};
 use keepdeck_lifecycle::domain::model::Answer;
-use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+use keepdeck_lifecycle::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, ProjectFacts};
 use keepdeck_lifecycle_api::SessionId;
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +21,12 @@ use std::time::Duration;
 pub struct FakeDoors;
 
 impl Doors for FakeDoors {
+    fn inspect_project(&self, _: &keepdeck_lifecycle::domain::doors::FolderCheck) -> keepdeck_lifecycle::domain::doors::Inspection {
+        unreachable!()
+    }
+    fn inspect_team(&self, _: &keepdeck_lifecycle::domain::doors::FolderCheck, _: &[ProjectFolder]) -> keepdeck_lifecycle::domain::doors::Inspection {
+        unreachable!()
+    }
     fn manage_worktree(
         &self,
         _ticket: &keepdeck_lifecycle_api::worktree::Ticket,
@@ -29,22 +36,17 @@ impl Doors for FakeDoors {
         Ok(keepdeck_lifecycle_api::worktree::Status::Completed)
     }
 
-    fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
-        false
+    fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str, _: Option<&str>) -> keepdeck_lifecycle::domain::doors::Probe {
+        Err(keepdeck_lifecycle::domain::doors::ProbeFailure::Unavailable)
     }
-    fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
-        Ok(())
+    fn create_worktree(&self, _: &Ticket, _: &keepdeck_lifecycle::domain::doors::Protection) -> keepdeck_lifecycle::domain::doors::Created {
+        unreachable!()
     }
-    fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
-        Ok(true)
-    }
-    fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
-        vec![true; paths.len()]
-    }
+    fn verify_created(&self, _: &Ticket, _: &keepdeck_lifecycle::domain::doors::Protection) -> Result<(), String> { unreachable!() }
     fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
     }
-    fn clean(&self, _how: &Clean) -> Result<(), String> {
+    fn clean(&self, _how: &Clean) -> Result<(), keepdeck_lifecycle::domain::doors::CleanError> {
         Ok(())
     }
     fn stop(&self, _session: SessionId) {}
@@ -53,25 +55,53 @@ impl Doors for FakeDoors {
     }
 }
 
-pub fn ws() -> WorkspaceId {
-    WorkspaceId("ws-a".into())
+/// The stores' doors, with nothing behind them to clean.
+pub struct NoStores;
+
+impl super::StoreDoors for NoStores {
+    fn disarm(&self, _dir: &Dir) -> Result<(), String> {
+        Ok(())
+    }
+    fn forget(&self, _project: &ProjectId) -> Result<(), String> {
+        Ok(())
+    }
+    fn retain(&self, _projects: &[ProjectId]) -> Result<(), String> {
+        Ok(())
+    }
+    fn discard(&self, _plugin: &str, _paths: &[String]) -> Result<(), String> {
+        Ok(())
+    }
 }
 
-/// The workspace `ws-a` on /repo, its team-r in the root with panes 1 and 2.
+pub fn test_project_id() -> ProjectId {
+    ProjectId("ws-a".into())
+}
+
+/// A project folder with nothing recorded of its repository.
+pub fn folder(id: &str, path: &str) -> ProjectFolder {
+    ProjectFolder { id: id.into(), path: Dir::new(path), identity: None, git_identity: None, session_origins: None, common: None }
+}
+
+/// The page's fact of that folder, attached as the deck stood at `revision`.
+pub fn attached(path: &str, revision: u64) -> std::collections::BTreeMap<String, StartFolder> {
+    [("root".to_owned(), StartFolder { cwd: path.into(), assigned_at: Revision(revision) })].into()
+}
+
+/// The project `ws-a` on /repo, its team-r in that folder with panes 1 and 2.
 pub fn deck() -> DeckFacts {
     DeckFacts {
-        workspaces: vec![WorkspaceFacts {
-            id: ws(),
+        projects: vec![ProjectFacts {
+            mark: None,
+            id: test_project_id(),
             name: "app".into(),
-            cwd: Dir::new("/repo"),
+            folders: vec![folder("root", "/repo")],
             worktree_base: Some(Dir::new("/wt")),
             archived: false,
             archiving: false,
-            repo: None,
-            teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
+            teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
             panes: vec![
-                PaneFacts { id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
-                PaneFacts { id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
+                PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
+                PaneFacts { start: None, id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
             ],
         }],
     }

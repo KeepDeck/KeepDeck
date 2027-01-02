@@ -13,7 +13,7 @@ function readState(raw: string | null): JsonValue {
 
 export interface PluginView {
   /** Called once on connection. The state belongs to this view in this
-   * workspace lifetime. Save a snapshot whenever working state changes. */
+   * project lifetime. Save a snapshot whenever working state changes. */
   init(facts: ViewFacts, state: JsonValue, save: (snapshot: JsonValue) => void): void;
   update(facts: ViewFacts): void;
 }

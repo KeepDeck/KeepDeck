@@ -2,68 +2,44 @@ import type { WatchHandle } from "@keepdeck/plugin-api";
 import type { FsScope } from "../plugins/capabilities";
 import { log } from "../ipc/log";
 
+interface Access {
+  roots: string[];
+  check?(): Promise<void>;
+}
+
 interface Backend {
   label: string;
+  capture(path: string, scope: FsScope): Promise<Access>;
   subscribe(handler: (path: string) => void): Promise<() => void>;
   start(path: string, roots: string[], everywhere: boolean, join: boolean): Promise<void>;
   stop(path: string): Promise<void>;
 }
 
-type Roots = Set<string>;
-interface Subscriber {
-  scope: FsScope;
-  notify(roots: Roots, changed: boolean): void;
-}
-
 interface Watch {
-  subscribers: Set<Subscriber>;
+  subscribers: Set<(changed: boolean) => void>;
   registration?: Registration;
   armed: boolean;
 }
 
 interface Registration {
   scope: FsScope;
-  roots?: Roots;
+  roots?: string[];
   started: Promise<void>;
 }
 
-function sameRoots(a: Roots, b: Roots): boolean {
-  if (a.size !== b.size) return false;
-  for (const root of a) if (!b.has(root)) return false;
-  return true;
-}
-
 /** Share one OS watcher per path. Each handle owns its admission and disposal. */
-export function makeWatchFanout(
-  backend: Backend,
-  rootsForScope: (scope: FsScope) => string[] = () => [],
-) {
+export function makeWatchFanout(backend: Backend) {
   const watches = new Map<string, Watch>();
   const chains = new Map<string, Promise<void>>();
-  const snapshots = new Map<FsScope, Roots>();
   let listener: Promise<() => void> | undefined;
 
   function warn() {
     log.warn("web:plugins", `${backend.label} watch failed`);
   }
 
-  // Keep the same snapshot when a deck update only reorders directories.
-  function snapshot(scope: FsScope): Roots {
-    const current = new Set(rootsForScope(scope));
-    const last = snapshots.get(scope);
-    if (last && sameRoots(current, last)) return last;
-    snapshots.set(scope, current);
-    return current;
-  }
-
   function broadcast(groups: Iterable<Watch>, changed: boolean) {
-    const roots = new Map<FsScope, Roots>();
     for (const watch of groups) {
-      for (const sub of [...watch.subscribers]) {
-        const current = roots.get(sub.scope) ?? snapshot(sub.scope);
-        roots.set(sub.scope, current);
-        sub.notify(current, changed);
-      }
+      for (const notify of [...watch.subscribers]) notify(changed);
     }
   }
 
@@ -85,19 +61,17 @@ export function makeWatchFanout(
     broadcast([watch], true);
   }
 
-  function register(watch: Watch, path: string, scope: FsScope): Registration {
+  function register(watch: Watch, path: string, scope: FsScope, roots: string[]): Registration {
     const registration: Registration = {
       scope,
       started: enqueue(path, async () => {
-        // One listener for the lifetime of the service. A failed listen must
-        // reject ready and let the next watch attempt subscribe again.
         listener ??= backend.subscribe(changed).catch((error) => {
           listener = undefined;
           throw error;
         });
         await listener;
-        registration.roots = snapshot(scope);
-        await backend.start(path, [...registration.roots], scope === "everywhere", false);
+        registration.roots = roots;
+        await backend.start(path, roots, scope === "everywhere", false);
         watch.armed = true;
       }),
     };
@@ -108,12 +82,14 @@ export function makeWatchFanout(
   function watchPath(path: string, scope: FsScope, onChange: () => void): WatchHandle {
     const watch: Watch = watches.get(path) ?? { subscribers: new Set(), armed: false };
     watches.set(path, watch);
-    const sub = { scope, notify };
-    let approved: Roots | undefined;
+    let access: Access;
     let pendingChange = false;
+    let checking = true;
+    let recheck = false;
+    let rejoin = false;
 
     function dispose() {
-      if (!watch.subscribers.delete(sub) || watch.subscribers.size) return;
+      if (!watch.subscribers.delete(notify) || watch.subscribers.size) return;
       watches.delete(path);
       void enqueue(path, async () => {
         if (watch.armed) await backend.stop(path);
@@ -129,62 +105,68 @@ export function makeWatchFanout(
       }
     }
 
-    // Undefined approval also marks an outstanding check. Changes carry no
-    // payload, so a single refresh after admission covers a burst of them.
-    async function admit(roots?: Roots) {
-      let verified: Roots | undefined;
-      while (!roots && watch.subscribers.has(sub)) {
+    // A start or join can finish after withdrawal. Always send back this
+    // subscriber's original grant, including for changes queued in flight.
+    async function flush() {
+      do {
+        recheck = false;
+        // The native join also checks that the registration still observes
+        // the same directory on disk after a change of project facts.
+        if (rejoin && access.check) {
+          rejoin = false;
+          await backend.start(path, access.roots, scope === "everywhere", true);
+        }
+        if (access.check) await access.check();
+        if (!watch.subscribers.has(notify)) throw new Error("watch_disposed");
+      } while (recheck);
+      checking = false;
+      if (pendingChange) deliver();
+    }
+
+    async function admit() {
+      access = await backend.capture(path, scope);
+      while (watch.subscribers.has(notify)) {
         const existing = watch.registration;
-        const attempt = existing ?? register(watch, path, scope);
+        const attempt = existing ?? register(watch, path, scope, access.roots);
         try {
           await attempt.started;
-          if (!existing) verified = attempt.roots;
-          break;
         } catch (error) {
-          // A refusal applies to waiters with the same authority. A different
-          // scope can still establish the first registration for this path.
-          if (
-            !existing || !attempt.roots || !watch.subscribers.has(sub) ||
-            (scope === attempt.scope && sameRoots(attempt.roots, snapshot(scope)))
-          ) {
-            throw error;
-          }
+          // A waiter with different authority may still establish the watch.
+          if (!existing || !attempt.roots || !watch.subscribers.has(notify)) throw error;
+          if (scope === attempt.scope && attempt.roots.length === access.roots.length &&
+              attempt.roots.every((root) => access.roots.includes(root))) throw error;
           if (watch.registration === attempt) watch.registration = undefined;
+          continue;
         }
-      }
-      while (watch.subscribers.has(sub)) {
-        const current = roots ?? snapshot(scope);
-        if (verified === current) {
-          approved = verified;
-          if (pendingChange) deliver();
-          return;
+        if (existing && watch.subscribers.has(notify)) {
+          await backend.start(path, access.roots, scope === "everywhere", true);
         }
-        await backend.start(path, [...current], scope === "everywhere", true);
-        verified = current;
-        roots = undefined;
+        return flush();
       }
       throw new Error("watch_disposed");
     }
 
     function refused() {
-      if (!watch.subscribers.has(sub)) return;
+      if (!watch.subscribers.has(notify)) return;
       dispose();
       warn();
     }
 
-    function notify(roots: Roots, changed: boolean) {
-      if (!watch.subscribers.has(sub)) return;
+    function notify(changed: boolean) {
+      if (!watch.subscribers.has(notify)) return;
       pendingChange ||= changed;
-      if (!approved) return;
-      if (approved !== roots) {
-        approved = undefined;
-        void admit(roots).catch(refused);
+      rejoin ||= !changed;
+      if (checking) {
+        recheck = true;
+      } else if (access.check) {
+        checking = true;
+        void flush().catch(refused);
       } else if (pendingChange) {
         deliver();
       }
     }
 
-    watch.subscribers.add(sub);
+    watch.subscribers.add(notify);
     const ready = admit();
     void ready.catch(refused);
     return { ready, dispose };

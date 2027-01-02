@@ -259,11 +259,11 @@ function modelArgs(choice: ModelChoice | undefined, effort: string | undefined):
  * pane its skills, not its launch. */
 async function skillsArgs(
   ctx: { log: Pick<PluginLogger, "warn">; skillsPlugin: SkillsPluginDirs },
-  input: Pick<SpawnPlanInput, "skills" | "workspace">,
+  input: Pick<SpawnPlanInput, "skills" | "project">,
 ): Promise<string[]> {
   if (!input.skills) return [];
   try {
-    return ["--plugin-dir", await ctx.skillsPlugin.build(input.workspace, input.skills.dir)];
+    return ["--plugin-dir", await ctx.skillsPlugin.build(input.project, input.skills.dir)];
   } catch (e) {
     ctx.log.warn(`skills plugin not built; launching without skills: ${errorMessage(e)}`);
     return [];
@@ -319,8 +319,8 @@ async function stageLaunch(
   if (!input.role || input.target || !releasedSince(input.cliVersion, [2, 1, 358])) return;
   try {
     // Plans can be prepared concurrently, even for one pane. Share only
-    // identical bytes under the plugin's private workspace directory.
-    const dir = await ctx.workspaces.dir(input.workspace);
+    // identical bytes under the plugin's private project directory.
+    const dir = await ctx.projects.dir(input.project);
     const path = `${dir}/roles/${await sha256Hex(input.role)}.txt`;
     await ctx.services.fsWrite.writeFile(path, input.role);
     output.args.push("--append-system-prompt-file", path, "--system-prompt-snapshot", "off");

@@ -11,7 +11,7 @@ import { createPaneRunState, type RunStatePorts } from "./paneRunState";
 const SOURCE = { agent: "claude", session: "s-1" };
 const DRAFT = { agentType: "claude", role: "impl-1", yolo: true };
 const DISCARD: Discard = { plugin: "keepdeck.claude", onceStarted: ["/kd/spec"], ifNeverStarted: ["/c/fork.jsonl"] };
-const fork: Cmd = { kind: "fork", workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT };
+const fork: Cmd = { kind: "fork", project: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT };
 const BUILT: Built<null> = { kind: "built", value: null };
 
 function rig(build: RunStatePorts["buildFork"] = () => Promise.resolve({ kind: "built", value: DISCARD })) {
@@ -44,9 +44,9 @@ const PROBED: Outcome = { kind: "start", result: { kind: "probed", result: "pres
 describe("the pane's run state, as the machine commands it", () => {
   it("hands a start's steps to their owner, and carries its own commands itself", async () => {
     const { ports, runState, carry } = rig();
-    const probe: Cmd = { kind: "probeDir", target: { workspace: "ws-a", instance: "ws-a#1", pane: "pane-2", run: 3, input: 0 }, dir: "/repo" };
+    const probe: Cmd = { kind: "probeDir", target: { project: "ws-a", instance: "ws-a#1", pane: "pane-2", run: 3, input: 0 }, dir: "/repo" };
     expect(await carry(runState, probe)).toEqual(PROBED);
-    expect(await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-2" })).toEqual({ kind: "applied", revision: null });
+    expect(await carry(runState, { kind: "retire", project: "ws-a", pane: "pane-2" })).toEqual({ kind: "applied", revision: null });
     expect(ports.steps.carry).toHaveBeenCalledTimes(2);
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-2");
   });
@@ -86,7 +86,7 @@ describe("the pane's run state, as the machine commands it", () => {
     await carry(runState, { kind: "dropBuild", op: 3 });
     finish();
     await building;
-    const retire = { kind: "retire", workspace: "ws-a", pane: "pane-7" } as const;
+    const retire = { kind: "retire", project: "ws-a", pane: "pane-7" } as const;
     await carry(runState, retire, 4);
     expect(undo).not.toHaveBeenCalled();
     await carry(runState, retire);
@@ -107,7 +107,7 @@ describe("the pane's run state, as the machine commands it", () => {
     await carry(forkStep, fork);
     bind("pane-7");
     expect(release).toHaveBeenCalledOnce();
-    await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-7" });
+    await carry(runState, { kind: "retire", project: "ws-a", pane: "pane-7" });
     expect(undo).not.toHaveBeenCalled();
   });
 
@@ -126,10 +126,10 @@ describe("the pane's run state, as the machine commands it", () => {
   it("hands the build its own ask's draft, and gives the machine a build's refusal as the owner's", async () => {
     const { ports, runState, forkStep, carry } = rig(() => Promise.resolve({ kind: "refused", why: { kind: "notAsked" } }));
     expect(await carry(forkStep, fork)).toEqual({ kind: "rejected", why: { kind: "notAsked" } });
-    expect(ports.buildFork).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT, plan: { op: 3, index: 0 }, stands: expect.any(Function), preparation: expect.objectContaining({ cancelled: expect.any(Function), onRollback: expect.any(Function) }) });
+    expect(ports.buildFork).toHaveBeenCalledWith({ project: "ws-a", pane: "pane-7", source: SOURCE, cwd: "/repo", draft: DRAFT, plan: { op: 3, index: 0 }, stands: expect.any(Function), preparation: expect.objectContaining({ cancelled: expect.any(Function), onRollback: expect.any(Function) }) });
     expect(ports.hookEnded).toHaveBeenCalledWith(3);
     vi.mocked(ports.buildResume).mockResolvedValue({ kind: "refused", why: { kind: "unreadable", what: "agent" } });
-    expect(await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: null })).toEqual({
+    expect(await carry(runState, { kind: "prepareResume", project: "ws-a", pane: "pane-2", source: SOURCE, draft: null })).toEqual({
       kind: "rejected",
       why: { kind: "unreadable", what: "agent" },
     });
@@ -139,7 +139,7 @@ describe("the pane's run state, as the machine commands it", () => {
     const { ports, runState, forkStep, carry } = rig();
     vi.mocked(ports.due).mockReturnValue(false);
     await carry(forkStep, fork);
-    await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
+    await carry(runState, { kind: "prepareResume", project: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
     expect(ports.buildFork).not.toHaveBeenCalled();
     expect(ports.hookEnded).toHaveBeenCalledWith(3);
     expect(ports.buildResume).not.toHaveBeenCalled();
@@ -162,7 +162,7 @@ describe("the pane's run state, as the machine commands it", () => {
     let finish = () => {};
     const { ports, runState, carry } = rig();
     vi.mocked(ports.buildResume).mockReturnValue(new Promise<Built<null>>((resolve) => (finish = () => resolve(BUILT))));
-    const preparing = carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT }, 5);
+    const preparing = carry(runState, { kind: "prepareResume", project: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT }, 5);
     await carry(runState, { kind: "dropBuild", op: 5 });
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-2", { op: 5, index: 0 });
     finish();
@@ -173,9 +173,9 @@ describe("the pane's run state, as the machine commands it", () => {
   it("answers whether a launch is bound with the binding lane's verdict, before the question or after", async () => {
     const { runState, carry, bind } = rig();
     bind("pane-1");
-    expect(await carry(runState, { kind: "reportBinding", workspace: "ws-a", pane: "pane-1", op: 3 })).toEqual({ kind: "applied", revision: null });
+    expect(await carry(runState, { kind: "reportBinding", project: "ws-a", pane: "pane-1", op: 3 })).toEqual({ kind: "applied", revision: null });
     let answered = false;
-    const asked = carry(runState, { kind: "reportBinding", workspace: "ws-a", pane: "pane-2", op: 4 }).then(() => (answered = true));
+    const asked = carry(runState, { kind: "reportBinding", project: "ws-a", pane: "pane-2", op: 4 }).then(() => (answered = true));
     await Promise.resolve();
     expect(answered).toBe(false);
     bind("pane-2");
@@ -185,18 +185,18 @@ describe("the pane's run state, as the machine commands it", () => {
 
   it("retires a pane's plan and prepares a resumed one", async () => {
     const { ports, runState, carry } = rig();
-    await carry(runState, { kind: "retire", workspace: "ws-a", pane: "pane-1" });
+    await carry(runState, { kind: "retire", project: "ws-a", pane: "pane-1" });
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-1");
-    await carry(runState, { kind: "prepareResume", workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
-    expect(ports.buildResume).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT, plan: { op: 3, index: 0 }, stands: expect.any(Function) });
+    await carry(runState, { kind: "prepareResume", project: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT });
+    expect(ports.buildResume).toHaveBeenCalledWith({ project: "ws-a", pane: "pane-2", source: SOURCE, draft: DRAFT, plan: { op: 3, index: 0 }, stands: expect.any(Function) });
     expect((await carry(runState, fork)).kind).toBe("rejected");
   });
 
   it("ends only the launch a command names: one another launch replaced is refused, an empty slot left as it is", async () => {
     const { ports, runState, carry } = rig();
     const old = { op: 4, index: 2 };
-    const retire: Cmd = { kind: "retire", workspace: "ws-a", pane: "pane-1", expectedOpen: old };
-    const release: Cmd = { kind: "release", workspace: "ws-a", pane: "pane-1", inPlace: true, expectedOpen: old };
+    const retire: Cmd = { kind: "retire", project: "ws-a", pane: "pane-1", expectedOpen: old };
+    const release: Cmd = { kind: "release", project: "ws-a", pane: "pane-1", inPlace: true, expectedOpen: old };
     // Nothing runs there: nothing to end.
     expect(await carry(runState, retire)).toEqual({ kind: "unchanged", revision: null });
     expect(await carry(runState, release)).toEqual({ kind: "unchanged", revision: null });
@@ -214,7 +214,7 @@ describe("the pane's run state, as the machine commands it", () => {
     expect(await carry(runState, retire)).toEqual({ kind: "applied", revision: null });
     expect(await carry(runState, release)).toEqual({ kind: "applied", revision: null });
     expect(ports.dropPlan).toHaveBeenCalledWith("pane-1");
-    expect(ports.letGo).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", replacedInPlace: true });
+    expect(ports.letGo).toHaveBeenCalledWith({ project: "ws-a", pane: "pane-1", replacedInPlace: true });
   });
 
   it("lets go of a stopped pane's process as the machine says, and answers once it has", async () => {
@@ -224,12 +224,12 @@ describe("the pane's run state, as the machine commands it", () => {
     const { ports, runState, carry } = rig();
     vi.mocked(ports.letGo).mockReturnValue(new Promise<void>((resolve) => (done = resolve)));
     let answered = false;
-    const carried = carry(runState, { kind: "release", workspace: "ws-a", pane: "pane-1", inPlace: true }).then((outcome) => {
+    const carried = carry(runState, { kind: "release", project: "ws-a", pane: "pane-1", inPlace: true }).then((outcome) => {
       answered = true;
       return outcome;
     });
     await Promise.resolve();
-    expect(ports.letGo).toHaveBeenCalledWith({ workspace: "ws-a", pane: "pane-1", replacedInPlace: true });
+    expect(ports.letGo).toHaveBeenCalledWith({ project: "ws-a", pane: "pane-1", replacedInPlace: true });
     expect(answered).toBe(false);
     done();
     expect(await carried).toEqual({ kind: "applied", revision: null });

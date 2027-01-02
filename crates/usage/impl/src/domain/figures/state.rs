@@ -10,7 +10,7 @@ use crate::domain::bucket::{Bucket, Slot};
 use crate::domain::ledger::Session;
 use crate::domain::model::Classes;
 use crate::domain::models;
-use crate::domain::places::{Identity, Workspaces};
+use crate::domain::places::{Identity, Projects};
 use crate::domain::pricing::{Journal, Usage};
 use crate::domain::snapshot::Snapshot;
 
@@ -18,7 +18,7 @@ use crate::domain::snapshot::Snapshot;
 #[derive(Clone, Debug)]
 pub struct Figures {
     pub(in crate::domain) rows: Rows,
-    pub workspaces: Workspaces,
+    pub projects: Projects,
     pub held_back: u64,
 }
 
@@ -26,8 +26,8 @@ impl Figures {
     pub fn of(snapshot: &Snapshot) -> Figures {
         let contents = &snapshot.contents;
         let places = || snapshot.buckets().map(|(_, _, bucket)| (&bucket.place, bucket.last_at));
-        let (workspaces, identities) = Workspaces::indexed(places, contents.totals_since, snapshot.now);
-        let mut figures = Figures { rows: Rows::default(), workspaces, held_back: contents.held_back };
+        let (projects, identities) = Projects::indexed(places, contents.totals_since, snapshot.now);
+        let mut figures = Figures { rows: Rows::default(), projects, held_back: contents.held_back };
         let mut entries = Vec::new();
         for (session, spent) in &contents.sessions {
             if spent.buckets.is_empty() {
@@ -37,19 +37,19 @@ impl Figures {
             let mut pane = None;
             for (slot, bucket) in &spent.buckets {
                 let source = Arc::new(Source { session: session.clone(), slot: slot.clone() });
-                let workspace = identities.get(&figures.workspaces, &bucket.place, bucket.last_at);
-                let row = figures.entry(&source, bucket, &contents.journal, &mut pane, workspace);
+                let project = identities.get(&figures.projects, &bucket.place, bucket.last_at);
+                let row = figures.entry(&source, bucket, &contents.journal, &mut pane, project);
                 entries.push((source, bucket.first_at, row));
             }
         }
         drop(identities);
-        figures.rows.build(entries, figures.workspaces.known().size() == 1);
+        figures.rows.build(entries, figures.projects.known().size() == 1);
         figures
     }
 
     /// Reuse only a continuous history. A price change can change the price
     /// and model of every row. A new owner of an old number can move rows
-    /// between workspaces without a change to the buckets themselves.
+    /// between projects without a change to the buckets themselves.
     pub(crate) fn updated(&self, before: &Snapshot, snapshot: &Snapshot) -> Option<Figures> {
         let (old, new) = (&before.contents, &snapshot.contents);
         if !Arc::ptr_eq(&old.journal, &new.journal) {
@@ -76,8 +76,8 @@ impl Figures {
             }
         }
         let places = changes.iter().map(|(change, _, bucket)| (*change, &bucket.place, bucket.last_at));
-        let workspaces = self.workspaces.updated(places, new.totals_since, snapshot.now)?;
-        let mut figures = Figures { rows: self.rows.clone(), workspaces, held_back: new.held_back };
+        let projects = self.projects.updated(places, new.totals_since, snapshot.now)?;
+        let mut figures = Figures { rows: self.rows.clone(), projects, held_back: new.held_back };
         let mut pane = None;
         for (change, source, bucket) in changes {
             match change {
@@ -86,8 +86,8 @@ impl Figures {
                     // A late first source can re-key other rows of the model.
                     let model = &source.slot.model;
                     let previous = self.rows.models.get(model);
-                    let workspace = figures.rows.shared(figures.workspaces.identity(&bucket.place, bucket.last_at));
-                    let row = figures.entry(&source, bucket, &new.journal, &mut pane, workspace);
+                    let project = figures.rows.shared(figures.projects.identity(&bucket.place, bucket.last_at));
+                    let row = figures.entry(&source, bucket, &new.journal, &mut pane, project);
                     figures.rows.insert(source.clone(), bucket.first_at, row);
                     if let Some((_, key)) = previous {
                         if figures.rows.models.get(model)?.1 != *key {
@@ -106,7 +106,7 @@ impl Figures {
         bucket: &Bucket,
         journal: &Journal,
         previous: &mut Option<Arc<Pane>>,
-        workspace: Arc<Identity>,
+        project: Arc<Identity>,
     ) -> Arc<Entry> {
         let slot = &source.slot;
         // The first (session, slot) in ledger order chooses the model key.
@@ -131,7 +131,7 @@ impl Figures {
             at: bucket.last_at as i64,
             session: source.session.clone(),
             model: key.map(|key| Model { key, name: models::name(&slot.model, priced.name, journal) }),
-            workspace,
+            project,
             pane,
             tokens: Classes::from(&bucket.tokens),
             cost: priced.costs.map(|classes| Cost { classes, saved: priced.saved_usd.unwrap_or(0.0) }),
@@ -144,24 +144,24 @@ pub mod fixtures {
     use super::*;
     use crate::domain::model::Place;
 
-    /// Of a ledger that has two entries set aside; its workspaces are called
+    /// Of a ledger that has two entries set aside; its projects are called
     /// by their ids.
     pub fn figures(mut rows: Vec<Entry>) -> Figures {
         rows.sort_by_key(|row| row.at);
         let place = |row: &Entry| {
-            let Identity::Token { id } = &*row.workspace else { panic!("not a token") };
-            let (workspace_name, workspace_cwd) = (format!("{id} by name"), "/r".to_string());
-            Place { workspace_id: id.clone(), workspace_name, workspace_cwd, pane_id: "p".into(), pane_name: "claude".into(), worktree: None, team: None }
+            let Identity::Token { id } = &*row.project else { panic!("not a token") };
+            let (project_name, project_cwd) = (format!("{id} by name"), "/r".to_string());
+            Place { project_id: id.clone(), project_name, project_cwd, pane_id: "p".into(), pane_name: "claude".into(), worktree: None, team: None }
         };
         let places: Vec<(Place, f64)> = rows.iter().map(|row| (place(row), row.at as f64)).collect();
-        let workspaces = Workspaces::of(|| places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
+        let projects = Projects::of(|| places.iter().map(|(place, at)| (place, *at)), 0.0, f64::MAX);
         let mut indexed = Rows::default();
         for (i, row) in rows.into_iter().enumerate() {
             let slot = Slot { quarter: i as i64, model: String::new(), mode: String::new(), tier: 0 };
             let key = Arc::new(Source { session: row.session.clone(), slot });
             indexed.insert(key, row.at as f64, Arc::new(row));
         }
-        Figures { rows: indexed, workspaces, held_back: 2 }
+        Figures { rows: indexed, projects, held_back: 2 }
     }
 }
 
@@ -203,7 +203,7 @@ mod tests {
         assert_eq!(row.model, Some(model("anthropic", "anthropic/opus", Some("Opus"))));
         let classes = Classes { input: 3.0, output: 2.0, cache_writes: 0.0, cache_reads: 2.0 };
         assert_eq!(row.cost, Some(Cost { classes, saved: 2.0 }));
-        assert_eq!(*row.workspace, Identity::Token { id: place().workspace_id });
+        assert_eq!(*row.project, Identity::Token { id: place().project_id });
     }
 
     #[test]
@@ -252,10 +252,10 @@ mod tests {
     }
 
     /// A number was given again under another name while that was still done:
-    /// what was used before is an earlier workspace's. Later on a new name is
-    /// the same workspace renamed.
+    /// what was used before is an earlier project's. Later on a new name is
+    /// the same project renamed.
     #[test]
-    fn a_row_says_whose_workspace_it_was_when_it_happened() {
+    fn a_row_says_whose_project_it_was_when_it_happened() {
         let mut disk = Disk::default();
         let then = [("A", MADE + 60.0 * MINUTE), ("B", MADE + 120.0 * MINUTE), ("C", 1_800_000_000_000.0)];
         for (hour, _) in then.iter().enumerate() {
@@ -265,12 +265,12 @@ mod tests {
         assert_eq!(disk.buckets.len(), then.len());
         for (bucket, (name, at)) in disk.buckets.values_mut().zip(then) {
             bucket.last_at = at;
-            bucket.place = Place { workspace_id: "ws-3".into(), workspace_cwd: "/w".into(), workspace_name: name.into(), ..place() };
+            bucket.place = Place { project_id: "ws-3".into(), project_cwd: "/w".into(), project_name: name.into(), ..place() };
         }
-        let workspaces: Vec<Identity> = figures(&disk).rows.all.values().map(|row| (*row.workspace).clone()).collect();
+        let projects: Vec<Identity> = figures(&disk).rows.all.values().map(|row| (*row.project).clone()).collect();
         let (id, folder) = ("ws-3".to_string(), "/w".to_string());
         let number = Identity::Number { id: id.clone(), folder: folder.clone() };
-        assert_eq!(workspaces, [Identity::Earlier { id, folder, name: "A".into() }, number.clone(), number]);
+        assert_eq!(projects, [Identity::Earlier { id, folder, name: "A".into() }, number.clone(), number]);
     }
 
     #[test]
@@ -298,7 +298,7 @@ mod tests {
         disk.book("s", now, vec![call("next", now, 3.0)]);
         let (source, moved) = disk.buckets.iter_mut().next().unwrap();
         let source = source.clone();
-        moved.place.workspace_name = "Renamed".into();
+        moved.place.project_name = "Renamed".into();
         moved.place.pane_name = "New".into();
         moved.place.team = Some(TeamPlace::Member { id: "t".into(), name: "Team".into(), role: "lead".into(), inferred: None });
         let after = Snapshot::of(disk.contents(), now);
@@ -308,7 +308,7 @@ mod tests {
             by, within: None, span: Period::All, scope: None, measure: Measure::Tokens, list: List::Every, compare: false,
         };
         let window = |offset| Question::Window(Window { agent: "claude".into(), from: AT as i64 + offset, to: now as i64 });
-        let questions = [window(1), window(75), groups(By::Team), groups(By::Session), groups(By::Workspace)];
+        let questions = [window(1), window(75), groups(By::Team), groups(By::Session), groups(By::Project)];
         let cuts = |figures| cuts(figures, &questions, now as i64);
         let report = |figures| answer(figures, &questions, &Beside::default(), now as i64, &Zone::named("UTC").unwrap()).unwrap();
         assert_eq!(cuts(&updated), cuts(&rebuilt));
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_come_in_the_order_they_happened_and_share_their_workspace() {
+    fn rows_come_in_the_order_they_happened_and_share_their_project() {
         let mut disk = Disk::default();
         for (id, at) in [("a", 40.0), ("b", 20.0), ("c", 60.0)] {
             disk.book(id, AT, vec![call(id, MADE + at * MINUTE, 1.0)]);
@@ -325,7 +325,7 @@ mod tests {
         let figures = figures(&disk);
         let rows: Vec<_> = figures.rows.all.values().collect();
         assert_eq!(rows.iter().map(|row| row.session.id.as_str()).collect::<Vec<_>>(), ["b", "a", "c"]);
-        assert!(rows.iter().all(|row| Arc::ptr_eq(&row.workspace, &rows[0].workspace)));
+        assert!(rows.iter().all(|row| Arc::ptr_eq(&row.project, &rows[0].project)));
         let contents: Contents = disk.contents();
         assert!(Snapshot::of(contents.clone(), AT).tells(&contents));
     }

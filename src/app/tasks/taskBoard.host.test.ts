@@ -67,7 +67,7 @@ describe("the task board, on the host", () => {
   async function shown(d: Deck, id: string): Promise<void> {
     const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
     await host().until(`the page has ${id}`, () => {
-      const held = heldBoard(d.runtime.tasks.feed.view(d.workspace().id));
+      const held = heldBoard(d.runtime.tasks.feed.view(d.project().id));
       return held !== null && taskByKey(held, id) !== undefined;
     });
   }
@@ -209,7 +209,7 @@ describe("the task board, on the host", () => {
       [expect.stringContaining("put on the board"), true],
     ]);
     const before = held(ready);
-    const asked = await tasksIntent({ workspace: d.workspace().id }, { kind: "user" }, ["lead", "impl-1"], { kind: "change", id: ready, changes: [{ kind: "status", to: "done" }] });
+    const asked = await tasksIntent({ project: d.project().id }, { kind: "user" }, ["lead", "impl-1"], { kind: "change", id: ready, changes: [{ kind: "status", to: "done" }] });
     expect(asked.kind).toBe("applied");
     // A later line heard: the person's move, told before it, would stand here.
     await move(impl, stuck, "in-progress");
@@ -493,7 +493,7 @@ describe("the task board, on the host", () => {
     const other = await create(theirs, { title: "Ship it", body: "Once the parser is in." });
     answered(await theirs("task.comment", { id: other, body: "The parser is late." }));
 
-    const search = async (query: string) => (await tasksSearch(d.workspace().id, query)).answer;
+    const search = async (query: string) => (await tasksSearch(d.project().id, query)).answer;
     const found = await search("pars");
     expect(found.more).toBe(false);
     expect(found.hits.map((hit) => hit.id).sort()).toEqual([closed, other].sort());

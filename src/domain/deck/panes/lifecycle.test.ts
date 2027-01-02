@@ -11,10 +11,10 @@ import {
   sessionClaimant,
   type Pane,
 } from ".";
-import type { Workspace } from "../workspaces";
-import { createWorkspaceInstance } from "../../workspaceInstance";
+import type { Project } from "../projects";
+import { createProjectInstance } from "../../projectInstance";
 
-/** A workspace whose one team is still creating its directory, and that
+/** A project whose one team is still creating its directory, and that
  * team's member: the pane's own record says nothing about the create. */
 const creating = {
   teams: [
@@ -29,7 +29,7 @@ const creating = {
   ],
 };
 const creatingMember: Pane = { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } };
-/** A workspace with only its root team, and a seat on it: where every agent
+/** A project with only its root team, and a seat on it: where every agent
  * that is not on a team of its own runs. */
 const root = { teams: [{ id: "team-r", name: "root", location: { kind: "attached" as const, cwd: "/repo" } }] };
 const ON_ROOT = { roleId: null, teamId: "team-r", role: "p" };
@@ -109,11 +109,11 @@ describe("idleReadsAsStopped", () => {
 });
 
 describe("paneSessionHandle", () => {
-  const ws: Workspace = {
+  const project: Project = {
     id: "ws-1",
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name: "ws",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached" as const, cwd: "/wt/a", branch: "kd/a" } },
@@ -124,7 +124,7 @@ describe("paneSessionHandle", () => {
 
   it("is the pane's bound session where its team runs, as a continuation takes it", () => {
     expect(
-      paneSessionHandle(ws, {
+      paneSessionHandle(project, {
         id: "p",
         agentType: "codex",
         yolo: true,
@@ -135,9 +135,9 @@ describe("paneSessionHandle", () => {
   });
 
   it("is null with nothing bound, or no directory yet to have run it in", () => {
-    expect(paneSessionHandle(ws, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } })).toBeNull();
+    expect(paneSessionHandle(project, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } })).toBeNull();
     expect(
-      paneSessionHandle(ws, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" }, session: { id: "s-1", boundAt: "t" } }),
+      paneSessionHandle(project, { id: "p", agentType: "claude", team: { roleId: null, teamId: "team-2", role: "lead" }, session: { id: "s-1", boundAt: "t" } }),
     ).toBeNull();
   });
 });
@@ -207,11 +207,11 @@ describe("sessionClaimant", () => {
     expect(sessionClaimant(decks([{ id: "p1", agentType: "claude", team: ON_ROOT }]), S1, free)).toBeNull();
   });
 
-  it("finds the holder across workspaces and calls a live one running", () => {
+  it("finds the holder across projects and calls a live one running", () => {
     const holder: Pane = { id: "p2", agentType: "claude", team: ON_ROOT, session: { id: "s-1", boundAt: "t" } };
     expect(
       sessionClaimant([{ id: "ws-1", panes: [{ id: "p1", agentType: "claude", team: ON_ROOT }] }, { id: "ws-2", panes: [holder] }], S1, free),
-    ).toEqual({ wsId: "ws-2", pane: holder, reads: "running" });
+    ).toEqual({ projectId: "ws-2", pane: holder, reads: "running" });
   });
 
   it("matches the agent as well as the id — another CLI's session of the same id is not this one", () => {

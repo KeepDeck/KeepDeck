@@ -83,7 +83,7 @@ export interface PluginCommands {
   /** Register a declared command under the plugin's namespace — the
    * person's to run, never an agent's. */
   register(spec: PluginCommandSpec): Disposable;
-  /** Execute a command by FULL registry id (e.g. `workspace.list`, or a
+  /** Execute a command by FULL registry id (e.g. `project.list`, or a
    * plugin's own `<plugin id>.<name>`), as the person. Never throws —
    * refusals and failures come back as a `CommandResult` error, uniform
    * across transports. */

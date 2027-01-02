@@ -91,13 +91,13 @@ fn for_team(read: &Reading, facts: &StartFacts, views: &BTreeMap<PaneId, StartVi
     let state = read.state;
     let owner = &state.world.teams[team];
     let provisioning = matches!(read.team_phase(team), Some(TeamPhase::Creating | TeamPhase::Failed));
-    let archived = capture::put_away(read, &owner.workspace);
+    let archived = capture::put_away(read, &owner.project);
     let mut actions = TeamControls::default();
     // Wait for both owners to agree on membership. A partial snapshot
     // must never offer a command for a seat that has moved elsewhere.
     let settling = members.iter().any(|id| {
         let (Some(row), Some(fact), Some(view)) = (state.world.panes.get(id), facts.panes.get(id), views.get(id)) else { return true };
-        row.team != *team || fact.team != *team || row.workspace != owner.workspace || fact.workspace != owner.workspace || fact.remote != row.remote
+        row.team != *team || fact.team != *team || row.project != owner.project || fact.project != owner.project || fact.remote != row.remote
             || (!provisioning && changing(view.status))
     });
     for id in members {
@@ -169,10 +169,10 @@ pub(super) fn apply(state: &mut State, instance: &str, team: &TeamId, action: Te
             Some(_) if !eligible.contains(&pane) => Some(Refusal::Busy),
             Some(row) => match action {
                 TeamAction::Suspend => {
-                    capture::suspend_member(state, row.workspace.clone(), pane);
+                    capture::suspend_member(state, row.project.clone(), pane);
                     None
                 }
-                TeamAction::Resume => capture::wake(state, row.workspace.clone(), pane, fx).err(),
+                TeamAction::Resume => capture::wake(state, row.project.clone(), pane, fx).err(),
             },
         };
         decisions.push(MemberDecision { pane, refusal });

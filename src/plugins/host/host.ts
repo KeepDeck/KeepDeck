@@ -293,7 +293,7 @@ export class PluginHost {
    * Forget a plugin entirely — the runtime unload behind a rescan that found
    * its file gone, or an explicit uninstall. Tears an active instance down
    * first; the entry leaves the map, so a later install of the same id is a
-   * fresh registration. Persisted data (workspace slots, settings values)
+   * fresh registration. Persisted data (project slots, settings values)
    * deliberately survives — reinstalling must not start from amnesia.
    */
   async uninstall(id: string): Promise<void> {

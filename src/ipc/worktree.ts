@@ -23,6 +23,13 @@ export function probeWorktree(path: string): Promise<PathProbe> {
   return invoke<PathProbe>("worktree_probe", { path });
 }
 
+/** A trailing slash asks the host to stat a directory. Never resolve a
+ * missing or relative address against the host process's working directory. */
+export function probeDirectory(path: string): Promise<{ exists: boolean }> {
+  if (!path.startsWith("/")) return Promise.resolve({ exists: false });
+  return probeWorktree(path.endsWith("/") ? path : path + "/");
+}
+
 /** The repo's local branch names — the options behind the agent dialog's
  *  base-branch picker. The likeliest base leads (the repo's default branch,
  *  else the checked-out one), the rest alphabetical. Rejects when `repo` isn't
@@ -35,6 +42,11 @@ export function listBranches(repo: string): Promise<string[]> {
 /** Every checkout of `repo`, with the uncommitted work each holds. */
 export function listWorktrees(repo: string): Promise<RepoCheckout[]> {
   return invoke<RepoCheckout[]>("worktree_list", { repo });
+}
+
+/** The linked checkouts of `repo`, with the uncommitted work each holds. */
+export function listLinkedWorktrees(repo: string): Promise<RepoCheckout[]> {
+  return invoke<RepoCheckout[]>("worktree_list", { repo, linkedOnly: true });
 }
 
 /**
@@ -69,7 +81,7 @@ export function watchWorktree(path: string): Promise<void> {
   return invoke("worktree_watch", { path });
 }
 
-/** Stop watching a worktree's HEAD (pane closed / workspace gone). */
+/** Stop watching a worktree's HEAD (pane closed / project gone). */
 export function unwatchWorktree(path: string): Promise<void> {
   return invoke("worktree_unwatch", { path });
 }

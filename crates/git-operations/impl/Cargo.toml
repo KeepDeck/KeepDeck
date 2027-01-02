@@ -2,7 +2,7 @@
 name = "keepdeck-git-operations"
 version = "0.1.0"
 edition = "2021"
-description = "Keep Git operations bound to the selected live workspace or team directory."
+description = "Keep Git operations bound to the selected live project or team directory."
 
 [dependencies]
 imara-diff = { version = "0.2", default-features = false }

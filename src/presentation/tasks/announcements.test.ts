@@ -17,7 +17,7 @@ const deltaAt = (life: number, to: number): DeltaMessage => {
   return found;
 };
 /** What a Delta announces, on the board it carried the page to. */
-const said = (delta: Delta) => announcementsOf({ kind: "delta", ws: "ws-1", delta }, heldAt(delta.life, delta.to).board, names);
+const said = (delta: Delta) => announcementsOf({ kind: "delta", project: "ws-1", delta }, heldAt(delta.life, delta.to).board, names);
 const LEAD: LogAuthor = { kind: "role", address: "lead" };
 const told = (task: string, what: What, weight: Weight): News => ({ task, by: LEAD, what, weight });
 /** Life 3 at 13, the epic task-6 over task-1 and task-7, with `news`. */
@@ -68,7 +68,7 @@ describe("the board's announcements", () => {
   it("say a change withdrawn, what it was about and why, on the team of a task the board has", () => {
     const withdrawn = heard.find((message) => message.kind === "withdrawn");
     if (withdrawn?.kind !== "withdrawn") throw new Error("the lives withdraw a change");
-    const announced = announcementsOf({ kind: "withdrawn", ws: "ws-1", life: withdrawn.life, notices: withdrawn.notices }, null, names);
+    const announced = announcementsOf({ kind: "withdrawn", project: "ws-1", life: withdrawn.life, notices: withdrawn.notices }, null, names);
     expect(announced).toEqual([
       {
         slot: "tasks:ws-1:withdrawn:2:1",
@@ -82,16 +82,16 @@ describe("the board's announcements", () => {
       },
     ]);
     const about = withdrawn.notices.map((notice) => ({ ...notice, tasks: ["task-1"] }));
-    const [known] = announcementsOf({ kind: "withdrawn", ws: "ws-1", life: 3, notices: about }, heldAt(3, 13).board, names);
+    const [known] = announcementsOf({ kind: "withdrawn", project: "ws-1", life: 3, notices: about }, heldAt(3, 13).board, names);
     expect(known.words.line.team).toBe("api");
   });
 
   it("say nothing of a Board, a life gone, or a Delta with no board to read it on", () => {
     const board = heard.find((message) => message.kind === "board");
     if (board?.kind !== "board") throw new Error("a Board among the lives");
-    const view = { ws: "ws-1", life: board.life, version: board.version, stage: { kind: "loading" as const } };
-    expect(announcementsOf({ kind: "board", ws: "ws-1", view }, null, names)).toEqual([]);
-    expect(announcementsOf({ kind: "gone", ws: "ws-1", life: 1 }, null, names)).toEqual([]);
-    expect(announcementsOf({ kind: "delta", ws: "ws-1", delta: { ...deltaAt(3, 6), news: [told("uid-1", { kind: "created" }, "news")] } }, null, names)).toEqual([]);
+    const view = { project: "ws-1", life: board.life, version: board.version, stage: { kind: "loading" as const } };
+    expect(announcementsOf({ kind: "board", project: "ws-1", view }, null, names)).toEqual([]);
+    expect(announcementsOf({ kind: "gone", project: "ws-1", life: 1 }, null, names)).toEqual([]);
+    expect(announcementsOf({ kind: "delta", project: "ws-1", delta: { ...deltaAt(3, 6), news: [told("uid-1", { kind: "created" }, "news")] } }, null, names)).toEqual([]);
   });
 });

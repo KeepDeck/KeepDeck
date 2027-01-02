@@ -8,7 +8,7 @@ import { limitsNowView, type LimitsGlanceView } from "../../presentation/stats/l
 import { overviewView, type CellView, type HeadlineView, type TopListView } from "../../presentation/stats/overviewView";
 import { usageChartView } from "../../presentation/stats/usageChartView";
 import { timelineOf } from "../../presentation/stats/usageQuestions";
-import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import type { DeckProject } from "../../presentation/stats/projectNames";
 import { ErrorBoundary } from "../../ui/ErrorBoundary";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { UsageWindowBar } from "../usage/UsageWindowBar";
@@ -34,8 +34,8 @@ export function Overview({
 }: {
   /** What the core answered last. */
   reply: UsageReply;
-  /** The deck's workspaces, for their names now. */
-  deck: readonly DeckWorkspace[];
+  /** The deck's projects, for their names now. */
+  deck: readonly DeckProject[];
   /** The dialog's series colours (presentation/usagePalette.ts). */
   colors: ReadonlyMap<string, string>;
   /** Each agent's mark, by agent id — a provider is named by its icon. */

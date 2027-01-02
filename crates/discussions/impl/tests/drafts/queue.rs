@@ -25,7 +25,7 @@ impl Authority for SourceOwner {
 }
 
 #[test]
-fn source_checks_for_reads_and_replays_let_other_workspaces_use_the_store() {
+fn source_checks_for_reads_and_replays_let_other_projects_use_the_store() {
     let home = tempdir().unwrap();
     let store = Store::open(&home.path().join("db"), SourceOwner).unwrap();
     let allow: Check = Box::new(|| Some(Pin(None)));
@@ -37,7 +37,7 @@ fn source_checks_for_reads_and_replays_let_other_workspaces_use_the_store() {
         .unwrap();
 
     let mut other = target();
-    other.resource.workspace = "other".into();
+    other.resource.project = "other".into();
     let read = on(&target(), Request::List { before: None });
     for operation in [&read, &add] {
         for pause_at in [1, 2] {

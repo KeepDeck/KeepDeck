@@ -14,7 +14,7 @@ import { backLink, daysThereAre, figuresPanelView, limitsPanelView, STATS_DIALOG
 import { pickedNow, statsScopeView } from "../../presentation/stats/statsScopeView";
 import { statsTabStep } from "../../presentation/stats/statsTabs";
 import { awardsOf, menuOf, tabQuestions } from "../../presentation/stats/usageQuestions";
-import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import type { DeckProject } from "../../presentation/stats/projectNames";
 import { catalogSeriesColors } from "../../presentation/usagePalette";
 import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
@@ -35,14 +35,14 @@ import { useDayVisit } from "./useDayVisit";
 import { Weekly } from "./Weekly";
 
 /** Global usage analytics has its own app surface: it is observational data,
- * not a setting, and it spans every workspace and CLI. The tab is CONTROLLED
+ * not a setting, and it spans every project and CLI. The tab is CONTROLLED
  * by the app-layer owner (openStats/closeStats/selectStatsTab), so a deep
  * link can land on a tab whether or not the dialog is already open. */
 export function StatsDialog({
   tab,
   onSelectTab,
   view,
-  workspaces,
+  projects,
   sessions,
   onClose,
   canClose = true,
@@ -52,9 +52,9 @@ export function StatsDialog({
   /** What the reader set the statistics to — held by the app-layer owner,
    * so it outlives the dialog. */
   view: StatsView;
-  /** The deck's workspaces, whose names a workspace of the history that is
+  /** The deck's projects, whose names a project of the history that is
    * still there goes by. */
-  workspaces: readonly DeckWorkspace[];
+  projects: readonly DeckProject[];
   /** Whether a pane holds a session, and bringing it in front. */
   sessions: StatsSessions;
   onClose(): void;
@@ -76,7 +76,7 @@ export function StatsDialog({
           <CloseButton label={STATS_DIALOG.close} onClick={onClose} />
         </div>
         <div className="stats-dialog__body">
-          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} workspaces={workspaces} sessions={sessions} />
+          <UsageStats tab={tab} onSelectTab={onSelectTab} view={view} projects={projects} sessions={sessions} />
         </div>
         <div className="confirm__actions stats-dialog__actions">
           <StreakBadge />
@@ -99,13 +99,13 @@ export function UsageStats({
   tab,
   onSelectTab,
   view,
-  workspaces,
+  projects,
   sessions,
 }: {
   tab: StatsTab;
   onSelectTab(tab: StatsTab): void;
   view: StatsView;
-  workspaces: readonly DeckWorkspace[];
+  projects: readonly DeckProject[];
   sessions: StatsSessions;
 }) {
   const status = useLedgerStatus();
@@ -139,11 +139,11 @@ export function UsageStats({
   // Each agent's mark, so a provider is named the way the deck names it.
   const agentIcons = useMemo(() => new Map(agents.map((agent) => [agent.id, agent.icon ?? null])), [agents]);
   const limits = useLimits();
-  const { period, measure, dimension, opened, week, workspace: picked, selectWorkspace } = view;
-  const workspace = picked?.identity ?? null;
+  const { period, measure, dimension, opened, week, project: picked, selectProject } = view;
+  const project = picked?.identity ?? null;
   const questions = useMemo(
-    () => tabQuestions(tab, { period, workspace, measure, dimension, opened, week }),
-    [tab, period, workspace, measure, dimension, opened, week],
+    () => tabQuestions(tab, { period, project, measure, dimension, opened, week }),
+    [tab, period, project, measure, dimension, opened, week],
   );
   const windows = useWindowQuestions(tab === "limits" ? limits : null);
   const figures = useUsageFigures(tab, tab === "limits" ? windows : questions);
@@ -152,9 +152,9 @@ export function UsageStats({
   // Kept with the pick, for the tabs that ask for no menu.
   const known = pickedNow(menu, picked);
   useEffect(() => {
-    if (known !== picked) selectWorkspace(known);
-  }, [known, picked, selectWorkspace]);
-  const scope = useMemo(() => statsScopeView(menu, { tab, repairing, picked, deck: workspaces }), [menu, tab, repairing, picked, workspaces]);
+    if (known !== picked) selectProject(known);
+  }, [known, picked, selectProject]);
+  const scope = useMemo(() => statsScopeView(menu, { tab, repairing, picked, deck: projects }), [menu, tab, repairing, picked, projects]);
   const now = useWallClock(figures.reply?.now);
   const days = daysThereAre(figures.reply, now);
   const header = statsHeaderView(tab, period, measure, days.last, repairing);
@@ -174,7 +174,7 @@ export function UsageStats({
         </p>
         <div className="stats__filters">
           <Lens lens={header.measure} onPick={view.selectMeasure} />
-          <StatsScope scope={scope} onPick={selectWorkspace} />
+          <StatsScope scope={scope} onPick={selectProject} />
           <PeriodMenu menu={header.period} period={period} days={days} onPick={view.selectPeriod} buttonRef={periodRef} />
         </div>
       </div>
@@ -221,12 +221,12 @@ export function UsageStats({
       ) : (
         <StatsPanel tab={tab} view={figuresPanelView(tab, figures, status, backups !== null)}>
           {figures.reply && tab === "breakdown" && (
-            <Breakdown reply={figures.reply} view={view} deck={workspaces} agents={agents} colors={colors} sessions={sessions} />
+            <Breakdown reply={figures.reply} view={view} deck={projects} agents={agents} colors={colors} sessions={sessions} />
           )}
           {figures.reply && tab === "weekly" && (
             <Weekly
               reply={figures.reply}
-              deck={workspaces}
+              deck={projects}
               onSelectWeek={view.selectWeek}
               onOpenGallery={() => onSelectTab("achievements")}
               onOpenDay={openSquare}
@@ -240,7 +240,7 @@ export function UsageStats({
               <RepairNotice text={repairNotice(repair.repairs)} onOpen={openRepair} />
               <Overview
                 reply={figures.reply}
-                deck={workspaces}
+                deck={projects}
                 colors={colors}
                 agentIcons={agentIcons}
                 limits={limits}

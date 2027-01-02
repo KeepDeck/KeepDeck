@@ -47,7 +47,7 @@ export interface LaunchPorts extends WarmPorts {
 /** What a launch is decided from. */
 export type LaunchInput = Pick<
   SpawnPlanInput,
-  "mcp" | "skills" | "target" | "yolo" | "cliVersion" | "workspace" | "role"
+  "mcp" | "skills" | "target" | "yolo" | "cliVersion" | "project" | "role"
 >;
 
 /** What every launch of opencode carries, while it is being assembled. */
@@ -205,7 +205,7 @@ export const bareFloor = (client: Client) => yoloFloor(yoloFlags(client));
 /**
  * 1.x: the shared skills as an EXTRA config directory — opencode loads
  * `OPENCODE_CONFIG_DIR` on top of the global and project ones (additive,
- * probe-verified on 1.18.3). This plugin builds it in its own workspace
+ * probe-verified on 1.18.3). This plugin builds it in its own project
  * directory (layout.ts), STABLE across launches: opencode treats its config
  * dir as a writable home (plugin node_modules, account/state files —
  * field-verified), so only the skills it holds are rebuilt.
@@ -223,7 +223,7 @@ const skillsConfigDir = (ctx: LaunchPorts): OpencodeLaunch => ({
     if (!input.skills) return;
     let dir: string;
     try {
-      dir = await ctx.configDirs.build(input.workspace, input.skills);
+      dir = await ctx.configDirs.build(input.project, input.skills);
     } catch (e) {
       ctx.log.warn(`skills config dir not built; launching without skills: ${errorMessage(e)}`);
       return;

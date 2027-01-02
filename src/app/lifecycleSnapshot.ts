@@ -31,6 +31,21 @@ export interface CommandOwner {
   carry(due: Due): Promise<Outcome>;
 }
 
+export interface ProjectCreationReceipt {
+  page: number;
+  project: string;
+  command: Readonly<CommandId>;
+  kind: "applied" | "unchanged";
+  revision: number;
+}
+
+export interface ProjectCreationObserver {
+  /** Ends observation when the caller lets this attempt go. The sent
+   * intent keeps its usual outcome. */
+  signal: AbortSignal;
+  applied(receipt: ProjectCreationReceipt): void;
+}
+
 /** The owners the page carries the commands of: every owner but those the
  * app carries in Rust (`CARRIED`, written by the app) — the page is not
  * shown their commands. An owner that moves to Rust fails this record's
@@ -66,6 +81,8 @@ export interface LifecycleSnapshot {
   forgotten(source: WriteSource): boolean;
   /** Whether this page may still carry `id`. False until connected. */
   due(id: CommandId): boolean;
+  /** Watch the local answer to this attempt's AddProject on this page. */
+  watchProjectCreation(project: string, observer: ProjectCreationObserver): () => void;
   /** A snapshot off the channel; an older one than held is let go. */
   receive(versioned: Versioned): void;
   /** The deck is restored and connected. Deliver the latest snapshot's
@@ -110,6 +127,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
    * shows the command — its repeat gets the same answer — and no longer. */
   const answered = new Map<string, Outcome>();
   const carrying = new Set<string>();
+  const projectCreations = new Map<string, (receipt?: ProjectCreationReceipt) => void>();
   /** The answers being sent, by command name: the next send's timer. */
   const sending = new Map<string, ReturnType<typeof setTimeout>>();
   let disposed = false;
@@ -131,11 +149,12 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     sending.set(name, timer);
   }
 
-  function answer(id: CommandId, outcome: Outcome): void {
+  function answer(id: CommandId, outcome: Outcome): boolean {
     const name = nameOf(id);
-    if (!due(name)) return;
+    if (!due(name)) return false;
     answered.set(name, outcome);
     if (!sending.has(name)) send(id, outcome, backoff.firstMs);
+    return true;
   }
 
   function carry(command: Due): void {
@@ -161,7 +180,16 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
       .catch((error: unknown) => failed(command, error))
       .then((outcome) => {
         carrying.delete(name);
-        answer(command.id, outcome);
+        const page = held?.snapshot.page;
+        if (!answer(command.id, outcome) || command.cmd.kind !== "addProject" || page === undefined) return;
+        const project = command.cmd.project;
+        const observer = projectCreations.get(project);
+        if (!observer) return;
+        if ((outcome.kind === "applied" || outcome.kind === "unchanged") && outcome.revision !== null) {
+          observer({ page, project, command: { ...command.id }, kind: outcome.kind, revision: outcome.revision });
+        } else {
+          observer();
+        }
       });
   }
 
@@ -192,6 +220,25 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     },
     forgotten: (source) => (held ? isForgotten(held.snapshot.forgotten, source) : false),
     due: (id) => due(nameOf(id)),
+    watchProjectCreation(project, observer) {
+      const { signal } = observer;
+      if (disposed || signal.aborted) return () => {};
+      function finish(receipt?: ProjectCreationReceipt): void {
+        if (projectCreations.get(project) !== finish) return;
+        projectCreations.delete(project);
+        signal.removeEventListener("abort", stop);
+        if (receipt === undefined || signal.aborted) return;
+        try {
+          observer.applied(receipt);
+        } catch (error) {
+          deps.warn(`lifecycle: project creation observer failed — ${String(error)}`);
+        }
+      }
+      const stop = () => finish();
+      projectCreations.set(project, finish);
+      signal.addEventListener("abort", stop, { once: true });
+      return stop;
+    },
     receive(versioned) {
       if (disposed || (held && versioned.version <= held.version)) return;
       held = versioned;
@@ -209,6 +256,7 @@ export function createLifecycleSnapshot(deps: LifecycleSnapshotDeps): LifecycleS
     },
     dispose() {
       disposed = true;
+      for (const finish of projectCreations.values()) finish();
       for (const timer of sending.values()) clearTimeout(timer);
       sending.clear();
       pending.clear();

@@ -1,5 +1,5 @@
-//! A team's place: its number in the workspace, with the folder and branch
-//! named after it — `kd-<workspace>-N` and `kd/<workspace>/N`. Places are
+//! A team's place: its number in the project, with the folder and branch
+//! named after it — `kd-<project>-N` and `kd/<project>/N`. Places are
 //! given and freed by the machine that creates and cleans up teams, one event
 //! at a time, so two creations never get one number.
 
@@ -43,19 +43,19 @@ pub fn sanitize_component(input: &str) -> String {
     }
 }
 
-/// The branch of place `n` in the workspace named `workspace`.
-pub fn branch(workspace: &str, n: u32) -> String {
-    format!("{PREFIX}/{}/{n}", sanitize_component(workspace))
+/// The branch of place `n` in the project named `project`.
+pub fn branch(project: &str, n: u32) -> String {
+    format!("{PREFIX}/{}/{n}", sanitize_component(project))
 }
 
 /// The folder of place `n`: its branch, with `/` as `-`.
-pub fn folder(workspace: &str, n: u32) -> String {
-    branch(workspace, n).replace('/', "-")
+pub fn folder(project: &str, n: u32) -> String {
+    branch(project, n).replace('/', "-")
 }
 
-/// Where the folder of place `n` goes, in the workspace's worktree base.
-pub fn path(base: &Dir, workspace: &str, n: u32) -> Dir {
-    Dir::new(&format!("{}/{}", base.as_str(), folder(workspace, n)))
+/// Where the folder of place `n` goes, in the project's worktree base.
+pub fn path(base: &Dir, project: &str, n: u32) -> Dir {
+    Dir::new(&format!("{}/{}", base.as_str().trim_end_matches('/'), folder(project, n)))
 }
 
 /// What already holds a folder or a branch: a team, a ticket, a cleanup not
@@ -85,20 +85,20 @@ impl Held {
 
     /// Whether this folder or this branch is held.
     pub fn holds(&self, path: &Dir, branch: &str) -> bool {
-        self.paths.contains(path) || self.holds_branch(branch)
+        self.paths.iter().any(|at| at.overlaps(path)) || self.holds_branch(branch)
     }
 }
 
 /// The first place from `from` whose folder and branch nobody holds. What is
 /// on disk there is the next question: a place the disk turns out to hold is
 /// skipped by asking again from the number after it.
-pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option<u32> {
-    if held.reading {
+pub fn first_free(held: &Held, base: &Dir, project: &str, from: u32) -> Option<u32> {
+    if held.reading || held.paths.iter().any(|at| at.contains(base)) {
         return None;
     }
     // A held ancestor blocks every number. Each descendant blocks at most
     // one, so index its first component once instead of rescanning all names.
-    let prefix = format!("{PREFIX}/{}", sanitize_component(workspace));
+    let prefix = format!("{PREFIX}/{}", sanitize_component(project));
     let mut taken = BTreeSet::new();
     for name in &held.branches {
         if contains_branch(name, &prefix) {
@@ -108,7 +108,7 @@ pub fn first_free(held: &Held, base: &Dir, workspace: &str, from: u32) -> Option
             taken.insert(name[prefix.len() + 1..].split('/').next()?);
         }
     }
-    (from.max(1)..=u32::MAX).find(|&n| !taken.contains(n.to_string().as_str()) && !held.paths.contains(&path(base, workspace, n)))
+    (from.max(1)..=u32::MAX).find(|&n| !taken.contains(n.to_string().as_str()) && !held.paths.iter().any(|at| at.overlaps(&path(base, project, n))))
 }
 
 #[cfg(test)]
@@ -116,14 +116,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_place_names_its_branch_and_folder_after_the_workspace_and_its_number() {
+    fn a_place_names_its_branch_and_folder_after_the_project_and_its_number() {
         assert_eq!(branch("KeepDeck", 3), "kd/KeepDeck/3");
         assert_eq!(folder("KeepDeck", 3), "kd-KeepDeck-3");
         assert_eq!(path(&Dir::new("/wt/"), "KeepDeck", 3), Dir::new("/wt/kd-KeepDeck-3"));
     }
 
     #[test]
-    fn a_workspace_name_is_made_fit_for_a_branch() {
+    fn a_project_name_is_made_fit_for_a_branch() {
         assert_eq!(branch("my app", 1), "kd/my-app/1");
         assert_eq!(branch("a..b/c", 2), "kd/a.b-c/2");
         assert_eq!(branch("x.lock", 1), "kd/x/1");

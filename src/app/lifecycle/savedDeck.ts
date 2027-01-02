@@ -12,6 +12,10 @@ export const SAVED_RETRY_MS = 1_000;
 export interface SavedDeckReporter {
   /** A save reached disk at `revision`. */
   saved(revision: number): void;
+  /** Latest confirmed save on this page. */
+  revision(): number | null;
+  /** Observe the saved revision after persistence finishes its update. */
+  subscribe(listener: () => void): () => void;
   dispose(): void;
 }
 
@@ -31,6 +35,7 @@ export function createSavedDeckReporter(deps: SavedDeckReporterDeps): SavedDeckR
     });
   /** The newest revision on disk, once one is. */
   let newest: number | null = null;
+  const listeners = new Set<{ notify: () => void }>();
   let retry: (() => void) | null = null;
   let disposed = false;
 
@@ -50,11 +55,33 @@ export function createSavedDeckReporter(deps: SavedDeckReporterDeps): SavedDeckR
 
   return {
     saved(revision) {
+      if (disposed) return;
+      const changed = newest !== revision;
       newest = revision;
       send();
+      if (!changed || listeners.size === 0) return;
+      const observing = [...listeners];
+      queueMicrotask(() => {
+        if (newest !== revision) return;
+        for (const subscription of observing) {
+          if (!listeners.has(subscription)) continue;
+          try {
+            subscription.notify();
+          } catch (error) {
+            deps.warn(`observing the saved deck at revision ${revision} failed: ${String(error)}`);
+          }
+        }
+      });
+    },
+    revision: () => newest,
+    subscribe(listener) {
+      const subscription = { notify: listener };
+      if (!disposed) listeners.add(subscription);
+      return () => { listeners.delete(subscription); };
     },
     dispose() {
       disposed = true;
+      listeners.clear();
       retry?.();
       retry = null;
     },

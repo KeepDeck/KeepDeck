@@ -5,7 +5,7 @@ import { anchorThatStayed, anchoredScroll, changedAfter, correctedScroll, heldSc
 // stand computes no geometry; the compensation half (the measured start
 // over the full queue) is witnessed integratively in the browser
 // suite — the full-queue lookup and the sameness invariant. The
-// scenario this file exists for: a landed WORKSPACE page inserts rows
+// scenario this file exists for: a landed PROJECT page inserts rows
 // ABOVE a watched other-row; the row's INDEX shifts by the page size,
 // its KEY does not.
 describe("rowAnchor — the anchor's choice", () => {

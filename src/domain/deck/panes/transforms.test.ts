@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceInstance } from "../../workspaceInstance";
-import type { Workspace } from "../workspaces";
+import { createProjectInstance } from "../../projectInstance";
+import type { Project } from "../projects";
 import { resetPaneSession, type Pane } from ".";
 
 /**
@@ -9,11 +9,11 @@ import { resetPaneSession, type Pane } from ".";
  * layer's, so all that is left to drop here is the session.
  */
 
-const ws = (panes: Pane[]): Workspace => ({
+const project = (panes: Pane[]): Project => ({
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "ws-1",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }],
   panes,
@@ -30,7 +30,7 @@ describe("resetPaneSession", () => {
       session: { id: "s-1", boundAt: "2026-07-07T00:00:00Z" },
       idle: { reason: "waking", origin: "restore" },
     };
-    const next = resetPaneSession([ws([pane])], "ws-1", "pane-1");
+    const next = resetPaneSession([project([pane])], "ws-1", "pane-1");
     expect(next[0].panes[0]).toEqual({
       id: "pane-1",
       agentType: "claude",
@@ -42,16 +42,16 @@ describe("resetPaneSession", () => {
 
   it("returns the SAME array when there is no session to drop", () => {
     const bare: Pane = { id: "pane-1", agentType: "claude", team: SEAT };
-    const workspaces = [ws([bare])];
-    expect(resetPaneSession(workspaces, "ws-1", "pane-1")).toBe(workspaces);
+    const projects = [project([bare])];
+    expect(resetPaneSession(projects, "ws-1", "pane-1")).toBe(projects);
   });
 
-  it("returns the SAME array for an unknown pane or workspace", () => {
-    const workspaces = [
-      ws([{ id: "pane-1", agentType: "claude", team: SEAT, session: { id: "s-1", boundAt: "2026-07-07T00:00:00Z" } }]),
+  it("returns the SAME array for an unknown pane or project", () => {
+    const projects = [
+      project([{ id: "pane-1", agentType: "claude", team: SEAT, session: { id: "s-1", boundAt: "2026-07-07T00:00:00Z" } }]),
     ];
-    expect(resetPaneSession(workspaces, "ws-1", "pane-9")).toBe(workspaces);
-    expect(resetPaneSession(workspaces, "ws-9", "pane-1")).toBe(workspaces);
+    expect(resetPaneSession(projects, "ws-1", "pane-9")).toBe(projects);
+    expect(resetPaneSession(projects, "ws-9", "pane-1")).toBe(projects);
   });
 
   it("keeps a remote endpoint and drops only the session", () => {
@@ -62,7 +62,7 @@ describe("resetPaneSession", () => {
       location: { kind: "remote", endpoint: "wss://vps" },
       session: { id: "s-1", boundAt: "2026-07-07T00:00:00Z" },
     };
-    const next = resetPaneSession([ws([pane])], "ws-1", "pane-1");
+    const next = resetPaneSession([project([pane])], "ws-1", "pane-1");
     expect(next[0].panes[0]).toEqual({
       id: "pane-1",
       agentType: "claude",
@@ -74,7 +74,7 @@ describe("resetPaneSession", () => {
   it("touches only the named pane", () => {
     const other: Pane = { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" }, session: { id: "s-2", boundAt: "t" } };
     const target: Pane = { id: "pane-1", agentType: "claude", team: SEAT, session: { id: "s-1", boundAt: "t" } };
-    const next = resetPaneSession([ws([target, other])], "ws-1", "pane-1");
+    const next = resetPaneSession([project([target, other])], "ws-1", "pane-1");
     expect(next[0].panes[1]).toBe(other);
   });
 });

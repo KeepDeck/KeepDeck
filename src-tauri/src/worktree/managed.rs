@@ -37,9 +37,11 @@ pub(super) fn ticket(plan: &Plan) -> Result<Ticket, Failure> {
         Action::Unlock { id } => Intent::Unlock { id: id.clone() },
         Action::Remove { id } => Intent::Remove { id: id.clone() },
     };
+    let layout = keepdeck_git::layout::discover(&plan.repo).map_err(|_| Failure::Stale)?;
     let ticket = Ticket {
         action,
         repo: path(&plan.repo)?,
+        repo_link: super::registered(&layout.common, &plan.repo),
         path: path(&plan.path)?,
         branch: plan.branch.clone(),
         head: plan.head.clone(),
@@ -93,7 +95,7 @@ fn restore(t: &Ticket) -> Result<Plan, Failure> {
     })
 }
 
-fn failure(error: Error) -> Failure {
+pub(super) fn failure(error: Error) -> Failure {
     match error {
         Error::Busy => Failure::Busy,
         Error::Dirty => Failure::Dirty,
@@ -134,9 +136,15 @@ pub(crate) fn manage_worktree(
     generation: u64,
     plan: &Plan,
 ) -> Result<Outcome, GitFailure> {
+    // The ticket says nothing of the linked checkout, and its source folder's
+    // generation alone would admit it.
+    if target.linked.is_some() {
+        return Err(GitFailure::Revoked);
+    }
     let request = Box::new(Request {
-        workspace: target.workspace.clone(),
+        project: target.project.clone(),
         team: target.team.as_ref().map(|team| team.id.clone()),
+        folder_id: target.folder_id.clone(),
         generation,
         ticket: ticket(plan).map_err(report)?,
     });
@@ -183,6 +191,9 @@ pub(crate) fn resolved(dir: &Dir) -> Result<Dir, Failure> {
                 }
                 return Ok(Dir::new(&path(&full)?));
             }
+            // The prefix may currently be a file. Resolve that prefix too,
+            // so a failed mkdir can later retry on the same physical path.
+            Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 // A dangling symlink could become live when the destination appears.
                 if !parent
@@ -217,6 +228,10 @@ pub(crate) fn execute_worktree(
     let result = if recovering {
         git::reconcile(&checkout, &plan)
     } else {
+        // The plan pins the directory it runs from, not its registration.
+        if super::registered(&checkout.layout().common, &plan.repo) != ticket.repo_link {
+            return Err(Failure::Stale);
+        }
         let source = Dir::new(&ticket.path);
         let destination = match &ticket.action {
             Intent::Move { path, .. } => Some(Dir::new(path)),

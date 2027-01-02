@@ -28,7 +28,7 @@ One self-contained file. It renders under a strict Content-Security-Policy on a 
 
 ## Publishing
 
-Call artifact_publish with a `path` to the file you wrote (preferred — the file must live INSIDE your pane's cwd, and the file must be `.html`) or inline `content`. `title` is required — it is what the workspace index and `artifact_list` show, and nothing injects it into the page, so give the page its own heading too. Give it a short lowercase `id` (dashes, e.g. `auth-flow`) — teammates reference artifacts by id in mail, and omitting it mints one from the title. `format` is `html` — an artifact IS an html page, and anything else is refused at the door.
+Call artifact_publish with a `path` to the file you wrote (preferred — the file must live INSIDE your pane's cwd, and the file must be `.html`) or inline `content`. `title` is required — it is what the project index and `artifact_list` show, and nothing injects it into the page, so give the page its own heading too. Give it a short lowercase `id` (dashes, e.g. `auth-flow`) — teammates reference artifacts by id in mail, and omitting it mints one from the title. `format` is `html` — an artifact IS an html page, and anything else is refused at the door.
 
 Scripted callers (running a tool call from a script, not typing it): prefer
 `path` over `content` — a value computed in the script (a read piped into a
@@ -37,7 +37,7 @@ first. If a publish is refused with "needs one of `path` or `content`", the
 content never made it into the call: write the bytes to a file in your cwd and
 publish the path.
 
-The result carries TWO urls — the artifact's and the workspace index. PRINT BOTH, verbatim. They are SESSION-SCOPED: the port is fresh on every KeepDeck launch, so a url in scrollback works until KeepDeck restarts. What is durable is the ID — say it too, always.
+The result carries TWO urls — the artifact's and the project index. PRINT BOTH, verbatim. They are SESSION-SCOPED: the port is fresh on every KeepDeck launch, so a url in scrollback works until KeepDeck restarts. What is durable is the ID — say it too, always.
 
 **Never republish just to hand out a working url.** A version is a change to the artifact, and one published because an address expired says the page changed when nothing did. The user reopens an artifact from KeepDeck, under Artifacts, which resolves a live url at the moment they click; you give them the id.
 
@@ -51,7 +51,7 @@ Artifacts are shared objects, like mail is messages:
 
 - Publish, then send a mail note NAMING the id ("published `auth-flow`, please review").
 - Teammates read with artifact_read (inline content) and answer in mail; iterate by REPUBLISHING the same id — everyone's open tab updates.
-- artifact_list shows the workspace's artifacts.
+- artifact_list shows the project's artifacts.
 
 ## Deleting
 

@@ -29,7 +29,7 @@ pub struct Entry {
     /// None when nobody said on which.
     pub model: Option<Model>,
     /// Equal ones are shared.
-    pub workspace: Arc<Identity>,
+    pub project: Arc<Identity>,
     pub pane: Arc<Pane>,
     pub tokens: Classes<f64>,
     /// None when its model has no known price.
@@ -223,7 +223,7 @@ pub mod fixtures {
             at,
             session: Arc::new(Session { agent: "claude".into(), id: session.into() }),
             model: Some(model("anthropic", "opus", Some("Opus"))),
-            workspace: Arc::new(Identity::Token { id: "ws-a".into() }),
+            project: Arc::new(Identity::Token { id: "ws-a".into() }),
             pane: Arc::new(Pane { name: String::new(), team: Team::Unknown }),
             tokens,
             cost: Some(Cost { classes: tokens.with(tokens, dollars), saved: 0.0 }),
@@ -235,9 +235,9 @@ pub mod fixtures {
         Entry { session: Arc::new(Session { agent: agent.into(), id: entry.session.id.clone() }), ..entry }
     }
 
-    /// The same row, in another workspace.
-    pub fn workspace(id: &str, entry: Entry) -> Entry {
-        Entry { workspace: Arc::new(Identity::Token { id: id.into() }), ..entry }
+    /// The same row, in another project.
+    pub fn project(id: &str, entry: Entry) -> Entry {
+        Entry { project: Arc::new(Identity::Token { id: id.into() }), ..entry }
     }
 
     /// The same row, in a pane of that name and team.

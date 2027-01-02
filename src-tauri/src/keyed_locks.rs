@@ -2,7 +2,7 @@
 //!
 //! Two managed-state maps serialize whole critical sections by a natural key
 //! — `git worktree add` per repository ([`crate::worktree`]`::RepoLocks`),
-//! skills staging per workspace id ([`crate::skills`]`::SkillsLocks`) — and
+//! skills staging per project id ([`crate::skills`]`::SkillsLocks`) — and
 //! the shape was written out twice: a shared map of per-key mutexes, the key
 //! created on first use, and a poison policy applied identically at both
 //! levels (taking the map's lock, taking the key's lock). This module owns
@@ -13,7 +13,7 @@
 //! panic there leaves external state whose freshness the next lock holder
 //! cannot prove, so silently re-sharing the lock would let a second agent
 //! walk into a repo of unknown condition — hard failure surfaces it instead.
-//! A staging critical section can only ever leave a `.tmp-<ws>` build dir
+//! A staging critical section can only ever leave a `.tmp-<project>` build dir
 //! and an unpublished swap, both of which the next stage deletes and rebuilds
 //! by design: the successor PROVES the state fresh, so recovery keeps the UI
 //! alive at no risk. Unifying the policies would either hard-fail the UI on

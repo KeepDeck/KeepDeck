@@ -11,6 +11,47 @@ behaves in its source or binary, not only in its documentation. For the current
 host contract see [the plugin API](../../packages/plugin-api/src/manifest/version.ts).
 
 See [Shared agent servers](shared-services.md) for process ownership, terminal routing and role checks.
+
+## Choosing a team directory over MCP
+
+Scripts that omitted `directory` or sent `"root"` to `team.create` must now
+send an absolute path, even for a project with one folder. MCP `team.create`
+accepts only an existing project folder or linked worktree. KeepDeck exposes
+no MCP tool for creating a worktree.
+
+To create a team in a new worktree in KeepDeck, click **+ Team**. Under
+**Working directory**, click **Create worktree…**. Choose the source project
+folder under **Repository**, review the branch and path, then click
+**Create worktree & team**.
+
+Call `project_list` with `{}` to find the project and its `folders`. Each
+folder has an `id` and a `path`. A project can have zero folders and has no
+`cwd`. Choose the intended folder by its id or path, regardless of its position.
+For an existing team, read `teams[].cwd` for the target of new launches. A pane
+can report a different launch directory in `panes[].cwd`.
+
+For example, to start in the existing `k0-debug` worktree, call
+`project_list` with `{"worktrees":"ws-1"}`. Only the requested project
+gets a `worktrees` array. The argument accepts a project id or an unambiguous
+name. Omitting it skips Git. If that array includes `/projects/k0-debug`,
+call `team_create` with the following arguments, using an installed agent type.
+
+```json
+{
+  "project": "ws-1",
+  "directory": "/projects/k0-debug",
+  "agentType": "codex",
+  "model": "cli-default",
+  "role": "lead"
+}
+```
+
+Only verified worktrees with one matching source are listed. When several
+project folders could supply the same worktree, choose the source explicitly
+in the team dialog. Starting a team still checks the caller’s permissions,
+the checkout and its users. Review any sharing request before retrying with
+`shared: true` and the returned `shareConfirmation`.
+
 ## How an integration is shaped
 
 Every mechanism has the same two layers:
@@ -38,7 +79,7 @@ Shared cores in `packages/plugin-api` so far:
   a reporter or from the host's reader of session files. The plugin's `usage`
   and `model` each read it and may find nothing. The host keeps the last
   model of each conversation while the pane's terminal lives
-  (`src/app/paneModels.ts`), which `workspace.list` shows as each running
+  (`src/app/paneModels.ts`), which `project.list` shows as each running
   agent's `lastReported`, and gives a report to the session journal
   once, as it comes. Of the reports that came before the pane was bound to
   their conversation the journal gets the last one, at the binding. A
@@ -123,7 +164,7 @@ core" epic.
 | Usage | token, context and rate-limit normalisers |
 | Model | `model.normalize`: which conversation a report is of, and the model and effort it runs on |
 | MCP | injecting KeepDeck's MCP servers per spawn |
-| Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own workspace directory |
+| Skills | pointing the CLI at the staged skills, or building the layout it reads from them in the plugin's own project directory |
 | Cwd | `arm.plan`: what the CLI needs planted in the pane's directory, for a CLI whose only door for something is a place there |
 
 KeepDeck never changes an agent's global settings or the user's own files in

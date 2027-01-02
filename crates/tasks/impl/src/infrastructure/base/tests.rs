@@ -14,7 +14,7 @@ fn written(base: &Base) {
     base.lease().unwrap().write(&Open, &board("r1", "ws-1"), 1, &BTreeSet::new()).unwrap();
 }
 
-fn board(request: &str, workspace: &str) -> ChangeSet {
+fn board(request: &str, project: &str) -> ChangeSet {
     let task = TaskWrite {
         uid: "u-1".into(),
         board_pos: 0,
@@ -39,8 +39,8 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
         briefs: vec![],
     };
     let change = BoardChange {
-        board: format!("b-{workspace}"),
-        workspace: workspace.into(),
+        board: format!("b-{project}"),
+        project: project.into(),
         expected_rev: 0,
         next_id: 2,
         tasks: vec![task],
@@ -51,9 +51,9 @@ fn board(request: &str, workspace: &str) -> ChangeSet {
     ChangeSet { request_id: request.into(), board: change }
 }
 
-/// A board file of `workspace`, as a build before the database wrote it.
-fn files_of(base: &Base, workspace: &str) -> PathBuf {
-    let dir = base.root().join("ws").join(workspace);
+/// A board file of `project`, as a build before the database wrote it.
+fn files_of(base: &Base, project: &str) -> PathBuf {
+    let dir = base.root().join("ws").join(project);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("board.json"), "{}").unwrap();
     dir.join("board.json")
@@ -282,25 +282,25 @@ fn every_call_refuses_until_the_boards_open_and_a_panic_under_the_lock_leaves_th
 }
 
 #[test]
-fn a_change_for_a_workspace_or_team_fenced_off_is_refused_and_nothing_lands() {
-    /// Forgets `0`: a workspace, with every team in it, or one team.
+fn a_change_for_a_project_or_team_fenced_off_is_refused_and_nothing_lands() {
+    /// Forgets `0`: a project, with every team in it, or one team.
     struct Gone(&'static str);
     impl Fence for Gone {
-        fn admits(&self, workspace: &str, team: Option<&str>) -> bool {
-            ![Some(workspace), team].contains(&Some(self.0))
+        fn admits(&self, project: &str, team: Option<&str>) -> bool {
+            ![Some(project), team].contains(&Some(self.0))
         }
     }
     let (_dir, base, _) = base();
     base.enable().unwrap();
     let write = |fence: &dyn Fence, change: &ChangeSet| base.lease().unwrap().write(fence, change, 1, &BTreeSet::new());
-    // A board whose task is of no team: only the workspace is asked about.
+    // A board whose task is of no team: only the project is asked about.
     let mut teamless = board("r1", "ws-2");
     teamless.board.tasks[0].team_id = None;
-    assert_eq!(write(&Gone("ws-2"), &teamless), Err(StoreError::Forgotten), "the workspace of a board it writes");
+    assert_eq!(write(&Gone("ws-2"), &teamless), Err(StoreError::Forgotten), "the project of a board it writes");
     assert_eq!(write(&Gone("team-1"), &board("r2", "ws-1")), Err(StoreError::StaleTeams), "the team of a task it writes");
-    let landed = base.with_store(|store| Ok((store.load_workspace("ws-1")?, store.load_workspace("ws-2")?))).unwrap();
+    let landed = base.with_store(|store| Ok((store.load_project("ws-1")?, store.load_project("ws-2")?))).unwrap();
     assert_eq!(landed, (None, None), "nothing landed");
     teamless.board.tasks[0].uid = "u-other".into();
     assert!(write(&Gone("team-1"), &teamless).is_ok(), "an old signature does not prevent releasing an assignment");
-    assert!(write(&Gone("ws-2"), &board("r3", "ws-1")).is_ok(), "another workspace forgotten fences nothing here");
+    assert!(write(&Gone("ws-2"), &board("r3", "ws-1")).is_ok(), "another project forgotten fences nothing here");
 }

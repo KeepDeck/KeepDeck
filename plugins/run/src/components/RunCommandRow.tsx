@@ -3,6 +3,8 @@ import { PlayFillIcon, PlayIcon, StopFillIcon } from "@keepdeck/ui-kit/icons";
 import { metaBad, sessionNote, type RunSession } from "../domain";
 import { useRunRuntime } from "../runtime";
 
+export const FOLDER_GONE = "The project no longer has this folder. Choose a folder in “Run in” to run it again.";
+
 interface RunCommandRowProps {
   session?: RunSession;
   name: string;
@@ -10,7 +12,8 @@ interface RunCommandRowProps {
   title: string;
   shownId?: string;
   pick(id: string): void;
-  run(): void;
+  /** Absent once the project no longer has the folder it ran in. */
+  run?(): void;
   children: ReactNode;
 }
 
@@ -49,12 +52,13 @@ function RunControl({ session, name, run }: Pick<RunCommandRowProps, "session" |
       <button
         type="button"
         className="run__g-act"
-        title={action}
+        title={live || run ? action : FOLDER_GONE}
+        disabled={!live && !run}
         aria-label={`${action}: ${name}`}
         onClick={(event) => {
           event.stopPropagation();
           if (live) manager.stopRun(session.id);
-          else run();
+          else run?.();
         }}
       >
         {live ? <StopFillIcon /> : <PlayFillIcon />}

@@ -1,13 +1,12 @@
 /**
- * What the stage shows over a workspace, decided once.
+ * What the stage shows over a project, decided once.
  *
- * The stage asked this in three places — a workspace with nothing in it
+ * The stage asked this in three places — a project with nothing in it
  * rendered a screen of its own, the cards level was a check beside the grid,
  * and the empty-grid word was a third — each spelling its own condition. One
  * answer here, and the stage only draws it:
  *
- * - no team at all: a word saying so — a team is where agents work, and the
- *   sessions a team can continue are shown inside one;
+ * - no team at all: the project setup, with its connected folders;
  * - no team open: the team cards;
  * - an open team with somebody on its grid: the grid;
  * - an open team with NOBODY on it, its directory in place: the sessions it
@@ -22,21 +21,22 @@ import {
   stagePanes,
   teamsOf,
   type TeamActs,
-  type Workspace,
-  type WorkspaceView,
+  type Project,
+  type ProjectView,
 } from "../domain/deck";
 import { teamResumeOffer } from "./resumeWords";
 import { emptyGridMessage } from "./trayView";
+import { counted } from "./countWords";
 
 export interface StageWord {
   title: string;
   sub: string;
 }
 
-export const NO_TEAMS_WORD: StageWord = {
+export const PROJECT_SETUP_WORDS = {
   title: "No teams yet",
-  sub: "Start one with “+ Team” — open it, and it lists the sessions it can continue",
-};
+  settings: "Project settings…",
+} as const;
 
 /** The empty team's sessions list — the words over it. */
 export const TEAM_SESSIONS_WORDS = {
@@ -60,7 +60,7 @@ export function teamSessionsHint(
 }
 
 export type StageContent =
-  | { kind: "no-teams"; word: StageWord }
+  | { kind: "no-teams"; folders: string }
   | { kind: "cards" }
   | { kind: "grid" }
   | { kind: "team-sessions"; teamId: string; cwd: string }
@@ -80,20 +80,20 @@ function stageResume(teamId: string, acts: TeamActs | null): StageResume | null 
 }
 
 export function stageContent(
-  ws: Workspace,
-  view: WorkspaceView | undefined,
+  project: Project,
+  view: ProjectView | undefined,
   /** How many of the open team's panes are live on its grid. */
   liveCount: number,
   /** Whom a team's acts would take right now — the orchestrator's answer. */
   actsOf: (teamId: string) => TeamActs | null,
 ): StageContent {
-  // A workspace with no team has no card to show, so the cards level would
-  // be a blank stage. The word says what to do instead.
-  if (teamsOf(ws).length === 0) return { kind: "no-teams", word: NO_TEAMS_WORD };
-  const team = openTeamOf(ws, view);
+  if (teamsOf(project).length === 0) {
+    return { kind: "no-teams", folders: `${counted(project.folders.length, "folder")} connected` };
+  }
+  const team = openTeamOf(project, view);
   if (!team) return { kind: "cards" };
   if (liveCount > 0) return { kind: "grid" };
-  const panes = stagePanes(ws, view);
+  const panes = stagePanes(project, view);
   if (panes.length === 0 && team.location.kind === "attached") {
     return { kind: "team-sessions", teamId: team.id, cwd: team.location.cwd };
   }

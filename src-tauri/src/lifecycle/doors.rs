@@ -7,7 +7,7 @@ use super::StoreDoors;
 use crate::session_machine::SessionMachine;
 use crate::worktree::{self, RepoLocks};
 use keepdeck_lifecycle::domain::dir::Dir;
-use keepdeck_lifecycle::domain::doors::Doors;
+use keepdeck_lifecycle::domain::doors::{Created, Doors, Probe, Protection};
 use keepdeck_lifecycle::domain::ids::AttemptId;
 use keepdeck_lifecycle::domain::journal::Ticket;
 use keepdeck_lifecycle::domain::machine::Clean;
@@ -32,6 +32,18 @@ fn path(dir: &Dir) -> &Path {
 }
 
 impl Doors for AppDoors {
+    fn inspect_project(&self, check: &keepdeck_lifecycle::domain::doors::FolderCheck) -> keepdeck_lifecycle::domain::doors::Inspection {
+        worktree::project::inspect(&self.locks, check)
+    }
+
+    fn inspect_team(
+        &self,
+        check: &keepdeck_lifecycle::domain::doors::FolderCheck,
+        folders: &[keepdeck_lifecycle::domain::world::ProjectFolder],
+    ) -> keepdeck_lifecycle::domain::doors::Inspection {
+        worktree::project::inspect_team(&self.locks, check, folders)
+    }
+
     fn manage_worktree(
         &self,
         ticket: &keepdeck_lifecycle_api::worktree::Ticket,
@@ -41,36 +53,32 @@ impl Doors for AppDoors {
         worktree::execute_worktree(&self.locks, ticket, recovering, protected)
     }
 
-    fn probe(&self, repo: &Dir, at: &Dir, branch: &str) -> bool {
-        worktree::place_taken(path(repo), path(at), branch)
+    fn probe(&self, repo: &Dir, at: &Dir, branch: &str, base: Option<&str>) -> Probe {
+        worktree::creation::probe(repo, at, branch, base)
     }
 
-    fn create_worktree(&self, ticket: &Ticket) -> Result<(), String> {
-        worktree::create_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch, ticket.base.as_deref())
+    fn create_worktree(&self, ticket: &Ticket, protected: &Protection) -> Created {
+        worktree::creation::create(&self.locks, ticket, protected)
     }
 
-    fn find_worktree(&self, ticket: &Ticket) -> Result<bool, String> {
-        worktree::find_by_ticket(&self.locks, path(&ticket.repo), path(&ticket.path), &ticket.branch)
-    }
-
-    fn removable(&self, repo: &Dir, paths: &[Dir]) -> Vec<bool> {
-        worktree::removable(path(repo), paths.iter().map(path))
+    fn verify_created(&self, ticket: &Ticket, protected: &Protection) -> Result<(), String> {
+        worktree::creation::verify(&self.locks, ticket, protected)
     }
 
     fn read_branches(&self, repo: &Dir, at: &Dir) -> Result<Vec<(String, String)>, String> {
         worktree::born_branches(&self.locks, path(repo), path(at))
     }
 
-    fn clean(&self, how: &Clean) -> Result<(), String> {
+    fn clean(&self, how: &Clean) -> Result<(), keepdeck_lifecycle::domain::doors::CleanError> {
         match how {
-            Clean::Checkout { repo, path: at, discard } => worktree::remove_planned_checkout(&self.locks, path(repo), path(at), *discard),
-            Clean::Branch { repo, name } => worktree::remove_planned_branch(&self.locks, path(repo), name),
-            Clean::BranchAt { repo, name, observation } => worktree::remove_observed_branch(&self.locks, path(repo), name, observation),
-            Clean::TagHead { repo, path: at, tag } => worktree::tag_head(&self.locks, path(repo), path(at), tag),
-            Clean::Disarm { dir } => self.stores.disarm(dir),
-            Clean::Stores { workspace } => self.stores.forget(workspace),
-            Clean::Retain { workspaces } => self.stores.retain(workspaces),
-            Clean::Discard { plugin, paths } => self.stores.discard(plugin, paths),
+            Clean::Unheld { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Remove).map_err(Into::into),
+            Clean::Checkout { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Checkout),
+            Clean::BranchAt { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Branch),
+            Clean::TagHead { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Tag).map_err(Into::into),
+            Clean::Disarm { dir } => self.stores.disarm(dir).map_err(Into::into),
+            Clean::Stores { project } => self.stores.forget(project).map_err(Into::into),
+            Clean::Retain { projects } => self.stores.retain(projects).map_err(Into::into),
+            Clean::Discard { plugin, paths } => self.stores.discard(plugin, paths).map_err(Into::into),
         }
     }
 

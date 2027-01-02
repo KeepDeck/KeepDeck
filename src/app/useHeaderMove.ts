@@ -13,7 +13,7 @@
  *   the tile moved: the deck taking it off the grid ends it, as everything
  *   else the manager ends a drag for does — Escape, which reaches no
  *   terminal past it, the window lost or resized, a context menu, an item of
- *   the menu, another workspace or team in front.
+ *   the menu, another project or team in front.
  * - At most once a frame, the chip is written where the pointer is, and the
  *   pointer looked up on the moved tile's zones once they are pinned
  *   (`moveAim`), in px of the grid's box, under whatever covers the stage
@@ -58,9 +58,9 @@ export interface HeaderMove {
   /** The grid's box, which the zones lie in: handed on to the `grid` the
    * hook was given as well. */
   grid: RefCallback<HTMLElement>;
-  /** The moved tile's picture while its move pins it on `workspaceId`'s
+  /** The moved tile's picture while its move pins it on `projectId`'s
    * stage; null with none pinned there. */
-  pinnedOn(workspaceId: string): PinnedMove | null;
+  pinnedOn(projectId: string): PinnedMove | null;
 }
 
 /** `pinned` if it is a move's picture; null for none, or another kind's. */
@@ -75,12 +75,12 @@ function sameAim(a: MoveAim | null, b: MoveAim | null): boolean {
 }
 
 /**
- * The header move of `workspaceId`'s stage, whose open team is framed as
+ * The header move of `projectId`'s stage, whose open team is framed as
  * `shown` — none at the cards level — its members named by `nameOf`; the
  * grid's box handed on to `grid`.
  */
 export function useHeaderMove(
-  workspaceId: string,
+  projectId: string,
   shown: StageFrame | null,
   nameOf: (paneId: string) => string,
   grid: RefCallback<HTMLElement>,
@@ -89,8 +89,8 @@ export function useHeaderMove(
   const focus = useRuntimePart("paneInputFocus");
   const deck = useRuntimePart("deckStore");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
-  const latest = useRef({ workspaceId, shown, nameOf });
-  latest.current = { workspaceId, shown, nameOf };
+  const latest = useRef({ projectId, shown, nameOf });
+  latest.current = { projectId, shown, nameOf };
   const box = useRef<HTMLElement | null>(null);
   const chipRef = useRef<HTMLDivElement | null>(null);
   // Where the press's pointer was last heard: none with no press.
@@ -145,9 +145,9 @@ export function useHeaderMove(
 
   const press = useCallback(
     (event: ReactPointerEvent, paneId: string) => {
-      const { workspaceId, shown, nameOf } = latest.current;
+      const { projectId, shown, nameOf } = latest.current;
       if (shown === null || !movable(shown.frame, paneId)) return;
-      const asked = { workspaceId, team: shown.ask.team, ask: shown.ask, source: paneId };
+      const asked = { projectId, team: shown.ask.team, ask: shown.ask, source: paneId };
       begin(event, {
         source: "move",
         tiles: [paneId],
@@ -164,13 +164,13 @@ export function useHeaderMove(
           // while its release is written, and the one released.
           const released = aimAt(current);
           aimTo(released);
-          const selected = deck.getSnapshot().viewByWs[workspaceId]?.select;
+          const selected = deck.getSnapshot().viewByProject[projectId]?.select;
           const focusVersion = focus.getSnapshot().version;
-          const origin = { workspaceId, teamId: asked.team, tiles: [paneId] };
+          const origin = { projectId, teamId: asked.team, tiles: [paneId] };
           const isCurrent = () => {
             const after = deck.getSnapshot();
             return pending.current === isCurrent
-              && after.viewByWs[workspaceId]?.select === selected
+              && after.viewByProject[projectId]?.select === selected
               && focus.getSnapshot().version === focusVersion
               && stageHoldsDrag(after, origin);
           };

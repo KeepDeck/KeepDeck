@@ -49,19 +49,20 @@ describe("a team's sessions, on the host", () => {
     const { useBrowserSharedSeam } = await import("../../app/useSessionsBrowser");
     const { stageContent } = await import("../../presentation/stageView");
     const { TeamSessions } = await import("../deck/TeamSessions");
-    const wsId = d.workspace().id;
+    const projectId = d.project().id;
     // Opened as a person opens it: the stage's writer.
-    expect(await d.runtime.stageActions.enterTeam(wsId, teamId)).toEqual({ kind: "done" });
+    expect(await d.runtime.stageActions.enterTeam(projectId, teamId)).toEqual({ kind: "done" });
     unmount = await renderInPage(d, function Stage() {
       const shown = useDeck(d.runtime.deckStore);
       const { agents, loading } = useAgentsFrom(d.runtime.plugins);
       const browserShared = useBrowserSharedSeam();
-      const ws = shown.workspaces.find((candidate) => candidate.id === wsId);
-      if (!ws) return null;
-      const content = stageContent(ws, shown.viewOf(ws.id), 0, (team) => d.runtime.orchestrator.teamActs(ws.id, team));
+      const project = shown.projects.find((candidate) => candidate.id === projectId);
+      if (!project) return null;
+      const content = stageContent(project, shown.viewOf(project.id), 0, (team) => d.runtime.orchestrator.teamActs(project.id, team));
       if (content.kind !== "team-sessions") return null;
       return createElement(TeamSessions, {
-        ws,
+        project,
+        teamId: content.teamId,
         cwd: content.cwd,
         journal: shown.journal.records,
         browserShared,
@@ -84,7 +85,7 @@ describe("a team's sessions, on the host", () => {
 
   it("draws the deck's journal: a session of the team's folder resumes, one of another forks only, one in a pane is held — each saying why", async () => {
     const d = await open();
-    await d.workspaceUp();
+    await d.projectUp();
     const elsewhere = join(host().work, "elsewhere");
     mkdirSync(elsewhere);
     const here = await d.teamUp("here", { kind: "root" });
@@ -100,6 +101,7 @@ describe("a team's sessions, on the host", () => {
 
     await sessionsOf(d, here);
     await until("the list draws the three", () => [own, other, held].every((id) => rowOf(id) !== undefined));
+    await until("the list has resume offers", () => resumeOf(own)?.disabled === false);
     expect(resumeOf(own)).toEqual({ disabled: false, title: `Resume in ${host().work}` });
     expect(resumeOf(other)).toEqual({ disabled: true, title: "recorded in another directory — fork a copy into this team" });
     expect(resumeOf(held)).toEqual({ disabled: true, title: "already in a pane" });
@@ -108,7 +110,7 @@ describe("a team's sessions, on the host", () => {
 
   it("draws what the agent's store holds: a folder since removed is gone, a session naming none is never asked about, each saying so", async () => {
     const d = await open({ history: true });
-    await d.workspaceUp();
+    await d.projectUp();
     const removed = join(host().work, "removed");
     mkdirSync(removed);
     // The CLI's past conversations, in its store: none of them ran on
@@ -126,9 +128,10 @@ describe("a team's sessions, on the host", () => {
     await sessionsOf(d, here);
     await until("the list draws the store's three", () => ["in-team", "in-removed", "no-folder"].every((id) => rowOf(id) !== undefined));
     const answered = () => repliedTo(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"));
-    await until("both folders are answered", () => answered().includes(host().work) && answered().includes(removed));
+    await until("both folders are answered", () => answered().includes(host().work + "/") && answered().includes(removed + "/"));
     // The answer is on the pipe before the list has drawn it.
     await until("the removed folder reads gone", () => rowOf("in-removed")?.querySelector(".history__meta-mark")?.textContent === "dir gone");
+    await until("the offers include the directory probe", () => resumeOf("in-removed")?.title.includes("directory is gone") === true);
     expect(resumeOf("in-team")).toEqual({ disabled: false, title: `Resume in ${host().work}` });
     expect(resumeOf("in-removed")).toEqual({ disabled: true, title: "directory is gone — fork instead" });
     // No folder is absence, not a folder gone: no mark, and its own words.
@@ -136,6 +139,8 @@ describe("a team's sessions, on the host", () => {
     expect(resumeOf("no-folder")).toEqual({ disabled: true, title: "no recorded directory — fork instead" });
     expect(forks("in-removed") && forks("no-folder")).toBe(true);
     // A blank folder is never asked about.
-    expect(callsOf(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"))).not.toContain("");
+    const probed = callsOf(host(), "worktree_probe", mark).map((args) => Reflect.get(Object(args), "path"));
+    expect(probed).not.toContain("");
+    expect(probed).not.toContain("/");
   });
 });

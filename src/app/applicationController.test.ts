@@ -2,9 +2,9 @@ import { createCommandRegistry } from "./commands/registry";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   initialDeckState,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
@@ -24,13 +24,13 @@ import { fakeMcpLibrary } from "./mcpLibrary.fake";
 import { fakeSkillsLibrary } from "./skillsLibrary.fake";
 import { createStageActions, type StageActions, type StageOutcome } from "./stageActions";
 
-const workspace = (): Workspace => ({
+const makeProject = (): Project => ({
   id: "ws-1",
-  instance: createWorkspaceInstance(),
-  name: "Workspace",
-  cwd: "/repo",
+  instance: createProjectInstance(),
+  name: "Project",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
-  teams: [{ id: "team-1", name: "Workspace", location: { kind: "attached", cwd: "/repo" } }],
+  teams: [{ id: "team-1", name: "Project", location: { kind: "attached", cwd: "/repo" } }],
   panes: [
     { id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
     { id: "pane-2", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-1" } },
@@ -42,7 +42,7 @@ function dependencies() {
     bootstrapPlugins: vi.fn<ApplicationPlugins["bootstrapPlugins"]>(async () => {}),
     revealPluginView: vi.fn<ApplicationPlugins["revealPluginView"]>(() => true),
   } satisfies ApplicationPlugins;
-  const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: "team-1", panes: [] } };
+  const accepted: IntentOutcome = { kind: "accepted", op: 1, minted: { project: null, team: "team-1", panes: [] } };
   const orchestrator = {
     stop: vi.fn<ApplicationOrchestrator["stop"]>(),
     close: vi.fn<ApplicationOrchestrator["close"]>(async () => accepted),
@@ -56,9 +56,9 @@ function dependencies() {
     createPane: vi.fn<ApplicationOrchestrator["createPane"]>(async () => accepted),
     createTeam: vi.fn<ApplicationOrchestrator["createTeam"]>(async () => accepted),
     retryProvisioning: vi.fn<ApplicationOrchestrator["retryProvisioning"]>(async () => accepted),
-    createWorkspace: vi.fn<ApplicationOrchestrator["createWorkspace"]>(async () => accepted),
+    createProject: vi.fn<ApplicationOrchestrator["createProject"]>(async () => accepted),
     reachOf: vi.fn<ApplicationOrchestrator["reachOf"]>(() => ({ kind: "running" })),
-    updateWorkspace: vi.fn<ApplicationOrchestrator["updateWorkspace"]>(() => ({ ok: false, refusal: { kind: "unknown-workspace" } })),
+    updateProject: vi.fn<ApplicationOrchestrator["updateProject"]>(async () => ({ kind: "refused", refusal: { kind: "notFound" } })),
     startFresh: vi.fn<ApplicationOrchestrator["startFresh"]>(async () => accepted),
   } satisfies ApplicationOrchestrator;
   return { plugins, orchestrator };
@@ -144,7 +144,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -171,18 +172,18 @@ describe("application controller", () => {
    * where the person's show and an agent's reveal part — and the real
    * stage's writer, its show and reveal watched. */
   function commandsUnderMaximize() {
-    const target: Workspace = {
-      ...workspace(),
+    const target: Project = {
+      ...makeProject(),
       panes: [
-        ...workspace().panes,
+        ...makeProject().panes,
         { id: "pane-3", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "impl-2" } },
       ],
     };
     const deck = createDeckStore({
       ...initialDeckState,
-      workspaces: [target],
+      projects: [target],
       activeId: "ws-1",
-      viewByWs: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-3"] } },
+      viewByProject: { "ws-1": { teamOpen: "team-1", select: "pane-1", focus: ["pane-1"], minimized: ["pane-3"] } },
     });
     const registry = createCommandRegistry();
     const { plugins, orchestrator } = dependencies();
@@ -204,7 +205,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -218,10 +220,10 @@ describe("application controller", () => {
 
     const result = await registry.execute("agent.focus", { agent: "pane-3" }, { kind: "plugin", pluginId: "keepdeck.voice" });
 
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3", { workspaceId: "ws-1" }));
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "pane-3" } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3", { projectId: "ws-1" }));
     // Minimized still: the maximize ending puts it back on the shelf.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       teamOpen: "team-1",
       select: "pane-3",
       focus: ["pane-3"],
@@ -231,18 +233,18 @@ describe("application controller", () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
-  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard, the form of a new workspace closed", async () => {
+  it("reveals a pane an agent addresses from its pane, as an agent's tool always has: the maximize comes down, then selected and given the keyboard, the form of a new project closed", async () => {
     const { deck, registry, focus, show, reveal, view } = commandsUnderMaximize();
 
     const result = await registry.execute(
       "agent.focus",
       { agent: "pane-3" },
-      { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "Claude" } },
+      { kind: "external", client: "mcp", pane: { id: "pane-1", projectId: "ws-1", label: "Claude" } },
     );
 
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "pane-3" } });
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "pane-3" } });
     await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-3"));
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ teamOpen: "team-1", select: "pane-3" });
     expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
     expect(reveal).toHaveBeenCalledWith("ws-1", "pane-3");
     expect(show).not.toHaveBeenCalled();
@@ -254,9 +256,9 @@ describe("application controller", () => {
     function minimizing(view: { select?: string; minimized?: string[] }) {
       const deck = createDeckStore({
         ...initialDeckState,
-        workspaces: [workspace()],
+        projects: [makeProject()],
         activeId: "ws-1",
-        viewByWs: { "ws-1": { teamOpen: "team-1", ...view } },
+        viewByProject: { "ws-1": { teamOpen: "team-1", ...view } },
       });
       const { plugins, orchestrator } = dependencies();
       const { stage, hints } = stageOver(deck);
@@ -275,7 +277,8 @@ describe("application controller", () => {
         previewClose: noPreview,
         models: { ask: async () => ({ kind: "notOffered" }) },
         roles: noRoles,
-        teamsIn: async () => [],
+        mcpWorktrees: async () => [],
+        previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
       });
       controller.bindUi(ui());
       disposals.push(() => controller.dispose());
@@ -288,41 +291,41 @@ describe("application controller", () => {
       controller.minimizeAgent();
 
       expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
-      await vi.waitFor(() => expect(deck.getSnapshot().viewByWs["ws-1"]?.minimized).toEqual(["pane-2"]));
+      await vi.waitFor(() => expect(deck.getSnapshot().viewByProject["ws-1"]?.minimized).toEqual(["pane-2"]));
       expect(hints.current()).toBeNull();
     });
 
     it("refuses the last agent on its grid, as the door does: nothing written, the refusal said in the hint channel", async () => {
       const { deck, controller, minimize, hints } = minimizing({ select: "pane-2", minimized: ["pane-1"] });
-      const view = deck.getSnapshot().viewByWs["ws-1"];
+      const view = deck.getSnapshot().viewByProject["ws-1"];
 
       controller.minimizeAgent();
 
       expect(minimize).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
       await vi.waitFor(() => expect(hints.current()).toEqual({ kind: "minimizeRefused", refusal: { kind: "lastVisible" } }));
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toBe(view);
     });
 
     it("asks nothing with no agent the chords act on: several on the grid, none selected", async () => {
       const { deck, controller, minimize, hints } = minimizing({});
-      const view = deck.getSnapshot().viewByWs["ws-1"];
+      const view = deck.getSnapshot().viewByProject["ws-1"];
 
       controller.minimizeAgent();
       await flush();
 
       expect(minimize).not.toHaveBeenCalled();
-      expect(deck.getSnapshot().viewByWs["ws-1"]).toBe(view);
+      expect(deck.getSnapshot().viewByProject["ws-1"]).toBe(view);
       expect(hints.current()).toBeNull();
     });
   });
 
   it("shows the pane a notification is about, in one ordered policy operation", async () => {
-    const target = workspace();
+    const target = makeProject();
     const deck = createDeckStore({
       ...initialDeckState,
-      workspaces: [target],
+      projects: [target],
       activeId: "ws-1",
-      viewByWs: {
+      viewByProject: {
         "ws-1": {
           select: "pane-1",
           minimized: ["pane-2"],
@@ -349,7 +352,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -360,7 +364,7 @@ describe("application controller", () => {
       at: 0,
       source: {
         type: "pane",
-        workspace: { id: target.id, instance: target.instance },
+        project: { id: target.id, instance: target.instance },
         paneId: "pane-2",
       },
     };
@@ -368,24 +372,24 @@ describe("application controller", () => {
     controller.openNotification(notification);
     expect(show).toHaveBeenCalledWith("ws-1", "pane-2");
     expect(reveal).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { workspaceId: "ws-1" }));
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { projectId: "ws-1" }));
     expect(view.setCreating).toHaveBeenCalledWith(false);
 
     // The pane is on a team: reaching it opens that team's grid.
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({
       select: "pane-2",
       teamOpen: "team-1",
     });
   });
 
-  it("goes no further than the stage wrote: a team or a show it kept back neither brings the workspace forward nor selects and focuses the pane, and the form of a new workspace stays", async () => {
-    const target = workspace();
-    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+  it("goes no further than the stage wrote: a team or a show it kept back neither brings the project forward nor selects and focuses the pane, and the form of a new project stays", async () => {
+    const target = makeProject();
+    const other: Project = { ...makeProject(), id: "ws-2", instance: createProjectInstance(), panes: [] };
     const deck = createDeckStore({
       ...initialDeckState,
-      workspaces: [other, target],
+      projects: [other, target],
       activeId: "ws-2",
-      viewByWs: { "ws-1": { select: "pane-1", minimized: ["pane-2"] } },
+      viewByProject: { "ws-1": { select: "pane-1", minimized: ["pane-2"] } },
     });
     const { plugins, orchestrator } = dependencies();
     const focus = paneInputFocus();
@@ -404,7 +408,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -414,15 +419,15 @@ describe("application controller", () => {
     controller.activateTeam("ws-1", "team-1");
     await flush();
     expect(deck.getSnapshot().activeId).toBe("ws-2");
-    expect(deck.getSnapshot().viewByWs["ws-1"]?.teamOpen).toBeUndefined();
+    expect(deck.getSnapshot().viewByProject["ws-1"]?.teamOpen).toBeUndefined();
 
     door.fail({ kind: "unreachable" });
     controller.showPane("ws-1", "pane-2");
     await flush();
-    // The pane, kept hidden, neither brings its workspace forward nor is
+    // The pane, kept hidden, neither brings its project forward nor is
     // selected and given the keyboard.
     expect(deck.getSnapshot().activeId).toBe("ws-2");
-    expect(deck.getSnapshot().viewByWs["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
+    expect(deck.getSnapshot().viewByProject["ws-1"]).toEqual({ select: "pane-1", minimized: ["pane-2"] });
     expect(focus.requestFocus).not.toHaveBeenCalled();
     expect(view.setCreating).not.toHaveBeenCalled();
   });
@@ -431,9 +436,9 @@ describe("application controller", () => {
    * screen; the real stage's writer, its show and reveal watched; the
    * machine's answer to a Start fresh `answered`. */
   function startingFresh(answered: Promise<IntentOutcome>, activityOf?: Parameters<typeof createApplicationController>[0]["activityOf"]) {
-    const target = workspace();
-    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [other, target], activeId: "ws-2" });
+    const target = makeProject();
+    const other: Project = { ...makeProject(), id: "ws-2", instance: createProjectInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, projects: [other, target], activeId: "ws-2" });
     const { plugins, orchestrator } = dependencies();
     orchestrator.startFresh.mockReturnValue(answered);
     const focus = paneInputFocus();
@@ -455,7 +460,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     controller.bindUi(ui());
     return { deck, orchestrator, focus, writer, controller, plugins, target };
@@ -463,7 +469,7 @@ describe("application controller", () => {
 
   it("rechecks the terminal prompt before typing a task number even during startup", async () => {
     const { orchestrator, controller } = startingFresh(
-      Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }),
+      Promise.resolve({ kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } }),
       () => ({ state: "waiting", reason: "permission", since: 1 }),
     );
     for (const kind of ["starting", "running", "restarting"] as const) {
@@ -472,24 +478,24 @@ describe("application controller", () => {
     }
   });
 
-  it("asks the manager to reveal a notification before any workspace change", () => {
-    const { deck, plugins, controller, target } = startingFresh(Promise.resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } }));
+  it("asks the manager to reveal a notification before any project change", () => {
+    const { deck, plugins, controller, target } = startingFresh(Promise.resolve({ kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } }));
     const address = { id: target.id, instance: target.instance };
     plugins.revealPluginView.mockReturnValue(false);
-    const open = (workspace = address) => controller.openNotification({
+    const open = (project = address) => controller.openNotification({
       id: "n", severity: "info", title: "Changes", at: 0,
-      source: { type: "plugin", pluginId: "keepdeck.git", viewId: "changes", workspace },
+      source: { type: "plugin", pluginId: "keepdeck.git", viewId: "changes", project },
     });
-    open({ ...address, instance: createWorkspaceInstance() });
+    open({ ...address, instance: createProjectInstance() });
     expect(plugins.revealPluginView).not.toHaveBeenCalled();
     open();
     expect(plugins.revealPluginView).toHaveBeenCalledExactlyOnceWith(address, "keepdeck.git", "changes");
     expect(deck.getSnapshot().activeId).toBe("ws-2");
-    expect(deck.getSnapshot().viewByWs).toEqual({});
+    expect(deck.getSnapshot().viewByProject).toEqual({});
     controller.dispose();
   });
 
-  it("starts a pane afresh, and shows it to the person once the machine took it onto the root's team", async () => {
+  it("starts a pane afresh, and shows it to the person once the machine accepts the request", async () => {
     let answer: (outcome: IntentOutcome) => void = () => {};
     const { deck, orchestrator, focus, writer, controller } = startingFresh(
       new Promise((resolve) => {
@@ -497,19 +503,17 @@ describe("application controller", () => {
       }),
     );
 
-    controller.startFresh("ws-1", "pane-2", "reviewer");
+    controller.startFresh("ws-1", "pane-2");
     await flush();
-    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2", "reviewer");
-    // The machine answers once the pane is on the root's team: no show
-    // before it.
+    expect(orchestrator.startFresh).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
     expect(writer.show).not.toHaveBeenCalled();
 
-    answer({ kind: "accepted", op: 2, minted: { workspace: null, team: null, panes: [] } });
-    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { workspaceId: "ws-1" }));
+    answer({ kind: "accepted", op: 2, minted: { project: null, team: null, panes: [] } });
+    await vi.waitFor(() => expect(focus.requestFocus).toHaveBeenCalledWith("pane-2", { projectId: "ws-1" }));
     expect(writer.show).toHaveBeenCalledExactlyOnceWith("ws-1", "pane-2");
     expect(writer.reveal).not.toHaveBeenCalled();
     expect(deck.getSnapshot().activeId).toBe("ws-1");
-    expect(deck.getSnapshot().viewByWs["ws-1"]?.select).toBe("pane-2");
+    expect(deck.getSnapshot().viewByProject["ws-1"]?.select).toBe("pane-2");
   });
 
   it.each<[string, IntentOutcome]>([
@@ -528,12 +532,12 @@ describe("application controller", () => {
     expect(deck.getSnapshot()).toBe(before);
   });
 
-  it("routes a tasks notification to its workspace and opens the dialog on the task — silently when the workspace is gone", () => {
-    const target = workspace();
-    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
+  it("routes a tasks notification to its project and opens the dialog on the task — silently when the project is gone", () => {
+    const target = makeProject();
+    const other: Project = { ...makeProject(), id: "ws-2", instance: createProjectInstance(), panes: [] };
     const deck = createDeckStore({
       ...initialDeckState,
-      workspaces: [other, target],
+      projects: [other, target],
       activeId: "ws-2",
     });
     const { plugins, orchestrator } = dependencies();
@@ -551,12 +555,13 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
 
-    // The workspace comes on screen before its task is opened.
+    // The project comes on screen before its task is opened.
     const onScreen: (string | null)[] = [];
     view.openTasks.mockImplementation(() => {
       onScreen.push(deck.getSnapshot().activeId);
@@ -570,16 +575,16 @@ describe("application controller", () => {
       at: 0,
       source: {
         type: "tasks",
-        workspace: { id: target.id, instance: target.instance },
+        project: { id: target.id, instance: target.instance },
         taskId: "task-7",
       },
     });
     expect(deck.getSnapshot().activeId).toBe("ws-1");
     // Whoever comes from a notification wants that task, not the list.
-    expect(view.openTasks).toHaveBeenCalledWith({ workspaceId: "ws-1", taskId: "task-7", expanded: true }, { from: "ws-2", to: "ws-1" });
+    expect(view.openTasks).toHaveBeenCalledWith({ projectId: "ws-1", taskId: "task-7", expanded: true }, { from: "ws-2", to: "ws-1" });
     expect(onScreen).toEqual(["ws-1"]);
 
-    // The same id, another lifetime: the workspace this spoke of is gone.
+    // The same id, another lifetime: the project this spoke of is gone.
     controller.openNotification({
       id: "n-2",
       title: "A task",
@@ -587,16 +592,16 @@ describe("application controller", () => {
       at: 0,
       source: {
         type: "tasks",
-        workspace: { id: target.id, instance: createWorkspaceInstance() },
+        project: { id: target.id, instance: createProjectInstance() },
         taskId: "task-7",
       },
     });
     expect(view.openTasks).toHaveBeenCalledTimes(1);
 
     // The door every other way in takes — a pane's chip — is the same one.
-    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    deck.dispatch({ type: "selectProject", id: "ws-2" });
     controller.openTask("ws-1", "task-8");
-    expect(view.openTasks).toHaveBeenLastCalledWith({ workspaceId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
+    expect(view.openTasks).toHaveBeenLastCalledWith({ projectId: "ws-1", taskId: "task-8" }, { from: "ws-2", to: "ws-1" });
     expect(onScreen).toEqual(["ws-1", "ws-1"]);
 
     // One that names no task: the board, as it opens by itself.
@@ -605,13 +610,13 @@ describe("application controller", () => {
       title: "Tasks",
       severity: "info",
       at: 0,
-      source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: null },
+      source: { type: "tasks", project: { id: target.id, instance: target.instance }, taskId: null },
     });
     expect(view.openTasks).toHaveBeenLastCalledWith(null, { from: "ws-1", to: "ws-1" });
     view.openTasks.mockClear();
 
     // Another dialog is up, and Tasks cannot come: the person is not moved.
-    deck.dispatch({ type: "selectWorkspace", id: "ws-2" });
+    deck.dispatch({ type: "selectProject", id: "ws-2" });
     view.canOpenTasks.mockReturnValue(false);
     controller.openTask("ws-1", "task-9");
     expect(deck.getSnapshot().activeId).toBe("ws-2");
@@ -621,7 +626,7 @@ describe("application controller", () => {
   });
 
   it("routes a stats notification to its tab, and a digest's to the week it reports", () => {
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [workspace()], activeId: "ws-1" });
+    const deck = createDeckStore({ ...initialDeckState, projects: [makeProject()], activeId: "ws-1" });
     const { plugins, orchestrator } = dependencies();
     const controller = createApplicationController({
       deck,
@@ -637,7 +642,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -648,8 +654,8 @@ describe("application controller", () => {
   });
 
   it("goes nowhere for a notification behind a dialog that would hide it, and says so", () => {
-    const target = workspace();
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [target], activeId: "ws-1" });
+    const target = makeProject();
+    const deck = createDeckStore({ ...initialDeckState, projects: [target], activeId: "ws-1" });
     const { plugins, orchestrator } = dependencies();
     const controller = createApplicationController({
       deck,
@@ -665,10 +671,11 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const stats: Notification = { id: "n-1", title: "Badge", severity: "info", at: 0, source: { type: "stats", tab: "achievements" } };
-    const task: Notification = { id: "n-2", title: "A task", severity: "info", at: 0, source: { type: "tasks", workspace: { id: target.id, instance: target.instance }, taskId: "task-7" } };
+    const task: Notification = { id: "n-2", title: "A task", severity: "info", at: 0, source: { type: "tasks", project: { id: target.id, instance: target.instance }, taskId: "task-7" } };
     // No page to open anything on yet.
     expect(controller.openNotification(stats)).toBe(false);
 
@@ -683,13 +690,13 @@ describe("application controller", () => {
     view.canOpenTasks.mockReturnValue(false);
     expect(controller.openNotification(task)).toBe(false);
     expect([view.openUsage.mock.calls.length, view.openTasks.mock.calls.length]).toEqual([1, 2]);
-    // The browser is over every dialog. (This one's workspace is gone: no door is asked.)
-    expect(controller.openNotification({ id: "n-3", title: "A page", severity: "info", at: 0, source: { type: "artifacts", workspace: { id: target.id, instance: createWorkspaceInstance() }, artifactId: "page" } })).toBe(true);
+    // The browser is over every dialog. (This one's project is gone: no door is asked.)
+    expect(controller.openNotification({ id: "n-3", title: "A page", severity: "info", at: 0, source: { type: "artifacts", project: { id: target.id, instance: createProjectInstance() }, artifactId: "page" } })).toBe(true);
   });
 
-  it("puts a chosen workspace on screen and closes the form of a new workspace, as a pane shown in it does", () => {
-    const other: Workspace = { ...workspace(), id: "ws-2", instance: createWorkspaceInstance(), panes: [] };
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [workspace(), other], activeId: "ws-1" });
+  it("puts a chosen project on screen and closes the form of a new project, as a pane shown in it does", () => {
+    const other: Project = { ...makeProject(), id: "ws-2", instance: createProjectInstance(), panes: [] };
+    const deck = createDeckStore({ ...initialDeckState, projects: [makeProject(), other], activeId: "ws-1" });
     const { plugins, orchestrator } = dependencies();
     const controller = createApplicationController({
       deck,
@@ -705,51 +712,16 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
 
-    controller.selectWorkspace("ws-2");
+    controller.selectProject("ws-2");
 
     expect(deck.getSnapshot().activeId).toBe("ws-2");
     expect(view.setCreating).toHaveBeenCalledExactlyOnceWith(false);
-  });
-
-  it("asks for the workspace and closes the form, and says the machine's refusal", async () => {
-    const deck = createDeckStore();
-    const { plugins, orchestrator } = dependencies();
-    const controller = createApplicationController({
-      deck,
-      plugins,
-      orchestrator,
-      paneInputFocus: paneInputFocus(),
-      stage: stage(),
-      skills: noSkills(),
-      mcpLibrary: noMcp(),
-      registry: createCommandRegistry(),
-      judgeSpawn: async () => null,
-      judgeControl: async () => null,
-      previewClose: noPreview,
-      models: { ask: async () => ({ kind: "notOffered" }) },
-      roles: noRoles,
-      teamsIn: async () => [],
-    });
-    const view = ui();
-    controller.bindUi(view);
-
-    controller.createWorkspace({ name: "Workspace", cwd: "/repo", worktreeBaseDir: null });
-    await Promise.resolve();
-
-    expect(orchestrator.createWorkspace).toHaveBeenCalledWith({ name: "Workspace", cwd: "/repo", worktreeBaseDir: null });
-    expect(view.setCreating).toHaveBeenCalledWith(false);
-    expect(view.pushAlert).not.toHaveBeenCalled();
-
-    // The machine's refusal is said, in its words.
-    const barred: IntentOutcome = { kind: "refused", refusal: { kind: "barrierUp" } };
-    orchestrator.createWorkspace.mockResolvedValueOnce(barred);
-    controller.createWorkspace({ name: "Other", cwd: "/other", worktreeBaseDir: null });
-    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't create the workspace", intentOutcomeText(barred)));
   });
 
   it("retries a team's worktree and says the machine's refusal, never drops it", async () => {
@@ -769,7 +741,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -786,7 +759,7 @@ describe("application controller", () => {
   });
 
   it("asks a team back and names every member that is not coming, and why", async () => {
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [workspace()] });
+    const deck = createDeckStore({ ...initialDeckState, projects: [makeProject()] });
     const { plugins, orchestrator } = dependencies();
     const controller = createApplicationController({
       deck,
@@ -802,7 +775,8 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
@@ -827,9 +801,9 @@ describe("application controller", () => {
     expect(view.pushAlert).not.toHaveBeenCalled();
   });
 
-  it("restores a workspace by its live instance and says the machine's refusal", async () => {
-    const ws = workspace();
-    const deck = createDeckStore({ ...initialDeckState, workspaces: [ws] });
+  it("restores a project by its live instance and says the machine's refusal", async () => {
+    const project = makeProject();
+    const deck = createDeckStore({ ...initialDeckState, projects: [project] });
     const { plugins, orchestrator } = dependencies();
     const controller = createApplicationController({
       deck,
@@ -845,18 +819,19 @@ describe("application controller", () => {
       previewClose: noPreview,
       models: { ask: async () => ({ kind: "notOffered" }) },
       roles: noRoles,
-      teamsIn: async () => [],
+      mcpWorktrees: async () => [],
+      previewMcpTeam: async () => ({ kind: "usageUnknown", users: [] }),
     });
     const view = ui();
     controller.bindUi(view);
 
     const busy: IntentOutcome = { kind: "refused", refusal: { kind: "busy" } };
     orchestrator.restore.mockResolvedValueOnce(busy);
-    controller.restoreWorkspace("ws-1");
-    expect(orchestrator.restore).toHaveBeenCalledWith({ id: "ws-1", instance: ws.instance });
-    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't restore the workspace", intentOutcomeText(busy)));
+    controller.restoreProject("ws-1");
+    expect(orchestrator.restore).toHaveBeenCalledWith({ id: "ws-1", instance: project.instance });
+    await vi.waitFor(() => expect(view.pushAlert).toHaveBeenCalledWith("Couldn't restore the project", intentOutcomeText(busy)));
 
-    controller.restoreWorkspace("ws-gone");
+    controller.restoreProject("ws-gone");
     expect(orchestrator.restore).toHaveBeenCalledTimes(1);
   });
 });

@@ -4,11 +4,11 @@ import { present } from "@keepdeck/plugin-api/testing";
 import { appCss, readStyles, ruleBody } from "./testSupport";
 
 /**
- * What a background workspace costs, read off the shipped cascade: it stays
+ * What a background project costs, read off the shipped cascade: it stays
  * laid out, and nothing in it animates.
  */
 const LAYER = (hidden: boolean) => `
-  <main class="deck__workspace${hidden ? " deck__workspace--hidden" : ""}">
+  <main class="deck__project${hidden ? " deck__project--hidden" : ""}">
     <span class="pane__status pane__status--working">Working</span>
   </main>
 `;
@@ -31,12 +31,12 @@ function render(hidden: boolean) {
   const at = (selector: string) =>
     getComputedStyle(present(document.querySelector<HTMLElement>(selector), selector));
   return {
-    layer: at(".deck__workspace"),
+    layer: at(".deck__project"),
     status: at(".pane__status--working"),
   };
 }
 
-describe("a background workspace", () => {
+describe("a background project", () => {
   it("stays laid out, so the terminals in it keep the size they would show at", () => {
     const { layer } = render(true);
     expect(layer.visibility).toBe("hidden");
@@ -55,7 +55,7 @@ describe("a background workspace", () => {
     // reset cannot be observed above; the declaration has to win by itself.
     const pause = ruleBody(
       readStyles("deck.css"),
-      ".deck__workspace--hidden *,\n.deck__workspace--hidden *::before,\n.deck__workspace--hidden *::after",
+      ".deck__project--hidden *,\n.deck__project--hidden *::before,\n.deck__project--hidden *::after",
     );
     expect(pause["animation-play-state"]).toBe("paused !important");
   });

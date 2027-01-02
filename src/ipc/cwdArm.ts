@@ -7,7 +7,7 @@ import { log } from "./log";
 /**
  * Planting what an agent's plugin declares in a pane's cwd (`cwd_arm/`):
  * the native side owns everything that makes it safe — the proof of what is
- * its own, link scope, the git exclude, the per-workspace record. Taking it
+ * its own, link scope, the git exclude, the per-project record. Taking it
  * back is the lifecycle's, natively.
  */
 
@@ -25,7 +25,7 @@ export interface CwdArmReport {
 /** One plugin's complete set for one cwd. */
 export interface CwdArmRequest {
   pluginId: string;
-  workspaceId: string;
+  projectId: string;
   cwd: string;
   arms: readonly CwdArm[];
   /** The plan's `skills.dir`: a symlink may point into it. */

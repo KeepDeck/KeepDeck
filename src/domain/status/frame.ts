@@ -20,7 +20,7 @@ export type StatusFrame =
  * (higher outranks lower): working outranks done (a live fact beats a
  * finished turn's tail) and stays below the attention pair. Exhaustive
  * on purpose: a new activity state fails to compile until it takes its
- * number here, and that one number decides the workspace fold, whether
+ * number here, and that one number decides the project fold, whether
  * the state outranks selection, and whether it may wear the full-bleed
  * rim — the three can never rank it differently. The calm pair ranks
  * below everything: an agent up at its prompt is the deck at rest. */

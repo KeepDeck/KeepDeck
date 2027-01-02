@@ -1,5 +1,5 @@
-import { errorMessage, openPluginTerminal, type PluginLogger, type PluginPorts, type PluginSessions, type PluginTerminalHandle, type WorkspaceRef } from "@keepdeck/plugin-api";
-import { runSpawnOptions, sameWorkspace, type RunPreset, type RunRequest, type RunSession } from "./domain";
+import { errorMessage, openPluginTerminal, type PluginLogger, type PluginPorts, type PluginSessions, type PluginTerminalHandle, type ProjectRef } from "@keepdeck/plugin-api";
+import { runSpawnOptions, sameProject, type RunPreset, type RunRequest, type RunSession } from "./domain";
 
 /**
  * The owner of every run session — created PER plugin activation
@@ -19,19 +19,26 @@ import { runSpawnOptions, sameWorkspace, type RunPreset, type RunRequest, type R
  * `&`-children with it.
  */
 
+/** Where to run: the directory, and the attachment it was chosen as. */
+export interface RunTarget {
+  worktree: string;
+  place: string;
+  branch?: string;
+}
+
 /** The plugin-facing run manager: the panel drives everything through it. */
 export interface RunManager {
   launchRun(
-    workspace: WorkspaceRef,
-    target: { worktree: string; branch?: string },
+    project: ProjectRef,
+    target: RunTarget,
     request: RunRequest,
   ): Promise<string>;
   stopRun(id: string): void;
   restartRun(id: string, preset?: RunPreset): Promise<void>;
   removeRun(id: string): void;
-  removeDeadRunsFor(workspace: WorkspaceRef, presetId: string): void;
-  stopWorkspaceRuns(workspace: WorkspaceRef): void;
-  cancelPendingOutside(workspace: WorkspaceRef): void;
+  removeDeadRunsFor(project: ProjectRef, presetId: string): void;
+  stopProjectRuns(project: ProjectRef): void;
+  cancelPendingOutside(project: ProjectRef): void;
   /** Deactivation: kill and forget every session (NEW vs the legacy host
    * manager, which lived for the app's whole lifetime). */
   stopAll(): void;
@@ -46,7 +53,7 @@ interface Entry {
   /** The current spawn, or the restart that will make it: an exit or a
    * handle of any earlier one is stale, and an earlier restart gives way. */
   attempt: number;
-  /** Waiting to open. Once spawnTerminal has captured the workspace,
+  /** Waiting to open. Once spawnTerminal has captured the project,
    * switching projects must leave this process alone. */
   pending: boolean;
   /** The releases of the terminals the run let go, until they are over. */
@@ -93,7 +100,7 @@ export function createRunManager(
   /** First launch and restart share port allocation, cancellation and all
    * terminal events. A superseded attempt can only release its handle. */
   async function start(entry: Entry, attempt: number): Promise<void> {
-    const { id, worktree, workspace } = entry.session;
+    const { id, worktree, project } = entry.session;
     const current = () => !entry.removed && entry.attempt === attempt;
     const port = await services.ports.allocate(worktree).catch((error) => {
       log.warn(`port allocation failed for ${worktree}: ${errorMessage(error)}`);
@@ -109,7 +116,7 @@ export function createRunManager(
     if (!current()) return;
     entry.pending = false;
     log.info(`${id}: launch "${entry.session.command}" in ${worktree} (port ${port ?? "-"})`);
-    entry.opening = openPluginTerminal(services.spawnTerminal, workspace, runSpawnOptions(entry.session), {
+    entry.opening = openPluginTerminal(services.spawnTerminal, project, runSpawnOptions(entry.session), {
       current,
       exited(code) {
         log.info(`${id}: exited (code ${code ?? "?"})`);
@@ -152,14 +159,14 @@ export function createRunManager(
   }
 
   async function launchRun(
-    workspace: WorkspaceRef,
-    target: { worktree: string; branch?: string },
+    project: ProjectRef,
+    target: RunTarget,
     request: RunRequest,
   ): Promise<string> {
     if (request.presetId) {
       const existing = [...entries.values()].find(
         (e) =>
-          sameWorkspace(e.session.workspace, workspace) &&
+          sameProject(e.session.project, project) &&
           e.session.presetId === request.presetId &&
           e.session.worktree === target.worktree,
       );
@@ -170,6 +177,8 @@ export function createRunManager(
           ...existing.session,
           name: request.name,
           command: request.command,
+          // The folder may have been attached again since the last run.
+          place: target.place,
           ...(target.branch ? { branch: target.branch } : {}),
         };
         await restartRun(existing.session.id);
@@ -183,11 +192,12 @@ export function createRunManager(
     const entry: Entry = {
       session: {
         id,
-        workspace,
+        project,
         name: request.name,
         ...(request.presetId && { presetId: request.presetId }),
         command: request.command,
         worktree: target.worktree,
+        place: target.place,
         ...(target.branch && { branch: target.branch }),
         status: { kind: "running" },
         terminal: null,
@@ -234,13 +244,13 @@ export function createRunManager(
   }
 
   function removeDeadRunsFor(
-    workspace: WorkspaceRef,
+    project: ProjectRef,
     presetId: string,
   ): void {
     for (const entry of [...entries.values()]) {
       const s = entry.session;
       if (
-        sameWorkspace(s.workspace, workspace) &&
+        sameProject(s.project, project) &&
         s.presetId === presetId &&
         (s.status.kind === "exited" || s.status.kind === "failed")
       ) {
@@ -249,9 +259,9 @@ export function createRunManager(
     }
   }
 
-  function stopWorkspaceRuns(workspace: WorkspaceRef): void {
+  function stopProjectRuns(project: ProjectRef): void {
     for (const entry of [...entries.values()]) {
-      if (sameWorkspace(entry.session.workspace, workspace))
+      if (sameProject(entry.session.project, project))
         removeRun(entry.session.id);
     }
   }
@@ -269,12 +279,12 @@ export function createRunManager(
     restartRun,
     removeRun,
     removeDeadRunsFor,
-    stopWorkspaceRuns,
-    cancelPendingOutside(workspace) {
-      // The host chooses the active workspace when spawnTerminal is called.
+    stopProjectRuns,
+    cancelPendingOutside(project) {
+      // The host chooses the active project when spawnTerminal is called.
       // An earlier attempt awaiting its port cannot cross that boundary.
       for (const entry of entries.values()) {
-        if (entry.pending && !sameWorkspace(entry.session.workspace, workspace)) removeRun(entry.session.id);
+        if (entry.pending && !sameProject(entry.session.project, project)) removeRun(entry.session.id);
       }
     },
     stopAll,

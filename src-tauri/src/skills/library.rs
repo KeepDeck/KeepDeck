@@ -4,7 +4,7 @@
 //! under one of two scopes:
 //!
 //! - `<skills_root>/library/global/<skill>/`
-//! - `<skills_root>/library/ws/<wsId>/<skill>/`
+//! - `<skills_root>/library/project/<projectId>/<skill>/`
 //!
 //! Nothing here derives, copies or publishes anything — that is
 //! [`super::staging`]'s half. This module owns only what the user
@@ -22,7 +22,7 @@ use super::bundled::BundledSkill;
 #[serde(rename_all = "camelCase")]
 pub struct SkillDto {
     pub scope: String,
-    pub ws_id: Option<String>,
+    pub project_id: Option<String>,
     pub name: String,
     pub content: String,
 }
@@ -31,14 +31,14 @@ use keepdeck_fs::{require_safe, write_atomic};
 pub(crate) const SKILL_FILE: &str = "SKILL.md";
 
 /// The library directory a scope stores its skills in.
-pub(super) fn scope_dir(root: &Path, scope: &str, ws_id: Option<&str>) -> Result<PathBuf, String> {
-    match (scope, ws_id) {
+pub(super) fn scope_dir(root: &Path, scope: &str, project_id: Option<&str>) -> Result<PathBuf, String> {
+    match (scope, project_id) {
         ("global", None) => Ok(root.join("library").join("global")),
-        ("workspace", Some(ws)) => {
-            require_safe(ws, "workspace id").map_err(|e| e.to_string())?;
-            Ok(root.join("library").join("ws").join(ws))
+        ("project", Some(project)) => {
+            require_safe(project, "project id").map_err(|e| e.to_string())?;
+            Ok(root.join("library").join("project").join(project))
         }
-        _ => Err(format!("invalid scope: {scope:?} (wsId {ws_id:?})")),
+        _ => Err(format!("invalid scope: {scope:?} (projectId {project_id:?})")),
     }
 }
 
@@ -48,17 +48,17 @@ pub(super) fn list(root: &Path, tier: &[BundledSkill]) -> io::Result<Vec<SkillDt
     for (name, content) in scope_skills(&library.join("global"))? {
         out.push(SkillDto {
             scope: "global".into(),
-            ws_id: None,
+            project_id: None,
             name,
             content,
         });
     }
-    for ws in sorted_dirs(&library.join("ws"))? {
-        let ws_id = ws.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        for (name, content) in scope_skills(&ws)? {
+    for project in sorted_dirs(&library.join("project"))? {
+        let project_id = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        for (name, content) in scope_skills(&project)? {
             out.push(SkillDto {
-                scope: "workspace".into(),
-                ws_id: Some(ws_id.clone()),
+                scope: "project".into(),
+                project_id: Some(project_id.clone()),
                 name,
                 content,
             });
@@ -72,12 +72,32 @@ pub(super) fn list(root: &Path, tier: &[BundledSkill]) -> io::Result<Vec<SkillDt
     for skill in tier {
         out.push(SkillDto {
             scope: "bundled".into(),
-            ws_id: None,
+            project_id: None,
             name: skill.name.to_string(),
             content: skill.content.to_string(),
         });
     }
     Ok(out)
+}
+
+/// A closed project's own library goes. Only real folders of the library
+/// lead to it: what stands behind a link is not KeepDeck's to delete, and the
+/// close says so instead. Missing is fine.
+pub(super) fn forget_project(root: &Path, project_id: &str) -> io::Result<()> {
+    let dir = scope_dir(root, "project", Some(project_id)).map_err(io::Error::other)?;
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for above in dir.ancestors().skip(1).take_while(|above| above.starts_with(root)) {
+        if !fs::symlink_metadata(above)?.is_dir() {
+            return Err(io::Error::other(format!("{} is not a folder of the skills library", above.display())));
+        }
+    }
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
 }
 
 /// `(name, SKILL.md content)` per skill directory, names alphabetical.
@@ -166,7 +186,7 @@ pub(super) fn rename(scope_dir: &Path, from: &str, to: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::test_support::{global, root, ws};
+    use crate::skills::test_support::{global, root, project};
 
     #[test]
     fn list_shows_a_directory_no_write_could_touch() {
@@ -190,31 +210,56 @@ mod tests {
     }
 
     #[test]
-    fn save_list_roundtrip_orders_global_before_workspaces() {
+    fn forgetting_a_project_takes_its_own_skills_and_nothing_else() {
+        let (tmp, root) = root();
+        for scope in [global(&root), project(&root, "ws-a"), project(&root, "ws-b")] {
+            save(&scope, "review", "kept").unwrap();
+        }
+        for hostile in ["", "..", "ws-b/review", "../global"] {
+            assert!(forget_project(&root, hostile).is_err(), "{hostile:?} is no project id");
+        }
+
+        forget_project(&root, "ws-a").unwrap();
+        forget_project(&root, "ws-a").expect("a retry finds nothing left");
+
+        assert!(!project(&root, "ws-a").exists());
+        assert!(global(&root).join("review").join(SKILL_FILE).is_file());
+        assert!(project(&root, "ws-b").join("review").join(SKILL_FILE).is_file());
+
+        // A library folder swapped for a link leads into someone else's files.
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::rename(root.join("library").join("project"), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("library").join("project")).unwrap();
+        assert!(forget_project(&root, "ws-b").is_err());
+        assert!(elsewhere.join("ws-b").join("review").join(SKILL_FILE).is_file());
+    }
+
+    #[test]
+    fn save_list_roundtrip_orders_global_before_projects() {
         let (_tmp, root) = root();
-        save(&ws(&root, "ws-2"), "review", "ws two").unwrap();
+        save(&project(&root, "ws-2"), "review", "project two").unwrap();
         save(&global(&root), "review", "global review").unwrap();
         save(&global(&root), "deploy", "global deploy").unwrap();
 
         let all = list(&root, &[]).unwrap();
         let brief: Vec<(&str, Option<&str>, &str)> = all
             .iter()
-            .map(|s| (s.scope.as_str(), s.ws_id.as_deref(), s.name.as_str()))
+            .map(|s| (s.scope.as_str(), s.project_id.as_deref(), s.name.as_str()))
             .collect();
         assert_eq!(
             brief,
             vec![
                 ("global", None, "deploy"),
                 ("global", None, "review"),
-                ("workspace", Some("ws-2"), "review"),
+                ("project", Some("ws-2"), "review"),
             ]
         );
         assert_eq!(all[1].content, "global review");
 
         // The wire shape the webview reads — pin the camelCase field.
         let json = serde_json::to_value(&all[2]).unwrap();
-        assert_eq!(json["wsId"], "ws-2");
-        assert_eq!(json["scope"], "workspace");
+        assert_eq!(json["projectId"], "ws-2");
+        assert_eq!(json["scope"], "project");
     }
 
     #[test]
@@ -223,8 +268,8 @@ mod tests {
         for bad in ["", "../evil", "a/b", ".hidden", "-lead", &"x".repeat(65)] {
             assert!(save(&global(&root), bad, "x").is_err(), "accepted {bad:?}");
         }
-        assert!(scope_dir(&root, "workspace", Some("../up")).is_err());
-        assert!(scope_dir(&root, "workspace", None).is_err());
+        assert!(scope_dir(&root, "project", Some("../up")).is_err());
+        assert!(scope_dir(&root, "project", None).is_err());
         assert!(scope_dir(&root, "other", None).is_err());
     }
 

@@ -48,8 +48,8 @@ export const lookupJournalKeys = (keys: RowKey[], storeId?: (agent: string) => s
  * never in a shared "last response" cell: several lists stay mounted at
  * once (one per empty team, hidden not unmounted) with DIFFERENT rows,
  * and a last-response cell would let a hidden list's answer overwrite
- * another workspace's. Keyed by row, an answer can only ever land on the
- * row it was asked for — the same key in two workspaces' journals is the
+ * another project's. Keyed by row, an answer can only ever land on the
+ * row it was asked for — the same key in two projects' journals is the
  * same truth for both, and a deleted row's entry simply stops rendering
  * (the list draws its rows from the journal; the table is a keyed cache
  * the rows read, never a source of rows).

@@ -40,15 +40,15 @@ export interface TasksDialogView {
   team: ReturnType<typeof teamControlView>;
   /** What the list is called, for a reader. */
   listLabel: string;
-  /** + Task needs an open workspace. */
+  /** + Task needs an open project. */
   newTaskDisabled: boolean;
   body: DialogBody;
   /** The panel over the dialog: the new-task form outranks an open task. */
   panel: "form" | "detail" | null;
-  /** The workspace whose boards these are, beside the title; its name whole
+  /** The project whose boards these are, beside the title; its name whole
    * is the tip. */
   place: { words: string; tip: string } | null;
-  /** The way back to the workspace a notification took the person from. */
+  /** The way back to the project a notification took the person from. */
   back: string | null;
   /** How much of the dialog's head lies under the panel, and so is out of
    * reach — no Tab stop on a control nobody can see: its `trail` (+ Task and
@@ -75,7 +75,7 @@ export function tasksDialogView(input: {
   drag: DragState;
   /** The task in flight's row (`rowInFlightOf`). */
   inFlight: RowInFlight | null;
-  workspace: string | null;
+  project: string | null;
   backTo: string | null;
   teams: readonly ShownTeam[];
   /** Whose tasks are on screen. */
@@ -104,7 +104,7 @@ export function tasksDialogView(input: {
   const headCover = !staged || panel === null ? "none" : panel === "form" || input.wide ? "all" : "trail";
   return {
     className: ["form tasks", drag.kind === "dragging" && "tasks--dragging"].filter(Boolean).join(" "),
-    place: input.workspace === null ? null : { words: DIALOG_WORDS.place(input.workspace), tip: input.workspace },
+    place: input.project === null ? null : { words: DIALOG_WORDS.place(input.project), tip: input.project },
     back: input.backTo === null ? null : DIALOG_WORDS.back(input.backTo),
     toolbar: staged,
     team: teamControlView(input.teams, input.choice),

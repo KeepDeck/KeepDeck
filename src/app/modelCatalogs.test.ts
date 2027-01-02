@@ -10,7 +10,7 @@ import { createModelCatalogs } from "./modelCatalogs";
 type ModelsHook = NonNullable<AgentContribution["hooks"]["models.list"]>;
 
 const CATALOG: ModelCatalog = { models: [{ id: "one", label: "One", efforts: [] }] };
-const PLACE = { agent: "alpha", workspace: { id: "ws", instance: "ws-1" }, cwd: "/repo" };
+const PLACE = { agent: "alpha", project: { id: "ws", instance: "ws-1" }, cwd: "/repo" };
 
 afterEach(() => {
   vi.mocked(log.info).mockClear();
@@ -93,7 +93,7 @@ describe("a read", () => {
     add("alpha", hook);
     await catalogs.start();
     expect(await read()).toEqual([["ended", 7, { catalog: CATALOG, version: "2.0.0" }]]);
-    expect(hook).toHaveBeenCalledWith({ workspace: PLACE.workspace, cwd: PLACE.cwd, cliVersion: "2.0.0" });
+    expect(hook).toHaveBeenCalledWith({ project: PLACE.project, cwd: PLACE.cwd, cliVersion: "2.0.0" });
   });
 
   it("gives nothing for a list that is none, a hook that throws or an agent that is gone, and says so once", async () => {

@@ -35,22 +35,40 @@ mod remote;
 pub use remote::*;
 mod revision;
 pub use comparison::*;
-use keepdeck_lifecycle_api::{TeamId, WorkspaceId};
+use keepdeck_lifecycle_api::{TeamId, ProjectId};
 pub use revision::*;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use ts_rs::TS;
 
-/// The host stamps the selection before its first await. No path is accepted.
+/// The host stamps the selection before its first await. No path is accepted
+/// on its own word.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 #[ts(export, export_to = "gitOperations/")]
 pub struct GitTarget {
-    pub workspace: WorkspaceId,
+    pub project: ProjectId,
     pub instance: String,
     #[ts(type = "number")]
     pub assigned_at: u64,
     pub team: Option<GitTeam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub folder_id: Option<String>,
+    /// A linked checkout of that folder's repository.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub linked: Option<GitLinked>,
+}
+
+/// A row the user picked. The path alone opens nothing: the registration is
+/// read again on disk and must still be the same.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitLinked {
+    pub path: String,
+    pub registration: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, TS)]
@@ -572,6 +590,7 @@ pub enum GitRebaseBackend {
 pub enum GitNotice {
     Changed,
     Lost,
+    ProjectFolders,
 }
 
 /// Only bounded regular text enters the code viewer.

@@ -135,10 +135,10 @@ export function createUsageTailsLane({
    * it knows that the store is followed from now, and for which pane: what
    * its agent writes there as it goes is read later, with no pane left. */
   const sinceFor = async (paneId: string, { path, agentId, sessionId }: Armed): Promise<number | null> => {
-    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    const seat = usageSeat(deck.getSnapshot().projects, paneId);
     if (!seat) return null;
     try {
-      return await usageSince(agentId, sessionId, Date.now(), usagePlace(seat.workspace, seat.pane, deck.titleAgents()), path);
+      return await usageSince(agentId, sessionId, Date.now(), usagePlace(seat.project, seat.pane, deck.titleAgents()), path);
     } catch (error) {
       log.debug(
         "web:usage",
@@ -261,10 +261,10 @@ export function createUsageTailsLane({
     if (disposed) return;
     const usage = declarations.current();
     const active = new Set<string>();
-    for (const workspace of deck.getSnapshot().workspaces) {
-      for (const pane of workspace.panes) {
+    for (const project of deck.getSnapshot().projects) {
+      for (const pane of project.panes) {
         const { id: paneId, agentType: agentId, session } = pane;
-        if (!paneHasProcess(workspace, pane) || !usage.get(agentId)?.tail) continue;
+        if (!paneHasProcess(project, pane) || !usage.get(agentId)?.tail) continue;
         const token = peekPaneSpawnSpec(paneId)?.token;
         if (!token) continue;
         active.add(paneId);
@@ -279,7 +279,7 @@ export function createUsageTailsLane({
           continue;
         }
         // The pane's own directory, or null when it has no worktree.
-        const cwd = paneWorktree(workspace, pane)?.cwd ?? null;
+        const cwd = paneWorktree(project, pane)?.cwd ?? null;
         const lookup = lookups.get(paneId);
         if (lookup?.token === token && lookup.agentId === agentId && lookup.sessionId === sessionId
           && lookup.cwd === cwd && lookup.dialect === dialect && (!retry || lookup.pending)) continue;
@@ -336,7 +336,7 @@ export function createUsageTailsLane({
       }
       return;
     }
-    const seat = usageSeat(deck.getSnapshot().workspaces, paneId);
+    const seat = usageSeat(deck.getSnapshot().projects, paneId);
     if (!seat) return;
     const agentId = seat.pane.agentType;
     const tail = declarations.current().get(agentId)?.tail;

@@ -6,7 +6,7 @@ import { CloseIcon } from "./icons";
  * [`CloseIcon`]), one size, one hover, always the header's right end. Panes,
  * the Settings/Skills dialogs and the transcript viewer all render this;
  * per-surface copies drifted (a text "×" here, its own padding there).
- * Row-level DELETE affordances (journal rows, the workspaces rail) are a
+ * Row-level DELETE affordances (journal rows, the projects rail) are a
  * different idiom and keep their small text "×".
  */
 export function CloseButton({

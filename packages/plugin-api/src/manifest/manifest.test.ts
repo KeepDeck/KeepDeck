@@ -15,8 +15,8 @@ const GOLDEN = {
   description: "Preview localhost in a view",
   capabilities: [
     { kind: "exec", commands: ["pnpm", "npm"] },
-    { kind: "fs", scope: "workspace" },
-    { kind: "git", scope: "workspace" },
+    { kind: "fs", scope: "project" },
+    { kind: "git", scope: "project" },
     { kind: "net", domains: ["localhost"] },
     {
       kind: "legacyDownloads",
@@ -24,7 +24,7 @@ const GOLDEN = {
     },
     { kind: "ports" },
     { kind: "open" },
-    { kind: "commands", execute: ["agent.*", "workspace.switch"] },
+    { kind: "commands", execute: ["agent.*", "project.switch"] },
   ],
   contributes: {
     views: [{ id: "preview", label: "Preview" }],
@@ -250,7 +250,7 @@ describe("readManifest", () => {
       // nothing to approve — the same reason `commands` refuses one.
       [{ kind: "exec", commands: ["*"] }, '"*" wildcard'],
       [{ kind: "exec", commands: ["git", "*"] }, '"*" wildcard'],
-      [{ kind: "fs", scope: "disk" }, '"workspace" or "everywhere"'],
+      [{ kind: "fs", scope: "disk" }, '"project" or "everywhere"'],
       [{ kind: "fsWrite", paths: [] }, "non-empty"],
       [{ kind: "fsWrite" }, "non-empty"],
       // A root of "/" (or the whole home) clears the write containment for
@@ -276,8 +276,8 @@ describe("readManifest", () => {
       [{ kind: "sqliteReadonly", paths: ["/"] }, 'root "/"'],
       [{ kind: "sqliteReadonly", paths: ["~/"] }, 'root "/"'],
       [{ kind: "sqliteReadonly", paths: [""] }, "empty entry"],
-      [{ kind: "git", scope: "disk" }, '"workspace" or "everywhere"'],
-      [{ kind: "git" }, '"workspace" or "everywhere"'],
+      [{ kind: "git", scope: "disk" }, '"project" or "everywhere"'],
+      [{ kind: "git" }, '"project" or "everywhere"'],
       [{ kind: "net", domains: ["*.evil.com"] }, "bare hostnames"],
       [{ kind: "net", domains: [] }, "non-empty"],
       // A domain must be a bare hostname — anything carrying a CSP separator

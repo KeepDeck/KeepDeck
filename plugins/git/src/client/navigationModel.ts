@@ -1,9 +1,9 @@
-import type { GitName, GitReference, GitRemote, GitSnapshot, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitName, GitProjectWorktree, GitProjectWorktrees, GitReference, GitRemote, GitSnapshot, GitWorktree, ProjectPlace, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 import type { CommitTip } from "./commitTips";
 
 export type NavigationItem = GitReference | { remote: GitRemote }
-  | { teamId?: string; worktree?: GitWorktree; standalone?: false }
+  | { teamId?: string; folder?: ProjectPlace; worktree?: GitWorktree; standalone?: false }
   | { worktree: GitWorktree; standalone: true };
 
 const sections = [
@@ -132,21 +132,59 @@ export function canOpenWorktree(tree: GitWorktree, cwd?: string) {
   return !tree.bare && !tree.prunable && tree.path !== cwd;
 }
 
-export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees: GitWorktree[] = []) {
+function treeBranch(tree: Pick<GitWorktree, "branch" | "head">) {
+  return tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
+}
+
+export function projectDirectories(project: GitProjectWorktrees | undefined, workspace: ProjectSnapshot, filter: string,
+  folders: readonly ProjectPlace[] = []) {
+  const query = filter.trim().toLowerCase();
+  const visibleTeams = new Set(workspace.teams.filter(team => team.cwd).map(team => team.id));
+  // By team, or by the folder's path, which no team's id can be.
+  const attached = new Map<string | undefined, { source: string; detail: string }>();
+  const repositories = project?.repositories.filter(repository => !repository.current).flatMap(repository => {
+    const source = gitName(repository.folderPath);
+    const name = source.slice(source.lastIndexOf("/") + 1) || source;
+    const worktrees = repository.worktrees.flatMap((tree: GitProjectWorktree) => {
+      const state = !tree.available ? "Unavailable" : tree.locked ? "Locked" : tree.main ? "Main" : "Linked";
+      const inUse = tree.projectFolder || tree.teams.length > 0;
+      const detail = [inUse ? "In use" : "", state, treeBranch(tree)].filter(Boolean).join(" · ");
+      const path = gitName(tree.path);
+      const primary = tree.projectFolder && !!workspace.cwd;
+      const teams = tree.teams.filter(team => visibleTeams.has(team));
+      const folder = folders.some(({ cwd }) => cwd === tree.path);
+      if (primary || folder || teams.length) {
+        const row = { source, detail: [name, "In use", tree.locked ? "Locked" : "", treeBranch(tree)].filter(Boolean).join(" · ") };
+        if (primary) attached.set(undefined, row);
+        if (folder) attached.set(tree.path, row);
+        for (const team of teams) attached.set(team, row);
+        return [];
+      }
+      if (query && ![source, path, detail].some(value => value.toLowerCase().includes(query))) return [];
+      return [{ path, detail, openId: tree.openId }];
+    });
+    return worktrees.length ? [{ source, name, worktrees }] : [];
+  }) ?? [];
+  return { attached, repositories, unavailable: project?.unavailable.map(gitName) ?? [] };
+}
+
+export function directories(workspace: ProjectSnapshot, teamId?: string, trees: GitWorktree[] = [],
+  project?: ReturnType<typeof projectDirectories>["attached"], selectedPath?: string, folders: readonly ProjectPlace[] = []) {
   const entries: Entry[] = [];
   const byPath = new Map(trees.map(tree => [tree.path, tree]));
   const assigned = new Set<string>();
   function detail(tree: GitWorktree) {
     const state = tree.bare ? "Bare" : tree.prunable ? "Missing" : tree.main ? "Main" : tree.locked ? "Locked" : "";
-    const branch = tree.branch ? gitName(tree.branch) : tree.head ? "Detached · " + tree.head.slice(0, 9) : "";
-    return [state, branch].filter(Boolean).join(" · ");
+    return [state, treeBranch(tree)].filter(Boolean).join(" · ");
   }
   function add(name: string, cwd: string, id?: string, branch?: string) {
     const worktree = byPath.get(cwd);
+    const other = project?.get(id);
     assigned.add(cwd);
     entries.push({
       key: id === undefined ? "workspace" : "team/" + id, group: "directories", label: name,
-      detail: worktree ? detail(worktree) : branch, title: cwd, current: teamId === id,
+      detail: worktree ? detail(worktree) : other?.detail ?? branch,
+      title: other ? `${cwd}\n${other.source}` : cwd, current: selectedPath === undefined ? teamId === id : cwd === selectedPath,
       item: worktree ? { teamId: id, worktree } : { teamId: id },
     });
   }
@@ -154,13 +192,26 @@ export function directories(workspace: WorkspaceSnapshot, teamId?: string, trees
   for (const team of workspace.teams) {
     if (team.cwd) add(team.name, team.cwd, team.id, team.branch);
   }
+  // The project's folders that neither the project itself nor a team opens.
+  for (const folder of folders) {
+    const { cwd } = folder;
+    if (assigned.has(cwd)) continue;
+    assigned.add(cwd);
+    const worktree = byPath.get(cwd);
+    const other = project?.get(cwd);
+    entries.push({
+      key: "folder/" + cwd, group: "directories", label: cwd.slice(cwd.lastIndexOf("/") + 1) || cwd,
+      detail: worktree ? detail(worktree) : other?.detail, title: cwd, current: cwd === selectedPath,
+      item: worktree ? { folder, worktree } : { folder },
+    });
+  }
   for (const tree of trees) {
     if (assigned.has(tree.path)) continue;
     // The host's action ID changes with HEAD. Keep the visual row by path,
     // with separate keys for any other registrations at the same path.
     const key = byPath.get(tree.path) === tree ? "worktree/" + tree.path : "registration/" + tree.id;
     entries.push({
-      key, group: "directories", current: false,
+      key, group: "directories", current: tree.path === selectedPath,
       label: gitName(tree.path.slice(tree.path.lastIndexOf("/") + 1) || tree.path),
       title: gitName(tree.path), detail: detail(tree), item: { standalone: true, worktree: tree },
     });
@@ -178,8 +229,8 @@ export function occupiedTree(trees: GitWorktree[], owner: string, cwd: string | 
   return tree;
 }
 
-export function branchOwner(workspace: WorkspaceSnapshot, teamId: string | undefined, tree: GitWorktree) {
-  const matches = directories(workspace, teamId, [tree]).filter(row =>
+export function branchOwner(workspace: ProjectSnapshot, teamId: string | undefined, tree: GitWorktree, selectedPath?: string) {
+  const matches = directories(workspace, teamId, [tree], undefined, selectedPath).filter(row =>
     "worktree" in row.item && row.item.worktree === tree);
   if (matches.length !== 1 || matches[0].current) return;
   const { item, label } = matches[0];
@@ -197,7 +248,7 @@ export function remoteEntry(remote: GitRemote): Entry {
 }
 
 export function navigationRows(entries: Record<Group, Entry[]>, filter: string, folded: ReadonlySet<Group>,
-  addBranch = false, showRemotes = false, addTag = false) {
+  addBranch = false, showRemotes = false, addTag = false, projectCount = 0) {
   const rows: NavigationRow[] = [];
   const headings: Heading[] = [];
   const query = filter.trim().toLowerCase();
@@ -206,9 +257,10 @@ export function navigationRows(entries: Record<Group, Entry[]>, filter: string, 
       entry.label.toLowerCase().includes(query) || entry.detail?.toLowerCase().includes(query)
       || entry.title.toLowerCase().includes(query)) : entries[group];
     const keep = (group === "branches" && addBranch) || (group === "remotes" && showRemotes) || (group === "tags" && addTag);
-    if (!matches.length && (query || !keep)) continue;
+    const extra = group === "directories" ? projectCount : 0;
+    if (!matches.length && !extra && (query || !keep)) continue;
     const expanded = !folded.has(group);
-    const heading = { key: group, group, label, expanded, count: matches.length, offset: rows.length, entries: expanded ? matches : [] };
+    const heading = { key: group, group, label, expanded, count: matches.length + extra, offset: rows.length, entries: expanded ? matches : [] };
     headings.push(heading);
     rows.push(heading);
     if (expanded) for (const entry of matches) rows.push(entry);

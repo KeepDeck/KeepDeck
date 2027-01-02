@@ -1,5 +1,5 @@
 //! The main page can collect its own notices for the existing Git selection.
-//! No path, workspace, author, session or permission comes from this wire.
+//! No path, project, author, session or permission comes from this wire.
 use super::*;
 use crate::tasks::TasksState;
 use keepdeck_discussions_api::{
@@ -238,7 +238,7 @@ fn collect(
             publication,
         } => Request::Open {
             link: ReviewLink {
-                workspace: target.resource.workspace.clone(),
+                project: target.resource.project.clone(),
                 review_uid: review,
                 publication_id: publication,
             },
@@ -251,7 +251,7 @@ fn collect(
             ..
         } => Request::LinkTask {
             link: ReviewLink {
-                workspace: target.resource.workspace.clone(),
+                project: target.resource.project.clone(),
                 review_uid: review,
                 publication_id: publication,
             },
@@ -265,7 +265,7 @@ fn collect(
             after,
         } => Request::NoticeThread {
             link: ReviewLink {
-                workspace: target.resource.workspace.clone(),
+                project: target.resource.project.clone(),
                 review_uid: review,
                 publication_id: publication,
             },
@@ -315,7 +315,7 @@ fn collect(
 }
 
 struct LinkedTask {
-    workspace: String,
+    project: String,
     key: String,
     uid: String,
     life: u64,
@@ -324,7 +324,7 @@ struct LinkedTask {
 impl LinkedTask {
     async fn current(&self, tasks: &TasksState) -> bool {
         let Ok(row) = tasks
-            .page_read(&self.workspace, &self.key, PageRead::Details)
+            .page_read(&self.project, &self.key, PageRead::Details)
             .await
         else {
             return false;
@@ -373,7 +373,7 @@ pub(crate) async fn review_notices<R: tauri::Runtime>(
         .map_err(|_| ())?;
     let task = match &action {
         Action::LinkTask { task, uid, life, .. } => Some(LinkedTask {
-            workspace: scope.target().workspace.0.clone(),
+            project: scope.target().project.0.clone(),
             key: task.clone(),
             uid: uid.clone(),
             life: *life,

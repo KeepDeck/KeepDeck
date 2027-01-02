@@ -6,11 +6,17 @@ import type { GitBranchSummary, GitBranchTarget, GitRangeChoice, GitContact, Git
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
 import { gitView } from "../plugins/git/src/client/view";
+import { createDeckStore } from "../src/app/deckStore";
+import { toProjectPlaces, toProjectSnapshot } from "../src/app/pluginSnapshots";
 import { createPluginViews } from "../src/app/pluginViews";
 import { createGitOperations } from "../src/app/plugins/gitOperations";
+import { initialDeckState, type Project } from "../src/domain/deck";
+import { createProjectInstance } from "../src/domain/projectInstance";
+import { gitOperations } from "../src/ipc/gitOperations";
+import type { StartProject } from "../src/ipc/generated/lifecycle/StartProject";
 import { createContributionRegistry } from "../src/plugins/registries/contributions";
 
-it("keeps the Git draft through a document move but drops it when the workspace is removed", async () => {
+it("keeps the Git draft through a document move but drops it when the project is removed", async () => {
   installResizeObserver();
   const restoreNavigation = pinListViewport("kdg-nav-list", 312, 240, 26);
   const restore = pinListViewport("kdg-working", 300, 360, 28);
@@ -31,7 +37,9 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     root = createRoot(host);
   };
   const head: GitHead = { kind: "branch", branch: "topic", oid: "a".repeat(40) };
-  const roots = new Map([["ws", { instance: "one", cwd: "/repo", assignedAt: 1, teams: {} }]]);
+  const project = (instance: string, assignedAt: number): StartProject =>
+    ({ instance, assignedAt, folders: { root: { cwd: "/repo", assignedAt } }, teams: {} });
+  const roots = new Map([["ws", project("one", 1)]]);
   let number = 0;
   let path = "deep-directory/".repeat(12) + "first.txt";
   let inserted = false;
@@ -120,7 +128,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       }],
     })),
     exportPatch: vi.fn(), compareCommit: vi.fn(async (_key: string, scope: string) => comparison(scope, "v", "committed.txt")),
-    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(),
+    conflict: vi.fn().mockRejectedValue("resolutionUnsupported"), applyConflict: vi.fn(), planIntegration: vi.fn(), planBranch: vi.fn(), worktrees: vi.fn().mockResolvedValue([]), projectWorktrees: vi.fn().mockResolvedValue({ repositories: [], unavailable: [] }), planWorktree: vi.fn(), remotes: vi.fn().mockResolvedValue([]), planRemote: vi.fn(),
     tag: vi.fn(), planTag: vi.fn(), submodules: vi.fn(), planSubmodule: vi.fn(), stashes: vi.fn(), planStash: vi.fn(), discardPoints: vi.fn(), planDiscard: vi.fn(), exportRecovery: vi.fn(), resetPoints: vi.fn(), planReset: vi.fn(), reflog: vi.fn(), planContact: vi.fn(), inspectContact: vi.fn(), acknowledgePush: vi.fn(), cancelContact: vi.fn(), startPlan: vi.fn(), saveResolution: vi.fn(), commit: vi.fn(), commitRequirements: vi.fn(), prepareIndex: vi.fn(), decideIndex: vi.fn(),
     review: vi.fn(), reviewAccess: vi.fn(),
     openReviewRound: vi.fn(), compareReviewRound: vi.fn(), reviewRound: vi.fn(),
@@ -131,17 +139,17 @@ it("keeps the Git draft through a document move but drops it when the workspace 
   const activation = createGitOperations(() => roots, ipc)(() => true);
   const registry = createContributionRegistry<ViewContribution>();
   const report = vi.fn();
-  const views = createPluginViews(registry, instance => roots.get("ws")?.instance === instance, report);
+  const views = createPluginViews(registry, instance => roots.get("ws")?.instance === instance, report, () => undefined);
   const writeText = vi.fn(async (_value: string) => {});
   const handle = registry.add("keepdeck.git", gitView(activation.service, { writeText }));
   const registration = present(registry.list()[0], "Git registration");
   const field = () => present(host.querySelector("textarea"), "draft");
   const show = async (place: VisibleView["place"], interactive = true) => {
-    const { instance, cwd } = present(roots.get("ws"), "live workspace");
+    const { instance, folders: { root: { cwd } } } = present(roots.get("ws"), "live project");
     await act(async () => {
       views.present({ registration, facts: {
         place, interactive, selectedPaneId: null,
-        workspace: { id: "ws", name: "Workspace", instance, cwd, teams: [], panes: [] },
+        project: { id: "ws", name: "Project", instance, cwd, teams: [], panes: [] },
       }, onOpenPreview() {} });
       const { content } = present(views.stateFor(registration, instance, []).renderer, "renderer");
       if ("crash" in content) throw new Error(content.crash.detail);
@@ -427,7 +435,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(refName.mock.calls).toEqual([["refs/heads/topic"], ["refs/remotes/origin/topic"], ["refs/heads/topic"]]);
     expect(ipc.wait).toHaveBeenCalledTimes(1);
     // Keep the renderer mounted while hiding the dock. A delayed local
-    // preview belongs to the old scope, even for the same workspace path.
+    // preview belongs to the old scope, even for the same project path.
     ipc.remotes.mockResolvedValue([{ name: "origin", url: "https://example.test/team", push: null }]);
     let finishPlan!: (contact: GitContact) => void;
     ipc.planContact.mockReturnValueOnce(new Promise<GitContact>(done => { finishPlan = done; }));
@@ -579,7 +587,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(host.querySelector(".kdg-operation")).toBeNull();
     expect(field().value).toBe("A draft");
-    roots.set("ws", { instance: "two", cwd: "/repo", assignedAt: 2, teams: {} });
+    roots.set("ws", project("two", 2));
     await act(async () => views.removeStale());
     ipc.discover.mockClear().mockRejectedValueOnce("headUnavailable");
     ipc.snapshot.mockClear();
@@ -606,5 +614,102 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     restoreGraph();
     restoreNavigation();
     restore();
+  }
+});
+
+it("opens the folder picked in a project of several with no team, and nothing once it is detached", async () => {
+  installResizeObserver();
+  const restoreNavigation = pinListViewport("kdg-nav-list", 312, 240, 26);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const plain = { id: "a", path: "/plain" };
+  const code = { id: "b", path: "/code" };
+  const project: Project = {
+    id: "ws", name: "Project", instance: createProjectInstance(), folders: [plain, code], worktreeBaseDir: null, panes: [],
+  };
+  const deck = createDeckStore({ ...initialDeckState, projects: [project] });
+  const ipc = {
+    ...gitOperations,
+    bind: vi.fn(async () => "owner"), revoke: vi.fn(async () => {}),
+    discover: vi.fn<typeof gitOperations.discover>(async (_owner, { folderId }) => {
+      if (folderId !== "b") throw "notCheckout";
+      return { scope: "code", checkoutId: "b".repeat(64), extent: "checkout", head: { kind: "unborn", branch: "main" }, linked: false };
+    }),
+    snapshot: vi.fn<typeof gitOperations.snapshot>(async (_owner, scope) => ({
+      scope, version: "v", head: { kind: "unborn", branch: "main" }, changes: [], submodulesUnchecked: false, repository: null,
+    })),
+    wait: vi.fn<typeof gitOperations.wait>(() => new Promise(() => {})),
+    syncOptions: vi.fn<typeof gitOperations.syncOptions>().mockRejectedValue("unavailable"),
+    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue({ repositories: [], unavailable: [] }),
+  };
+  const activation = createGitOperations(() => deck.projectRoots(), ipc)(() => true);
+  const registry = createContributionRegistry<ViewContribution>();
+  const current = () => present(deck.getSnapshot().projects[0], "project");
+  const views = createPluginViews(registry, instance => current().instance === instance, vi.fn(),
+    () => toProjectPlaces(current(), deck.projectRoots().get("ws")));
+  const handle = registry.add("keepdeck.git", gitView(activation.service, { writeText: vi.fn(async () => {}) }));
+  const registration = present(registry.list()[0], "Git registration");
+  const show = (folders: Project["folders"]) => act(async () => {
+    deck.dispatch({ type: "hydrate", state: { ...deck.getSnapshot(), projects: [{ ...project, folders }] } });
+    views.present({ registration, facts: {
+      place: "panel", interactive: true, selectedPaneId: null, project: toProjectSnapshot(current()),
+    }, onOpenPreview() {} });
+    const { content } = present(views.stateFor(registration, project.instance, []).renderer, "renderer");
+    if ("crash" in content) throw new Error(content.crash.detail);
+    root.render(<content.Component />);
+  });
+  const row = (name: string) => present(host.querySelector<HTMLButtonElement>('.kdg-nav-item[aria-label="' + name + '"]'), name);
+  // A narrow panel puts its navigation away after each choice.
+  const navigate = async () => {
+    const toggle = present(host.querySelector<HTMLButtonElement>('button[aria-label="Git navigation"]'), "navigation");
+    if (toggle.getAttribute("aria-expanded") !== "true") await act(async () => toggle.click());
+  };
+  const pick = async (name: string) => {
+    await navigate();
+    await act(async () => { row(name).dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
+  };
+  const shown = () => host.querySelector(".kdg-toolbar .kdg-target")?.getAttribute("title");
+  const opened = () => ipc.discover.mock.calls.map(([, { folderId, team }, , path]) => [folderId, team, path]);
+  const refresh = () => act(async () => { window.dispatchEvent(new Event("focus")); });
+  try {
+    await show([plain, code]);
+    expect(host.textContent).toContain("Choose a working directory");
+    expect(ipc.discover).not.toHaveBeenCalled();
+
+    await pick("plain");
+    expect(host.textContent).toContain("No Git repository here");
+    expect(ipc.snapshot).not.toHaveBeenCalled();
+    await pick("code");
+    expect(opened()).toEqual([["a", null, "/plain"], ["b", null, "/code"]]);
+    expect(ipc.snapshot.mock.lastCall).toEqual(["owner", "code"]);
+
+    await show([code, plain]);
+    await refresh();
+    expect(shown()).toBe("/code");
+    await navigate();
+    expect(row("code").getAttribute("aria-current")).toBe("true");
+    expect(ipc.discover).toHaveBeenCalledTimes(2);
+
+    // Detached, and attached again at the same path: only a new choice opens it.
+    ipc.snapshot.mockClear();
+    await show([plain]);
+    await refresh();
+    await show([plain, code]);
+    await refresh();
+    expect(host.textContent).toContain("This working directory is no longer available.");
+    expect(ipc.snapshot).not.toHaveBeenCalled();
+    expect(ipc.discover).toHaveBeenCalledTimes(2);
+    await pick("code");
+    expect(opened().slice(2)).toEqual([["b", null, "/code"]]);
+    expect(ipc.snapshot).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => {
+      root.unmount();
+      handle.dispose();
+      activation.revoke();
+    });
+    host.remove();
+    restoreNavigation();
   }
 });

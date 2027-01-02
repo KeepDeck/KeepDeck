@@ -55,13 +55,13 @@ export interface ArtifactsRegistry {
 }
 
 /**
- * The artifacts registry's machine: what the workspace has published, and
+ * The artifacts registry's machine: what the project has published, and
  * the two things a human does with a row.
  *
  * Why a registry exists at all — an artifact's URL carries the display
  * server's port, which is fresh on every launch, so an address that left
  * this app is an address that stops answering. The durable half is the
- * IDENTITY (workspace + id), and this surface is the door that turns one
+ * IDENTITY (project + id), and this surface is the door that turns one
  * back into a live url at the moment of the click, through the shared
  * [`openArtifactByRef`] ladder. Nothing here stores a url.
  *
@@ -74,26 +74,26 @@ export interface ArtifactsRegistry {
  * list effect below re-reads on every paint.
  */
 export function useArtifactsRegistry(
-  workspaceId: string | null,
+  projectId: string | null,
   reads: ArtifactsRegistryReadPort,
 ): ArtifactsRegistry {
   // The listing carries WHOSE it is. That is what makes "still loading"
   // derivable instead of a state someone has to remember to set: rows are
-  // unknown exactly while the ones in hand belong to another workspace.
+  // unknown exactly while the ones in hand belong to another project.
   // Clearing them on every read instead would blank the list — and
   // collapse the dialog — on each publish, for the few milliseconds a
   // local read takes.
   const [listing, setListing] = useState<{
-    ws: string | null;
+    project: string | null;
     rows: readonly ArtifactMetaRow[];
   } | null>(null);
-  const rows = listing !== null && listing.ws === workspaceId ? listing.rows : null;
+  const rows = listing !== null && listing.project === projectId ? listing.rows : null;
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ArtifactConfirm | null>(null);
   const [expanded, setExpanded] = useState<OpenHistory | null>(null);
   // The search lives HERE and nowhere on disk: the rows in hand are the
-  // whole workspace, so a query is a filter over what is already read —
+  // whole project, so a query is a filter over what is already read —
   // no index to build, nothing to invalidate, and one re-read of the
   // store when it changes, not one per keystroke.
   const [query, setQuery] = useState("");
@@ -121,21 +121,21 @@ export function useArtifactsRegistry(
   );
 
   useEffect(() => {
-    if (workspaceId === null) {
-      // No workspace, no store to read: an honest empty rather than a
+    if (projectId === null) {
+      // No project, no store to read: an honest empty rather than a
       // list that never lands and reads as "loading" forever.
-      setListing({ ws: null, rows: [] });
+      setListing({ project: null, rows: [] });
       setError(null);
       return;
     }
-    // A workspace switch (or a re-read) must not be overtaken by the read
-    // it replaced: a late answer for the previous workspace would paint
-    // another workspace's artifacts under this one's name.
+    // A project switch (or a re-read) must not be overtaken by the read
+    // it replaced: a late answer for the previous project would paint
+    // another project's artifacts under this one's name.
     let live = true;
-    void reads.list({ workspaceId })
+    void reads.list({ projectId })
       .then((listed) => {
         if (!live) return;
-        setListing({ ws: workspaceId, rows: listed });
+        setListing({ project: projectId, rows: listed });
         setError(null);
       })
       .catch((e: unknown) => {
@@ -143,38 +143,38 @@ export function useArtifactsRegistry(
         // A refresh that failed leaves the rows it could not refresh ON
         // SCREEN — they are the last thing the store did say, and a
         // transient read failure must not swap a readable list for a
-        // placeholder. Only a workspace that never answered falls to
+        // placeholder. Only a project that never answered falls to
         // empty, where the refusal becomes the whole body: a store that
         // refused must never render as one that published nothing.
         setListing((current) =>
-          current !== null && current.ws === workspaceId
+          current !== null && current.project === projectId
             ? current
-            : { ws: workspaceId, rows: [] },
+            : { project: projectId, rows: [] },
         );
         setError(errorMessage(e));
       });
     return () => {
       live = false;
     };
-  }, [workspaceId, revision, reads]);
+  }, [projectId, revision, reads]);
 
   const openArtifact = useArtifactOpener();
   const open = useCallback(
     (id: string) => {
-      if (workspaceId === null) return;
+      if (projectId === null) return;
       setBusyId(id);
-      void openArtifact(workspaceId, id)
+      void openArtifact(projectId, id)
         .then(() => setError(null))
         .catch((e: unknown) => setError(errorMessage(e)))
         .finally(() => setBusyId((current) => (current === id ? null : current)));
     },
-    [workspaceId, openArtifact],
+    [projectId, openArtifact],
   );
 
   const toggleVersions = useCallback(
     (id: string) => {
       const row = rows?.find((candidate) => candidate.id === id);
-      if (workspaceId === null || row === undefined) return;
+      if (projectId === null || row === undefined) return;
       // Every answer and every failure below is stamped with the ask it
       // belongs to. An id is not enough: the same row can be opened,
       // closed and opened again while a read is out, and the first
@@ -187,9 +187,9 @@ export function useArtifactsRegistry(
         setExpanded(null);
         return;
       }
-      const ref: RowRef = { workspaceId, id, generation: row.generation };
+      const ref: RowRef = { projectId, id, generation: row.generation };
       setExpanded({ ...ref, versions: null });
-      void reads.versions({ workspaceId, slug: id })
+      void reads.versions({ projectId, slug: id })
         .then((history) => {
           if (ask !== historyAsk.current) return;
           setExpanded({ ...ref, versions: history });
@@ -202,7 +202,7 @@ export function useArtifactsRegistry(
           setError(errorMessage(e));
         });
     },
-    [workspaceId, expanded, rows, reads],
+    [projectId, expanded, rows, reads],
   );
 
   const requestDelete = useCallback(
@@ -211,15 +211,15 @@ export function useArtifactsRegistry(
       // pointed at — a row that has since left the list has no question
       // to ask.
       const row = rows?.find((candidate) => candidate.id === id);
-      if (row === undefined || workspaceId === null) return;
+      if (row === undefined || projectId === null) return;
       setConfirm({
-        workspaceId,
+        projectId,
         id,
         title: row.title,
         generation: row.generation,
       });
     },
-    [rows, workspaceId],
+    [rows, projectId],
   );
 
   // A question about a row that is no longer there is a question about
@@ -233,29 +233,29 @@ export function useArtifactsRegistry(
   // under the guard it deletes with; this only keeps a stale question
   // off the screen.
   useEffect(() => {
-    if (confirm !== null && fateOf(confirm, workspaceId, rows) === "gone") {
+    if (confirm !== null && fateOf(confirm, projectId, rows) === "gone") {
       setConfirm(null);
     }
     // The same rule for the same reason: a history is a row held open
     // across an await, and a row that left takes its history with it —
     // otherwise ws-1's versions reappear under ws-2's artifact of the
     // same name, or under the resurrection that replaced it.
-    if (expanded !== null && fateOf(expanded, workspaceId, rows) === "gone") {
+    if (expanded !== null && fateOf(expanded, projectId, rows) === "gone") {
       historyAsk.current += 1;
       setExpanded(null);
     }
-  }, [rows, confirm, expanded, workspaceId]);
+  }, [rows, confirm, expanded, projectId]);
 
   const cancelConfirm = useCallback(() => setConfirm(null), []);
 
   const confirmDelete = useCallback(() => {
     if (confirm === null) return;
-    // SYNCHRONOUSLY, not via the effect above: `workspace.switch` is an
-    // agent command, so the workspace under an open dialog can change
+    // SYNCHRONOUSLY, not via the effect above: `project.switch` is an
+    // agent command, so the project under an open dialog can change
     // between the question and the answer, and the effect that notices
     // runs a render later. Answering then would delete the other
-    // workspace's artifact of the same name.
-    if (confirm.workspaceId !== workspaceId) {
+    // project's artifact of the same name.
+    if (confirm.projectId !== projectId) {
       setConfirm(null);
       return;
     }
@@ -263,13 +263,13 @@ export function useArtifactsRegistry(
     setConfirm(null);
     setBusyId(id);
     void deleteArtifact(
-      { workspaceId: confirm.workspaceId, slug: id, expectedGeneration: generation },
+      { projectId: confirm.projectId, slug: id, expectedGeneration: generation },
       { changed: artifactChanges.changed },
     )
       .then(() => setError(null))
       .catch((e: unknown) => setError(errorMessage(e)))
       .finally(() => setBusyId((current) => (current === id ? null : current)));
-  }, [confirm, workspaceId]);
+  }, [confirm, projectId]);
 
   // The enable's reason REPLACES the store's only when the store
   // refused: a live store that failed one open (server down mid-click)
@@ -288,8 +288,8 @@ export function useArtifactsRegistry(
     // nothing else to show, as a banner over rows when there is. The
     // view renders the arm it is given and never combines the two facts
     // itself.
-    () => viewOf(workspaceId, rows, shownError, query),
-    [workspaceId, rows, shownError, query],
+    () => viewOf(projectId, rows, shownError, query),
+    [projectId, rows, shownError, query],
   );
 
   return {

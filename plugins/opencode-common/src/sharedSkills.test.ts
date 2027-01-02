@@ -70,8 +70,8 @@ it("keeps the manifest's name, invocation policy, body and asset path under its 
 
 async function fixture() {
   const root = mkdtempSync(join(tmpdir(), "kd-skills-"));
-  const stage = (workspace: string, value: string) => {
-    const dir = join(root, workspace, "skills");
+  const stage = (project: string, value: string) => {
+    const dir = join(root, project, "skills");
     mkdirSync(join(dir, "test", "files"), { recursive: true });
     writeFileSync(join(dir, "test", "SKILL.md"), "---\ndescription: " + value + "\n---\n" + value);
     writeFileSync(join(dir, "test", "files", "asset"), "one");

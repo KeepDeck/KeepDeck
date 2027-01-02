@@ -7,7 +7,7 @@
  * nothing about how the pieces fit lives there.
  *
  * The boards themselves are their machines': what a board holds, what it
- * refuses and what a closing workspace drops. The page holds none of it.
+ * refuses and what a closing project drops. The page holds none of it.
  *
  * The boards may not open: another KeepDeck owns them, or the disk refuses.
  * The reason is kept for the surfaces that say it, and the next one who
@@ -15,7 +15,7 @@
  */
 import { errorMessage } from "@keepdeck/plugin-api";
 import type { CommandRegistry } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import { isEnabling } from "../../ipc/tasks";
 import { heldBoard, type HeldBoard, type Landed } from "../../presentation/tasks/boardView";
 import { CommandRefusal } from "../../presentation/commandFailure";
@@ -30,7 +30,7 @@ import type { BoardAccess, BoardDoors } from "./useBoardDialog";
 
 export interface TasksFeatureDeps {
   registry: CommandRegistry;
-  workspaces(): readonly Workspace[];
+  projects(): readonly Project[];
   /** Every door of the boards' machines: the agents' commands ask through
    * some, a person's surfaces through others. */
   doors: AgentDoors & BoardDoors;
@@ -72,7 +72,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
   feed.start().catch((error: unknown) => {
     deps.channel.warn(`tasks: the page could not subscribe to the boards — ${errorMessage(error)}`);
   });
-  const unlisten = feed.listen((landed) => deps.announce(landed, heldBoard(feed.view(landed.ws))));
+  const unlisten = feed.listen((landed) => deps.announce(landed, heldBoard(feed.view(landed.project))));
 
   /** The boards opened, unless they are: one try at a time, and never
    * refused — how it ended is the status's. */
@@ -114,7 +114,7 @@ export function createTasksFeature(deps: TasksFeatureDeps): TasksFeature {
     const wanted = deps.socket.up();
     if (wanted && unregister === null) {
       unregister = registerTaskCommands(deps.registry, {
-        workspaces: deps.workspaces,
+        projects: deps.projects,
         doors: { read: opened(doors.read), find: opened(doors.find), intent: opened(doors.intent) },
       });
     } else if (!wanted && unregister !== null) {

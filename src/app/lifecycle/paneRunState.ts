@@ -41,7 +41,7 @@ export interface RunStatePorts {
   /** Let go of what the page holds for a pane's process, now that it is
    * over: its session slot, and — for a process replaced in place — the
    * terminal it was shown in. */
-  letGo(args: { workspace: string; pane: string; replacedInPlace: boolean }): Promise<void>;
+  letGo(args: { project: string; pane: string; replacedInPlace: boolean }): Promise<void>;
   /** The machine's command that opened the pane's process, while the page
    * holds it. */
   opened(pane: string): CommandId | null;
@@ -159,13 +159,13 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
         case "release": {
           const other = notOwn(cmd.pane, cmd.expectedOpen);
           if (other) return other;
-          await ports.letGo({ workspace: cmd.workspace, pane: cmd.pane, replacedInPlace: cmd.inPlace });
+          await ports.letGo({ project: cmd.project, pane: cmd.pane, replacedInPlace: cmd.inPlace });
           return DONE;
         }
         case "prepareResume": {
           const stands = begin(id, cmd.pane);
           if (!stands) return ownerRefused({ kind: "notAsked" });
-          const built = await ports.buildResume({ workspace: cmd.workspace, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id, stands });
+          const built = await ports.buildResume({ start: cmd.start, project: cmd.project, pane: cmd.pane, source: cmd.source, draft: cmd.draft, plan: id, stands });
           return built.kind === "refused" ? ownerRefused(built.why) : DONE;
         }
         case "dropBuild": {
@@ -196,7 +196,7 @@ export function createPaneRunState(ports: RunStatePorts): PaneRunState {
         const stands = begin(id, cmd.pane);
         if (!stands) return ownerRefused({ kind: "notAsked" });
         built = await ports.buildFork({
-          workspace: cmd.workspace, pane: cmd.pane, source: cmd.source,
+          project: cmd.project, pane: cmd.pane, source: cmd.source,
           cwd: cmd.cwd, draft: cmd.draft, plan: id, stands,
           preparation: {
             handoff: crypto.randomUUID(),

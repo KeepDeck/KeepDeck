@@ -38,12 +38,14 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
     { action: "suspend", label: "Suspend team", refusal: null, separatorBefore: false },
     { action: "add-member", label: "Add member", refusal: null, separatorBefore: false },
     { action: "rename", label: "Rename", refusal: null, separatorBefore: false },
+    { action: "change-directory", label: "Change working directory…", refusal: null, separatorBefore: false },
     { action: "disband", label: "Disband", refusal: null, separatorBefore: false },
     { action: "even-grid", label: "Even grid", refusal: "Already an even grid", separatorBefore: true, ask: { intent: { kind: "evenGrid" }, asker: "crumb" } },
     { action: "lead-others", label: "Focus", refusal: null, separatorBefore: false, ask: { intent: { kind: "leadOthers" }, asker: "crumb" } },
     { action: "undo", label: "Undo", refusal: "Nothing to undo", separatorBefore: false, ask: { intent: { kind: "undo" }, asker: "crumb" } },
   ],
   onRename: () => {},
+  onChangeDirectory: () => {},
   onResume: () => {},
   onSuspend: () => {},
   onDisband: () => {},
@@ -51,7 +53,7 @@ const TEAM: Extract<BarLevel, { kind: "team" }> = {
   onShape: () => {},
 };
 
-const WORKSPACE: NonNullable<DeckBarProps["workspace"]> = {
+const PROJECT: NonNullable<DeckBarProps["project"]> = {
   view: { id: "ws-1", name: "Personal project", moveUp: null, moveDown: { after: "ws-2" } },
   onRename: () => {},
   onMove: () => {},
@@ -64,7 +66,7 @@ const WORKSPACE: NonNullable<DeckBarProps["workspace"]> = {
 };
 
 const BASE: DeckBarProps = {
-  workspace: WORKSPACE,
+  project: PROJECT,
   agents: [],
   usageLiveAgents: new Set(),
   updateAction: null,
@@ -129,10 +131,10 @@ describe("DeckBar", () => {
     // Presence is the composition root's decision, and the bar's only say in
     // it is a null check — so a bar handed nothing optional shows exactly the
     // controls that are never optional.
-    render({ level: { kind: "teams", onAddTeam: null }, workspace: null });
+    render({ level: { kind: "teams", onAddTeam: null }, project: null });
     expect(byText("+ Member")).toBeUndefined();
     expect(byText("+ Team")).toBeUndefined();
-    expect(host.querySelector(".deck__ws")).toBeNull();
+    expect(host.querySelector(".deck__project-crumb")).toBeNull();
     expect(byLabel("Toggle dock panel")).toBeNull();
     // The artifacts door is one of these: the feature is off by default,
     // and a door to a feature that is not running leads to a refusal.
@@ -216,7 +218,7 @@ describe("DeckBar", () => {
     // a crossed pair looks perfectly fine until somebody presses it.
     const calls: string[] = [];
     render({
-      workspace: { ...WORKSPACE, onUp: () => calls.push("back") },
+      project: { ...PROJECT, onUp: () => calls.push("back") },
       level: { ...TEAM, onAddMember: () => calls.push("member") } as BarLevel,
       onOpenStats: () => calls.push("stats"),
       onOpenSkills: () => calls.push("skills"),
@@ -258,23 +260,23 @@ describe("DeckBar", () => {
   it("inside a team, says where you are and offers a member — one door per level", () => {
     render();
     const left = present(host.querySelector(".deck__bar-left"), "the .deck__bar-left element");
-    expect(left.querySelector(".deck__ws-name")?.textContent).toBe("Personal project");
+    expect(left.querySelector(".deck__project-crumb-name")?.textContent).toBe("Personal project");
     expect(left.querySelector(".deck__team-name")?.textContent).toBe("api");
     expect(left.querySelector(".deck__team-branch")?.textContent).toContain("kd/api");
     expect(byLabel("Back to the teams of Personal project")).not.toBeNull();
-    // A breadcrumb: the workspace's name is the way back, the team follows it.
+    // A breadcrumb: the project's name is the way back, the team follows it.
     expect(host.querySelector(".deck__crumbs .deck__crumb-sep")).not.toBeNull();
     expect(byText("+ Member")).toBeDefined();
     expect(byText("+ Team")).toBeUndefined();
     // At the teams level none of that is said, and the door is the team's;
-    // the workspace's name is only a name (the controller hands no way up).
-    render({ level: { kind: "teams", onAddTeam: () => {} }, workspace: { ...WORKSPACE, onUp: null } });
+    // the project's name is only a name (the controller hands no way up).
+    render({ level: { kind: "teams", onAddTeam: () => {} }, project: { ...PROJECT, onUp: null } });
     expect(host.querySelector(".deck__team-name")).toBeNull();
     expect(byLabel("Back to the teams of Personal project")).toBeNull();
     expect(byText("+ Member")).toBeUndefined();
     expect(byText("+ Team")).toBeDefined();
-    // The workspace is named at both levels.
-    expect(host.querySelector(".deck__ws-name")?.textContent).toBe("Personal project");
+    // The project is named at both levels.
+    expect(host.querySelector(".deck__project-crumb-name")?.textContent).toBe("Personal project");
   });
 
   it("keeps the open team's name recoverable when it does not fit", () => {
@@ -442,6 +444,7 @@ describe("DeckBar", () => {
         onResume: () => calls.push(["resume"]),
         onSuspend: () => calls.push(["suspend"]),
         onDisband: () => calls.push(["disband"]),
+        onChangeDirectory: () => calls.push(["change-directory"]),
       },
     });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
@@ -452,6 +455,7 @@ describe("DeckBar", () => {
       "Suspend team",
       "Add member",
       "Rename",
+      "Change working directory…",
       "Disband",
       "Even gridAlready an even grid",
       "Focus",
@@ -460,10 +464,12 @@ describe("DeckBar", () => {
     // A refused line says why and does nothing — the menu stays open on it.
     act(() => items()[0].click());
     expect(calls).toEqual([]);
-    expect(items()).toHaveLength(8);
+    expect(items()).toHaveLength(9);
     act(() => items()[1].click());
     open();
     act(() => items()[2].click());
+    open();
+    act(() => items()[5].click());
     open();
     act(() => items()[4].click());
     open();
@@ -475,7 +481,7 @@ describe("DeckBar", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["rename", "platform"]]);
+    expect(calls).toEqual([["suspend"], ["add-member"], ["disband"], ["change-directory"], ["rename", "platform"]]);
   });
 
   it("asks the team's arrangement what a line of its crumb's ⋯ asks — a refused line, grey with why, asks nothing", () => {
@@ -483,17 +489,19 @@ describe("DeckBar", () => {
     render({ level: { ...TEAM, onShape: (ask) => asked.push(ask) } });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
     const open = () => act(() => present(byLabel("Team api actions"), "the team crumb's menu").click());
+    // By name: the team's other acts may grow and move the shape's lines.
+    const line = (label: string) => present(items().find((i) => i.textContent?.startsWith(label)), `the "${label}" line`);
     open();
     // The shape's lines stand apart from the team's acts, behind one rule.
     const separators = [...document.querySelectorAll("[role='separator']")];
     expect(separators).toHaveLength(1);
     expect(separators[0].nextElementSibling?.textContent).toBe("Even gridAlready an even grid");
-    for (const at of [5, 7]) {
-      expect(items()[at].getAttribute("aria-disabled")).toBe("true");
-      act(() => items()[at].click());
+    for (const label of ["Even grid", "Undo"]) {
+      expect(line(label).getAttribute("aria-disabled")).toBe("true");
+      act(() => line(label).click());
     }
     expect(asked).toEqual([]);
-    act(() => items()[6].click());
+    act(() => line("Focus").click());
     expect(asked).toEqual([{ intent: { kind: "leadOthers" }, asker: "crumb" }]);
     // Each line asks its own.
     render({
@@ -504,9 +512,9 @@ describe("DeckBar", () => {
       },
     });
     open();
-    act(() => items()[5].click());
+    act(() => line("Even grid").click());
     open();
-    act(() => items()[7].click());
+    act(() => line("Undo").click());
     expect(asked).toEqual([
       { intent: { kind: "leadOthers" }, asker: "crumb" },
       { intent: { kind: "evenGrid" }, asker: "crumb" },
@@ -525,11 +533,11 @@ describe("DeckBar", () => {
     expect(host.querySelector(".deck__team-name")?.textContent).toBe("web");
   });
 
-  it("renames, moves, archives and closes the workspace from its crumb's menu", () => {
+  it("renames, moves, archives and closes the project from its crumb's menu", () => {
     const calls: unknown[] = [];
     render({
-      workspace: {
-        ...WORKSPACE,
+      project: {
+        ...PROJECT,
         onRename: (name) => calls.push(["rename", name]),
         onMove: (to) => calls.push(["move", to]),
         onArchive: () => calls.push(["archive"]),
@@ -538,25 +546,25 @@ describe("DeckBar", () => {
       },
     });
     const items = () => [...document.querySelectorAll<HTMLButtonElement>("[role='menuitem']")];
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     expect(items().map((i) => i.textContent)).toEqual([
       "Rename",
       "Move up",
       "Move down",
-      "Workspace settings",
+      "Project settings",
       "Archive",
-      "Close workspace",
+      "Close project",
     ]);
     act(() => items()[2].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[3].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[4].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[5].click());
-    act(() => present(byLabel("Workspace Personal project actions"), "the element labelled \"Workspace Personal project actions\"").click());
+    act(() => present(byLabel("Project Personal project actions"), "the element labelled \"Project Personal project actions\"").click());
     act(() => items()[0].click());
-    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Workspace name']"), "the input[aria-label='Workspace name'] element");
+    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Project name']"), "the input[aria-label='Project name'] element");
     expect(input.value).toBe("Personal project");
     act(() => {
       present(present(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value"), "the value setter").set, "the value setter").call(input, " Work ");
@@ -568,24 +576,24 @@ describe("DeckBar", () => {
 
   it("opens the rename field when a mark's menu asked for it, and takes the ask back", () => {
     const onRenameAsked = vi.fn();
-    render({ workspace: { ...WORKSPACE, renameAsked: true, onRenameAsked } });
-    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Workspace name']"), "the rename field");
+    render({ project: { ...PROJECT, renameAsked: true, onRenameAsked } });
+    const input = present(host.querySelector<HTMLInputElement>("input[aria-label='Project name']"), "the rename field");
     expect(input.value).toBe("Personal project");
     expect(onRenameAsked).toHaveBeenCalledOnce();
   });
 
-  it("renames the workspace on a double-click at the cards, never inside a team", () => {
+  it("renames the project on a double-click at the cards, never inside a team", () => {
     // Inside a team the name is the way back, and a double-click would first
     // fire the click that leaves the team.
-    const renameField = () => host.querySelector("input[aria-label='Workspace name']");
+    const renameField = () => host.querySelector("input[aria-label='Project name']");
     const dblclick = () =>
       act(() => {
-        present(host.querySelector(".deck__ws-name"), "the .deck__ws-name element").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        present(host.querySelector(".deck__project-crumb-name"), "the .deck__project-crumb-name element").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       });
-    render({ level: { kind: "teams", onAddTeam: null }, workspace: { ...WORKSPACE, onUp: null } });
+    render({ level: { kind: "teams", onAddTeam: null }, project: { ...PROJECT, onUp: null } });
     dblclick();
     expect(renameField()).not.toBeNull();
-    render({ workspace: { ...WORKSPACE, view: { ...WORKSPACE.view, id: "ws-2" } } });
+    render({ project: { ...PROJECT, view: { ...PROJECT.view, id: "ws-2" } } });
     dblclick();
     expect(renameField()).toBeNull();
   });

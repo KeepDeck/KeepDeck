@@ -5,7 +5,7 @@
  * the role doors) — the page reads the deck and hands over these facts, and
  * decides nothing.
  */
-import { membersOf, type Workspace } from "../deck";
+import { membersOf, type Project } from "../deck";
 import type { TeamSeat } from "./roles";
 
 /** Why a member's role was not changed: the member or the one asking is
@@ -29,16 +29,16 @@ export function seatOf(pane: { team: { role: string; roleId: string | null } }):
   return { address: pane.team.role, roleId: pane.team.roleId };
 }
 
-/** The seats every pane on the deck holds, in every workspace — an archived
+/** The seats every pane on the deck holds, in every project — an archived
  * one's too, whose panes a restore brings back: the roles an agent may not
  * make again while their holders stand. */
-export function seatsOnDeck(workspaces: readonly Pick<Workspace, "panes">[]): TeamSeat[] {
-  return workspaces.flatMap((workspace) => workspace.panes.map(seatOf));
+export function seatsOnDeck(projects: readonly Pick<Project, "panes">[]): TeamSeat[] {
+  return projects.flatMap((project) => project.panes.map(seatOf));
 }
 
 /** The seats team `teamId` holds — but for `except`, a pane moving. */
-export function seatsOnTeam(workspace: Workspace, teamId: string, except?: string): TeamSeat[] {
-  return membersOf(workspace, teamId)
+export function seatsOnTeam(project: Project, teamId: string, except?: string): TeamSeat[] {
+  return membersOf(project, teamId)
     .filter((member) => member.id !== except)
     .map(seatOf);
 }

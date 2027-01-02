@@ -1,4 +1,4 @@
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import type { ProjectRef } from "../domain/projectInstance";
 import type { CaptureFile } from "./fileOpenManager";
 import { createPluginViews, type ViewRegistration } from "./pluginViews";
 import { historyStores } from "./historyStores";
@@ -7,7 +7,8 @@ import { projectPreviewOpen, projectPreviewRender } from "../ipc/filePreview";
 import { execRead, execRunOnce } from "../ipc/exec";
 import { pluginRpcRequest, pluginRpcStop } from "../ipc/rpc";
 import { pluginsSqliteQuery } from "../ipc/history";
-import { findWorkspaceByRef, workspaceDirectories } from "../domain/deck";
+import { findProjectByRef, paneExecutionCwd, projectDirectories, type Project } from "../domain/deck";
+import { projectAccess } from "../ipc/projectAccess";
 import {
   pluginsFsWriteAppend,
   pluginsFsWriteCopy,
@@ -17,13 +18,17 @@ import {
   pluginsFsWriteMkdir,
   pluginsFsWriteMove,
 } from "../ipc/pluginsFsWrite";
-import { pluginWorkspaceDir } from "../ipc/pluginWorkspaces";
-import { createPluginWorkspaceDirs } from "./pluginWorkspaceDirs";
+import { pluginProjectDir } from "../ipc/pluginProjects";
+import type { StartProject } from "../ipc/generated/lifecycle/StartProject";
+import { homeOf, placeOf, toProjectPlaces } from "./pluginSnapshots";
+import type { DeckStore } from "./deckStore";
+import { createPluginProjectDirs } from "./pluginProjectDirs";
 import { agentSummary } from "./agentSummary";
 import type { AgentFeature } from "../domain/agents";
 import { readText as clipboardReadText, writeText as clipboardWriteText } from "../ipc/clipboard";
 import {
   declaredAgentBins,
+  execCovers,
   mergeSectionValues,
   readManifest,
   satisfiesApiFloor,
@@ -33,7 +38,8 @@ import {
   type KeepDeckPlugin,
   type PluginCategory,
   type PluginManifest,
-  type WorkspaceRef as PluginWorkspaceRef,
+  type ProjectPlace,
+  type ProjectRef as PluginProjectRef,
   errorMessage,
   isJsonRecord,
 } from "@keepdeck/plugin-api";
@@ -105,7 +111,7 @@ import {
   subscribeSettings,
   updateSettings,
 } from "./settingsManager";
-import { makeGlobalKvStub, makeWorkspaceKv, type DeckAccess } from "./pluginKv";
+import { makeGlobalKvStub, makeProjectKv, type DeckAccess } from "./pluginKv";
 import { ensurePluginStylesheet } from "./pluginStylesheets";
 import {
   clearOverlayVisibility,
@@ -131,7 +137,7 @@ import {
  */
 
 export interface DeckUiAccess {
-  reveal(workspace: WorkspaceRef, registration: ViewRegistration): void;
+  reveal(project: ProjectRef, registration: ViewRegistration): void;
 }
 
 /** Where the built-in plugins come from: the app's own — from source in dev,
@@ -143,6 +149,24 @@ type BuiltinCandidate = PluginInstall & {
   source?: string;
 };
 export type BuiltinPlugins = () => Promise<BuiltinCandidate[]>;
+
+/** What a built-in plugin's views offer of the project: every directory to
+ * start the user's shell in, or only those its file reads are let into. A
+ * team's worktree with nobody in it is not one of these. Git lists the teams
+ * itself and is offered the folders. */
+function placesOf({ id, capabilities }: PluginManifest, project: Project, attached: StartProject | undefined): ProjectPlace[] | undefined {
+  if (execCovers(capabilities, "$SHELL")) return toProjectPlaces(project, attached);
+  if (id === "keepdeck.git") return toProjectPlaces(project, attached).filter((place) => placeOf(place.id)?.at.kind === "folder");
+  if (!capabilities.some((has) => has.kind === "fs" && has.scope === "project")) return undefined;
+  const readable = projectDirectories(project);
+  return toProjectPlaces(project, attached).filter(({ cwd }) => readable.has(cwd));
+}
+
+/** The plugin side's view of the deck: the storage port, and what is attached
+ * to each project now. */
+interface PluginDeckAccess extends DeckAccess {
+  roots: DeckStore["projectRoots"];
+}
 
 export function createPluginManager(
   appDownloads: DownloadManager,
@@ -160,20 +184,27 @@ export function createPluginManager(
   // ------------------------------------------------------------- deck access
 
   /** Late-bound deck accessors (see `DeckAccess`). Until the bridge wires them
-   * (first App render), workspace storage answers as an empty deck — plugins
+   * (first App render), project storage answers as an empty deck — plugins
    * only touch storage from interactions, which require a mounted App. */
-  let deckAccess: DeckAccess = {
-    workspaces: () => [],
+  let deckAccess: PluginDeckAccess = {
+    projects: () => [],
+    roots: () => new Map(),
     setPluginSlot: () => {},
   };
 
   const pluginViews = createPluginViews(
     pluginRegistries.views,
-    (instance) => deckAccess.workspaces().some((ws) => ws.instance === instance),
+    (instance) => deckAccess.projects().some((project) => project.instance === instance),
     (id, message) => loggerFor(id).error(message),
+    (pluginId, instance) => {
+      const plugin = pluginHost.getInstalled().find(({ manifest }) => manifest.id === pluginId);
+      if (plugin?.source !== "builtin") return undefined;
+      const project = deckAccess.projects().find((project) => project.instance === instance);
+      return project && placesOf(plugin.manifest, project, deckAccess.roots().get(project.id));
+    },
   );
 
-  function wireDeckAccess(access: DeckAccess): void {
+  function wireDeckAccess(access: PluginDeckAccess): void {
     deckAccess = access;
     refreshWatchRoots();
     pluginViews.removeStale();
@@ -181,16 +212,16 @@ export function createPluginManager(
 
   // The indirection keeps KV instances valid across re-wires.
   const liveDeckAccess: DeckAccess = {
-    workspaces: () => deckAccess.workspaces(),
-    setPluginSlot: (wsId, workspaceInstance, pluginId, value) =>
-      deckAccess.setPluginSlot(wsId, workspaceInstance, pluginId, value),
+    projects: () => deckAccess.projects(),
+    setPluginSlot: (projectId, projectInstance, pluginId, value) =>
+      deckAccess.setPluginSlot(projectId, projectInstance, pluginId, value),
   };
 
-  /** Plugins' private per-workspace directories, handed out against the
-   * live deck; they go with their workspace when the lifecycle forgets it. */
-  const workspaceDirs = createPluginWorkspaceDirs({
-    workspaces: () => liveDeckAccess.workspaces(),
-    create: pluginWorkspaceDir,
+  /** Plugins' private per-project directories, handed out against the
+   * live deck; they go with their project when the lifecycle forgets it. */
+  const projectDirs = createPluginProjectDirs({
+    projects: () => liveDeckAccess.projects(),
+    create: pluginProjectDir,
   });
 
   /** The deck's UI actions, late-bound like `DeckAccess` but a SEPARATE port:
@@ -203,18 +234,18 @@ export function createPluginManager(
     return () => { if (deckUi === ui) deckUi = null; };
   }
 
-  function canReveal(workspace: WorkspaceRef, registration: ViewRegistration): boolean {
-    const target = findWorkspaceByRef(deckAccess.workspaces(), workspace);
+  function canReveal(project: ProjectRef, registration: ViewRegistration): boolean {
+    const target = findProjectByRef(deckAccess.projects(), project);
     return !!target && !target.archived && pluginRegistries.views.list().includes(registration) &&
       !pluginViews.stateFor(registration, target.instance, pluginCrashes()).failed;
   }
 
-  function revealPluginView(workspace: WorkspaceRef, pluginId: string, viewId: string): boolean {
+  function revealPluginView(project: ProjectRef, pluginId: string, viewId: string): boolean {
     const registration = pluginRegistries.views.list().find(
       (c) => c.pluginId === pluginId && c.entry.id === viewId,
     );
-    if (!deckUi || !registration || !canReveal(workspace, registration)) return false;
-    deckUi.reveal({ id: workspace.id, instance: workspace.instance }, registration);
+    if (!deckUi || !registration || !canReveal(project, registration)) return false;
+    deckUi.reveal({ id: project.id, instance: project.instance }, registration);
     return true;
   }
 
@@ -239,13 +270,13 @@ export function createPluginManager(
     };
   }
 
-  const workspaceClosed = channel<{ workspace: PluginWorkspaceRef }>();
+  const projectClosed = channel<{ project: PluginProjectRef }>();
   /** The plugins' own processes. A terminal a plugin keeps goes with the
-   * workspace it was started in, whatever the plugin does, once the
-   * lifecycle forgets that workspace (`releasePluginTerminals`). */
+   * project it was started in, whatever the plugin does, once the
+   * lifecycle forgets that project (`releasePluginTerminals`). */
   const pluginSessions = createPluginSessions({ ...launches, open: openSession }, pluginViews.releaseTerminal);
   const paneSelected = channel<{
-    workspace: PluginWorkspaceRef;
+    project: PluginProjectRef;
     paneId: string | null;
   }>();
   const deckChanged = channel<void>();
@@ -253,12 +284,12 @@ export function createPluginManager(
   /** Fired by the app-owned deck bridge — not exported to
    * plugins; they subscribe through their context, which tracks disposal. */
   const pluginDeckEvents = {
-    emitWorkspaceClosed: (e: { workspace: PluginWorkspaceRef }) => {
+    emitProjectClosed: (e: { project: PluginProjectRef }) => {
       pluginViews.removeStale();
-      workspaceClosed.emit(e);
+      projectClosed.emit(e);
     },
     emitPaneSelected: (e: {
-      workspace: PluginWorkspaceRef;
+      project: PluginProjectRef;
       paneId: string | null;
     }) => paneSelected.emit(e),
     emitDeckChanged: () => {
@@ -281,44 +312,75 @@ export function createPluginManager(
     };
   }
 
-  /** The folders a `workspace`-scoped `fs` call may reach: every open
-   * workspace's cwd plus the folders its panes RUN in — the live "workspace
-   * folder and its panes' worktrees" the capability's scope names, through
-   * the deck's one directory projection, read fresh per call so a
-   * just-opened workspace is reachable at once. A team with nobody on it
-   * contributes nothing: no pane runs there, so no plugin reaches there.
-   * `everywhere` needs none (the Rust side skips containment). */
-  function fsRoots(scope: FsScope): string[] {
-    if (scope === "everywhere") return [];
-    const roots = new Set<string>();
-    for (const ws of liveDeckAccess.workspaces()) {
-      if (!ws.cwd) continue;
-      for (const dir of workspaceDirectories(ws)) roots.add(dir);
-    }
-    return [...roots];
+  // Send facts only. Rust intersects the folders with live assignments
+  // and binds a reply or subscription to the owners present at admission.
+  // An external plugin knows a project by one folder: one more in the project
+  // gives it no right to read that one too. The built-in file browser reads
+  // each of them.
+  function collectProjects() {
+    const facts = (folders: (project: Project) => string[]) => liveDeckAccess.projects().map((project) => ({
+      id: project.id, instance: project.instance, folders: folders(project),
+      panes: Object.fromEntries(project.panes.map((pane) => [pane.id, paneExecutionCwd(project, pane)])),
+    }));
+    return {
+      project: facts((project) => {
+        const home = homeOf(project);
+        return home === undefined ? [] : [home];
+      }),
+      folders: facts((project) => project.folders.map(({ path }) => path)),
+    };
   }
 
-  const watchProjectDir = makeWatchFanout(
-    {
-      label: "fs",
-      subscribe: onProjectFsChange,
-      start: projectFsWatch,
-      stop: projectFsUnwatch,
-    },
-    fsRoots,
-  );
+  let projects = collectProjects();
 
-  const watchProjectGit = makeWatchFanout(
-    {
-      label: "git",
-      subscribe: onProjectGitChange,
-      start: projectGitWatch,
-      stop: projectGitUnwatch,
-    },
-    fsRoots,
-  );
+  async function captureProject(path: string, scope: FsScope, document = false) {
+    if (scope === "everywhere") return { roots: [] };
+    const original = await projectAccess(path, projects[scope], document);
+    return {
+      roots: Object.keys(original.grants),
+      async check() {
+        // A newer page snapshot can arrive while the host is checking.
+        let sent;
+        do {
+          sent = projects;
+          await projectAccess(path, sent[scope], document, original);
+        } while (sent !== projects);
+      },
+    };
+  }
+
+  async function readProject<T>(
+    path: string, scope: FsScope, read: (roots: string[], everywhere: boolean) => Promise<T>,
+    document = false,
+  ): Promise<T> {
+    const access = await captureProject(path, scope, document);
+    try {
+      return await read(access.roots, scope === "everywhere");
+    } finally {
+      await access.check?.();
+    }
+  }
+
+  const watchProjectDir = makeWatchFanout({
+    label: "fs",
+    capture: captureProject,
+    subscribe: onProjectFsChange,
+    start: projectFsWatch,
+    stop: projectFsUnwatch,
+  });
+
+  const watchProjectGit = makeWatchFanout({
+    label: "git",
+    capture: captureProject,
+    subscribe: onProjectGitChange,
+    start: projectGitWatch,
+    stop: projectGitUnwatch,
+  });
 
   function refreshWatchRoots(): void {
+    const next = collectProjects();
+    if (JSON.stringify(projects) === JSON.stringify(next)) return;
+    projects = next;
     watchProjectDir.rootsChanged();
     watchProjectGit.rootsChanged();
   }
@@ -389,10 +451,10 @@ export function createPluginManager(
     fs: {
       previewScope(path, source) {
         const scope = files?.capture(path);
-        if (!scope?.target || (source && (scope.target.workspace !== source.id || scope.target.instance !== source.instance))) {
+        if (!scope?.target || (source && (scope.target.project !== source.id || scope.target.instance !== source.instance))) {
           return null;
         }
-        // Only a tree gesture supplies its workspace. Terminal probes and
+        // Only a tree gesture supplies its project. Terminal probes and
         // subsequent document reads belong to the click already in flight.
         if (source && scope.current()) files?.selected();
         return { current: scope.current, subscribe: scope.subscribe };
@@ -414,52 +476,36 @@ export function createPluginManager(
         };
       },
       readImage: (documentPath, source) =>
-        projectFsReadImage(documentPath, source, fsRoots("workspace")),
+        readProject(documentPath, "folders", (roots) => projectFsReadImage(documentPath, source, roots), true),
       readDir: (path, scope) =>
-        projectFsReadDir(path, fsRoots(scope), scope === "everywhere"),
+        readProject(path, scope, (roots, everywhere) => projectFsReadDir(path, roots, everywhere)),
       readFile: (path, scope, opts) =>
-        projectFsReadFile(
-          path,
-          fsRoots(scope),
-          scope === "everywhere",
-          opts?.maxBytes,
-          opts?.offset,
-          opts?.inflate,
-        ),
+        readProject(path, scope, (roots, everywhere) =>
+          projectFsReadFile(path, roots, everywhere, opts?.maxBytes, opts?.offset, opts?.inflate)),
       watch: (path, scope, onChange) => watchProjectDir(path, scope, onChange),
     },
     git: {
       status: (repo, scope) =>
-        projectGitStatus(repo, fsRoots(scope), scope === "everywhere"),
+        readProject(repo, scope, (roots, everywhere) => projectGitStatus(repo, roots, everywhere)),
       diffFile: (repo, file, scope, opts) =>
-        projectGitDiffFile(repo, fsRoots(scope), scope === "everywhere", {
-          file,
-          staged: opts?.staged ?? false,
-          from: opts?.from,
-          to: opts?.to,
-          origPath: opts?.origPath,
-        }),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitDiffFile(repo, roots, everywhere, {
+            file,
+            staged: opts?.staged ?? false,
+            from: opts?.from,
+            to: opts?.to,
+            origPath: opts?.origPath,
+          })),
       fileAt: (repo, file, rev, scope) =>
-        projectGitFileAt(repo, fsRoots(scope), scope === "everywhere", file, rev),
+        readProject(repo, scope, (roots, everywhere) => projectGitFileAt(repo, roots, everywhere, file, rev)),
       history: (repo, scope, opts) =>
-        projectGitHistory(
-          repo,
-          fsRoots(scope),
-          scope === "everywhere",
-          opts?.base,
-          opts?.limit,
-          opts?.rev,
-        ),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitHistory(repo, roots, everywhere, opts?.base, opts?.limit, opts?.rev)),
       branches: (repo, scope) =>
-        projectGitBranches(repo, fsRoots(scope), scope === "everywhere"),
+        readProject(repo, scope, (roots, everywhere) => projectGitBranches(repo, roots, everywhere)),
       changedFiles: (repo, from, to, scope) =>
-        projectGitChangedFiles(
-          repo,
-          fsRoots(scope),
-          scope === "everywhere",
-          from,
-          to,
-        ),
+        readProject(repo, scope, (roots, everywhere) =>
+          projectGitChangedFiles(repo, roots, everywhere, from, to)),
       watch: (repo, scope, onChange) => watchProjectGit(repo, scope, onChange),
     },
   };
@@ -467,8 +513,8 @@ export function createPluginManager(
   const pluginHost = new PluginHost(
     {
       storage: (pluginId) => ({
-        workspace: (workspace) =>
-          makeWorkspaceKv(liveDeckAccess, pluginId, workspace),
+        project: (project) =>
+          makeProjectKv(liveDeckAccess, pluginId, project),
         global: makeGlobalKvStub((m) => loggerFor(pluginId).warn(m)),
       }),
       settings: (pluginId) => ({
@@ -489,7 +535,7 @@ export function createPluginManager(
         },
       }),
       events: {
-        onWorkspaceClosed: (cb) => workspaceClosed.on(cb),
+        onProjectClosed: (cb) => projectClosed.on(cb),
         onPaneSelected: (cb) => paneSelected.on(cb),
         onDeckChanged: (cb) => deckChanged.on(cb),
       },
@@ -504,7 +550,7 @@ export function createPluginManager(
           log: loggerFor(manifest.id),
           permissions: permissionsOf(manifest.id),
         }),
-      workspaces: (pluginId) => workspaceDirs.forPlugin(pluginId),
+      projects: (pluginId) => projectDirs.forPlugin(pluginId),
       commands: (manifest) =>
         createPluginCommandsPort(
           manifest,
@@ -567,7 +613,7 @@ export function createPluginManager(
               ...composed,
               source: pluginNotificationSource(
                 composed.source.pluginId,
-                delivery.workspace,
+                delivery.project,
                 composed.source.viewId,
               ),
             });
@@ -1001,7 +1047,7 @@ export function createPluginManager(
     return [...accepted.values()].filter((install) => install !== null);
   }
 
-  /** Dev: every `plugins/<dir>/manifest.json` in the workspace, entries loaded
+  /** Dev: every `plugins/<dir>/manifest.json` in the project, entries loaded
    * from source through Vite. Both globs are dev-only dead code in the built
    * bundle (`bootstrapPlugins` never reaches them there). */
   function discoverDevPlugins(): BuiltinCandidate[] {
@@ -1130,11 +1176,11 @@ export function createPluginManager(
     revealPluginView,
     canReveal,
     pluginDeckEvents,
-    /** Let go of every terminal a plugin kept in a workspace the lifecycle
+    /** Let go of every terminal a plugin kept in a project the lifecycle
      * forgot — the plugins' owner of the machine's commands carries it. */
-    releasePluginTerminals: pluginSessions.releaseWorkspace,
+    releasePluginTerminals: pluginSessions.releaseProject,
     /** Whose terminal a session is, for naming it — the plugin and the
-     * workspace it was started in. */
+     * project it was started in. */
     pluginTerminalOwner: pluginSessions.ownerOf,
     pluginHost,
     externalPluginInfo,

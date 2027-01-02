@@ -16,7 +16,7 @@ import type {
   PluginSessionHandle,
   SettingsSectionContribution,
   TopBarActionContribution,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import { API_VERSION, createSessionStore, declaredKeys, mergeSectionValues } from "@keepdeck/plugin-api";
 import { speechTranscript } from "@keepdeck/plugin-api/testing";
@@ -55,17 +55,17 @@ export interface FakeHost {
   overlayVisibility: [string, boolean][];
   /** Storage backing, so a test can inspect what a plugin persisted. */
   globalStore: Map<string, unknown>;
-  workspaceStore: Map<string, unknown>;
+  projectStore: Map<string, unknown>;
   /** Fire a host-side event/settings change into whatever the plugin subscribed. */
   fire: {
-    workspaceClosed(e: { workspace: WorkspaceRef }): void;
-    paneSelected(e: { workspace: WorkspaceRef; paneId: string | null }): void;
+    projectClosed(e: { project: ProjectRef }): void;
+    paneSelected(e: { project: ProjectRef; paneId: string | null }): void;
     deckChanged(): void;
     settingsChanged(values: Record<string, unknown>): void;
   };
   /** How many times each subscription was disposed on the host side. */
   unsubscribes: Record<
-    "workspaceClosed" | "paneSelected" | "deckChanged" | "settingsChanged",
+    "projectClosed" | "paneSelected" | "deckChanged" | "settingsChanged",
     number
   >;
   /** Live sessions the plugin spawned, in spawn order. */
@@ -143,11 +143,11 @@ export function createFakeHost(
   const commandResults = new Map<string, CommandResult>();
   const overlayVisibility: [string, boolean][] = [];
   const globalStore = new Map<string, unknown>();
-  const workspaceStore = new Map<string, unknown>();
+  const projectStore = new Map<string, unknown>();
   const logs = { info: [] as string[], warn: [] as string[], error: [] as string[] };
   const sessions: FakeSession[] = [];
   const unsubscribes = {
-    workspaceClosed: 0,
+    projectClosed: 0,
     paneSelected: 0,
     deckChanged: 0,
     settingsChanged: 0,
@@ -155,11 +155,11 @@ export function createFakeHost(
 
   // Listener sets a test fires into. At most one per channel is expected (the
   // guest fans out locally), but sets keep the fake honest if that changes.
-  const workspaceClosedCbs = new Set<
-    (e: { workspace: WorkspaceRef }) => void
+  const projectClosedCbs = new Set<
+    (e: { project: ProjectRef }) => void
   >();
   const paneSelectedCbs = new Set<
-    (e: { workspace: WorkspaceRef; paneId: string | null }) => void
+    (e: { project: ProjectRef; paneId: string | null }) => void
   >();
   const deckChangedCbs = new Set<() => void>();
   const settingsCbs = new Set<(v: Record<string, unknown>) => void>();
@@ -238,29 +238,29 @@ export function createFakeHost(
         })),
     },
     resources: { path: async () => null },
-    workspaces: {
+    projects: {
       // A path, never a directory: the fake host writes nothing.
-      dir: async (workspace) => `/fake-home/plugin-workspaces/${ctxManifest.id}/${workspace.id}`,
+      dir: async (project) => `/fake-home/plugin-projects/${ctxManifest.id}/${project.id}`,
     },
     storage: {
-      workspace: (workspace) => ({
+      project: (project) => ({
         get: async <T>(
           key: string,
           accepts: (value: unknown) => value is T,
         ) => {
-          const value = workspaceStore.get(
-            `${workspace.id}:${workspace.instance}::${key}`,
+          const value = projectStore.get(
+            `${project.id}:${project.instance}::${key}`,
           );
           return accepts(value) ? value : undefined;
         },
         set: async (key, value) =>
-          void workspaceStore.set(
-            `${workspace.id}:${workspace.instance}::${key}`,
+          void projectStore.set(
+            `${project.id}:${project.instance}::${key}`,
             value,
           ),
         delete: async (key) =>
-          void workspaceStore.delete(
-            `${workspace.id}:${workspace.instance}::${key}`,
+          void projectStore.delete(
+            `${project.id}:${project.instance}::${key}`,
           ),
       }),
       global: {
@@ -276,12 +276,12 @@ export function createFakeHost(
       },
     },
     events: {
-      onWorkspaceClosed: (cb) => {
-        workspaceClosedCbs.add(cb);
+      onProjectClosed: (cb) => {
+        projectClosedCbs.add(cb);
         return {
           dispose() {
-            workspaceClosedCbs.delete(cb);
-            unsubscribes.workspaceClosed += 1;
+            projectClosedCbs.delete(cb);
+            unsubscribes.projectClosed += 1;
           },
         };
       },
@@ -426,9 +426,9 @@ export function createFakeHost(
     commandResults,
     overlayVisibility,
     globalStore,
-    workspaceStore,
+    projectStore,
     fire: {
-      workspaceClosed: (e) => workspaceClosedCbs.forEach((cb) => cb(e)),
+      projectClosed: (e) => projectClosedCbs.forEach((cb) => cb(e)),
       paneSelected: (e) => paneSelectedCbs.forEach((cb) => cb(e)),
       deckChanged: () => deckChangedCbs.forEach((cb) => cb()),
       // Through the same merge as `read`, and over the SAME bag: the host

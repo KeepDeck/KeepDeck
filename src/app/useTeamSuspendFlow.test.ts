@@ -2,11 +2,11 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Pane, Workspace } from "../domain/deck";
+import type { Pane, Project } from "../domain/deck";
 import { teamActsIn } from "../domain/deck/reducer.testSupport";
 import type { MemberAnswer, SuspendResult } from "../domain/lifecycle";
 import type { PaneActivity } from "../domain/status";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { useTeamSuspendFlow, type TeamSuspendFlow } from "./useTeamSuspendFlow";
 
 const member = (id: string, teamId: string, over: Partial<Pane> = {}): Pane => ({
@@ -17,12 +17,12 @@ const member = (id: string, teamId: string, over: Partial<Pane> = {}): Pane => (
 });
 
 /** Team "api" of three — two running, one parked — beside team "web". */
-const deckOf = (panes?: Pane[]): Workspace[] => [
+const deckOf = (panes?: Pane[]): Project[] => [
   {
     id: "ws-1",
     instance: INSTANCE,
     name: "Web",
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     teams: [
       { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } },
@@ -36,31 +36,31 @@ const deckOf = (panes?: Pane[]): Workspace[] => [
     ],
   },
 ];
-const INSTANCE = createWorkspaceInstance();
+const INSTANCE = createProjectInstance();
 
 describe("useTeamSuspendFlow", () => {
   let root: Root;
   let flow: TeamSuspendFlow;
-  let deck: Workspace[];
+  let deck: Project[];
   let activities: Map<string, PaneActivity>;
   /** Panes a suspend is still reaping — read by the decision at the call. */
   let reaping: Set<string>;
   const suspendTeam =
-    vi.fn<(wsId: string, teamId: string, named: readonly string[]) => Promise<MemberAnswer<SuspendResult>[]>>();
+    vi.fn<(projectId: string, teamId: string, named: readonly string[]) => Promise<MemberAnswer<SuspendResult>[]>>();
   const onRefused = vi.fn<(message: string) => void>();
 
-  function Probe({ workspaces }: { workspaces: Workspace[] }) {
+  function Probe({ projects }: { projects: Project[] }) {
     flow = useTeamSuspendFlow({
-      workspaces,
+      projects,
       agents: [],
       activities,
-      teamActs: teamActsIn(workspaces, { suspending: (paneId) => reaping.has(paneId) }),
+      teamActs: teamActsIn(projects, { suspending: (paneId) => reaping.has(paneId) }),
       suspendTeam,
       onRefused,
     });
     return null;
   }
-  const render = () => act(() => root.render(createElement(Probe, { workspaces: deck })));
+  const render = () => act(() => root.render(createElement(Probe, { projects: deck })));
 
   beforeEach(() => {
     suspendTeam.mockReset().mockResolvedValue([]);
@@ -86,7 +86,7 @@ describe("useTeamSuspendFlow", () => {
   it("keeps the first target across same-tick and later requests for a namesake", async () => {
     deck.push({
       ...deckOf([member("x", "team-1"), member("y", "team-1")])[0],
-      id: "ws-2", instance: createWorkspaceInstance(), name: "Mobile",
+      id: "ws-2", instance: createProjectInstance(), name: "Mobile",
     });
     render();
     act(() => {
@@ -215,7 +215,7 @@ describe("useTeamSuspendFlow", () => {
     expect(flow.confirming).toBeNull();
   });
 
-  it("opens nothing for a team with nobody to stop, or a workspace that is not there", () => {
+  it("opens nothing for a team with nobody to stop, or a project that is not there", () => {
     deck = deckOf([member("c", "team-1", { idle: { reason: "parked" } })]);
     render();
     act(() => flow.request("ws-1", "team-1"));

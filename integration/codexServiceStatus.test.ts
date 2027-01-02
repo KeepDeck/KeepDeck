@@ -7,7 +7,7 @@ import { createDeckStore } from "../src/app/deckStore";
 import { initActivityNotifications } from "../src/app/notificationProducers";
 import { createPaneAttribution } from "../src/app/paneAttribution";
 import { seatOnRoot } from "../src/domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import { createProjectInstance } from "../src/domain/projectInstance";
 import type { BridgeReport } from "../src/ipc/bridgeReport";
 import type { TerminalFact } from "../src/ipc/generated/terminal/TerminalFact";
 import { onAgentStatus } from "../src/ipc/status";
@@ -32,8 +32,8 @@ function launch() {
   const session = (id: string) => ({ id, boundAt: "2026-12-29T00:00:00Z" });
   const deck = createDeckStore();
   const actions = createDeckActions(deck);
-  actions.createWorkspace(seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "Alpha", cwd: "/repo", worktreeBaseDir: null,
+  actions.createProject(seatOnRoot({
+    id: "ws", instance: createProjectInstance(), name: "Alpha", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "codex", session: session("main") }],
   }));
   const status = {
@@ -44,7 +44,7 @@ function launch() {
   const tracker = createAgentStatusTracker();
   const mail = vi.fn();
   const attribution = createPaneAttribution({
-    workspaces: () => deck.getSnapshot().workspaces, slot, reports: () => true, swapSources: () => [],
+    projects: () => deck.getSnapshot().projects, slot, reports: () => true, swapSources: () => [],
   });
   attribution.recordBinding("p", "42");
   createAgentStatusChannel(deck, {
@@ -60,7 +60,7 @@ function launch() {
   { subscribe(fn) { tell = fn; return () => {}; } });
   notify.mockClear();
   initActivityNotifications(tracker, () => ({
-    workspaces: deck.getSnapshot().workspaces,
+    projects: deck.getSnapshot().projects,
     agents: [{ id: "codex", label: "Codex", command: "codex", features: [], installed: true, path: null }],
   }));
   return {

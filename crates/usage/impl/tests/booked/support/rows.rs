@@ -6,7 +6,7 @@
 use keepdeck_usage::domain::bucket::{Bucket, Slot};
 use keepdeck_usage::domain::ledger::Session;
 use keepdeck_usage::domain::snapshot::Snapshot;
-use keepdeck_usage::model::TokenCounts;
+use keepdeck_usage::model::{Place as PlaceNow, TokenCounts};
 use keepdeck_usage::pricing::{CostBasis, Usage};
 use keepdeck_usage_0_38_9::{pricing as older, LedgerRow, Place};
 use rusqlite::Connection;
@@ -22,7 +22,7 @@ pub fn rows(snapshot: &Snapshot) -> Vec<LedgerRow> {
 
 fn row(session: &Session, slot: &Slot, bucket: &Bucket, snapshot: &Snapshot) -> LedgerRow {
     let priced = snapshot.contents.journal.price(Usage { model: &slot.model, mode: &slot.mode, tier: slot.tier, at: slot.start(), tokens: &bucket.tokens });
-    let place: Place = as_then(&bucket.place);
+    let place: Place = as_then_place(&bucket.place);
     LedgerRow {
         event_id: format!("{} {} {} {} {} {}", session.agent, session.id, slot.quarter, slot.model, slot.mode, slot.tier),
         // Its latest instant, which lies inside the quarter hour: every sum
@@ -52,6 +52,26 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, snapshot: &Snapshot) -> 
         count: u32::try_from(bucket.count).unwrap_or(u32::MAX),
         calls: u32::try_from(bucket.calls).unwrap_or(0),
     }
+}
+
+/// The keys of a place, as we name them and as 0.38.9 does.
+const RENAMED: [(&str, &str); 3] = [("projectId", "workspaceId"), ("projectName", "workspaceName"), ("projectCwd", "workspaceCwd")];
+
+/// A place as 0.38.9 stored it, under our keys: nothing else of the text
+/// changes.
+pub fn as_now_text(row: &str) -> String {
+    RENAMED.iter().fold(row.to_string(), |row, (now, then)| row.replace(&format!("\"{then}\":"), &format!("\"{now}\":")))
+}
+
+/// A place as 0.38.9 names it: by workspace what is now a project.
+pub fn as_then_place(place: &PlaceNow) -> Place {
+    let mut held = serde_json::to_value(place).expect("it is JSON in the store");
+    let keys = held.as_object_mut().expect("a place is an object");
+    for (now, then) in RENAMED {
+        let value = keys.remove(now).expect("every place has it");
+        keys.insert(then.into(), value);
+    }
+    serde_json::from_value(held).expect("0.38.9 reads what the store holds")
 }
 
 /// What a store holds, as 0.38.9 reads it there.

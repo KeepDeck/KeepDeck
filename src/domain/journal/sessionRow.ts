@@ -30,7 +30,7 @@ interface SessionRowBase {
   handle: SessionHandle;
 }
 
-/** A journal-BOUND row — the workspace's own record, joined with the
+/** A journal-BOUND row — the project's own record, joined with the
  * index. Its source-locked fields: the pane's owned worktree branch may
  * honestly be unset (not recorded); liveness is always KNOWN (live or
  * closed — KeepDeck itself bound it); a content-search snippet never

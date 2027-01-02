@@ -59,7 +59,7 @@ impl Authority for Owner {
     type Grant = Grant;
     type Guard<'a> = MutexGuard<'a, Access>;
 
-    fn storage_workspace_visible(&self, _: &Self::Guard<'_>, _: &str) -> bool {
+    fn storage_project_visible(&self, _: &Self::Guard<'_>, _: &str) -> bool {
         true
     }
 
@@ -175,7 +175,7 @@ impl Owner {
 fn target() -> Target {
     Target {
         resource: Resource {
-            workspace: "workspace".into(),
+            project: "workspace".into(),
             instance: "instance-a".into(),
             source: Source::Git {
                 repository: "repo".into(),
@@ -230,7 +230,26 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v21(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE review_counters RENAME COLUMN project TO workspace;
+         ALTER TABLE public_reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE review_inputs RENAME COLUMN project TO workspace;
+         ALTER TABLE review_pairs RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_threads RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_departures RENAME COLUMN project TO workspace;
+         ALTER TABLE project_usage RENAME TO workspace_usage;
+         ALTER TABLE workspace_usage RENAME COLUMN project TO workspace;
+         ALTER TABLE storage_policy RENAME COLUMN project_mib TO workspace_mib;
+         PRAGMA user_version=21;",
+    )
+    .unwrap();
+}
+
 fn restore_v20(db: &Connection) {
+    restore_v21(db);
     db.execute_batch(
         "ALTER TABLE notice_batches DROP COLUMN thread;
          PRAGMA user_version=20;",
@@ -423,7 +442,7 @@ fn private_pages_survive_migration_and_publication_but_not_revocation() {
 }
 
 #[test]
-fn old_revisions_and_retries_survive_a_new_workspace_instance() {
+fn old_revisions_and_retries_survive_a_new_project_instance() {
     let home = tempdir().unwrap();
     let path = home.path().join("discussions.sqlite");
     let owner = Owner::default();
@@ -520,7 +539,7 @@ fn a_new_assignment_at_the_same_address_cannot_read_edit_append_or_discover_by_r
 }
 
 #[test]
-fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review() {
+fn another_project_checkout_generation_or_presentation_cannot_reuse_a_review() {
     let home = tempdir().unwrap();
     let owner = Owner::default();
     let mut store = Store::open(&home.path().join("db"), owner.clone()).unwrap();
@@ -537,8 +556,8 @@ fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review()
             Subject::User,
             on(&base, create(None, "k", "private")),
         ));
-        let mut workspace = base.clone();
-        workspace.resource.workspace = "other".into();
+        let mut project = base.clone();
+        project.resource.project = "other".into();
         let mut resource = base.clone();
         match &mut resource.resource.source {
             Source::Git { worktree, .. } => *worktree = "another".into(),
@@ -550,7 +569,7 @@ fn another_workspace_checkout_generation_or_presentation_cannot_reuse_a_review()
             Presentation::Artifact { version } => *version = 2,
             Presentation::Unavailable => unreachable!(),
         }
-        for other in [workspace, resource, presented] {
+        for other in [project, resource, presented] {
             let mut run = |request| owner.run(&mut store, Subject::User, on(&other, request));
             assert_eq!(run(read(&a.message, None)), Err(Failure::Missing));
             assert_eq!(
@@ -638,13 +657,13 @@ fn a_read_grant_cannot_be_substituted_and_a_late_revocation_hides_a_private_read
 }
 
 #[test]
-fn only_lifecycle_can_forget_a_workspace_and_cleanup_survives_retries_and_restart() {
+fn only_lifecycle_can_forget_a_project_and_cleanup_survives_retries_and_restart() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut elsewhere = target();
-    elsewhere.resource.workspace = "other".into();
+    elsewhere.resource.project = "other".into();
     let add = on(&target(), create(None, "k", "private"));
     let other = draft(owner.run(
         &mut store,
@@ -659,8 +678,8 @@ fn only_lifecycle_can_forget_a_workspace_and_cleanup_survives_retries_and_restar
             on(&target(), edit(&a.message, 1, "e", "edited")),
         )
         .unwrap();
-    let forget = Operation::ForgetWorkspace {
-        workspace: target().resource.workspace,
+    let forget = Operation::ForgetProject {
+        project: target().resource.project,
     };
     assert_eq!(
         owner.run(&mut store, Subject::User, forget.clone()),

@@ -74,9 +74,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
 
   it("ends an agent's launch plan when the machine retires it, and answers the retire", async () => {
     const d = await open();
-    const { ws, paneId } = await d.agentUp();
+    const { project, paneId } = await d.agentUp();
     expect(d.runtime.orchestrator.getView().specs[paneId]).toBeDefined();
-    await d.runtime.orchestrator.suspend(ws.id, paneId);
+    await d.runtime.orchestrator.suspend(project.id, paneId);
     await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled());
     expect(d.runtime.orchestrator.getView().specs[paneId]).toBeUndefined();
     expect(answersTo(commandId(host(), "retire"))).toHaveLength(1);
@@ -89,9 +89,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
 
     it("releases a restarted pane's terminal once its process has stopped, before the next one opens", async () => {
       const d = await open();
-      const { ws, paneId } = await d.agentUp();
+      const { project, paneId } = await d.agentUp();
       await d.restartReady(paneId);
-      expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+      expect((await d.runtime.orchestrator.restart(project.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("restarted", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
       const [old, next] = opens(host(), paneId);
       await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
@@ -103,14 +103,14 @@ describe("the runtime and the lifecycle machine, on the host", () => {
 
     it("releases a suspended pane's terminal once its process has stopped, and its resume opens a new one", async () => {
       const d = await open();
-      const { ws, paneId } = await d.agentUp();
-      expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+      const { project, paneId } = await d.agentUp();
+      expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
       const [old] = opens(host(), paneId);
       await host().until("its terminal is released", () => released(host(), old.session)?.answer !== undefined);
       expect(released(host(), old.session)?.answer).toBe(releasedFor(old.mode));
       expect(exitOn(host(), old.channel)).toBeLessThan(released(host(), old.session)?.at ?? -1);
-      expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toMatchObject({ kind: "resuming" });
+      expect(await d.runtime.orchestrator.resume(project.id, paneId)).toMatchObject({ kind: "resuming" });
       await host().until("resumed", () => opens(host(), paneId).length === 2 && d.slot(paneId) === "live", 15_000);
       expect(released(host(), old.session)?.at).toBeLessThan(opens(host(), paneId)[1].at);
     });
@@ -130,9 +130,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
 
     it("releases the terminal of a fork's agent that never took up the conversation, once the fork is taken back", async () => {
       const d = await open();
-      const { ws, paneId, session } = await d.agentUp();
+      const { project, paneId, session } = await d.agentUp();
       d.stub.rejectForks = true;
-      const forked = await d.runtime.orchestrator.forkSession(ws.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId, asker: "agent" });
+      const forked = await d.runtime.orchestrator.forkSession(project.id, { agent: "stub", sessionId: session, cwd: host().work }, { role: "impl-1", team: d.pane(paneId).team.teamId, asker: "agent" });
       if (forked.kind !== "accepted") throw new Error(`no fork: ${JSON.stringify(forked)}`);
       const fork = forked.minted.panes[0];
       if (!fork) throw new Error("the fork minted no pane");
@@ -147,10 +147,9 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     });
   });
 
-  it("asks the machine to move a member whose folder is gone onto the root's team, writing nothing itself", async () => {
+  it("asks the machine for a fresh conversation in the team's current folder, writing nothing itself", async () => {
     let d = await open();
-    const { ws } = await d.agentUp();
-    const root = d.workspace().teams?.[0]?.id;
+    const { project } = await d.agentUp();
     const folder = join(host().work, "service");
     mkdirSync(folder);
     const paneId = await d.addAgent({ role: "lead", site: { kind: "existing", cwd: folder } });
@@ -162,26 +161,25 @@ describe("the runtime and the lifecycle machine, on the host", () => {
     d = deck = await startDeck(host());
     await d.resumeParked(paneId);
     await host().until("its folder is gone, on its card", () => d.runtime.orchestrator.getView().blocked[paneId] === folder && d.decided(), 15_000);
-    const own = d.pane(paneId).team.teamId;
-    const before = d.runtime.deckStore.getSnapshot().workspaces;
+    const own = d.pane(paneId).team;
+    mkdirSync(folder);
+    const before = d.runtime.deckStore.getSnapshot().projects;
     const mark = d.intents().length;
-    const fresh = d.runtime.orchestrator.startFresh(ws.id, paneId, "reviewer");
+    const fresh = d.runtime.orchestrator.startFresh(project.id, paneId);
     // Nothing of the page's own: the deck moves by the machine's commands.
-    expect(d.runtime.deckStore.getSnapshot().workspaces).toBe(before);
-    await host().until("asked of the machine", () => d.intents().some((intent) => intent.kind === "relocate"));
-    expect(d.intents().find((intent) => intent.kind === "relocate")).toMatchObject({ workspace: ws.id, pane: paneId, root });
-    await host().until("on the root's team, and up there", () => d.pane(paneId).team.teamId === root && d.slot(paneId) === "live", 15_000);
+    expect(d.runtime.deckStore.getSnapshot().projects).toBe(before);
+    await host().until("asked of the machine", () => d.intents().some((intent) => intent.kind === "startFresh"));
+    expect(d.intents().find((intent) => intent.kind === "startFresh")).toMatchObject({ project: project.id, pane: paneId });
+    await host().until("up again", () => d.slot(paneId) === "live", 15_000);
     // Up by that one ask, answered: nothing asked it back besides.
     expect(await fresh).toMatchObject({ kind: "accepted" });
-    expect(d.intents().slice(mark).filter((intent) => intent.kind === "wake")).toEqual([]);
+    expect(d.intents().slice(mark).filter((intent) => intent.kind === "wake" || intent.kind === "relocate")).toEqual([]);
     const launches = d.launches(paneId);
-    // A new conversation, in the workspace's folder; its card says nothing
-    // of the folder any more. The team whose folder went keeps its card.
-    expect(launches[launches.length - 1]?.cwd).toBe(host().work);
+    expect(launches[launches.length - 1]?.cwd).toBe(folder);
     expect(launches[launches.length - 1]?.args).not.toContain("--resume");
     expect(d.pane(paneId).session?.id).not.toBe(session);
     expect(d.runtime.orchestrator.getView().blocked[paneId]).toBeUndefined();
-    expect(d.workspace().teams?.map((team) => team.id)).toContain(own);
+    expect(d.pane(paneId).team).toEqual(own);
   });
 });
 

@@ -1,9 +1,9 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, paneTerminals, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, paneTerminals, resetCoreCommandTestState, setup, project } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
 import { intentOutcomeText } from "../../presentation/lifecycleWords";
-import { workspaceArchivedMessage } from "./targets";
+import { projectArchivedMessage } from "./targets";
 
 beforeEach(() => {
   resetCoreCommandTestState();
@@ -11,7 +11,7 @@ beforeEach(() => {
 
 describe("agent.focus / agent.close / pane.write", () => {
   const twoPanes = () =>
-    workspace({
+    project({
       panes: [
         { id: "p1", agentType: "claude" },
         { id: "p2", agentType: "codex", name: "reviewer" },
@@ -19,10 +19,10 @@ describe("agent.focus / agent.close / pane.write", () => {
     });
 
   /** The agent in p1, calling from its pane. */
-  const FROM_AGENT: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", workspaceId: "ws-1", label: "Claude" } };
-  /** An outside call from a pane no workspace on the deck holds — closed
+  const FROM_AGENT: CommandSource = { kind: "external", client: "mcp", pane: { id: "p1", projectId: "ws-1", label: "Claude" } };
+  /** An outside call from a pane no project on the deck holds — closed
    * since it called. */
-  const FROM_NO_PANE: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", workspaceId: "ws-1", label: "Claude" } };
+  const FROM_NO_PANE: CommandSource = { kind: "external", client: "mcp", pane: { id: "p9", projectId: "ws-1", label: "Claude" } };
   /** The two commands that bring the pane they address in front of the
    * person: a focus, and a write asked to hand the pane the keyboard. */
   const bringingForward: [string, Record<string, unknown>][] = [
@@ -36,7 +36,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
     const result = await registry.execute(id, args, PERSON);
 
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "p2" } });
     expect(showPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
     expect(revealPane).not.toHaveBeenCalled();
   });
@@ -47,7 +47,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
     const result = await registry.execute(id, args, FROM_AGENT);
 
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "p2" } });
     expect(revealPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
     expect(showPane).not.toHaveBeenCalled();
   });
@@ -57,7 +57,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
     const result = await registry.execute("agent.focus", { agent: "p2" }, FROM_NO_PANE);
 
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "p2" } });
     expect(revealPane).toHaveBeenCalledExactlyOnceWith("ws-1", "p2");
     expect(showPane).not.toHaveBeenCalled();
   });
@@ -81,11 +81,11 @@ describe("agent.focus / agent.close / pane.write", () => {
   it.each(["agent.close", "agent.stop", "agent.restart", "agent.suspend", "agent.resume", "pane.write"])(
     "%s acts on no pane but the one whose id it is given, with one selected and with only one there",
     async (id) => {
-      const only = workspace({ panes: [{ id: "p1", agentType: "claude", name: "reviewer" }] });
-      for (const [ws, select] of [[twoPanes(), "p2"], [only, undefined]] as const) {
-        const { registry, deck, ...doors } = setup([ws]);
+      const only = project({ panes: [{ id: "p1", agentType: "claude", name: "reviewer" }] });
+      for (const [project, select] of [[twoPanes(), "p2"], [only, undefined]] as const) {
+        const { registry, deck, ...doors } = setup([project]);
         deck.viewOf.mockReturnValue({ select });
-        for (const pane of ws.panes) paneTerminals.sessions.set(pane.id, 1);
+        for (const pane of project.panes) paneTerminals.sessions.set(pane.id, 1);
         // Missing, blank, and by the title the pane wears.
         for (const agent of [undefined, "", " ", "reviewer", "Claude 1"]) {
           const result = await registry.execute(id, { ...(id === "pane.write" && { text: "hi" }), ...(agent !== undefined && { agent }) }, PERSON);
@@ -116,11 +116,11 @@ describe("agent.focus / agent.close / pane.write", () => {
   });
 
   it("stops only the addressed pane and returns its refusal if the operation lost the race", async () => {
-    const ws = twoPanes();
-    const { registry, stopAgent, suspendAgent, requestCloseAgent } = setup([ws]);
+    const project = twoPanes();
+    const { registry, stopAgent, suspendAgent, requestCloseAgent } = setup([project]);
     const result = await registry.execute("agent.stop", { agent: "p2" }, PERSON);
-    expect(result).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p2" } });
-    expect(stopAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: ws.id, instance: ws.instance }), "p2");
+    expect(result).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "p2" } });
+    expect(stopAgent).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: project.id, instance: project.instance }), "p2");
     expect(suspendAgent).not.toHaveBeenCalled();
     expect(requestCloseAgent).not.toHaveBeenCalled();
     stopAgent.mockResolvedValueOnce({ kind: "refused", refusal: { kind: "cannotStop" } });
@@ -137,7 +137,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     });
     expect(restartAgent).toHaveBeenCalledExactlyOnceWith("ws-1", "p2", "resume");
     expect(await registry.execute("agent.restart", { agent: "p2", mode: "fresh" }, FROM_AGENT)).toEqual({
-      ok: true, value: { workspaceId: "ws-1", paneId: "p2" },
+      ok: true, value: { projectId: "ws-1", paneId: "p2" },
     });
     expect(restartAgent).toHaveBeenLastCalledWith("ws-1", "p2", "fresh");
   });
@@ -153,7 +153,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     const result = await registry.execute("agent.suspend", { agent: "p2" }, PERSON);
     expect(result).toEqual({
       ok: true,
-      value: { workspaceId: "ws-1", paneId: "p2" },
+      value: { projectId: "ws-1", paneId: "p2" },
     });
     expect(suspendAgent).toHaveBeenCalledWith("ws-1", "p2");
     // Nothing is destroyed, so it does not borrow the close flow's gate.
@@ -162,7 +162,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
   it("reports the flow's own reason for refusing, not a second guess at it", async () => {
     const { registry, suspendAgent } = setup([
-      workspace({
+      project({
         panes: [
           {
             id: "p1",
@@ -184,7 +184,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
   it("resumes a stopped pane, and refuses one that is already running", async () => {
     const { registry, resumeAgent } = setup([
-      workspace({
+      project({
         panes: [
           { id: "p1", agentType: "claude", idle: { reason: "parked" } },
           { id: "p2", agentType: "codex", name: "live" },
@@ -194,7 +194,7 @@ describe("agent.focus / agent.close / pane.write", () => {
 
     resumeAgent.mockResolvedValueOnce({ kind: "resuming" });
     const ok = await registry.execute("agent.resume", { agent: "p1" }, PERSON);
-    expect(ok).toEqual({ ok: true, value: { workspaceId: "ws-1", paneId: "p1" } });
+    expect(ok).toEqual({ ok: true, value: { projectId: "ws-1", paneId: "p1" } });
     expect(resumeAgent).toHaveBeenCalledWith("ws-1", "p1");
 
     // Without this inverse an automation that suspends an agent strands it.
@@ -213,20 +213,20 @@ describe("agent.focus / agent.close / pane.write", () => {
     expect(barred.ok).toBe(false);
   });
 
-  it("refuses to touch an agent in an archived workspace named by the caller", async () => {
+  it("refuses to touch an agent in an archived project named by the caller", async () => {
     const { registry, resumeAgent } = setup([
-      workspace({}),
-      workspace({
+      project({}),
+      project({
         id: "ws-2",
         name: "old",
-        cwd: "/old",
+        folders: [{ id: "old", path: "/old" }],
         archived: { at: "2026-11-16T00:00:00.000Z", phase: "archived" },
         panes: [{ id: "p9", agentType: "claude", idle: { reason: "suspended", at: "2026-11-16T00:00:00.000Z" } }],
       }),
     ]);
     for (const id of ["agent.resume", "agent.stop", "agent.restart", "agent.suspend", "agent.close", "agent.focus"]) {
-      const result = await registry.execute(id, { workspace: "old", agent: "p9" }, PERSON);
-      expect(result, id).toEqual({ ok: false, error: { code: "failed", message: workspaceArchivedMessage({ name: "old" }) } });
+      const result = await registry.execute(id, { project: "old", agent: "p9" }, PERSON);
+      expect(result, id).toEqual({ ok: false, error: { code: "failed", message: projectArchivedMessage({ name: "old" }) } });
     }
     expect(resumeAgent).not.toHaveBeenCalled();
   });
@@ -322,7 +322,7 @@ describe("agent.focus / agent.close / pane.write", () => {
     paneTerminals.took = "noTerminal";
     const result = await registry.execute(
       "pane.write",
-      { workspace: "ws-1", agent: "p2", text: "hello", focusInput: true },
+      { project: "ws-1", agent: "p2", text: "hello", focusInput: true },
       PERSON,
     );
     expect(result.ok).toBe(false);

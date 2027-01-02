@@ -1,5 +1,5 @@
 import type { CommandInfo, CommandRegistry, CommandResult, RawArgs } from "../../domain/commands";
-import type { AgentLifecycle, Workspace } from "../../domain/deck";
+import type { AgentLifecycle, Project } from "../../domain/deck";
 import { toolNameOf, type McpBound, type McpCaller, type McpOutcome } from "../../domain/mcp";
 import { commandFailed, CommandRefusal, toolAccessDenied } from "../../presentation/commandFailure";
 import { checkedArgs, validateArgs } from "../commands/args";
@@ -10,7 +10,7 @@ import { builtinTools } from "./builtinTools";
 import type { McpPaneIdentity } from "./paneIdentity";
 
 export interface BuiltinAccess {
-  workspaces(): readonly Workspace[];
+  projects(): readonly Project[];
   liveSession(pane: string): number | null;
   shared(pane: string): boolean;
   panel?(pane: string): "terminal" | "worker" | undefined;
@@ -26,13 +26,13 @@ function placement(access: BuiltinAccess, admitted: McpCaller) {
   if (session == null || access.liveSession(paneId) !== session ||
       access.reachOf(paneId)?.kind !== "running" ||
       (access.shared(paneId) && admitted.viaService !== true)) return null;
-  const placed = agentCaller(access.workspaces(), paneId);
-  if (!placed || placed.workspace.archived) return null;
-  const { workspace, pane, team } = placed;
+  const placed = agentCaller(access.projects(), paneId);
+  if (!placed || placed.project.archived) return null;
+  const { project, pane, team } = placed;
   const caller: BuiltinCaller = Object.freeze({
     assignmentUuid: pane.team.assignmentUuid,
     paneId, session, conversation: pane.session?.id ?? null, agentType: pane.agentType,
-    workspaceId: workspace.id, workspaceInstance: workspace.instance,
+    projectId: project.id, projectInstance: project.instance,
     teamId: team.id, role: pane.team.role, roleId: pane.team.roleId,
   });
   return { caller, seat: pane.team };
@@ -124,8 +124,8 @@ export function bindCommands(
         const current = () => {
           const now = placement(access, admitted);
           return now !== null && now.seat === seat &&
-            now.caller.workspaceInstance === caller.workspaceInstance &&
-            now.caller.workspaceId === caller.workspaceId && now.caller.teamId === caller.teamId &&
+            now.caller.projectInstance === caller.projectInstance &&
+            now.caller.projectId === caller.projectId && now.caller.teamId === caller.teamId &&
             now.caller.role === caller.role && now.caller.roleId === caller.roleId &&
             now.caller.agentType === caller.agentType && now.caller.conversation === caller.conversation &&
             access.activation(tool.owner) === activation && visible(tool, now.caller);

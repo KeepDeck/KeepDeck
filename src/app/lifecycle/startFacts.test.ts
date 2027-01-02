@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Pane, PaneIdle, TeamLocation, Workspace } from "../../domain/deck";
+import type { Pane, PaneIdle, TeamLocation, Project } from "../../domain/deck";
 import { teamsOf } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
-import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import { createProjectInstance } from "../../domain/projectInstance";
+import { deckState, teamedProject } from "../../domain/deck/reducer.testSupport";
 import type { CommandId } from "../../ipc/generated/lifecycle/CommandId";
 import type { StartFacts } from "../../ipc/generated/lifecycle/StartFacts";
 import { firstSizeKey } from "../../presentation/stage/frameKey";
@@ -61,7 +61,7 @@ describe("a pane's facts, as the machine reads them", () => {
 /** A deck of `ws-1` holding pane-1 and pane-2, and the sources a set is made
  * of — each settable. */
 function rig() {
-  const store = createDeckStore(deckState({ workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"])], activeId: "ws-1" }));
+  const store = createDeckStore(deckState({ projects: [teamedProject("ws-1", ["pane-1", "pane-2"])], activeId: "ws-1" }));
   const actions = createDeckActions(store);
   let changed = () => {};
   let resize = () => {};
@@ -85,7 +85,7 @@ function rig() {
     agents: () => world.agents,
     contextReady: () => world.contextReady,
     planInputs: (agent) => world.pluginInputs.get(agent),
-    sizeKey: vi.fn((_ws: Workspace, p: Pane) => world.sizes.get(p.id) ?? ""),
+    sizeKey: vi.fn((_project: Project, p: Pane) => world.sizes.get(p.id) ?? ""),
     planOf: (id) => world.plans.get(id) ?? null,
     slot: (id) => world.slots.get(id) ?? { kind: "none" },
     opened: (id) => world.opens.get(id) ?? null,
@@ -100,7 +100,7 @@ function rig() {
   /** Change pane-1 as the deck holds it. */
   const change = (edit: (p: Pane) => Pane) => {
     const now = store.getSnapshot();
-    actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, panes: ws.panes.map((p) => (p.id === "pane-1" ? edit(p) : p)) })) });
+    actions.hydrate({ ...now, projects: now.projects.map((project) => ({ ...project, panes: project.panes.map((p) => (p.id === "pane-1" ? edit(p) : p)) })) });
   };
   const one = () => facts.current().panes["pane-1"];
   return { store, actions, world, facts, change, one, sources };
@@ -116,7 +116,7 @@ describe("the page's start facts", () => {
     const resumed = facts.current();
     expect(first.seq).toBeLessThan(80);
     expect(resumed).toEqual({ ...first, seq: 81 });
-    expect(resumed.workspaces).toEqual(Object.fromEntries(store.workspaceRoots()));
+    expect(resumed.projects).toEqual(Object.fromEntries(store.projectRoots()));
     facts.resumeAfter(60);
     expect(facts.current()).toBe(resumed);
     expect(listener).toHaveBeenCalledOnce();
@@ -125,52 +125,126 @@ describe("the page's start facts", () => {
     facts.dispose();
   });
 
-  it("drops the last team when its workspace also changes position", () => {
+  it("drops the last team when its project also changes position", () => {
     const { actions, store, facts } = rig();
-    const ws = store.getSnapshot().workspaces[0];
-    const other: Workspace = { ...ws, id: "ws-2", instance: createWorkspaceInstance(), panes: [], teams: undefined };
-    actions.hydrate({ ...store.getSnapshot(), workspaces: [other, ws] });
-    expect(facts.current().workspaces[ws.id].teams).toHaveProperty("team-1");
-    actions.hydrate({ ...store.getSnapshot(), workspaces: [{ ...ws, panes: [], teams: undefined }] });
-    expect(facts.current().workspaces[ws.id].teams).toEqual({});
+    const project = store.getSnapshot().projects[0];
+    const other: Project = { ...project, id: "ws-2", instance: createProjectInstance(), panes: [], teams: undefined };
+    actions.hydrate({ ...store.getSnapshot(), projects: [other, project] });
+    expect(facts.current().projects[project.id].teams).toHaveProperty("team-1");
+    actions.hydrate({ ...store.getSnapshot(), projects: [{ ...project, panes: [], teams: undefined }] });
+    expect(facts.current().projects[project.id].teams).toEqual({});
   });
 
-  it("records a team's reattachment without changing its workspace assignment", () => {
+  it("records a team's reattachment without changing its project assignment", () => {
     const { actions, store, facts } = rig();
-    const ws = store.getSnapshot().workspaces[0];
-    const team = teamsOf(ws)[0];
+    const project = store.getSnapshot().projects[0];
+    const team = teamsOf(project)[0];
     const move = (cwd: string) => actions.hydrate({
       ...store.getSnapshot(),
-      workspaces: [{ ...ws, teams: [{ ...team, location: { kind: "attached", cwd } }] }],
+      projects: [{ ...project, teams: [{ ...team, location: { kind: "attached", cwd } }] }],
     });
     move("/wt");
-    const before = facts.current().workspaces[ws.id];
+    const before = facts.current().projects[project.id];
     move("/other");
     move("/wt");
-    const after = facts.current().workspaces[ws.id];
+    const after = facts.current().projects[project.id];
     expect(after.assignedAt).toBe(before.assignedAt);
     expect(after.teams[team.id].assignedAt).toBeGreaterThan(before.teams[team.id].assignedAt);
+
+    // What ties the team to the project can change at the same path.
+    actions.hydrate({
+      ...store.getSnapshot(),
+      projects: [{
+        ...project, folders: [...project.folders, { id: "second", path: "/wt" }],
+        teams: [{ ...team, source: { folderId: "second" }, location: { kind: "attached", cwd: "/wt" } }],
+      }],
+    });
+    const main = facts.current().projects[project.id].teams[team.id];
+    expect(main.source).toEqual({ folderId: "second" });
+    expect(main.assignedAt).toBeGreaterThan(after.teams[team.id].assignedAt);
   });
 
-  it("distinguishes a return to the same folder before an empty workspace is sent again", () => {
+  it("keeps each folder's stamp across archive and restore, and gives a folder that returns a new one", () => {
     const { actions, store, facts } = rig();
-    const empty: Workspace = { ...store.getSnapshot().workspaces[0], cwd: "/a", panes: [], teams: [] };
-    const land = (workspace: Workspace) => actions.hydrate({ ...store.getSnapshot(), workspaces: [workspace] });
+    const archived: Project = {
+      ...store.getSnapshot().projects[0], panes: [], teams: [],
+      folders: [{ id: "first", path: "/a" }, { id: "second", path: "/b" }],
+      archived: { phase: "archived", at: "t" },
+    };
+    const land = (project: Project) => actions.hydrate({ ...store.getSnapshot(), projects: [project], activeId: "" });
+    const live = { ...archived, archived: undefined };
+    land(live);
+    const first = facts.current().projects[archived.id];
+    land(archived);
+    expect(facts.current()).toMatchObject({ active: null, panes: {} });
+    expect(facts.current().projects[archived.id]).toMatchObject({
+      instance: archived.instance, archived: true, teams: {}, folders: first.folders,
+    });
+    expect(store.projectRoots().size).toBe(0);
+    land(live);
+    const restored = facts.current().projects[archived.id];
+    expect(restored.archived).toBeUndefined();
+    expect(restored.folders).toEqual(first.folders);
+    expect(store.projectRoots().get(archived.id)?.assignedAt).toBeGreaterThan(first.assignedAt);
+    land(archived);
+    land({ ...archived, folders: [{ id: "second", path: "/b" }] });
+    land(archived);
+    const returned = facts.current().projects[archived.id];
+    expect(returned.folders.second).toEqual(first.folders.second);
+    expect(returned.folders.first).toMatchObject({ cwd: "/a" });
+    expect(returned.folders.first.assignedAt).toBeGreaterThan(restored.assignedAt);
+  });
+
+  it("moves no stamp, team or pane when folders only change places, whether their teams share a repository or not", () => {
+    const { actions, store, facts } = rig();
+    const project = store.getSnapshot().projects[0];
+    const [team] = teamsOf(project);
+    const tree = (checkout: string) => ({ folderId: "a", registration: { checkout, admin: `${checkout}0` } });
+    const a = { id: "a", path: "/a" };
+    const b = { id: "b", path: "/b" };
+    const land = (folders: Project["folders"]) => actions.hydrate({
+      ...store.getSnapshot(),
+      projects: [{
+        ...project, folders, teams: [
+          { ...team, source: tree("1:3"), location: { kind: "attached", cwd: "/wt/one" } },
+          { id: "team-two", name: "two", source: tree("1:5"), location: { kind: "attached", cwd: "/wt/two" } },
+          { id: "team-b", name: "b", source: { folderId: "b" }, location: { kind: "attached", cwd: "/b" } },
+        ],
+      }],
+    });
+    land([a, b]);
+    const { projects, panes } = facts.current();
+    land([b, a]);
+    expect(facts.current().projects).toEqual(projects);
+    expect(facts.current().panes).toEqual(panes);
+  });
+
+  it("distinguishes a return to the same folder before an empty project is sent again", () => {
+    const { actions, store, facts } = rig();
+    const empty: Project = { ...store.getSnapshot().projects[0], folders: [{ id: "root", path: "/a" }], panes: [], teams: [] };
+    const land = (project: Project) => actions.hydrate({ ...store.getSnapshot(), projects: [project] });
     land(empty);
     const first = facts.current();
-    const before = first.workspaces[empty.id];
+    const before = first.projects[empty.id];
     expect(first.panes).toEqual({});
-    expect(before).toMatchObject({ instance: empty.instance, cwd: "/a" });
+    expect(before).toMatchObject({ instance: empty.instance, folders: { root: { cwd: "/a" } } });
     land({ ...empty, name: "Renamed" });
-    expect(facts.current().workspaces[empty.id]).toEqual(before);
-    land({ ...empty, cwd: "/b" });
+    expect(facts.current().projects[empty.id]).toEqual(before);
+    land({ ...empty, folders: [{ id: "root", path: "/a" }, { id: "second", path: "/b" }] });
+    const added = facts.current().projects[empty.id];
+    expect(added).toMatchObject(before);
+    expect(added.folders.second.assignedAt).toBeGreaterThan(before.folders.root.assignedAt);
+    land({ ...empty, folders: [{ id: "root", path: "/b" }] });
     land(empty);
-    const returned = facts.current().workspaces[empty.id];
-    expect(returned.assignedAt).toBeGreaterThan(before.assignedAt);
+    const returned = facts.current().projects[empty.id];
+    expect(returned.assignedAt).toBe(before.assignedAt);
+    expect(returned.folders.root.assignedAt).toBeGreaterThan(before.folders.root.assignedAt);
     expect(returned.instance).toBe(before.instance);
-    expect(first.workspaces[empty.id]).toEqual(before);
-    land({ ...empty, instance: createWorkspaceInstance() });
-    expect(facts.current().workspaces[empty.id].instance).not.toBe(returned.instance);
+    expect(first.projects[empty.id]).toEqual(before);
+    land({ ...empty, folders: [{ id: "replacement", path: "/a" }] });
+    expect(facts.current().projects[empty.id].folders.replacement.assignedAt).toBeGreaterThan(returned.folders.root.assignedAt);
+    land({ ...empty, instance: createProjectInstance() });
+    expect(facts.current().projects[empty.id].instance).not.toBe(returned.instance);
   });
 
   it("makes one whole set of every pane the deck holds, numbered anew only when what it holds moves", () => {
@@ -179,8 +253,8 @@ describe("the page's start facts", () => {
     expect(first).toMatchObject({ seq: 1, deckRev: store.revision(), active: "ws-1", catalogReady: true, contextReady: true });
     expect(Object.keys(first.panes)).toEqual(["pane-1", "pane-2"]);
     expect(one()).toMatchObject({
-      workspace: "ws-1",
-      instance: store.getSnapshot().workspaces[0].instance,
+      project: "ws-1",
+      instance: store.getSnapshot().projects[0].instance,
       team: "team-1",
       agent: "claude",
       available: true,
@@ -198,7 +272,7 @@ describe("the page's start facts", () => {
     vi.mocked(sources.sizeKey).mockClear();
     expect(facts.sizeEpoch("pane-1")).toBe(0);
     expect(facts.localCwd("pane-1")).toBe("/tmp");
-    expect(facts.names({ workspace: "ws-1", instance: first.panes["pane-1"].instance, pane: "pane-1", run: 1, input: 0 })).toBe(true);
+    expect(facts.names({ project: "ws-1", instance: first.panes["pane-1"].instance, pane: "pane-1", run: 1, input: 0 })).toBe(true);
     expect(sources.sizeKey).not.toHaveBeenCalled();
     expect(facts.current()).toBe(first);
     expect(facts.seq()).toBe(1);
@@ -217,8 +291,8 @@ describe("the page's start facts", () => {
   it("matches full refreshes through local changes, clearing, resize, removal and recreation", () => {
     const { actions, store, world, facts, sources, change } = rig();
     let moves = 0;
-    vi.mocked(sources.sizeKey).mockImplementation((ws, pane) =>
-      firstSizeKey(ws, store.getSnapshot().viewByWs[ws.id], pane.team.teamId, null, moves));
+    vi.mocked(sources.sizeKey).mockImplementation((project, pane) =>
+      firstSizeKey(project, store.getSnapshot().viewByProject[project.id], pane.team.teamId, null, moves));
     let force = () => {};
     const full = createStartFacts({ ...sources, subscribe(global, _process, _deck, resize) {
       force = () => { global(); resize(); };
@@ -241,18 +315,18 @@ describe("the page's start facts", () => {
     change(({ session: _session, ...p }) => p);
     check();
     const before = store.getSnapshot();
-    actions.hydrate({ ...before, workspaces: before.workspaces.map((ws) => ({ ...ws, panes: [...ws.panes].reverse() })) });
+    actions.hydrate({ ...before, projects: before.projects.map((project) => ({ ...project, panes: [...project.panes].reverse() })) });
     check();
     expect(facts.sizeEpoch("pane-2")).toBe(1);
     const reordered = store.getSnapshot();
-    actions.hydrate({ ...reordered, viewByWs: { "ws-1": { minimized: ["pane-1"] } } });
+    actions.hydrate({ ...reordered, viewByProject: { "ws-1": { minimized: ["pane-1"] } } });
     check();
     expect(facts.sizeEpoch("pane-2")).toBe(2);
     moves++;
     world.resize();
     check();
     const deck = store.getSnapshot();
-    actions.hydrate({ ...deck, workspaces: [], activeId: "" });
+    actions.hydrate({ ...deck, projects: [], activeId: "" });
     check();
     actions.hydrate(deck);
     check();
@@ -360,7 +434,7 @@ describe("the page's start facts", () => {
     const { store, actions, world, one } = rig();
     const at = (location: TeamLocation) => {
       const now = store.getSnapshot();
-      actions.hydrate({ ...now, workspaces: now.workspaces.map((ws) => ({ ...ws, teams: (ws.teams ?? []).map((team) => ({ ...team, location })) })) });
+      actions.hydrate({ ...now, projects: now.projects.map((project) => ({ ...project, teams: (project.teams ?? []).map((team) => ({ ...team, location })) })) });
     };
     const making: TeamLocation = { kind: "provisioning", intent: { repo: "/repo", path: "/repo/wt", index: 1 } };
     at(making);
@@ -433,12 +507,12 @@ describe("the page's start facts", () => {
     expect(one().input).toBe(0);
   });
 
-  it("names a step's pane only while it is that pane: its workspace's life and the inputs its plan is built from", () => {
+  it("names a step's pane only while it is that pane: its project's life and the inputs its plan is built from", () => {
     const { store, facts, change, one } = rig();
-    const target = { workspace: "ws-1", instance: store.getSnapshot().workspaces[0].instance, pane: "pane-1", run: 7, input: one().input };
+    const target = { project: "ws-1", instance: store.getSnapshot().projects[0].instance, pane: "pane-1", run: 7, input: one().input };
     expect(facts.names(target)).toBe(true);
     expect(facts.names({ ...target, instance: "another-life" })).toBe(false);
-    expect(facts.names({ ...target, workspace: "ws-2" })).toBe(false);
+    expect(facts.names({ ...target, project: "ws-2" })).toBe(false);
     expect(facts.names({ ...target, pane: "pane-9" })).toBe(false);
     change((p) => ({ ...p, yolo: true }));
     expect(facts.names(target)).toBe(false);
@@ -461,7 +535,7 @@ describe("sending the start facts", () => {
       sent.push(facts.seq);
       return Promise.resolve();
     });
-    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, workspaces: {}, panes: {} }));
+    const current = vi.fn((): StartFacts => ({ seq: made.seq, deckRev: 0, active: null, catalogReady: true, contextReady: true, projects: {}, panes: {} }));
     const handle = createStartFactsSender({
       facts: { seq: () => made.seq, current },
       send,

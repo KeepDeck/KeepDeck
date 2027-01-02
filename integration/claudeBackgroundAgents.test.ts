@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../src/domain/deck";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import type { Project } from "../src/domain/deck";
+import { createProjectInstance } from "../src/domain/projectInstance";
 import { initActivityNotifications } from "../src/app/notificationProducers";
 import { createAgentStatusTracker } from "../src/app/agentStatusTracker";
 import { watchMatches, watchProject } from "@keepdeck/plugin-api/testing";
@@ -31,15 +31,15 @@ const agents = [
     path: null,
   },
 ];
-const workspaceInstance = createWorkspaceInstance();
+const projectInstance = createProjectInstance();
 
-function deckWith(): Workspace[] {
+function deckWith(): Project[] {
   return [
     {
       id: "ws-1",
-      instance: workspaceInstance,
+      instance: projectInstance,
       name: "Alpha",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       teams: [{ id: "team-1", name: "Alpha", location: { kind: "attached", cwd: "/repo" } }],
       panes: [{ id: "pane-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } }],
@@ -60,7 +60,7 @@ describe.each(["mod", "transcript"])("Claude turn completion via %s", (source) =
     tracker = createAgentStatusTracker();
     tracker.registerNormalizer("claude", normalizeClaudeStatus);
     stop = initActivityNotifications(tracker, () => ({
-      workspaces: deckWith(),
+      projects: deckWith(),
       agents,
     }));
   });

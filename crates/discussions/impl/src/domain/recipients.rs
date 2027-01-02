@@ -5,10 +5,10 @@
 use super::storage::MAX_RECIPIENTS;
 use keepdeck_discussions_api::Author;
 
-/// One team in one life of its workspace.
+/// One team in one life of its project.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Team {
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub id: String,
 }
@@ -95,7 +95,7 @@ mod tests {
     #[test]
     fn a_role_names_the_only_holder_in_the_same_team() {
         let own = Team {
-            workspace: "ws".into(),
+            project: "ws".into(),
             instance: "one".into(),
             id: "team".into(),
         };

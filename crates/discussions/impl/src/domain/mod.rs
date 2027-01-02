@@ -37,10 +37,10 @@ pub enum Ack {
 
 /// The host binds a grant to the original caller, live session, generation,
 /// instance, resource and operation. Every lock must check that binding,
-/// cancellation, expiry and the forgotten-workspace gate. Revocation and
+/// cancellation, expiry and the forgotten-project gate. Revocation and
 /// deletion synchronize on the same lock, including revoke then regrant.
 /// A create grant also binds the selection verified by the source owner.
-/// Only lifecycle can obtain the cleanup grant for a forgotten workspace.
+/// Only lifecycle can obtain the cleanup grant for a forgotten project.
 pub trait Authority {
     type Grant;
     type Guard<'a>
@@ -54,7 +54,7 @@ pub trait Authority {
     ) -> Option<(Subject, Self::Guard<'a>)>;
 
     /// Check the breakdown against the same snapshot pinned for delivery.
-    fn storage_workspace_visible(&self, _guard: &Self::Guard<'_>, _workspace: &str) -> bool {
+    fn storage_project_visible(&self, _guard: &Self::Guard<'_>, _project: &str) -> bool {
         false
     }
 
@@ -320,7 +320,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
         (State::New, Event::Begin(operation, subject)) => {
             let allowed = match (&subject, operation) {
                 (Subject::User, Operation::Draft { .. } | Operation::Storage(_))
-                | (Subject::Lifecycle, Operation::ForgetWorkspace { .. }) => true,
+                | (Subject::Lifecycle, Operation::ForgetProject { .. }) => true,
                 (Subject::Agent { .. }, Operation::Draft { request, .. }) => !matches!(
                     request,
                     Request::Input(_)
@@ -356,7 +356,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
             let effect = match operation {
                 Operation::Storage(request) => storage::decide(request, facts),
                 Operation::Draft { request, .. } => decide(request, facts),
-                Operation::ForgetWorkspace { .. } => Effect::Delete,
+                Operation::ForgetProject { .. } => Effect::Delete,
             };
             if matches!(effect, Effect::Notify(_)) {
                 to(State::Notifying(subject.clone())).run(effect)
@@ -482,11 +482,11 @@ pub fn supports_stored_review(request: &Request) -> bool {
 fn valid(operation: &Operation) -> bool {
     let (target, request) = match operation {
         Operation::Storage(request) => return storage::valid(request),
-        Operation::ForgetWorkspace { workspace } => return !workspace.is_empty(),
+        Operation::ForgetProject { project } => return !project.is_empty(),
         Operation::Draft { target, request } => (target, request),
     };
     let resource = &target.resource;
-    if resource.workspace.is_empty() || resource.instance.is_empty() {
+    if resource.project.is_empty() || resource.instance.is_empty() {
         return false;
     }
     let presented = match (&resource.source, &target.presentation) {
@@ -623,7 +623,7 @@ fn valid(operation: &Operation) -> bool {
             Request::Open { link }
             | Request::NoticeThread { link, .. }
             | Request::LinkTask { link, .. } => {
-                link.workspace == resource.workspace
+                link.project == resource.project
                     && !link.review_uid.is_empty()
                     && !link.publication_id.is_empty()
                     && match request {

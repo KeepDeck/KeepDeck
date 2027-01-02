@@ -15,10 +15,10 @@ import {
 import { present } from "@keepdeck/plugin-api/testing";
 
 const GLOBAL: McpScope = { kind: "global" };
-const WS: McpScope = { kind: "workspace", wsId: "ws-1" };
+const PROJECT: McpScope = { kind: "project", projectId: "ws-1" };
 /** The person at the UI writes as nobody; an agent as its pane. */
 const PERSON = null;
-const AGENT = { workspace: "ws-1", team: "team-1", pane: "pane-1" };
+const AGENT = { project: "ws-1", team: "team-1", pane: "pane-1" };
 
 const row = (scope: McpScope, name: string, content: string): LibraryMcpServer => ({
   scope,
@@ -36,14 +36,14 @@ const github = (token: string): McpServerDraft => ({
   },
 });
 
-/** The library as the backend sees it: a global and a workspace `github`, so
+/** The library as the backend sees it: a global and a project `github`, so
  * a scope mix-up cannot pass unnoticed, plus a global-only server and one
  * file no codec can read. */
 const STORED: LibraryMcpServer[] = [
   row(GLOBAL, "github", composeMcpServerFile(github("ghp_global").body)),
   row(GLOBAL, "fs", composeMcpServerFile({ transport: "stdio", command: "mcp-fs", args: [], env: {} })),
   row(GLOBAL, "broken", '{"transport":"sse"}'),
-  row(WS, "github", composeMcpServerFile(github("ghp_ws").body)),
+  row(PROJECT, "github", composeMcpServerFile(github("ghp_ws").body)),
 ];
 
 function libraryOver(over: Partial<McpStorage> = {}, reserved: string[] = ["keepdeck"]) {
@@ -68,19 +68,19 @@ describe("listing and reading", () => {
       ["fs", "ok"],
       ["broken", "malformed"],
     ]);
-    expect(await library.list(WS)).toHaveLength(1);
+    expect(await library.list(PROJECT)).toHaveLength(1);
     expect(await library.list()).toHaveLength(4);
   });
 
   it("reads the draft from the scope asked, not a same-named twin", async () => {
     const { library } = libraryOver();
-    const draft = await library.read(WS, "github");
+    const draft = await library.read(PROJECT, "github");
     expect(draft.body).toMatchObject({ env: { GITHUB_PERSONAL_ACCESS_TOKEN: "ghp_ws" } });
   });
 
   it("refuses to read what is not there, or what it cannot parse", async () => {
     const { library } = libraryOver();
-    await expect(library.read(WS, "fs")).rejects.toThrow('No server "fs" in this workspace');
+    await expect(library.read(PROJECT, "fs")).rejects.toThrow('No server "fs" in this project');
     await expect(library.read(GLOBAL, "broken")).rejects.toThrow(
       /cannot be edited here — "transport" must be/,
     );
@@ -159,12 +159,12 @@ describe("authoring", () => {
     const body = { transport: "http" as const, url: "https://example.test/hidden", headers: { secret: "value" },
       bearerToken: "secret", shareConnection: true };
     const expected = JSON.stringify(body);
-    const { library, storage } = libraryOver({ fetch: async () => [row(WS, "http", expected), ...STORED] });
-    await library.update(WS, { name: "http", shareConnection: false }, AGENT);
-    expect(storage.save).toHaveBeenCalledWith(WS, "http",
+    const { library, storage } = libraryOver({ fetch: async () => [row(PROJECT, "http", expected), ...STORED] });
+    await library.update(PROJECT, { name: "http", shareConnection: false }, AGENT);
+    expect(storage.save).toHaveBeenCalledWith(PROJECT, "http",
       composeMcpServerFile({ ...body, shareConnection: false }), false, AGENT, expected);
-    await library.update(WS, { name: "github", shareConnection: true }, AGENT);
-    expect(storage.save).toHaveBeenCalledWith(WS, "github",
+    await library.update(PROJECT, { name: "github", shareConnection: true }, AGENT);
+    expect(storage.save).toHaveBeenCalledWith(PROJECT, "github",
       composeMcpServerFile({ ...github("ghp_ws").body, shareConnection: true }), false, AGENT,
       composeMcpServerFile(github("ghp_ws").body));
     await expect(library.update(GLOBAL, { name: "broken", shareConnection: false }, AGENT)).rejects.toThrow();
@@ -173,9 +173,9 @@ describe("authoring", () => {
 
   it("updates only what exists, in the scope named", async () => {
     const { library, storage } = libraryOver();
-    await library.update(WS, github("ghp_new"), PERSON);
-    expect(storage.save).toHaveBeenLastCalledWith(WS, "github", expect.any(String), false, PERSON);
-    await expect(library.update(WS, { ...github("x"), name: "fs" }, PERSON)).rejects.toThrow('No server "fs"');
+    await library.update(PROJECT, github("ghp_new"), PERSON);
+    expect(storage.save).toHaveBeenLastCalledWith(PROJECT, "github", expect.any(String), false, PERSON);
+    await expect(library.update(PROJECT, { ...github("x"), name: "fs" }, PERSON)).rejects.toThrow('No server "fs"');
   });
 
   it("renames by moving, refusing a collision it can see", async () => {
@@ -190,7 +190,7 @@ describe("authoring", () => {
     const { library, storage } = libraryOver();
     await library.remove(GLOBAL, "fs", AGENT);
     expect(storage.remove).toHaveBeenCalledWith(GLOBAL, "fs", AGENT);
-    await expect(library.remove(WS, "fs", PERSON)).rejects.toThrow('No server "fs"');
+    await expect(library.remove(PROJECT, "fs", PERSON)).rejects.toThrow('No server "fs"');
   });
 
   it("tells its subscribers after every write, a failed one included", async () => {
@@ -200,7 +200,7 @@ describe("authoring", () => {
     const listener = vi.fn();
     library.subscribe(listener);
     await library.create(GLOBAL, { ...github("x"), name: "gh2" }, PERSON);
-    await library.update(WS, github("y"), PERSON);
+    await library.update(PROJECT, github("y"), PERSON);
     await library.rename(GLOBAL, "fs", "files", PERSON);
     await expect(library.remove(GLOBAL, "fs", PERSON)).rejects.toThrow("locked");
     expect(listener).toHaveBeenCalledTimes(4);
@@ -208,8 +208,8 @@ describe("authoring", () => {
   });
 });
 
-describe("what a workspace gets", () => {
-  it("keeps the sharing choice on each saved server even when a workspace overrides its name", async () => {
+describe("what a project gets", () => {
+  it("keeps the sharing choice on each saved server even when a project overrides its name", async () => {
     const stored: LibraryMcpServer[] = [];
     const { library } = libraryOver({
       fetch: async () => stored,
@@ -218,26 +218,26 @@ describe("what a workspace gets", () => {
     const draft = github("fixture");
     const shared = { ...draft, body: { ...draft.body, shareConnection: true } };
     await library.create(GLOBAL, shared, PERSON);
-    await library.create(WS, draft, PERSON);
+    await library.create(PROJECT, draft, PERSON);
     expect(await library.read(GLOBAL, draft.name)).toStrictEqual(shared);
-    expect(await library.read(WS, draft.name)).toStrictEqual(draft);
+    expect(await library.read(PROJECT, draft.name)).toStrictEqual(draft);
     const local = await library.serversFor("ws-1");
     const global = await library.serversFor("ws-2");
     expect(local).toHaveLength(1);
     expect(global).toHaveLength(1);
-    expect(present(local[0], "workspace server").spec).not.toHaveProperty("shareConnection");
+    expect(present(local[0], "project server").spec).not.toHaveProperty("shareConnection");
     expect(present(global[0], "global server").spec.shareConnection).toBe(true);
   });
 
-  it("resolves global then workspace, a workspace entry replacing a global twin", async () => {
+  it("resolves global then project, a project entry replacing a global twin", async () => {
     const { library } = libraryOver();
     const servers = await library.serversFor("ws-1");
     expect(servers.map((s) => s.spec.name)).toEqual(["github", "fs"]);
-    // The workspace's `github` won: its token is the one in the environment.
+    // The project's `github` won: its token is the one in the environment.
     expect(present(servers[0], "the first server").env).toEqual([["GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_ws"]]);
   });
 
-  it("hands another workspace the global set alone", async () => {
+  it("hands another project the global set alone", async () => {
     const { library } = libraryOver();
     const servers = await library.serversFor("ws-9");
     expect(present(servers[0], "the first server").env).toEqual([["GITHUB_PERSONAL_ACCESS_TOKEN", "ghp_global"]]);
@@ -253,14 +253,14 @@ describe("what a workspace gets", () => {
     );
   });
 
-  it("a broken workspace twin does not cost the pane the global server it meant to replace", async () => {
+  it("a broken project twin does not cost the pane the global server it meant to replace", async () => {
     // Judged BEFORE the merge: merged first and skipped after, the malformed
-    // workspace `fs` would have displaced the global one and then vanished,
+    // project `fs` would have displaced the global one and then vanished,
     // leaving the pane with neither.
     const { library } = libraryOver({
       fetch: async () => [
         row(GLOBAL, "fs", composeMcpServerFile({ transport: "stdio", command: "mcp-fs", args: [], env: {} })),
-        row(WS, "fs", "{not json"),
+        row(PROJECT, "fs", "{not json"),
       ],
     });
     const servers = await library.serversFor("ws-1");

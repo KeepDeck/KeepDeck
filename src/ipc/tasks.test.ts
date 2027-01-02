@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
  * The boards' wire: each door takes who asks beside what is asked, and the
- * writer crosses as the Rust `Source` spells it — `workspaceId`, `team`,
+ * writer crosses as the Rust `Source` spells it — `projectId`, `team`,
  * `pane`.
  */
 const tauri = vi.hoisted(() => ({
@@ -58,8 +58,8 @@ describe("the store's refusal", () => {
  */
 describe("the boards' doors", () => {
   beforeEach(() => tauri.invoke.mockClear());
-  const source = { workspace: "ws-1", team: "team-1", pane: "pane-1" };
-  const wire = { workspaceId: "ws-1", team: "team-1", pane: "pane-1" };
+  const source = { project: "ws-1", team: "team-1", pane: "pane-1" };
+  const wire = { projectId: "ws-1", team: "team-1", pane: "pane-1" };
   const asker = { kind: "user" } as const;
 
   it("asks and reads under their names, the writer beside what is asked", async () => {
@@ -72,23 +72,23 @@ describe("the boards' doors", () => {
     await tasksFind(source, asker, ["lead"], search);
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_find", { source: wire, asker, roster: ["lead"], search });
     await tasksSearch("ws-1", "word");
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { workspace: "ws-1", query: "word" });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_search", { project: "ws-1", query: "word" });
     await tasksTask("ws-1", "task-1", { kind: "details" });
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_task", { workspace: "ws-1", id: "task-1", read: { kind: "details" } });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_task", { project: "ws-1", id: "task-1", read: { kind: "details" } });
     await tasksNewBlockers("ws-1", "task-6");
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_new_blockers", { workspace: "ws-1", epic: "task-6" });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_new_blockers", { project: "ws-1", epic: "task-6" });
     await tasksOpen("ws-1");
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_open", { workspace: "ws-1" });
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_open", { project: "ws-1" });
     await tasksMeasure("title", "A title");
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_measure", { field: "title", text: "A title" });
     await tasksMeasureLabel("Copy Edit");
     expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_measure_label", { text: "Copy Edit" });
   });
 
-  it("names the person's writes by the workspace alone", async () => {
+  it("names the person's writes by the project alone", async () => {
     const op: Op = { kind: "change", id: "task-1", changes: [] };
-    await tasksIntent({ workspace: "ws-1" }, asker, [], op);
-    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: { workspaceId: "ws-1", team: null, pane: null }, asker, roster: [], op });
+    await tasksIntent({ project: "ws-1" }, asker, [], op);
+    expect(tauri.invoke).toHaveBeenLastCalledWith("tasks_intent", { source: { projectId: "ws-1", team: null, pane: null }, asker, roster: [], op });
   });
 
   it("subscribes a channel whose messages reach the page", async () => {
@@ -99,7 +99,7 @@ describe("the boards' doors", () => {
     expect(command).toBe("tasks_subscribe");
     const channel = args?.onPublished;
     if (!(channel instanceof tauri.Channel)) throw new Error("no channel crossed");
-    const gone: Published = { kind: "gone", ws: "ws-1", life: 1 };
+    const gone: Published = { kind: "gone", project: "ws-1", life: 1 };
     channel.onmessage(gone);
     expect(heard).toEqual([gone]);
   });

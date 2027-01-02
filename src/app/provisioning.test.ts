@@ -8,7 +8,7 @@ describe("provisionTeamsInto", () => {
     hasTeam: vi.fn(() => true),
   });
 
-  it("routes results into the deck's team provisioning actions for that workspace", () => {
+  it("routes results into the deck's team provisioning actions for that project", () => {
     const sink = deck();
     const cb = provisionTeamsInto(sink, "ws-1");
     cb.onResolved("team-1", { cwd: "/wt/1", branch: "b1" });
@@ -29,7 +29,7 @@ describe("provisionTeamsInto", () => {
   it("reports a team a confirmed close HOLDS as abandoned, while it is still in the deck", () => {
     // The close is waiting for this very create; what it makes is the
     // close's to remove, so nothing past the directory runs on the team's
-    // behalf and nothing resolves its card into a workspace about to lose it.
+    // behalf and nothing resolves its card into a project about to lose it.
     const sink = deck();
     const closing = vi.fn((teamId: string) => teamId === "team-1");
     const cb = provisionTeamsInto(sink, "ws-1", closing);

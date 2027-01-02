@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Pane, Workspace } from "../../domain/deck";
-import { team, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import type { Pane, Project } from "../../domain/deck";
+import { team, teamedProject } from "../../domain/deck/reducer.testSupport";
 import { deckWith, type ReducedDeck } from "../deckSteps.test-support";
 import { askOf } from "./frameKey";
 import { minimizeOn, minimizeRefusal } from "./minimize";
@@ -14,8 +14,8 @@ const seed = (count: number): Pane[] =>
   }));
 
 /** Two teams: a-1 on team-1, a-2 and a-3 on team-2. */
-const twoTeams = (): Workspace => ({
-  ...teamedWorkspace("a", ["a-1", "a-2", "a-3"]),
+const twoTeams = (): Project => ({
+  ...teamedProject("a", ["a-1", "a-2", "a-3"]),
   teams: [team("team-1"), team("team-2")],
   panes: [
     { id: "a-1", agentType: "claude", team: { roleId: null, teamId: "team-1", role: "lead" } },
@@ -155,15 +155,15 @@ describe("paneInFront", () => {
     // The notification probe's half of "on screen": a pane of a team that
     // is not open is never in front of the person, however unhidden it is
     // — an OS banner for it is the right thing, not noise.
-    const ws = twoTeams();
-    expect(paneInFront(ws, { teamOpen: "team-2" }, "a-2")).toBe(true);
-    expect(paneInFront(ws, { teamOpen: "team-2" }, "a-1")).toBe(false);
-    expect(paneInFront(ws, { teamOpen: "team-2", minimized: ["a-2"] }, "a-2")).toBe(false);
+    const project = twoTeams();
+    expect(paneInFront(project, { teamOpen: "team-2" }, "a-2")).toBe(true);
+    expect(paneInFront(project, { teamOpen: "team-2" }, "a-1")).toBe(false);
+    expect(paneInFront(project, { teamOpen: "team-2", minimized: ["a-2"] }, "a-2")).toBe(false);
     // A spotlight on a teammate covers it.
-    expect(paneInFront(ws, { teamOpen: "team-2", focus: ["a-3"] }, "a-2")).toBe(false);
+    expect(paneInFront(project, { teamOpen: "team-2", focus: ["a-3"] }, "a-2")).toBe(false);
     // At the cards level nobody is in front.
-    expect(paneInFront(ws, {}, "a-2")).toBe(false);
-    expect(paneInFront(ws, undefined, "a-1")).toBe(false);
+    expect(paneInFront(project, {}, "a-2")).toBe(false);
+    expect(paneInFront(project, undefined, "a-1")).toBe(false);
   });
 });
 
@@ -204,10 +204,10 @@ describe("a member on loan to its grid's maximize", () => {
     expect(resolveSelectedPaneId(panes, view)).toBe("pane-3");
     expect(paneOnScreen(panes, view, "pane-3")).toBe(true);
     expect(paneOnScreen(panes, view, "pane-1")).toBe(false);
-    const ws = twoTeams();
+    const project = twoTeams();
     const open = { teamOpen: "team-2", focus: ["a-3"], minimized: ["a-3"] };
-    expect(paneInFront(ws, open, "a-3")).toBe(true);
-    expect(paneInFront(ws, open, "a-2")).toBe(false);
+    expect(paneInFront(project, open, "a-3")).toBe(true);
+    expect(paneInFront(project, open, "a-2")).toBe(false);
   });
 });
 
@@ -216,8 +216,8 @@ describe("the stage around a loan, as the others leave the grid", () => {
    * minimized — pane-2 is the last other on the grid. */
   const around = () => deckWith({ select: "pane-2", focus: ["pane-3"], minimized: ["pane-1", "pane-3"] });
   const stageOf = (deck: ReducedDeck) => {
-    const { workspaces, viewByWs } = deck.getSnapshot();
-    return askOf(workspaces[0], viewByWs["ws-1"]);
+    const { projects, viewByProject } = deck.getSnapshot();
+    return askOf(projects[0], viewByProject["ws-1"]);
   };
   /** The stage keeps the member on loan alone, and refuses to minimize it. */
   const keptAlone = (deck: ReducedDeck, members: readonly string[]) => {
@@ -235,24 +235,24 @@ describe("the stage around a loan, as the others leave the grid", () => {
     };
 
     // Not refused: the member on loan stands on the grid beside it.
-    expect(minimizeOn({ getSnapshot: deck.getSnapshot, minimize: (wsId, paneId) => asked.push(`${wsId}/${paneId}`), spotlight: unasked, selectPane: unasked }, "ws-1", "pane-2")).toBeNull();
+    expect(minimizeOn({ getSnapshot: deck.getSnapshot, minimize: (projectId, paneId) => asked.push(`${projectId}/${paneId}`), spotlight: unasked, selectPane: unasked }, "ws-1", "pane-2")).toBeNull();
     expect(asked).toEqual(["ws-1/pane-2"]);
-    deck.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" });
+    deck.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" });
 
     keptAlone(deck, ["pane-1", "pane-2", "pane-3"]);
   });
 
   it("keeps it on the stage when an agent puts the last other to sleep in the tray", () => {
     const deck = around();
-    deck.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-2"], at: "2026-12-14T10:00:00.000Z" });
-    deck.dispatch({ type: "moveSuspendedToTray", wsId: "ws-1", paneId: "pane-2" });
+    deck.dispatch({ type: "suspendPanes", projectId: "ws-1", paneIds: ["pane-2"], at: "2026-12-14T10:00:00.000Z" });
+    deck.dispatch({ type: "moveSuspendedToTray", projectId: "ws-1", paneId: "pane-2" });
 
     keptAlone(deck, ["pane-1", "pane-2", "pane-3"]);
   });
 
   it("keeps it on the stage when an agent closes the last other, while the team keeps another member", () => {
     const deck = around();
-    deck.dispatch({ type: "closeAgent", wsId: "ws-1", paneId: "pane-2", at: "2026-12-14T10:00:00.000Z" });
+    deck.dispatch({ type: "closeAgent", projectId: "ws-1", paneId: "pane-2", at: "2026-12-14T10:00:00.000Z" });
 
     keptAlone(deck, ["pane-1", "pane-3"]);
   });
@@ -262,9 +262,9 @@ describe("the stage around a loan, as the others leave the grid", () => {
     // The deck drops a team of one's spotlight, and the loan with it.
     const deck = deckWith({ select: "pane-1", focus: ["pane-3"], minimized: ["pane-3"] }, true);
 
-    deck.dispatch({ type: "closeAgent", wsId: "ws-1", paneId: "pane-1", at: "2026-12-14T10:00:00.000Z" });
+    deck.dispatch({ type: "closeAgent", projectId: "ws-1", paneId: "pane-1", at: "2026-12-14T10:00:00.000Z" });
 
-    const view = deck.getSnapshot().viewByWs["ws-1"];
+    const view = deck.getSnapshot().viewByProject["ws-1"];
     expect(view?.focus).toBeUndefined();
     expect(view?.minimized).toEqual(["pane-3"]);
     expect(stageOf(deck)?.view).toEqual({ hidden: ["pane-3"], maximized: null });
@@ -286,25 +286,25 @@ describe("onShownLoan — a loan to the maximize the stage shows", () => {
 });
 
 describe("loneLoan — a loan its grid shows no maximize for", () => {
-  const ws = () => deckWith().getSnapshot().workspaces[0];
+  const project = () => deckWith().getSnapshot().projects[0];
 
   it("is the member on loan while it stands on its grid alone", () => {
-    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBe("pane-3");
-    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"], suspendedTray: ["pane-2"] }, "team-1")).toBe("pane-3");
+    expect(loneLoan(project(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBe("pane-3");
+    expect(loneLoan(project(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"], suspendedTray: ["pane-2"] }, "team-1")).toBe("pane-3");
   });
 
   it("is none while another member stands beside the loan — its maximize shown — before it on the grid or after", () => {
-    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
-    expect(loneLoan(ws(), { focus: ["pane-1"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
+    expect(loneLoan(project(), { focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
+    expect(loneLoan(project(), { focus: ["pane-1"], minimized: ["pane-1", "pane-3"] }, "team-1")).toBeNull();
   });
 
   it("is none for a member alone on its grid with no reason, a masked maximize of its own", () => {
-    expect(loneLoan(ws(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2"] }, "team-1")).toBeNull();
+    expect(loneLoan(project(), { focus: ["pane-3"], minimized: ["pane-1", "pane-2"] }, "team-1")).toBeNull();
   });
 
   it("is none on a grid where nobody stands, and on another team's grid", () => {
-    expect(loneLoan(ws(), { minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBeNull();
-    const apart = deckWith({}, true).getSnapshot().workspaces[0];
+    expect(loneLoan(project(), { minimized: ["pane-1", "pane-2", "pane-3"] }, "team-1")).toBeNull();
+    const apart = deckWith({}, true).getSnapshot().projects[0];
     expect(loneLoan(apart, { focus: ["pane-3"], minimized: ["pane-1", "pane-3"] }, "team-2")).toBeNull();
   });
 });
@@ -313,11 +313,11 @@ describe("a member on loan waking", () => {
   /** pane-3 asleep in the tray and then on loan to the maximize. */
   const asleepOnLoan = (minimized: boolean) => {
     const deck = deckWith(minimized ? { minimized: ["pane-3"] } : {});
-    deck.dispatch({ type: "suspendPanes", wsId: "ws-1", paneIds: ["pane-3"], at: "2026-12-14T10:00:00.000Z" });
-    deck.dispatch({ type: "moveSuspendedToTray", wsId: "ws-1", paneId: "pane-3" });
-    deck.dispatch({ type: "toggleFocus", wsId: "ws-1", paneId: "pane-3" });
-    deck.dispatch({ type: "requestPanesWake", wsId: "ws-1", paneIds: ["pane-3"] });
-    return deck.getSnapshot().viewByWs["ws-1"];
+    deck.dispatch({ type: "suspendPanes", projectId: "ws-1", paneIds: ["pane-3"], at: "2026-12-14T10:00:00.000Z" });
+    deck.dispatch({ type: "moveSuspendedToTray", projectId: "ws-1", paneId: "pane-3" });
+    deck.dispatch({ type: "toggleFocus", projectId: "ws-1", paneId: "pane-3" });
+    deck.dispatch({ type: "requestPanesWake", projectId: "ws-1", paneIds: ["pane-3"] });
+    return deck.getSnapshot().viewByProject["ws-1"];
   };
 
   it("is kept when sleep was its one reason: it stays maximized, on the grid with none", () => {

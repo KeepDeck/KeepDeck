@@ -2,7 +2,7 @@
  * The command grammar — deterministic locale packs over one matcher, no LLM
  * in the loop. Each pack is DATA (patterns with named groups); adding a
  * language is a new pack plus golden tests, never a code change. The parser
- * returns raw spoken fragments (workspace/agent references, the task tail);
+ * returns raw spoken fragments (project/agent references, the task tail);
  * fuzzy resolution against real names is the caller's job — the grammar
  * never guesses.
  */
@@ -13,8 +13,18 @@ export type SpokenRole = "lead" | "peer";
 
 export type Intent =
   /** An incomplete request is still heard so the controller can explain it. */
-  | { kind: "spawn"; role?: SpokenRole; agentType?: string; workspace?: string; task?: string }
-  | { kind: "switch"; workspace: string }
+  | {
+      kind: "spawn";
+      role?: SpokenRole;
+      agentType?: string;
+      project?: string;
+      /** `project` with the word "project" still before it, where it was
+       * said: a project may be named with that word. */
+      withNoun?: string;
+      folder?: string;
+      task?: string;
+    }
+  | { kind: "switch"; project: string; withNoun?: string }
   | { kind: "focus"; agent: string }
   | { kind: "close"; agent?: string };
 
@@ -52,13 +62,30 @@ const ROLE_WORDS: Record<string, SpokenRole> = {
   пира: "peer",
 };
 
+/** "project" or «проект» said before a project's name, in either locale. */
+const PROJECT_NOUN = /^(?:(?:the )?project|проекте?) /;
+
+/** The project a fragment names. The noun is taken off here rather than in a
+ * rule's pattern, so that it cannot move where the rest of the command
+ * starts. */
+function spokenProject(spoken: string): { project: string; withNoun?: string } {
+  const name = spoken.replace(PROJECT_NOUN, "");
+  return name === spoken ? { project: name } : { project: name, withNoun: spoken };
+}
+
+const switchTo = (g: Record<string, string | undefined>): Intent => ({
+  kind: "switch",
+  ...spokenProject(g.project ?? ""),
+});
+
 const spawn = (g: Record<string, string | undefined>): Intent => {
   const role = ROLE_WORDS[g.role ?? g.role2 ?? ""];
   return {
     kind: "spawn",
     ...(role ? { role } : {}),
     ...(g.agentType ? { agentType: g.agentType } : {}),
-    ...(g.ws ? { workspace: g.ws } : {}),
+    ...(g.project ? spokenProject(g.project) : {}),
+    ...(g.folder ? { folder: g.folder } : {}),
     ...(g.task ? { task: g.task } : {}),
   };
 };
@@ -66,22 +93,24 @@ const spawn = (g: Record<string, string | undefined>): Intent => {
 export const EN: LocalePack = {
   locale: "en",
   vocabulary: [
-    "create", "spawn", "start", "launch", "add", "lead", "peer", "agent", "using", "task",
-    "switch", "go", "jump", "open workspace", "focus", "select", "close", "latest",
+    "create", "spawn", "start", "launch", "add", "lead", "peer", "agent", "using", "from folder", "task",
+    "switch", "go", "jump", "open project", "focus", "select", "close", "latest",
   ],
   rules: [
     {
       pattern:
-        /^(?:create|spawn|start|launch|add)(?: an?| a new| new)? (?:(?<role>lead|peer)(?: agent)?|agent)(?: using (?<agentType>\S+))?(?: (?:in|at|on) (?<ws>.+?))?(?: (?:with(?: the)? task|and (?:tell|ask) (?:it|him|her|them) to) (?<task>.+))?$/,
+        /^(?:create|spawn|start|launch|add)(?: an?| a new| new)? (?:(?<role>lead|peer)(?: agent)?|agent)(?: using (?<agentType>\S+))?(?: (?:in|at|on) (?!(?:the )?folder )(?<project>.+?))?(?: (?:from|in) (?:the )?folder (?<folder>.+?))?(?: (?:with(?: the)? task|and (?:tell|ask) (?:it|him|her|them) to) (?<task>.+))?$/,
       map: spawn,
     },
     {
-      pattern: /^(?:switch|go|jump) to (?:workspace )?(?<ws>.+)$/,
-      map: (g) => ({ kind: "switch", workspace: g.ws ?? "" }),
+      pattern: /^(?:switch|go|jump) to (?<project>.+)$/,
+      map: switchTo,
     },
     {
-      pattern: /^open workspace (?<ws>.+)$/,
-      map: (g) => ({ kind: "switch", workspace: g.ws ?? "" }),
+      // "open" alone is no command: the project noun has to follow it.
+      // "project" is left in the fragment for `spokenProject`.
+      pattern: /^open (?=project )(?<project>.+)$/,
+      map: switchTo,
     },
     {
       pattern: /^(?:focus|select)(?: on)?(?: agent)? (?<agent>.+)$/,
@@ -98,20 +127,20 @@ export const RU: LocalePack = {
   locale: "ru",
   vocabulary: [
     "создай", "создать", "запусти", "запустить", "добавь", "добавить", "подними",
-    "агента", "лида", "пира", "через", "с задачей", "перейди", "перейти", "переключись",
-    "переключиться", "открой", "открыть", "воркспейс", "фокус", "выбери", "выдели",
+    "агента", "лида", "пира", "через", "из папки", "с задачей", "перейди", "перейти", "переключись",
+    "переключиться", "открой", "открыть", "проект", "фокус", "выбери", "выдели",
     "сфокусируйся", "закрой", "закрыть", "последнего",
   ],
   rules: [
     {
       pattern:
-        /^(?:создай|создать|запусти|запустить|добавь|добавить|подними)(?: нового| новых)? (?:агента(?:[- ](?<role>лида|пира))?|(?<role2>лида|пира))(?: через (?<agentType>\S+))?(?: (?:в|на) (?<ws>.+?))?(?: (?:с задачей|и скажи (?:ему|ей)|и попроси (?:его|её)|и пусть) (?<task>.+))?$/u,
+        /^(?:создай|создать|запусти|запустить|добавь|добавить|подними)(?: нового| новых)? (?:агента(?:[- ](?<role>лида|пира))?|(?<role2>лида|пира))(?: через (?<agentType>\S+))?(?: (?:в|на) (?!папк[еу] )(?<project>.+?))?(?: (?:из папки|в папк[еу]) (?<folder>.+?))?(?: (?:с задачей|и скажи (?:ему|ей)|и попроси (?:его|её)|и пусть) (?<task>.+))?$/u,
       map: spawn,
     },
     {
       pattern:
-        /^(?:перейди|перейти|переключись|переключиться|открой|открыть) (?:в|на) (?:воркспейс )?(?<ws>.+)$/u,
-      map: (g) => ({ kind: "switch", workspace: g.ws ?? "" }),
+        /^(?:перейди|перейти|переключись|переключиться|открой|открыть) (?:в|на) (?<project>.+)$/u,
+      map: switchTo,
     },
     {
       pattern:

@@ -271,7 +271,7 @@ fn a_hidden_tile_is_counted_in_its_own_place_the_others_staying_hidden() {
 }
 
 #[test]
-fn an_older_page_s_dock_flags_do_not_change_a_hidden_workspace_s_first_size() {
+fn an_older_page_s_dock_flags_do_not_change_a_hidden_project_s_first_size() {
     let asked: TileAsk = serde_json::from_value(serde_json::json!({
         "team": "team-1",
         "pane": "pane-1",

@@ -74,7 +74,7 @@ describe("a shared Codex pane in a folder without a trust decision", () => {
     const decisions = () => readFileSync(join(home, "config.toml"), "utf8").slice(config.length);
     try {
       await h.until("MCP listening", () => !!d.runtime.mcp.status().socket);
-      await d.workspaceUp();
+      await d.projectUp();
       const site = cwd === h.work ? { kind: "root" as const } : { kind: "existing" as const, cwd };
       const pane = await d.addAgent({ agentType: "codex", role: "lead", asker: "user", site, yolo });
       if (asks) {

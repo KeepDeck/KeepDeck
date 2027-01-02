@@ -30,8 +30,8 @@ export interface LaneApi {
  * the freshness wiring. Single-instance is the load-bearing part: several
  * browsers stay mounted (hidden, not unmounted), and a keyed table shared
  * across them is what keeps answers landing on rows, never on "the last
- * response". The per-workspace halves (the folder-scoped engines) live in
- * each browser — membership in the query made them workspace-shaped BY
+ * response". The per-project halves (the folder-scoped engines) live in
+ * each browser — membership in the query made them project-shaped BY
  * DESIGN. */
 export interface BrowserSharedSeam {
   storeId?(agent: string): string;
@@ -73,14 +73,14 @@ export interface BrowserSharedSeam {
 
 export interface SessionsBrowserApi {
   storeId?(agent: string): string;
-  /** The WORKSPACE lane: index hits from the workspace's OWN folders —
+  /** The PROJECT lane: index hits from the project's OWN folders —
    * the list draws it first; belonging outranks time. */
-  workspace: LaneApi;
+  project: LaneApi;
   /** The OTHER lane: index hits from everywhere BUT those folders —
-   * drawn after the workspace lane, however fresh its rows are. */
+   * drawn after the project lane, however fresh its rows are. */
   other: LaneApi;
-  /** The query both lanes answer — per browser: the box a workspace
-   * shows is its own, and the lanes' results are workspace-shaped
+  /** The query both lanes answer — per browser: the box a project
+   * shows is its own, and the lanes' results are project-shaped
    * anyway. */
   query: string;
   /** Results of the CURRENT query are still riding: true while EITHER
@@ -140,9 +140,9 @@ export function useBrowserSharedSeam(): BrowserSharedSeam {
 }
 
 /** The per-browser half: two folder-scoped engines over ONE query text,
- * feeding ONE list in a fixed order. `dirs` is the workspace's directory
+ * feeding ONE list in a fixed order. `dirs` is the project's directory
  * set as the webview's domain computes it (own folder ∪ pane folders ∪
- * folders from its journal history) — the workspace lane asks Only,
+ * folders from its journal history) — the project lane asks Only,
  * the other lane Except, so membership rides in the queries and each
  * lane pages over its own set, fetching nothing it will throw away. */
 export function useSessionsBrowser(
@@ -163,7 +163,7 @@ export function useSessionsBrowser(
     }),
     [dirList],
   );
-  const workspace = usePagedSessionSearch<SearchHit>(
+  const project = usePagedSessionSearch<SearchHit>(
     useCallback(
       (query, limit, offset) =>
         indexSearch(query, limit, offset, undefined, scopeOf("only")).then(
@@ -181,9 +181,9 @@ export function useSessionsBrowser(
       [scopeOf],
     ),
   );
-  const { refresh: refreshWorkspace } = workspace;
+  const { refresh: refreshProject } = project;
   const { refresh: refreshOther } = other;
-  const { resetTo: resetWorkspaceTo } = workspace;
+  const { resetTo: resetProjectTo } = project;
   const { resetTo: resetOtherTo } = other;
   const { scanning } = shared;
 
@@ -192,9 +192,9 @@ export function useSessionsBrowser(
   // batches — a first-ever scan fills the list while it runs instead of
   // after it (the filling-while-scanning the user chose).
   useEffect(() => {
-    refreshWorkspace();
+    refreshProject();
     refreshOther();
-  }, [shared.revision, refreshWorkspace, refreshOther]);
+  }, [shared.revision, refreshProject, refreshOther]);
 
   // A SCOPE CHANGE is a new QUESTION, not a refresh: the folder set the
   // asks carry has moved, so the old rows answer an area nobody asks
@@ -203,7 +203,7 @@ export function useSessionsBrowser(
   // survive even the debounce window, and a later page cannot splice
   // onto them at their old length. Reachable on every cold start where
   // the journal settles after the screen mounts (the empty-set window is
-  // {ws.cwd} until it does), and the narrow ask only needs to have been
+  // {the team's folder} until it does), and the narrow ask only needs to have been
   // REQUESTED inside the window — a late landing would otherwise paint
   // the old area through the unbumped generation. NOT identity-
   // stabilizing the set: that treats a different disease (spurious
@@ -213,22 +213,22 @@ export function useSessionsBrowser(
   // SCOPE change, and reading the latest queries here keeps a scope change
   // from also re-running on every keystroke.
   const resetRef = useRef({
-    resetWorkspaceTo,
+    resetProjectTo,
     resetOtherTo,
-    workspaceQuery: workspace.query,
+    projectQuery: project.query,
     otherQuery: other.query,
   });
   resetRef.current = {
-    resetWorkspaceTo,
+    resetProjectTo,
     resetOtherTo,
-    workspaceQuery: workspace.query,
+    projectQuery: project.query,
     otherQuery: other.query,
   };
   useEffect(() => {
     if (scopeRef.current === dirs) return;
     scopeRef.current = dirs;
-    const { resetWorkspaceTo, resetOtherTo, workspaceQuery, otherQuery } = resetRef.current;
-    resetWorkspaceTo(workspaceQuery);
+    const { resetProjectTo, resetOtherTo, projectQuery, otherQuery } = resetRef.current;
+    resetProjectTo(projectQuery);
     resetOtherTo(otherQuery);
     // The trigger is the folder set; the queries are `resetRef.current`.
   }, [dirs]);
@@ -238,21 +238,21 @@ export function useSessionsBrowser(
       // One text, two asks — the lanes' query states are set
       // synchronously and identically by their engines, so the box and
       // both results always agree on what was typed.
-      workspace.search(query);
+      project.search(query);
       other.search(query);
     },
-    [workspace, other],
+    [project, other],
   );
 
   return {
-    workspace: {
-      hits: workspace.rows,
-      total: workspace.total,
-      hasMore: workspace.hasMore,
-      loadingMore: workspace.loadingMore,
-      firstPagePending: workspace.firstPagePending,
-      error: workspace.error,
-      loadMore: workspace.loadMore,
+    project: {
+      hits: project.rows,
+      total: project.total,
+      hasMore: project.hasMore,
+      loadingMore: project.loadingMore,
+      firstPagePending: project.firstPagePending,
+      error: project.error,
+      loadMore: project.loadMore,
     },
     other: {
       hits: other.rows,
@@ -263,8 +263,8 @@ export function useSessionsBrowser(
       error: other.error,
       loadMore: other.loadMore,
     },
-    query: workspace.query,
-    firstPagePending: workspace.firstPagePending || other.firstPagePending,
+    query: project.query,
+    firstPagePending: project.firstPagePending || other.firstPagePending,
     scanning,
     storeId: shared.storeId,
     enrichment: shared.enrichment,

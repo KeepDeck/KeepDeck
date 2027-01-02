@@ -8,13 +8,13 @@ import { writerWire } from "./writeSource";
  * Rust-side and this module's own mutation mapper throws on the scope
  * (the programming-error backstop — the TS door never issues one). */
 export interface StoredSkill {
-  scope: "global" | "workspace" | "bundled";
-  wsId: string | null;
+  scope: "global" | "project" | "bundled";
+  projectId: string | null;
   name: string;
   content: string;
 }
 
-/** A workspace's staged skill views (mirrors the Rust `SkillStagingDto`).
+/** A project's staged skill views (mirrors the Rust `SkillStagingDto`).
  * Deliberately its OWN interface, not an alias of the plugin contract's
  * `SpawnSkillsInput`: the wire may one day carry host-only fields a
  * sandboxed plugin must not see, and the two shapes must be free to
@@ -35,8 +35,8 @@ export interface SkillsStage {
 }
 
 /** A stored row the host judged unfit to hand any agent, in the wire's own
- * terms — the scope and workspace of a `StoredSkill`, and its name. */
-export type ExcludedSkill = Pick<StoredSkill, "scope" | "wsId" | "name">;
+ * terms — the scope and project of a `StoredSkill`, and its name. */
+export type ExcludedSkill = Pick<StoredSkill, "scope" | "projectId" | "name">;
 
 /** A scope in the shape the wire carries. Typed as the stored row's own two
  * fields, not an inferred literal, so this and the domain's `skillScopeOf` —
@@ -44,15 +44,15 @@ export type ExcludedSkill = Pick<StoredSkill, "scope" | "wsId" | "name">;
  * pinned in this module's suite. The MAPPING direction only: bundled rows
  * arrive on reads and never leave — a bundled scope here is a programming
  * error, thrown loudly (the Rust side owns the real refusal). */
-const wire = (scope: SkillScope): Pick<StoredSkill, "scope" | "wsId"> => {
+const wire = (scope: SkillScope): Pick<StoredSkill, "scope" | "projectId"> => {
   if (scope.kind === "bundled") {
     throw new Error(
       "bundled skills ship with KeepDeck — mutations address your own library",
     );
   }
   return scope.kind === "global"
-    ? { scope: "global", wsId: null }
-    : { scope: "workspace", wsId: scope.wsId };
+    ? { scope: "global", projectId: null }
+    : { scope: "project", projectId: scope.projectId };
 };
 
 /** The raw library read — THROWS on a backend error, for callers that must
@@ -92,12 +92,12 @@ export async function renameSkill(scope: SkillScope, from: string, to: string, w
   await invoke("skills_rename", { ...wire(scope), from, to, writer: writerWire(writer) });
 }
 
-/** Rebuild and fetch a workspace's staging; `excluded` rows stage nowhere.
+/** Rebuild and fetch a project's staging; `excluded` rows stage nowhere.
  * THROWS when the stage failed: a failure is not "no skills", and what it
  * costs is the caller's to decide. */
 export async function stageSkills(
-  wsId: string,
+  projectId: string,
   excluded: readonly ExcludedSkill[],
 ): Promise<SkillsStage> {
-  return await invoke<SkillsStage>("skills_stage", { wsId, excluded });
+  return await invoke<SkillsStage>("skills_stage", { projectId, excluded });
 }

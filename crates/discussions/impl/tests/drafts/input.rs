@@ -94,15 +94,15 @@ fn used(owner: &Owner, store: &mut Store<Owner>) -> u64 {
     report(owner, store).profile.used
 }
 
-/// The listed workspaces, which together must hold each stored byte once.
+/// The listed projects, which together must hold each stored byte once.
 fn listed(owner: &Owner, store: &mut Store<Owner>) -> Vec<String> {
     let report = report(owner, store);
-    let total: u64 = report.workspaces.iter().map(|row| row.budget.used).sum();
+    let total: u64 = report.projects.iter().map(|row| row.budget.used).sum();
     assert_eq!(total, report.profile.used);
     let mut names: Vec<_> = report
-        .workspaces
+        .projects
         .into_iter()
-        .map(|row| row.workspace)
+        .map(|row| row.project)
         .collect();
     names.sort();
     names
@@ -168,9 +168,9 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
         Err(Failure::Denied)
     );
     let mut other = target.clone();
-    other.resource.workspace = "other".into();
+    other.resource.project = "other".into();
     assert!(list(&owner, &mut store, &other).1.is_empty());
-    other.resource.workspace = target.resource.workspace.clone();
+    other.resource.project = target.resource.project.clone();
     other.resource.source = Source::Git {
         repository: "repo".into(),
         worktree: "other-checkout".into(),
@@ -424,7 +424,7 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
         snapshot: "a".repeat(64),
     };
     let mut elsewhere = target.clone();
-    elsewhere.resource.workspace = "other".into();
+    elsewhere.resource.project = "other".into();
     let round = ReviewRound {
         review_uid: FIRST.into(),
         number: 1,
@@ -447,8 +447,8 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
     let (initial, _) = list(&owner, &mut store, &elsewhere);
     write(&owner, &mut store, remember(&elsewhere, &initial, &a));
     let mut both = [
-        target.resource.workspace.clone(),
-        elsewhere.resource.workspace.clone(),
+        target.resource.project.clone(),
+        elsewhere.resource.project.clone(),
     ];
     both.sort();
     assert_eq!(listed(&owner, &mut store), both);
@@ -475,14 +475,14 @@ fn private_input_is_scoped_to_the_profile_and_releases_quota() {
         revision,
     };
     write(&owner, &mut store, private(&elsewhere, discard));
-    let only = [target.resource.workspace.clone()];
+    let only = [target.resource.project.clone()];
     assert_eq!(listed(&owner, &mut store), only);
     let save = create(None, &format!("branch-input/{A}"), "unpublished");
     draft(owner.run(&mut store, Subject::User, on(&target, save)));
     assert!(list(&owner, &mut store, &target).1.is_empty());
     assert_eq!(listed(&owner, &mut store), only);
-    let forget = Operation::ForgetWorkspace {
-        workspace: target.resource.workspace.clone(),
+    let forget = Operation::ForgetProject {
+        project: target.resource.project.clone(),
     };
     assert_eq!(
         owner.run(&mut store, Subject::Lifecycle, forget),

@@ -1,4 +1,4 @@
-import { errorMessage, type ViewContribution, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
+import { errorMessage, type ProjectPlace, type ViewContribution, type ViewInstance, type VisibleView } from "@keepdeck/plugin-api";
 import type { Contribution, ContributionRegistry } from "../plugins/registries/contributions";
 import { createTerminalRetention, type TerminalRetention } from "./terminalRetention";
 import type { SessionId } from "../ipc/generated/lifecycle/SessionId";
@@ -14,7 +14,7 @@ interface Assignment {
 
 interface Slot {
   registration: ViewRegistration;
-  workspace: string;
+  project: string;
   instance?: ViewInstance;
   delivered?: string;
   terminals: TerminalRetention;
@@ -24,16 +24,18 @@ interface Slot {
 export interface Renderer {
   key: number;
   registration: ViewRegistration;
-  workspace: string;
+  project: string;
   content: { terminals: TerminalRetention; Component: ViewInstance["Component"]; fail(error: unknown): void } | { crash: PluginCrash };
 }
 
 /** Runtime lifetime. A renderer may come and go without retiring its instance.
- * Only registration and workspace removal end the corresponding slots. */
+ * Only registration and project removal end the corresponding slots. */
 export function createPluginViews(
   registry: ContributionRegistry<ViewContribution>,
-  workspaceExists: (instance: string) => boolean,
+  projectExists: (instance: string) => boolean,
   report: (pluginId: string, message: string) => void,
+  /** The project's places for a plugin that may start something in them. */
+  placesFor: (pluginId: string, instance: string) => readonly ProjectPlace[] | undefined,
 ) {
   const slots = new Set<Slot>();
   const listeners = new Set<() => void>();
@@ -61,7 +63,7 @@ export function createPluginViews(
   function removeStale() {
     const live = registry.list();
     const removed = Array.from(slots).filter((slot) =>
-      !live.includes(slot.registration) || !workspaceExists(slot.workspace));
+      !live.includes(slot.registration) || !projectExists(slot.project));
     if (!removed.length) return;
     for (const slot of removed) slots.delete(slot);
     for (const slot of removed) release(slot);
@@ -71,25 +73,25 @@ export function createPluginViews(
 
   function fail(slot: Slot, error: unknown) {
     if (!slots.has(slot)) return;
-    const { registration, workspace } = slot;
+    const { registration, project } = slot;
     const { pluginId, entry } = registration;
     const detail = error instanceof Error ? error.stack ?? error.message : errorMessage(error);
     const crash: PluginCrash = { pluginId, surfaceKind: "tab", surfaceId: entry.id, detail };
-    slot.renderer = { key: ++nextKey, workspace, registration, content: { crash } };
+    slot.renderer = { key: ++nextKey, project, registration, content: { crash } };
     release(slot);
     report(pluginId, `view "${entry.id}": ${detail}`);
     publish();
   }
 
   function live(request: Assignment) {
-    return registry.list().includes(request.registration) && workspaceExists(request.facts.workspace.instance);
+    return registry.list().includes(request.registration) && projectExists(request.facts.project.instance);
   }
 
   function present(request: Assignment | null) {
     if (request && !live(request)) return;
     const previous = active;
-    const workspace = request?.facts.workspace.instance;
-    if (previous && (previous.registration !== request?.registration || previous.workspace !== workspace)) {
+    const project = request?.facts.project.instance;
+    if (previous && (previous.registration !== request?.registration || previous.project !== project)) {
       active = undefined;
       delete previous.delivered;
       previous.terminals.hide();
@@ -99,13 +101,15 @@ export function createPluginViews(
         fail(previous, error);
       }
     }
-    // A hidden callback can retire the requested workspace or registration.
-    if (!request || !workspace || !live(request)) return;
-    const { registration, facts, onOpenPreview } = request;
+    // A hidden callback can retire the requested project or registration.
+    if (!request || !project || !live(request)) return;
+    const { registration, onOpenPreview } = request;
+    const places = placesFor(registration.pluginId, project);
+    const facts = places ? { ...request.facts, places } : request.facts;
     // Compare the wire projection. Deck updates can replace its source
     // without changing any of the facts visible to a plugin.
     const delivered = JSON.stringify(facts);
-    const existing = Array.from(slots).find((s) => s.registration === registration && s.workspace === workspace);
+    const existing = Array.from(slots).find((s) => s.registration === registration && s.project === project);
     if (existing) {
       if (!existing.instance || delivered === existing.delivered) return;
       active = existing;
@@ -120,7 +124,7 @@ export function createPluginViews(
     }
 
     const slot: Slot = {
-      registration, workspace, delivered, terminals: createTerminalRetention(workspace, facts.interactive),
+      registration, project, delivered, terminals: createTerminalRetention(project, facts.interactive),
     };
     slots.add(slot);
     active = slot;
@@ -132,7 +136,7 @@ export function createPluginViews(
       // A factory can synchronously unregister itself.
       if (!slots.has(slot)) return release(slot);
       const content = { terminals: slot.terminals, Component: slot.instance.Component, fail: (error: unknown) => fail(slot, error) };
-      slot.renderer = { key: ++nextKey, registration, workspace, content };
+      slot.renderer = { key: ++nextKey, registration, project, content };
     } catch (error) {
       return fail(slot, error);
     }
@@ -140,15 +144,15 @@ export function createPluginViews(
   }
 
   // The command and the dock read the same failures. An instance failure
-  // belongs to one workspace, an overlay failure to the whole plugin.
+  // belongs to one project, an overlay failure to the whole plugin.
   function stateFor(
     registration: ViewRegistration,
-    workspace: string,
+    project: string,
     crashes: readonly PluginCrash[],
     renderers: readonly Renderer[] = snapshot,
   ) {
     const renderer = renderers.find((r) =>
-      r.registration === registration && r.workspace === workspace);
+      r.registration === registration && r.project === project);
     const overlays = crashes.filter((c) =>
       c.pluginId === registration.pluginId && c.surfaceKind === "overlay");
     const failed = overlays.length > 0 || (!!renderer && "crash" in renderer.content);

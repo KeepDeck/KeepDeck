@@ -2,7 +2,7 @@
 import type { Readiness } from "./Readiness";
 
 /**
- * The host allows a single active recipe per plugin across all workspaces.
+ * The host allows a single active recipe per plugin across all projects.
  * Each terminal keeps its own directory, credentials and team.
  */
 export type SharedService = { plugin: string, key: string, command: string, args: Array<string>, env: Array<[string, string]>, 

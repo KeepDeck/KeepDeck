@@ -1,7 +1,7 @@
 //! HTML escaping for the surfaces KeepDeck itself renders.
 //!
 //! What is left of the md renderer: the format went, the escaping did
-//! not. The workspace INDEX interpolates user-controlled text — artifact
+//! not. The project INDEX interpolates user-controlled text — artifact
 //! titles, slugs, author labels, tokens — into markup KeepDeck writes,
 //! and that page is format-agnostic. Nothing here renders anything; it
 //! only makes text safe to put between tags.

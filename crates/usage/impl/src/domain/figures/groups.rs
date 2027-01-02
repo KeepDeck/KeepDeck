@@ -20,7 +20,7 @@ use crate::domain::places::Identity;
 /// What the rows of a group have in common.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Key<'a> {
-    Workspace(&'a Identity),
+    Project(&'a Identity),
     Team(&'a Identity, &'a Team),
     Agent(&'a str),
     /// None when nobody said on which.
@@ -31,8 +31,8 @@ enum Key<'a> {
 impl<'a> Key<'a> {
     fn of(by: By, entry: &'a Entry, known: &Known<'a>) -> Key<'a> {
         match by {
-            By::Workspace => Key::Workspace(&entry.workspace),
-            By::Team => Key::Team(&entry.workspace, known.teams().team(entry)),
+            By::Project => Key::Project(&entry.project),
+            By::Team => Key::Team(&entry.project, known.teams().team(entry)),
             By::Agent => Key::Agent(&entry.session.agent),
             By::Model => Key::Model(entry.model.as_ref().map(|model| &*model.key)),
             By::Session => Key::Session(&entry.session),
@@ -44,8 +44,8 @@ impl GroupKey {
     /// Whether what `entry` tells of was used by it.
     pub fn holds<'a>(&self, entry: &'a Entry, known: &Known<'a>) -> bool {
         match self {
-            GroupKey::Workspace { identity } => *identity == *entry.workspace,
-            GroupKey::Team { workspace, team } => *workspace == *entry.workspace && known.teams().team(entry).key() == *team,
+            GroupKey::Project { identity } => *identity == *entry.project,
+            GroupKey::Team { project, team } => *project == *entry.project && known.teams().team(entry).key() == *team,
             GroupKey::Agent { agent } => *agent == entry.session.agent,
             GroupKey::Model { identity } => entry.model.as_ref().is_some_and(|model| *model.key == *identity),
             GroupKey::UnknownModel => entry.model.is_none(),
@@ -156,10 +156,10 @@ impl<'a> Grouping<'a> {
         Some((groups, rest))
     }
 
-    /// Every workspace of a grouping by workspace, the largest first.
+    /// Every project of a grouping by project, the largest first.
     pub fn menu(&self, measure: Measure, known: &Known<'a>) -> Option<Vec<MenuLine>> {
         let line = |(key, held): (Key<'a>, &Held<'a>)| match told(key, held, known)? {
-            GroupOf::Workspace(workspace) => Some(MenuLine { workspace, sum: held.tally.sum(), share: self.share(measure, &held.tally) }),
+            GroupOf::Project(project) => Some(MenuLine { project, sum: held.tally.sum(), share: self.share(measure, &held.tally) }),
             _ => None,
         };
         self.ranked(measure).into_iter().map(line).collect()
@@ -190,11 +190,11 @@ impl<'a> Before<'_, 'a> {
 /// Who a group is.
 fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf> {
     Some(match key {
-        Key::Workspace(identity) => GroupOf::Workspace(known.used_workspace(identity)?),
-        Key::Team(workspace, team) => {
-            let (first, last) = known.teams().used(workspace, team)?;
+        Key::Project(identity) => GroupOf::Project(known.used_project(identity)?),
+        Key::Team(project, team) => {
+            let (first, last) = known.teams().used(project, team)?;
             GroupOf::Team {
-                workspace: known.used_workspace(workspace)?,
+                project: known.used_project(project)?,
                 team: team.key(),
                 name: team.name().map(Into::into),
                 first: known.date(first)?,
@@ -213,8 +213,8 @@ fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf>
             GroupOf::Session {
                 agent: session.agent.clone(),
                 id: session.id.clone(),
-                workspace: at.workspace.clone(),
-                workspace_name: known.workspace(at.workspace)?.name.clone(),
+                project: at.project.clone(),
+                project_name: known.project(at.project)?.name.clone(),
                 name: at.pane.map(Into::into),
             }
         }
@@ -225,7 +225,7 @@ fn told<'a>(key: Key<'a>, held: &Held<'a>, known: &Known<'a>) -> Option<GroupOf>
 mod tests {
     use super::super::state::fixtures::figures;
     use super::super::spans::Span;
-    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, workspace};
+    use super::super::sums::fixtures::{agent, entry, in_pane, model, tokens, unpriced, project};
     use super::super::sums::Model;
     use super::*;
     use keepdeck_calendar::Zone;
@@ -321,7 +321,7 @@ mod tests {
         let (figures, zone) = (figures([&now[..], &before].concat()), Zone::named("UTC").unwrap());
         let known = Known::of(&figures, &zone);
         let spans = Spans { current: Span { from: 200, to: 299 }, prior: Some(Span { from: 100, to: 199 }) };
-        let (now, earlier) = (Grouping::of(By::Workspace, now.iter(), &known), Grouping::of(By::Workspace, before.iter(), &known));
+        let (now, earlier) = (Grouping::of(By::Project, now.iter(), &known), Grouping::of(By::Project, before.iter(), &known));
         let told = |measure| {
             let before = Before { spans: &spans, began: Some(100), groups: &earlier };
             let group = now.listed(measure, List::Every, &known, Some(before)).unwrap().0.remove(0);
@@ -334,9 +334,9 @@ mod tests {
     }
 
     #[test]
-    fn a_team_and_no_team_are_each_a_group_of_their_own_in_every_workspace() {
+    fn a_team_and_no_team_are_each_a_group_of_their_own_in_every_project() {
         let core = || Team::Filled { name: "Core".into() };
-        let row = |on: &str, team, count| workspace(on, in_pane("", team, input("a", "s", count)));
+        let row = |on: &str, team, count| project(on, in_pane("", team, input("a", "s", count)));
         let entries = [row("ws-a", core(), 5.0), row("ws-b", core(), 4.0), row("ws-a", Team::None, 3.0), row("ws-b", Team::None, 2.0), row("ws-b", Team::Unknown, 1.0)];
         let sums: Vec<f64> = listed(&entries, By::Team, Measure::Tokens, List::Every).0.iter().map(|group| group.sum.tokens).collect();
         assert_eq!(sums, [5.0, 4.0, 3.0, 2.0, 1.0]);

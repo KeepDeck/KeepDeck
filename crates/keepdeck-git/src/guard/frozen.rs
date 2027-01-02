@@ -193,6 +193,19 @@ impl Frozen {
             .env("GIT_WORK_TREE", &layout.root);
     }
 
+    // Worktree remove spawns status with the target's GIT_DIR and
+    // GIT_WORK_TREE. Both processes inherit the projected common config,
+    // but Git must validate and delete the real registration.
+    pub fn configure_removal(&self, git: &mut Command, layout: &Layout) -> Result<(), GitError> {
+        symlink(
+            layout.common.join("worktrees"),
+            self.common.path().join("worktrees"),
+        )
+        .map_err(|_| invalid())?;
+        self.configure(git, layout);
+        Ok(())
+    }
+
     // A configured filter alone doesn't mean Git had to hash a file. After a
     // fatal status, vary only the required flags in the command-free projection.
     // Discard the raw result and confirm the failure wasn't transient.
@@ -274,16 +287,33 @@ fn project<'a>(
             // Only command()'s fixed overrides, applied again on execution.
             continue;
         }
-        if !matches!(scope, b"local" | b"worktree" | b"system" | b"global") {
+        if !matches!(
+            scope,
+            b"local" | b"worktree" | b"system" | b"global" | b"unknown"
+        ) {
             return Err(invalid());
         }
-        let file = root.join(OsStr::from_bytes(
+        let origin = Path::new(OsStr::from_bytes(
             origin.strip_prefix(b"file:").ok_or_else(invalid)?,
         ));
+        let file = root.join(origin);
         sources.watch(file.clone())?;
         let mut pair = record.splitn(2, |b| *b == b'\n');
         let key = pair.next().ok_or_else(invalid)?;
         let value = pair.next();
+        // Apple Git reads a file of its own and gives it no scope, even with
+        // GIT_CONFIG_SYSTEM=/dev/null. Without a scope only a setting the
+        // frozen commands never read is accepted, from a file that is there
+        // to watch, and none of it is projected.
+        if scope == b"unknown" {
+            if !origin.is_absolute()
+                || !file.metadata().is_ok_and(|meta| meta.is_file())
+                || !matches!(key, b"credential.helper" | b"init.defaultbranch")
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
         let first = key.iter().position(|b| *b == b'.').ok_or_else(invalid)?;
         let last = key.iter().rposition(|b| *b == b'.').ok_or_else(invalid)?;
         let section = &key[..first];
@@ -416,4 +446,37 @@ fn write_entry(
     }
     out.push(b'\n');
     Ok(())
+}
+
+#[test]
+fn settings_without_a_scope_are_accepted_only_when_inert_and_from_a_file() {
+    fn read(root: &Path, origin: &Path, record: &str) -> Result<(Vec<u8>, Sources), GitError> {
+        let dump = format!("unknown\0file:{}\0{record}\0", origin.display());
+        let mut sources = Sources::default();
+        let (config, _) = project(root, dump.as_bytes(), &mut sources, Use::UpdateRef)?;
+        Ok((config, sources))
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let file = root.join("gitconfig");
+    fs::write(&file, "").unwrap();
+    let refused = |origin: &Path, record: &str| {
+        matches!(read(root, origin, record), Err(GitError::InvalidInput(_)))
+    };
+    let inert = "credential.helper\nosxkeychain";
+    let (config, sources) = read(root, &file, inert).unwrap();
+    assert!(config.is_empty());
+    assert!(read(root, &file, "init.defaultbranch\nmain").is_ok());
+
+    assert!(refused(Path::new("gitconfig"), inert));
+    assert!(refused(&root.join("missing"), inert));
+    assert!(refused(root, inert));
+    assert!(refused(&file, "core.autocrlf\ninput"));
+    assert!(refused(&file, "user.name\nSomeone"));
+    assert!(refused(&file, "include.path\n/tmp/more"));
+
+    // The accepted file is one of the watched sources.
+    sources.verify().unwrap();
+    fs::remove_file(&file).unwrap();
+    assert!(sources.verify().is_err());
 }

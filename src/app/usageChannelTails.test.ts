@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonl, type AgentUsage, type JsonlRequest, type SessionTailDialect, type TailWatch } from "@keepdeck/plugin-api";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { createDeckStore } from "./deckStore";
 import { createDeckActions } from "./deckActions";
@@ -101,18 +101,18 @@ describe("the session-file tail lane", () => {
   const mount = (told: { dialect?: SessionTailDialect<JsonlRequest, unknown>; locate?: (id: string) => Promise<string | null>; session?: string } = {}) => {
     const store = createDeckStore();
     const deck = createDeckActions(store);
-    deck.createWorkspace(
+    deck.createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [{ id: "pane-1", agentType: "codex", ...(told.session ? { session: { id: told.session, boundAt: "2026-11-25T00:00:00Z" } } : {}) }],
       }),
     );
     const attribution = createPaneAttribution({
-      workspaces: () => store.getSnapshot().workspaces,
+      projects: () => store.getSnapshot().projects,
       reports: () => true,
       swapSources: () => [],
     });

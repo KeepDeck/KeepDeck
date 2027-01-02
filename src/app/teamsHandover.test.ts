@@ -16,7 +16,7 @@ function ports(over: Partial<Omit<TeamsHandoverPorts, "send" | "warn">> = {}) {
   return {
     deckLoaded: Promise.resolve("loaded" as const),
     journalRead: Promise.resolve(read),
-    workspaces: () => [{ id: "ws-1", name: "KeepDeck" }],
+    projects: () => [{ id: "ws-1", name: "KeepDeck" }],
     send,
     warn,
     ...over,
@@ -24,7 +24,7 @@ function ports(over: Partial<Omit<TeamsHandoverPorts, "send" | "warn">> = {}) {
 }
 
 describe("what the ledger is told of teams", () => {
-  it("is every record of the file, and each workspace's name", async () => {
+  it("is every record of the file, and each project's name", async () => {
     const records = {
       "ws-1": [record("a", { team: "statistics", branch: "kd/1" }), record("b", { boundAt: "some day" })],
       "ws-gone": [record("c", { team: "old" })],
@@ -34,13 +34,13 @@ describe("what the ledger is told of teams", () => {
     const at = Date.parse(T);
     expect(told.send.mock.calls).toEqual([[{
       deck: "loaded",
-      workspaces: { "ws-1": "KeepDeck" },
+      projects: { "ws-1": "KeepDeck" },
       journal: {
         foreign: true,
         bindings: [
-          { agent: "claude", session: "a", workspaceId: "ws-1", branch: "kd/1", at, team: "statistics" },
-          { agent: "claude", session: "b", workspaceId: "ws-1", branch: null, at: null, team: null },
-          { agent: "claude", session: "c", workspaceId: "ws-gone", branch: null, at, team: "old" },
+          { agent: "claude", session: "a", projectId: "ws-1", branch: "kd/1", at, team: "statistics" },
+          { agent: "claude", session: "b", projectId: "ws-1", branch: null, at: null, team: null },
+          { agent: "claude", session: "c", projectId: "ws-gone", branch: null, at, team: "old" },
         ],
       },
     }]]);
@@ -55,14 +55,14 @@ describe("what the ledger is told of teams", () => {
   it("is how the deck was read, with the names it has by then", async () => {
     let loaded: (load: "quarantined") => void = () => {};
     let names = [{ id: "ws-1", name: "before" }];
-    const told = ports({ deckLoaded: new Promise((resolve) => (loaded = resolve)), workspaces: () => names });
+    const told = ports({ deckLoaded: new Promise((resolve) => (loaded = resolve)), projects: () => names });
     const handed = handOverTeams(told);
     await Promise.resolve();
     expect(told.send).not.toHaveBeenCalled();
     names = [];
     loaded("quarantined");
     await handed;
-    expect(told.send.mock.calls[0]?.[0]).toMatchObject({ deck: "quarantined", workspaces: {} });
+    expect(told.send.mock.calls[0]?.[0]).toMatchObject({ deck: "quarantined", projects: {} });
   });
 
   it("only warns when the ledger cannot be told", async () => {

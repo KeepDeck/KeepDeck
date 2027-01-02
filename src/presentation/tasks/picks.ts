@@ -53,7 +53,7 @@ const WORDS = {
   attach: "Attach artifact",
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
-  workspaceArtifacts: "The workspace's artifacts",
+  projectArtifacts: "The project's artifacts",
   parentPrompt: (who: string) => `Find a parent for ${who}…`,
   now: "Now",
   statusPrompt: (id: string) => `Move ${id} to…`,
@@ -156,7 +156,7 @@ export function blockerPick(id: string, side: BlockerSide, rows: TaskPickRows, b
 }
 
 /** The artifacts attached to the task `id`, in the order it holds them, and
- * the workspace's others, as the registry lists them. One attached that the
+ * the project's others, as the registry lists them. One attached that the
  * registry no longer holds is named by its slug, as its chip is. Null for a
  * registry not read. */
 export function artifactPick(
@@ -180,7 +180,7 @@ export function artifactPick(
     read: registry !== null,
     sections: filled([
       { title: WORDS.attached, items: attached.map((slug) => known.get(slug) ?? { id: slug, title: slug }).map(row(true)) },
-      { title: WORDS.workspaceArtifacts, items: (registry ?? []).filter((artifact) => !attached.includes(artifact.id)).map(row(false)) },
+      { title: WORDS.projectArtifacts, items: (registry ?? []).filter((artifact) => !attached.includes(artifact.id)).map(row(false)) },
     ]),
     several: true,
   };
@@ -408,10 +408,10 @@ export function teamRows(teams: readonly { id: string; name: string }[], board: 
   return teams.map((team) => ({ value: team.id, name: team.name, aside: countsLine(teamFacts(board, team.id)?.counts) ?? undefined }));
 }
 
-/** Whose board is shown, of the teams of `workspace`: all of them, where
+/** Whose board is shown, of the teams of `project`: all of them, where
  * there are several, then the `current` one, the rest as the deck orders
  * them. */
-export function teamPick(workspace: string, current: TeamChoice, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
+export function teamPick(project: string, current: TeamChoice, teams: readonly ShownTeam[], board: HeldBoard | null): PaletteView {
   const all: PaletteRowView = { value: choiceKey(EVERY_TEAM), name: EVERY_TEAM_LABEL, aside: countsLine(countsOf(board, teamsShown(teams, EVERY_TEAM, board?.teams))) ?? undefined, chosen: current.kind === "all" };
   const rows = teamRows([...teams, NO_TEAM], board).map((row) => ({ ...row, chosen: row.value === choiceKey(current) }));
   return {
@@ -419,13 +419,13 @@ export function teamPick(workspace: string, current: TeamChoice, teams: readonly
     placeholder: WORDS.boardOf,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items: [all, ...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
+    sections: [{ title: project, items: [all, ...rows.filter((row) => row.chosen), ...rows.filter((row) => !row.chosen)] }],
     several: false,
   };
 }
 
-/** Only a team still in the workspace goes ahead of the unassigned option. */
-export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], board: HeldBoard | null, currentTeamId?: string | null): PaletteView {
+/** Only a team still in the project goes ahead of the unassigned option. */
+export function newTaskTeamPick(project: string, teams: readonly ShownTeam[], board: HeldBoard | null, currentTeamId?: string | null): PaletteView {
   const nameOf = teamNamesIn(teams);
   const named = teams.map(({ id }) => ({ id, name: nameOf(id) }));
   const items = teamRows([NO_TEAM, ...named], board);
@@ -439,7 +439,7 @@ export function newTaskTeamPick(workspace: string, teams: readonly ShownTeam[], 
     placeholder: WORDS.newTaskOn,
     empty: WORDS.noTeam,
     read: true,
-    sections: [{ title: workspace, items }],
+    sections: [{ title: project, items }],
     several: false,
   };
 }

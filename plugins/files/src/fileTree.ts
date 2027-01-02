@@ -1,5 +1,5 @@
 import { errorMessage, type ViewFacts, type VisibleView, type WatchHandle } from "@keepdeck/plugin-api";
-import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, pickRoot, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { ListPlace } from "@keepdeck/ui-kit/useListPlace";
 import type { FilesPorts } from "./runtime";
 import {
@@ -12,14 +12,19 @@ interface Watch {
 }
 
 interface Snapshot {
-  targets: Array<{ value: string; label: string }>;
+  targets: ReturnType<typeof projectRoots>["targets"];
+  /** The place picked among them. */
+  target: string | undefined;
   state: TreeState;
   cursor: string | null;
   goTo: ListPlace | null;
   interactive: boolean;
 }
 
-/** One registration in one workspace. Navigation outlives the listing, reads
+/** The tree of a tab with no root: it has no path, and nothing reads it. */
+const NO_ROOT = "";
+
+/** One registration in one project. Navigation outlives the listing, reads
  * and watches. Every result must still own its path at publication time. */
 export function createFileTree(initial: VisibleView, { services: { fs }, log }: FilesPorts) {
   const listeners = new Set<() => void>();
@@ -28,16 +33,23 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
   const reads = new Map<string, object>();
   let snapshot: Snapshot | null = null;
   let disposed = false;
-  const first = workspaceRoots(initial);
+  const first = projectRoots(initial);
   let selection = initialRootSelection(first.input);
   let targets = first.targets;
   let interactive = initial.interactive;
-  let state = initTree(selection.target);
+  /** The directory of the picked place. */
+  let root = rootOf();
+  let started: string | undefined;
+  let state = initTree(root ?? NO_ROOT);
   let cursor: string[] = [];
   let anchor: string[] = [];
   let place: ListPlace | null = null;
   let restoring = false;
   let goTo: ListPlace | null = null;
+
+  function rootOf() {
+    return targets.find(({ value }) => value === selection.target)?.cwd;
+  }
 
   function publish() {
     if (restoring && !reads.size) {
@@ -48,7 +60,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
         restoring = false;
       }
     }
-    snapshot = { state, targets, cursor: cursor[0] ?? null, goTo, interactive };
+    snapshot = { state, targets, target: selection.target, cursor: cursor[0] ?? null, goTo, interactive };
     for (const listener of listeners) listener();
   }
 
@@ -67,7 +79,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     snapshot = null;
     reads.clear();
     for (const path of watches.keys()) unwatch(path);
-    state = initTree(selection.target);
+    state = initTree(root ?? NO_ROOT);
     goTo = null;
   }
 
@@ -99,7 +111,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
   function trail(key: string | null) {
     const paths: string[] = [];
     let path = key;
-    while (path && state.nodes[path] && path !== selection.target) {
+    while (path && state.nodes[path] && path !== root) {
       paths.push(path);
       path = state.nodes[path].parent ?? null;
     }
@@ -109,7 +121,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
   // Check only the branch just listed. Siblings may still be loading.
   function reconcile(path: string) {
     const lost = (saved: string[]) => {
-      const index = path === selection.target ? saved.length : saved.indexOf(path);
+      const index = path === root ? saved.length : saved.indexOf(path);
       if (index <= 0) return false;
       const child = state.nodes[saved[index - 1]];
       return !child || (index > 1 && child.kind !== "dir");
@@ -156,19 +168,24 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
     publish();
   }
 
-  function start(target: string) {
-    if (state.rootPath !== target) {
-      stop();
+  function start() {
+    root = rootOf();
+    const moved = state.rootPath !== (root ?? NO_ROOT);
+    // The same path attached again: what was read and watched is over.
+    if (moved || started !== selection.target) stop();
+    started = selection.target;
+    if (moved) {
       cursor = [];
       anchor = [];
       place = null;
       expanded.clear();
     }
     restoring = !!place;
-    void load(target);
+    if (root === undefined) publish();
+    else void load(root);
   }
 
-  start(selection.target);
+  start();
   return {
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -183,11 +200,11 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
         for (const listener of listeners) listener();
         return;
       }
-      const next = workspaceRoots(facts);
+      const next = projectRoots(facts);
       selection = followRootSelection(selection, next.input);
       targets = next.targets;
       interactive = facts.interactive;
-      if (!snapshot || selection.target !== state.rootPath) start(selection.target);
+      if (!snapshot || selection.target !== started) start();
       else publish();
     },
     dispose() {
@@ -196,9 +213,10 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       listeners.clear();
     },
     pick(target: string) {
-      if (!snapshot || selection.target === target || !targets.some((option) => option.value === target)) return;
-      selection = { ...selection, target };
-      start(target);
+      if (!snapshot || !targets.some((option) => option.value === target)) return;
+      // A click on the folder already shown makes it the person's choice.
+      selection = pickRoot(selection, target);
+      if (target !== started) start();
     },
     select(path: string | null) {
       if (!snapshot || cursor[0] === path) return;
@@ -222,7 +240,7 @@ export function createFileTree(initial: VisibleView, { services: { fs }, log }: 
       else publish();
     },
     refresh() {
-      if (!snapshot) return;
+      if (!snapshot || selection.target === undefined) return;
       for (const path of refreshTargets(state)) void load(path);
     },
   };

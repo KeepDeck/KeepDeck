@@ -71,7 +71,7 @@ pub struct OnceRunner {
     ///
     /// One entry per key, never evicted — the same growth the lock map
     /// beside it has by design. Keys here are config dirs, so the
-    /// population is the workspaces a person opens, not user input.
+    /// population is the projects a person opens, not user input.
     completed: std::sync::Arc<Mutex<HashMap<String, Finished>>>,
 }
 
@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn a_caller_arriving_mid_run_joins_it_instead_of_starting_a_second() {
-        // The whole point of the module: two panes of one workspace ask at
+        // The whole point of the module: two panes of one project ask at
         // the same moment, and exactly ONE child runs.
         let runner = OnceRunner::new();
         let dir = tempfile::tempdir().expect("dir");

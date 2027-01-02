@@ -6,8 +6,8 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { LimitsStanding } from "../../ipc/generated/limits/LimitsStanding";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
-import { agentGroup, overviewReply, sumOf, workspaceGroup, workspaceOf } from "../../presentation/stats/usageReply.testSupport";
-import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import { agentGroup, overviewReply, sumOf, projectGroup, projectOf } from "../../presentation/stats/usageReply.testSupport";
+import type { DeckProject } from "../../presentation/stats/projectNames";
 import { agentLimits, DAY, HOUR, LIMITS_NOW, limitsStanding } from "../../presentation/usage/limits.testSupport";
 import { Overview } from "./Overview";
 
@@ -29,7 +29,7 @@ type Said = Parameters<typeof overviewReply>[0];
 
 /** One of each for every render, as the dialog holds one. */
 const COLORS: ReadonlyMap<string, string> = new Map();
-const DECK: readonly DeckWorkspace[] = [];
+const DECK: readonly DeckProject[] = [];
 const NO_DOOR = () => {};
 
 const SPENT = sumOf({ input: 1_000, output: 100, cacheReads: 50_000 }, { costs: { input: 0.2, output: 0.05 } });
@@ -126,10 +126,10 @@ describe("Overview", () => {
 
   it("lists where and on what in one tile with the limits, each with its door", async () => {
     const [openLimits, openBreakdown] = [vi.fn(), vi.fn()];
-    await render({ groups: { workspace: [workspaceGroup(workspaceOf("KeepDeck"), SPENT)] } }, { onOpenLimits: openLimits, onOpenBreakdown: openBreakdown });
+    await render({ groups: { project: [projectGroup(projectOf("KeepDeck"), SPENT)] } }, { onOpenLimits: openLimits, onOpenBreakdown: openBreakdown });
     const lists = [...host.querySelectorAll(".stats__lists > .stats__top")];
     expect(lists.map((list) => list.querySelector("h3")?.textContent)).toEqual([
-      "WorkspacesBreakdown →",
+      "ProjectsBreakdown →",
       "ModelsBreakdown →",
       "Limits nowLimits →",
     ]);

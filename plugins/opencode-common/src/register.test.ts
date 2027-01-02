@@ -48,9 +48,9 @@ function activate(
       },
     },
     log: { info() {}, warn() {}, error() {} },
-    // The plugin's own directory per workspace — a path, nothing on disk:
+    // The plugin's own directory per project — a path, nothing on disk:
     // what is built there goes through fsWrite, which a test fakes.
-    workspaces: { dir: async (workspace) => `/pw/keepdeck.opencode/${workspace.id}` },
+    projects: { dir: async (project) => `/pw/keepdeck.opencode/${project.id}` },
     services: {
       sessions: { spawn: absent("sessions"), ...services.sessions },
       fs: { readFile: absent("fs"), readDir: absent("fs"), ...services.fs },
@@ -90,7 +90,7 @@ const output = (): SpawnPlanOutput => ({
 
 const input = {
   paneId: "pane-3",
-  workspace: { id: "ws-1", instance: "workspace-instance-1" },
+  project: { id: "ws-1", instance: "project-instance-1" },
   cwd: "/repo",
 };
 
@@ -199,7 +199,7 @@ describe("shared OpenCode server", () => {
     const connect = present(agent.hooks["service.connect"], "service.connect");
     const config = async (id: string, cwd: string, skills?: string) => {
       const local = {
-        ...input, cwd, cliVersion: client === "opencode" ? "2.6.4" : "0.1.0", workspace: { id, instance: id + "-instance" },
+        ...input, cwd, cliVersion: client === "opencode" ? "2.6.4" : "0.1.0", project: { id, instance: id + "-instance" },
         ...(skills && { skills: { dir: skills, skills: [] } }),
         mcp: { servers: [{
           name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [],
@@ -299,9 +299,9 @@ describe("shared OpenCode server", () => {
       const list = present(agent.hooks["models.list"], "models.list");
       const { service: pane } = await plan({ ...launch, yolo: true, skills: { dir: "/staging/skills", skills: [] } });
       expect(asked()).toEqual([]);
-      const { cwd, workspace, cliVersion } = launch;
-      expect((await list({ cwd, workspace, cliVersion })).models).toHaveLength(1);
-      await list({ cwd, workspace, cliVersion });
+      const { cwd, project, cliVersion } = launch;
+      expect((await list({ cwd, project, cliVersion })).models).toHaveLength(1);
+      await list({ cwd, project, cliVersion });
       const servers = asked().map(({ service }) => present(service, "a server"));
       expect(servers).toHaveLength(6);
       for (const { handoff, ...recipe } of servers) {
@@ -330,8 +330,8 @@ describe("shared OpenCode server", () => {
   it.each(["1.19.6", undefined])("has no models and no start on one for OpenCode %s, and starts no server", async (cliVersion) => {
     // `activate` without services: a command would reject.
     const agent = activate("/App/resources");
-    const { cwd, workspace } = input;
-    expect(await present(agent.hooks["models.list"], "models.list")({ cwd, workspace, cliVersion })).toEqual({ models: [] });
+    const { cwd, project } = input;
+    expect(await present(agent.hooks["models.list"], "models.list")({ cwd, project, cliVersion })).toEqual({ models: [] });
     const spawn = present(agent.hooks["spawn.plan"], "spawn.plan");
     await expect(spawn({ ...input, cliVersion, modelChoice: { id: "stub/one" } }, output())).rejects.toThrow("cannot start on a chosen model");
   });
@@ -737,9 +737,9 @@ describe("opencode plugin hooks", () => {
     const agent = activate("/App/resources", {
       fsWrite: { writeFile: noWrite, copyDir: noWrite, remove: noWrite, move: noWrite },
     });
-    // The plugin's own config dir, built in its workspace directory around a
+    // The plugin's own config dir, built in its project directory around a
     // copy of the host's bare view — not the view itself.
-    const config = `/pw/keepdeck.opencode/${input.workspace.id}/config`;
+    const config = `/pw/keepdeck.opencode/${input.project.id}/config`;
     const skills = {
       dir: "/kd/staging/ws-1/skills",
       skills: [{ name: "review", content: "---\ndescription: Reviews\n---\n" }],
@@ -1142,10 +1142,10 @@ describe("opencode plugin identity", () => {
 });
 
 describe("opencode plugin — warming the config dir", () => {
-  const CFG = `/pw/keepdeck.opencode/${input.workspace.id}/config`;
+  const CFG = `/pw/keepdeck.opencode/${input.project.id}/config`;
 
   /** A services stub that answers as a dir with a manifest and nothing
-   * installed — the state a fresh workspace is in — and records runs. */
+   * installed — the state a fresh project is in — and records runs. */
   function warmServices() {
     const runOnce = vi.fn(async (_request: { key: string; command: string }) => ({
       ran: true,
@@ -1206,7 +1206,7 @@ describe("opencode plugin — warming the config dir", () => {
 
   it("warms nothing when the pane gets no staged skills", async () => {
     // No staged skills means no OPENCODE_CONFIG_DIR in the plan either, so
-    // the pane lives in the CLI's global home — there is no per-workspace
+    // the pane lives in the CLI's global home — there is no per-project
     // dir to bootstrap, and asking for one would name a path nobody uses.
     const { runOnce, services } = warmServices();
     const agent = activate("/App/resources", services);
@@ -1216,7 +1216,7 @@ describe("opencode plugin — warming the config dir", () => {
     expect(runOnce).not.toHaveBeenCalled();
   });
 
-  it("leaves a remote pane's workspace alone — it opens no local config dir", async () => {
+  it("leaves a remote pane's project alone — it opens no local config dir", async () => {
     // `attach` runs the agent on the server and this process is a thin
     // client: the local dir is one nothing here will read, so warming it
     // would spend a minute on a directory this pane never opens.

@@ -73,19 +73,37 @@ type Publish<'a> = Box<dyn FnOnce() -> Result<(), GitFailure> + 'a>;
 type WithWrite =
     Arc<dyn Fn(&GitTarget, u64, Write<'_>, Publish<'_>) -> Result<(), GitFailure> + Send + Sync>;
 
+type Selected = Box<dyn Fn(&str) -> bool + Send + Sync>;
+
+struct Writer {
+    with_write: WithWrite,
+    selected: Arc<OnceLock<Selected>>,
+    key: String,
+    pin: Option<Arc<Pin>>,
+}
+
 fn guarded<T>(
-    with_write: &WithWrite,
+    writer: &Writer,
     target: &GitTarget,
     generation: u64,
     kind: Write<'_>,
     publish: impl FnOnce() -> Result<T, GitFailure>,
 ) -> Result<T, GitFailure> {
     let mut value = None;
-    with_write(
+    (writer.with_write)(
         target,
         generation,
         kind,
         Box::new(|| {
+            // The repository locks and the lifecycle lease are now held.
+            // Admission samples the machine itself, before any delayed Release
+            // effect can run. Never hold the state borrow during the write.
+            if !writer.selected.get().is_some_and(|current| current(&writer.key)) {
+                return Err(GitFailure::Revoked);
+            }
+            if let Some(pin) = &writer.pin {
+                pin.registered()?;
+            }
             value = Some(publish()?);
             Ok(())
         }),
@@ -99,11 +117,18 @@ pub type Signal = Box<dyn Fn(bool) + Send + Sync>;
 pub type Subscription = Box<dyn Send>;
 type Watch = Arc<dyn Fn(&Checkout, Signal) -> Option<Subscription> + Send + Sync>;
 
+#[derive(Clone)]
+struct CheckoutAccess {
+    stamp: fn(&Path) -> Option<String>,
+    watch: Watch,
+}
+
 #[derive(Default)]
 struct Pin {
     destination: OnceLock<keepdeck_git::checkout::setup::Destination>,
     cancel_setup: AtomicBool,
     checkout: OnceLock<Checkout>,
+    linked: OnceLock<worktree::Picked>,
     commit: Mutex<Option<commit::Prepared>>,
     contact: Mutex<Option<contact::Prepared>>,
     sync: Mutex<Option<sync::Prepared>>,
@@ -117,6 +142,24 @@ struct Pin {
     listed: Mutex<Weak<revision::Table>>,
     subscription: Mutex<Option<Subscription>>,
     gate: Arc<Gate>,
+}
+
+impl Pin {
+    /// A checkout picked by its registration is usable only while that holds
+    /// and the project folder is still the one it was reached through. The
+    /// checkout's own verification can see neither change.
+    fn registered(&self) -> Result<(), GitFailure> {
+        self.linked.get().map_or(Ok(()), worktree::Picked::verify)
+    }
+
+    /// Every answer read from the checkout leaves through here. The
+    /// registration can pass to a copy while the read is under way, so it is
+    /// checked last, and its loss outweighs whatever the read came back with.
+    fn serve<T>(&self, read: impl FnOnce(&Self) -> Result<T, GitFailure>) -> Result<T, GitFailure> {
+        let result = read(self);
+        self.registered()?;
+        result
+    }
 }
 
 #[derive(Default)]
@@ -146,6 +189,7 @@ impl GitOperations {
     /// The link also supplies a fresh snapshot at admission and completion
     /// so a delayed watch task cannot extend a directory's lifetime.
     pub fn start(
+        stamp: fn(&Path) -> Option<String>,
         manage_worktree: impl Fn(
                 &GitTarget,
                 u64,
@@ -166,7 +210,9 @@ impl GitOperations {
         let pending = PendingReplies::default();
         let reviews = review_access::Registry::default();
         let journal = Arc::new(journal::Journal::with_roots(journal_path, latest.clone()));
+        let selected = Arc::new(OnceLock::new());
         let handler = Handler {
+            selected: selected.clone(),
             reviews: reviews.clone(),
             latest: latest.clone(),
             pending: pending.clone(),
@@ -194,9 +240,14 @@ impl GitOperations {
             table: Default::default(),
             changes: None,
             revision: None,
-            watch: Arc::new(watch),
+            access: CheckoutAccess { stamp, watch: Arc::new(watch) },
         };
         let machine = Runtime::start(State::new(latest()), update, work, handler);
+        let states = machine.state();
+        selected.get_or_init(|| Box::new(move |key| {
+            let current = states.borrow();
+            states.has_changed().is_ok() && current.value.admits_write(key)
+        }));
         Self {
             journal,
             reviews,
@@ -234,6 +285,16 @@ impl GitOperations {
         target: GitTarget,
         selection: u64,
     ) -> Result<GitScope, GitFailure> {
+        self.discover_at(owner, target, selection, None).await
+    }
+
+    pub async fn discover_at(
+        &self,
+        owner: String,
+        target: GitTarget,
+        selection: u64,
+        expected_folder_path: Option<String>,
+    ) -> Result<GitScope, GitFailure> {
         match self
             .request(|ask| Event::Discover {
                 selection,
@@ -241,6 +302,7 @@ impl GitOperations {
                 owner,
                 key: Uuid::new_v4().to_string(),
                 target,
+                expected_folder_path,
                 roots: (self.latest)(),
             })
             .await?
@@ -614,10 +676,11 @@ fn read_requirements(pin: &Pin, cancelled: &AtomicBool) -> Reply {
 }
 
 struct Handler {
+    selected: Arc<OnceLock<Selected>>,
     reviews: review_access::Registry,
     latest: Source,
     pending: PendingReplies<u64, Reply>,
-    watch: Watch,
+    access: CheckoutAccess,
     with_write: WithWrite,
     manage_worktree: worktree::Manage,
     index: Option<index::Slot>,
@@ -658,6 +721,15 @@ impl Handler {
         }
     }
 
+    fn writer(&self, key: &str) -> Writer {
+        Writer {
+            with_write: self.with_write.clone(),
+            selected: self.selected.clone(),
+            key: key.to_owned(),
+            pin: self.checkout_pin(key),
+        }
+    }
+
     fn checkout_pin(&self, key: &str) -> Option<Arc<Pin>> {
         self.pin
             .as_ref()
@@ -680,7 +752,7 @@ impl Handler {
             let scope = key.clone();
             let result = supervised(move || {
                 Ok(match pin.and_then(|p| p.upgrade()) {
-                    Some(pin) => read(&pin, scope, &cancelled),
+                    Some(pin) => pin.serve(|pin| read(pin, scope, &cancelled)),
                     None => Err(GitFailure::Stale),
                 })
             })
@@ -836,9 +908,10 @@ impl Effects<Effect, Event> for Handler {
             Effect::StopCatalog(catalog) => {
                 self.catalogs.remove(&catalog);
             }
-            Effect::ReadCatalog { catalog, ask, key } => {
+            Effect::ReadCatalog { catalog, ask, key, project } => {
                 let slot = catalog.slot();
                 let journal = self.journal.clone();
+                let stamp = self.access.stamp;
                 let pending =
                     self.read_selected(
                         events,
@@ -858,8 +931,10 @@ impl Effects<Effect, Event> for Handler {
                                 tag::read(pin, &version, &name, cancelled)
                             }
                             Catalog::Remotes => remote::list(pin, scope, cancelled),
-                            Catalog::Worktrees { opening } => {
-                                worktree::list(pin, opening.as_deref(), cancelled)
+                            Catalog::Worktrees => worktree::list(pin, cancelled),
+                            Catalog::ProjectWorktrees => {
+                                let project = project.ok_or(GitFailure::Stale)?;
+                                worktree::project(pin, &project, stamp, cancelled)
                             }
                             Catalog::Reflog(reference) => {
                                 reflog::list(pin, reference.as_deref(), cancelled)
@@ -1031,7 +1106,7 @@ impl Effects<Effect, Event> for Handler {
                     let result = supervised(move || {
                         Ok(match (pin.and_then(|p| p.upgrade()), tips, reader) {
                             (Some(pin), Some(tips), Some(reader)) => {
-                                reader.read(&pin, &tips, scope)
+                                pin.serve(|pin| reader.read(pin, &tips, scope))
                             }
                             _ => Err(GitFailure::Stale),
                         })
@@ -1094,7 +1169,7 @@ impl Effects<Effect, Event> for Handler {
                 }
             }
             Effect::Probe { ask, key, read } => {
-                if matches!(read, Read::Open(_)) {
+                if matches!(read, Read::Open { .. }) {
                     let pin = Arc::new(Pin::default());
                     self.reviews.select(key.clone(), &pin);
                     self.pin = Some((key.clone(), pin));
@@ -1106,7 +1181,7 @@ impl Effects<Effect, Event> for Handler {
                     .map(|(_, pin)| Arc::downgrade(pin));
                 let preload = matches!(read, Read::Snapshot { preload: true, .. })
                     .then(|| self.preload.insert(graph::Walk::default()).shared.clone());
-                let watch = self.watch.clone();
+                let access = self.access.clone();
                 let journal = self.journal.clone();
                 let notify = events.clone();
                 let latest = self.latest.clone();
@@ -1114,15 +1189,9 @@ impl Effects<Effect, Event> for Handler {
                     let scope = key.clone();
                     let result = supervised(move || {
                         Ok(match pin.and_then(|pin| pin.upgrade()) {
-                            Some(pin) => probe(
-                                &pin,
-                                scope,
-                                read,
-                                watch,
-                                notify,
-                                &journal,
-                                preload.as_deref(),
-                            ),
+                            Some(pin) => pin.serve(|pin| {
+                                probe(pin, scope, read, access, notify, &journal, preload.as_deref())
+                            }),
                             None => Err(GitFailure::Revoked),
                         })
                     })
@@ -1144,13 +1213,13 @@ fn probe(
     pin: &Pin,
     scope: String,
     read: Read,
-    watch: Watch,
+    access: CheckoutAccess,
     events: Events<Event>,
     journal: &journal::Journal,
     preload: Option<&graph::Shared>,
 ) -> Reply {
-    let path = match read {
-        Read::Open(path) => path,
+    let (path, folder, linked) = match read {
+        Read::Open { path, folder, linked } => (path, folder, linked),
         Read::Snapshot { include_shared, .. } => {
             return snapshot::read(pin, Some(journal), scope, include_shared, preload)
                 .map(|value| Observed::Snapshot(Box::new(value)));
@@ -1158,6 +1227,7 @@ fn probe(
     };
     let checkout = match Checkout::open(Path::new(&path)) {
         Ok(checkout) => checkout,
+        Err(_) if folder.is_some() || linked.is_some() => return Err(GitFailure::Changed),
         Err(keepdeck_git::GitError::Command { status: Some(128), .. }) => {
             let at = keepdeck_git::checkout::setup::Destination::inspect(Path::new(&path))
                 .ok_or(GitFailure::Unavailable)?;
@@ -1165,6 +1235,19 @@ fn probe(
             return Ok(Observed::Vacant);
         }
         Err(_) => return Err(GitFailure::Unavailable),
+    };
+    if let Some(folder) = folder {
+        // Only the folder's own checkout has to be opened at its root.
+        if linked.is_none() && checkout.selected() != checkout.layout().root
+            || !matches_folder(&checkout, &folder, access.stamp)
+        {
+            return Err(GitFailure::Changed);
+        }
+        checkout.verify().map_err(|_| GitFailure::Changed)?;
+    }
+    let checkout = match linked {
+        Some(picked) => worktree::open_linked(pin, checkout, &picked)?,
+        None => checkout,
     };
     pin.checkout
         .set(checkout)
@@ -1181,7 +1264,7 @@ fn probe(
             });
         }
     });
-    let subscription = watch(checkout, signal);
+    let subscription = (access.watch)(checkout, signal);
     // A watcher that partially started may already have reported its loss.
     if subscription.is_none() && pin.gate.accept(true) {
         // Manual reads still work when native watching is unavailable.
@@ -1248,6 +1331,18 @@ fn probe(
         pending_pushes,
         head,
     }))
+}
+
+fn matches_folder(
+    checkout: &Checkout,
+    folder: &keepdeck_lifecycle_api::LiveGitFolder,
+    stamp: fn(&Path) -> Option<String>,
+) -> bool {
+    let layout = checkout.layout();
+    layout.root == Path::new(&folder.root)
+        && layout.common == Path::new(&folder.common)
+        && stamp(checkout.selected()).as_ref() == Some(&folder.identity)
+        && stamp(&layout.common).as_ref() == Some(&folder.common_identity)
 }
 
 fn git_head(branch: Option<Box<[u8]>>, oid: Option<String>) -> Result<GitHead, GitFailure> {

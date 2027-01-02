@@ -201,7 +201,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
 
   const spawn = {
     paneId: "pane-1",
-    workspace: { id: "ws-1", instance: "workspace-a-b-1" },
+    project: { id: "ws-1", instance: "project-a-b-1" },
     cwd: "/w",
     yolo: true,
     skills: {
@@ -234,7 +234,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
     expect(decodeForkPlanInput(continued, "fork plan input")).toBe(continued);
     const chosen = { ...spawn, modelChoice: { id: "alpha", effort: "high" } };
     expect(decodeSpawnPlanInput(chosen, "spawn plan input")).toBe(chosen);
-    const bare = { paneId: "p", workspace: spawn.workspace, cwd: "/w" };
+    const bare = { paneId: "p", project: spawn.project, cwd: "/w" };
     expect(decodeSpawnPlanInput(bare, "spawn plan input")).toBe(bare);
   });
 
@@ -255,7 +255,7 @@ describe("the shapes decoders used to pass unchecked (task-488)", () => {
       [{ ...spawn, mcp: { servers: [{ ...spawn.mcp.servers[0], deckSocket: { client: "s" } }] } }, "spawn plan input.mcp.servers[0].deckSocket.path: expected a string"],
       [{ ...spawn, mcp: { servers: [{ ...spawn.mcp.servers[0], deckSocket: { path: "/k", client: 7 } }] } }, "spawn plan input.mcp.servers[0].deckSocket.client: expected a string"],
       [{ ...spawn, target: { kind: "ssh", endpoint: "e" } }, `spawn plan input.target.kind: expected "nativeServer"`],
-      [{ ...spawn, workspace: { id: "ws-1" } }, "spawn plan input.workspace: expected a workspace ref"],
+      [{ ...spawn, project: { id: "ws-1" } }, "spawn plan input.project: expected a project ref"],
       [{ ...spawn, yolo: "yes" }, "spawn plan input.yolo: expected a boolean"],
       [{ ...spawn, role: 42 }, "spawn plan input.role: expected a string"],
       [{ ...spawn, modelChoice: { id: "" } }, "spawn plan input.modelChoice"],

@@ -1,5 +1,6 @@
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import { keyList } from "../json";
+import { sameDirectory } from "../deck/teams/claims";
 /**
  * Schema revisions and migrations for every durable JSON document — the one
  * file to touch when a document's shape changes.
@@ -118,10 +119,17 @@ export type MigrationOutcome =
  *  17 — a saved pane is stopped until explicitly started. Suspend is local
  *       to the session. A v16 reader can start a pane with no idle marker.
  *  18 — Pane.team.assignmentUuid identifies one assignment across launches.
+ *  19 — project folders, team targets and immutable pane starts.
+ *  20 — − Workspace.cwd: the folders are equal and there may be none.
+ *       `Team.target` became `source`: the folder a team's directory was
+ *       verified through, null for a directory outside every folder. An
+ *       older reader takes the first folder for the project's own.
+ *  21 — the top-level `workspaces` is `projects`. Nothing inside a record
+ *       changes: ids, folders, teams, panes and plugin slots stay as stored.
  */
-export const DECK_STATE_VERSION = 18;
-/** A v17 writer rebuilds Pane.team without the assignment identity. */
-export const DECK_MIN_READER = 18;
+export const DECK_STATE_VERSION = 21;
+/** An older reader looks for `workspaces` and finds no deck. */
+export const DECK_MIN_READER = 21;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -230,6 +238,79 @@ function migrateDeckFromV17toV18(doc: RawDoc): RawDoc {
   return doc;
 }
 
+/** v18 → v19: the one directory a project had becomes its one folder. Team
+ * sources and pane starts need the session index and the operation journal:
+ * lifecycle supplies them together before the first write. */
+function migrateDeckFromV18toV19(doc: RawDoc): RawDoc {
+  return eachWorkspace(doc, (ws) => typeof ws.cwd === "string"
+    ? { ...ws, folders: ws.cwd.trim() ? [{ id: "root", path: ws.cwd }] : [] }
+    : ws);
+}
+
+/**
+ * v19 → v20: `cwd` only repeated the first folder, and a team's `target`
+ * becomes its `source`. What does not agree with itself is left out, so the
+ * reader refuses the deck and keeps the file instead of guessing a place.
+ */
+function migrateDeckFromV19toV20(doc: RawDoc): RawDoc {
+  return eachWorkspace(doc, ({ cwd, ...ws }) => {
+    const { folders, ...rest } = ws;
+    const listed: unknown[] = Array.isArray(folders) ? folders : [];
+    const [first] = listed;
+    // An address with no folder for it is a lost folder, not an empty project.
+    const agrees = Array.isArray(folders) && typeof cwd === "string"
+      && (folders.length === 0 ? cwd.trim() === "" : isJsonRecord(first) && first.path === cwd);
+    return {
+      ...rest,
+      ...(agrees && { folders }),
+      ...(Array.isArray(ws.teams) && { teams: ws.teams.map((team: unknown) => isJsonRecord(team) ? teamFromV19(team) : team) }),
+    };
+  });
+}
+
+/** What a later build kept inside `target` stays under that name, as data
+ * nobody reads: none of it may become part of the `source`. A target that
+ * cannot be read gives a source the reader refuses, and the file is kept. */
+function teamFromV19({ target, ...team }: RawDoc): RawDoc {
+  if (target === undefined) return team;
+  const unreadable = { ...team, source: false };
+  if (!isJsonRecord(target)) return unreadable;
+  const { kind, ...fields } = target;
+  const settled = (source: RawDoc, unread: RawDoc): RawDoc =>
+    ({ ...team, ...source, ...(Object.keys(unread).length > 0 && { target: unread }) });
+  switch (kind) {
+    case "pending":
+      return settled({}, fields);
+    case "legacy":
+      return settled({ source: null }, fields);
+    case "main": {
+      const { folderId, ...unread } = fields;
+      return settled({ source: { folderId } }, unread);
+    }
+    case "linked": {
+      const { folderId, registration, path, ...unread } = fields;
+      // Without its registration it would read as the folder itself.
+      return isJsonRecord(registration) && typeof path === "string" && typeof team.cwd === "string" && sameDirectory(path, team.cwd)
+        ? settled({ source: { folderId, registration } }, unread)
+        : unreadable;
+    }
+    default:
+      return unreadable;
+  }
+}
+
+/** v20 → v21: the list of projects takes its own name. */
+function migrateDeckFromV20toV21({ workspaces, ...doc }: RawDoc): RawDoc {
+  return { ...doc, projects: workspaces };
+}
+
+function eachWorkspace(doc: RawDoc, step: (ws: RawDoc) => RawDoc): RawDoc {
+  const { workspaces } = doc;
+  return Array.isArray(workspaces)
+    ? { ...doc, workspaces: workspaces.map((ws: unknown) => isJsonRecord(ws) ? step(ws) : ws) }
+    : doc;
+}
+
 /** The ladder, from the oldest revision read: hops below it climbed files
  * this build no longer reads. */
 const DECK_MIGRATIONS: Record<number, Migration> = {
@@ -240,6 +321,9 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   15: migrateDeckFromV15toV16,
   16: migrateDeckFromV16toV17,
   17: migrateDeckFromV17toV18,
+  18: migrateDeckFromV18toV19,
+  19: migrateDeckFromV19toV20,
+  20: migrateDeckFromV20toV21,
 };
 
 /**
@@ -333,6 +417,9 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       chooses again at revision 30. Other settings are untouched.
  * 31 — − dockMode. The dock always overlays the stage.
  * 32 — − parkAgentsOnLaunch. Saved agents wait for an explicit start.
+ * 33 — plugins.consented receipts name projects where they named workspaces
+ *       ([`projectReceipt`]). The floor stays: an older build reads the file
+ *       and asks for consent again.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -340,13 +427,147 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 32;
+export const SETTINGS_VERSION = 33;
 export const SETTINGS_MIN_READER = 1;
 
 /** The revision that first wrote the 10 000..1 000 000 scrollback range; a
  * fixed threshold, not SETTINGS_VERSION, so a later bump of the current
  * revision never resets a choice made after the range changed. */
 const SCROLLBACK_RANGE_SINCE = 30;
+
+/** The revision whose consent receipts first name projects; fixed, like
+ * [`SCROLLBACK_RANGE_SINCE`]. */
+const PROJECT_RECEIPTS_SINCE = 33;
+
+/** The access the project rename gave a new name, as a consent receipt spells
+ * it: the two read scopes, and the host's own commands with their namespace. */
+const PROJECT_SCOPES: ReadonlyMap<string, string> = new Map([
+  ["fs:workspace", "fs:project"],
+  ["git:workspace", "git:project"],
+]);
+const PROJECT_COMMANDS: ReadonlyMap<string, string> = new Map(
+  ["*", "list", "switch", "update"].map((name) => [`workspace.${name}`, `project.${name}`]),
+);
+const COMMANDS_ENTRY = "commands:";
+const PRINTABLE_ASCII = /^[ -~]*$/;
+
+/** Whether `items` stand as `sort()` would leave them. */
+const inOrder = (items: readonly string[]) => items.every((item, at) => at === 0 || items[at - 1] <= item);
+
+/** Two lists, each in order, as one. */
+function merged(left: readonly string[], right: readonly string[]): string[] {
+  const out: string[] = [];
+  let at = 0;
+  for (const item of left) {
+    while (at < right.length && right[at] < item) out.push(right[at++]);
+    out.push(item);
+  }
+  while (at < right.length) out.push(right[at++]);
+  return out;
+}
+
+/**
+ * `items`, all ASCII, as `sort()` would leave them, in time linear in their
+ * length: a group is split by the first character its items differ in, and
+ * the groups are taken in the order of that character.
+ */
+function orderedAscii(items: readonly string[]): string[] {
+  const out: string[] = [];
+  // The groups still to order, the next one last; its items agree up to `from`.
+  const pending = [{ group: items, from: 0 }];
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    const { group } = next;
+    const first = group[0];
+    let at = next.from;
+    while (at < first.length && group.every((item) => item[at] === first[at])) at++;
+    const split: string[][] = [];
+    for (const item of group) {
+      if (item.length === at) out.push(item);
+      else (split[item.charCodeAt(at)] ??= []).push(item);
+    }
+    for (let code = split.length - 1; code >= 0; code--) {
+      if (split[code]) pending.push({ group: split[code], from: at + 1 });
+    }
+  }
+  return out;
+}
+
+/**
+ * An ordered list with the items `rename` has a new name for moved to where
+ * that name sorts: the rest stand as they did, and the renamed are merged
+ * back, ordered first where their new names changed their places among
+ * themselves. `items` itself when none is renamed. `null` when `rename` says
+ * so, or when the list is not in order or a new name is not ASCII: no gate
+ * wrote that.
+ */
+function renamedInOrder(
+  items: readonly string[],
+  rename: (item: string) => string | null | undefined,
+): readonly string[] | null {
+  const kept: string[] = [];
+  const moved: string[] = [];
+  for (const item of items) {
+    const name = rename(item);
+    if (name === null) return null;
+    if (name === undefined) kept.push(item);
+    else moved.push(name);
+  }
+  if (moved.length === 0) return items;
+  if (!inOrder(items) || !moved.every((name) => PRINTABLE_ASCII.test(name))) return null;
+  return merged(kept, inOrder(moved) ? moved : orderedAscii(moved));
+}
+
+const commandsOf = (entry: string) =>
+  entry.startsWith(COMMANDS_ENTRY) ? entry.slice(COMMANDS_ENTRY.length).split(",") : [];
+
+/** The new spelling of one receipt entry, `undefined` when it keeps its own. */
+function projectEntry(entry: string): string | null | undefined {
+  const ids = commandsOf(entry);
+  const renamed = renamedInOrder(ids, (id) => PROJECT_COMMANDS.get(id));
+  if (renamed === ids) return PROJECT_SCOPES.get(entry);
+  return renamed && COMMANDS_ENTRY + renamed.join(",");
+}
+
+/**
+ * A stored consent receipt for the same access under the project names, in
+ * the order the gate's fingerprint writes it. Only whole entries and whole
+ * command ids are renamed: what else a receipt holds — programs, variables,
+ * paths, hosts — is the plugin's. `null`, consenting to nothing, for one
+ * that already names a `project` command — no build wrote the host's then,
+ * so what it allowed was something else — and for one no gate wrote in this
+ * order. What cannot be read as a receipt stays as stored — it matches no
+ * fingerprint.
+ */
+function projectReceipt(stored: string): string | null {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  if (!Array.isArray(entries) || !entries.every((entry): entry is string => typeof entry === "string")) return stored;
+  const renamedIds = new Set(PROJECT_COMMANDS.values());
+  if (entries.some((entry) => commandsOf(entry).some((id) => renamedIds.has(id)))) return null;
+  // The category leads; the capabilities follow in order.
+  const [category, ...capabilities] = entries;
+  const next = renamedInOrder(capabilities, projectEntry);
+  if (next === null) return null;
+  return next === capabilities ? stored : JSON.stringify([category, ...next]);
+}
+
+/** Carry the consent receipts of a document from before projects. */
+function projectConsents(raw: RawDoc): RawDoc {
+  if (typeof raw.version === "number" && raw.version >= PROJECT_RECEIPTS_SINCE) return raw;
+  const plugins = raw.plugins;
+  if (!isJsonRecord(plugins) || !isJsonRecord(plugins.consented)) return raw;
+  const consented: Record<string, unknown> = {};
+  for (const [id, stored] of Object.entries(plugins.consented)) {
+    const receipt = typeof stored === "string" ? projectReceipt(stored) : stored;
+    // A value that was no string stays, for the reader to report.
+    if (receipt !== null || typeof stored !== "string") consented[id] = receipt;
+  }
+  return { ...raw, plugins: { ...plugins, consented } };
+}
 
 /**
  * `settings.json` v30's one-time reset of the stored scrollback depth. A
@@ -357,12 +578,18 @@ const SCROLLBACK_RANGE_SINCE = 30;
  * newer one keeps its choice, so a value picked after the update survives
  * every later save and launch.
  */
-export function migrateSettings(raw: RawDoc): RawDoc {
+function resetScrollback(raw: RawDoc): RawDoc {
   const version = raw.version;
   if (typeof version === "number" && version >= SCROLLBACK_RANGE_SINCE) return raw;
   if (!("scrollback" in raw)) return raw;
   const { scrollback: _retired, ...rest } = raw;
   return rest;
+}
+
+/** What a settings document from an earlier revision needs before its keys
+ * are read one by one. */
+export function migrateSettings(raw: RawDoc): RawDoc {
+  return projectConsents(resetScrollback(raw));
 }
 
 /** The file's effective compatibility floor: what it declares, else its own

@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { DEFAULT_SETTINGS } from "../domain/settings";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createNotificationCenter } from "./notificationCenter";
 import { createReviewNotices, type ReviewDestination } from "./reviewNotices";
 
@@ -20,7 +20,7 @@ function setup() {
   let wake = () => {};
   const scope = {
     owner: "owner", key: "key", current: () => active,
-    target: { workspace: "ws-1", instance: createWorkspaceInstance(), team: null, assignedAt: 1 },
+    target: { project: "ws-1", instance: createProjectInstance(), team: null, assignedAt: 1 },
   };
   const center = createNotificationCenter();
   const port = {

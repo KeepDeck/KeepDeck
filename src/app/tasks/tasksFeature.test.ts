@@ -8,7 +8,7 @@ import { enablingWords, notOpenWords } from "../../presentation/tasks/boardWords
 import { heldAt } from "../../presentation/tasks/published.test-support";
 import { createEnableStatus } from "../enableStatus";
 import { createTasksFeature } from "./tasksFeature";
-import { appliedAs, teamedWorkspaces } from "./testSupport";
+import { appliedAs, teamedProjects } from "./testSupport";
 
 // The feature on the page: the boards opened, the feed told of it, the
 // commands registered, and what the feed hears told to the person. What a
@@ -44,7 +44,7 @@ function setup() {
   const channel: { send: ((message: Published) => void) | null; subscribed: number } = { send: null, subscribed: 0 };
   const feature = createTasksFeature({
     registry,
-    workspaces: teamedWorkspaces,
+    projects: teamedProjects,
     doors: { read: unasked, find: unasked, intent, task: unasked, newBlockers: unasked, search: unasked, paletteSearch: unasked, measure: unasked, measureLabel: unasked, status: unasked, restoreBackup: unasked, startEmpty: unasked },
     channel: {
       subscribe: (onPublished) => {
@@ -97,7 +97,7 @@ function setup() {
       await flush();
     },
     /** The lead makes a task. */
-    create: () => registry.execute("task.create", { title: "Sort the queue" }, { kind: "external", client: "claude", pane: { id: "pane-1", workspaceId: "ws-1", label: "lead" } }),
+    create: () => registry.execute("task.create", { title: "Sort the queue" }, { kind: "external", client: "claude", pane: { id: "pane-1", projectId: "ws-1", label: "lead" } }),
   };
 }
 

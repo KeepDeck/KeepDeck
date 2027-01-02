@@ -77,7 +77,7 @@ export function refusalWords(refusal: Refusal, reader: Reader): string {
 function eitherWords(refusal: Refusal, reader: Reader): string {
   if (reader.kind === "agent" && refusal.kind === "unreadable") return "The task board could not be read.";
   if (refusal.kind === "unknown-team" && reader.kind === "agent") {
-    return `${boardRefusalWords(refusal)}. Use the exact team ID from workspace.list in this project`;
+    return `${boardRefusalWords(refusal)}. Use the exact team ID from project.list in this project`;
   }
   return isBoardRefusal(refusal) ? boardRefusalWords(refusal) : taskRefusalWords(refusal, reader);
 }
@@ -316,7 +316,7 @@ function taskRefusalWords(refusal: TaskRefusal, reader: Reader): string {
     case "too-many-labels":
       return `a task carries at most ${refusal.max} labels — take one off first`;
     case "counter-exhausted":
-      return "this board's id counter is exhausted — start a new workspace board";
+      return "this board's id counter is exhausted — start a new project board";
     case "transfer-closed":
       return forAgent
         ? `this ${inside(refusal.status)} task must be open to change teams. Board managers can reopen tasks on their own team only`

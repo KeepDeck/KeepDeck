@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitOperations, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitSetupAccess, GitPendingPush, GitAdvertisement, GitBranchPlan, GitContact, GitNotice, GitOperations, GitProjectWorktrees, GitReference, GitRemote, GitResult, GitSnapshot, GitWorktree, VisibleView, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { pickerName, pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
@@ -14,7 +14,7 @@ import { gitView } from "./view";
 import { NavigationForm } from "./NavigationForm";
 import { IntegrationPreview } from "./IntegrationPreview";
 
-const workspace: WorkspaceSnapshot = {
+const workspace: ProjectSnapshot = {
   id: "ws", instance: "one", name: "Project", cwd: "/root",
   teams: [{ id: "one", name: "First", cwd: "/team", branch: "topic" }, { id: "two", name: "Pending" }],
   panes: [{ id: "other", name: "Other", agentType: "test", cwd: "/unassigned" }],
@@ -314,9 +314,9 @@ it("moves focus beyond the rendered window and finds refs inside a folded group"
 });
 
 async function client(refs: GitReference[] = [], configured: GitRemote[] = [], registered: GitWorktree[] = [],
-  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[]) {
+  pendingPushes?: GitPendingPush[], setup?: GitSetupAccess, parents?: string[], projectWorktrees?: GitOperations["projectWorktrees"]) {
   const panel: VisibleView = { place: "panel", interactive: true, selectedPaneId: null,
-    workspace: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
+    project: { ...workspace, teams: [{ ...workspace.teams[0], branch: "feature" }, { id: "two", name: "Pending", branch: "other" }] } };
   const state = snapshot(refs);
   const planBranch = vi.fn<GitOperations["planBranch"]>().mockImplementation(async (scope, version, action, target, reference) => ({
     ok: true, value: { kind: "branch", token: "fresh", scope, version, action, reference, target, branch: "topic", head: "c".repeat(40) },
@@ -367,7 +367,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   const inspectContact = vi.fn<GitOperations["inspectContact"]>();
   const cancelContact = vi.fn<GitOperations["cancelContact"]>().mockResolvedValue(undefined);
   const reflog = vi.fn<GitOperations["reflog"]>();
-  let changed!: () => void;
+  let changed!: (notice: GitNotice) => void;
   const git: GitOperations = {
     branchSummary: vi.fn<GitOperations["branchSummary"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
     syncOptions: vi.fn<GitOperations["syncOptions"]>().mockResolvedValue({ ok: false, error: "unavailable" }),
@@ -379,7 +379,8 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
     graph: async () => ({ ok: true, value: { scope: state.scope, version: "v", rows: parents ? [{
       oid: "d".repeat(40), parents, subject: "Selected change", subjectTruncated: false, author: "Test", authorTruncated: false, timestamp: 1,
     }] : [], next: null } }),
-    waitForChange: () => new Promise(resolve => { changed = () => resolve({ ok: true, value: "changed" }); }),
+    projectWorktrees,
+    waitForChange: () => new Promise(resolve => { changed = value => resolve({ ok: true, value }); }),
     close: vi.fn(), planIntegration: vi.fn(), commit: vi.fn(),
     commitRequirements: vi.fn(), applyConflict: vi.fn(), conflict: vi.fn(), saveResolution: vi.fn(),
     changeIndex: vi.fn(), search: vi.fn(), tree: vi.fn(), changes: vi.fn(), file: vi.fn(), fileTrace: vi.fn(), planCommit: vi.fn(), publishCommit: vi.fn(), cancelCommit: vi.fn(),
@@ -413,7 +414,7 @@ async function client(refs: GitReference[] = [], configured: GitRemote[] = [], r
   }
   return { add, confirm, menu, review, open, panel, view, reflog, planBranch, startPlan, discover, remotes, planRemote,
     worktrees, openWorktree, pickWorktreeParent, planWorktree, git, writeText, planContact, inspectContact, cancelContact,
-    changed: () => changed() };
+    changed: (notice: GitNotice = "changed") => changed(notice) };
 }
 
 it("creates from HEAD with no listed branches, discards edited plans and consumes a real click once", async () => {
@@ -590,10 +591,10 @@ it("protects the current branch and routes occupied branches to their working di
   await doubleClick("other");
   expect(host.textContent).toContain("another working directory");
   expect(host.querySelector(".kdg-branch-form")?.textContent).toContain("/unassigned");
-  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open as workspace…"), "separate");
+  const separate = present([...host.querySelectorAll("button")].find(b => b.textContent === "Open in Git…"), "open in Git");
   await act(async () => separate.click());
   expect(openWorktree).not.toHaveBeenCalled();
-  key(present(host.querySelector('[data-git-open="unassigned"]'), "open workspace"), "Escape");
+  key(present(host.querySelector('[data-git-open="unassigned"]'), "open worktree"), "Escape");
   const feature = menu("feature")("Check out branch");
   await act(async () => feature.click());
   const visit = present([...host.querySelectorAll("button")].find(button => button.textContent === "Open First"), "worktree");
@@ -632,8 +633,8 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved
     const { menu, panel, view, planBranch, worktrees, startPlan } = await client([ref("refs/heads/feature")],
       [], mode === "duplicate ID" ? [row, { ...row, path: "/another", prunable: true }] : [row]);
     if (mode === "shared directory") {
-      await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-        ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/team", branch: "feature" },
+      await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+        ...panel.project.teams, { id: "three", name: "Third", cwd: "/team", branch: "feature" },
       ] } }));
     }
     const calls = worktrees.mock.calls.length;
@@ -652,8 +653,8 @@ it.each(["no ID", "duplicate ID", "bare", "prunable", "shared directory", "moved
 it("offers the new branch checkout on create and no ambiguous shortcut on rename", async () => {
   const { add, menu, panel, view, planBranch, review, startPlan } = await client([ref("refs/heads/feature")],
     [], [{ ...linked, path: "/third", branch: "new" }]);
-  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
+  await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+    ...panel.project.teams, { id: "three", name: "Third", cwd: "/third", branch: "new" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null });
@@ -674,8 +675,8 @@ it("uses the native worktree ID for Rename and never guesses when two checkouts 
   const owner = { ...linked, path: "/third", branch: "new/sub" };
   const { menu, panel, view, planBranch, review, worktrees, startPlan, changed } = await client(
     [ref("refs/heads/feature")], [], [owner]);
-  await act(async () => view.update({ ...panel, workspace: { ...panel.workspace, teams: [
-    ...panel.workspace.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
+  await act(async () => view.update({ ...panel, project: { ...panel.project, teams: [
+    ...panel.project.teams, { id: "three", name: "Third", cwd: "/third", branch: "new/sub" },
   ] } }));
   planBranch.mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: null })
     .mockResolvedValueOnce({ ok: false, error: "branchOccupied", occupied: "linked" })
@@ -1934,7 +1935,7 @@ it.each(["Cancel", "hidden", "version", "scope"] as const)("cancels the pending 
       const next = { ...snapshot([]), scope: "elsewhere" };
       discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: false, extent: "checkout" } });
       vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
-      view.update({ ...panel, workspace: { ...workspace, instance: "new", cwd: "/next" } });
+      view.update({ ...panel, project: { ...workspace, instance: "new", cwd: "/next" } });
     }
   });
   expect(cancelContact).toHaveBeenCalledOnce();
@@ -2109,6 +2110,69 @@ it("keeps sidebar rows in place during refresh without using old worktrees or re
   expect(item("origin").getAttribute("aria-disabled")).toBeNull();
 });
 
+it("keeps other repositories through local changes and drops rows when the project binding changes", async () => {
+  const pending: Array<(result: GitResult<GitProjectWorktrees>) => void> = [];
+  const projectWorktrees = vi.fn<NonNullable<GitOperations["projectWorktrees"]>>(
+    () => new Promise(resolve => pending.push(resolve)));
+  const { worktrees, changed, discover, git, open } = await client([], [], [linked], undefined, undefined, undefined, projectWorktrees);
+  const otherRepositories = () => host.querySelector('[aria-label="Other repositories"]')?.textContent;
+  const answer = (branch: string) => act(async () => {
+    const main = { path: "/k0", head: "d".repeat(40), branch, main: true, locked: false, available: true, projectFolder: false, teams: [] };
+    present(pending.shift(), "pending project catalog")({
+      ok: true, value: { unavailable: [], repositories: [{
+        folderId: "k0", folderPath: "/k0", current: false, worktrees: [
+          main, { ...main, path: "/team", branch: "uart", main: false, teams: ["one"] },
+        ],
+      }] },
+    });
+  });
+  const expectNeighbor = (branch: string) => expect(otherRepositories()).toEqual(expect.stringContaining(branch));
+  const refresh = () => act(async () => present(host.querySelector<HTMLButtonElement>('[title="Refresh Git"]'), "refresh").click());
+  expect(projectWorktrees).toHaveBeenCalledExactlyOnceWith("scope");
+  await act(async () => changed());
+  await act(async () => changed());
+  expect(worktrees).toHaveBeenCalledTimes(3);
+  expect(projectWorktrees).toHaveBeenCalledOnce();
+  await answer("neighbor-main");
+  expectNeighbor("neighbor-main");
+  expect(item("First").textContent).toContain("k0 · In use · uart");
+  await act(async () => changed());
+  await act(async () => changed());
+  expect(worktrees).toHaveBeenCalledTimes(5);
+  expect(projectWorktrees).toHaveBeenCalledOnce();
+  expectNeighbor("neighbor-main");
+  expect(item("First").textContent).toContain("k0 · In use · uart");
+
+  await refresh();
+  expect(projectWorktrees).toHaveBeenCalledTimes(2);
+  expectNeighbor("neighbor-main");
+  await answer("neighbor-renamed");
+  expectNeighbor("neighbor-renamed");
+
+  await refresh();
+  await act(async () => changed("projectFolders"));
+  expect(otherRepositories()).toBeUndefined();
+  await act(async () => changed("projectFolders"));
+  await answer("revoked-neighbor");
+  expect(otherRepositories()).toBeUndefined();
+  expect(projectWorktrees.mock.calls).toEqual([["scope"], ["scope"], ["scope"], ["scope"]]);
+  await answer("restored-neighbor");
+  expectNeighbor("restored-neighbor");
+
+  await refresh();
+  const next = { ...snapshot([]), scope: "new" };
+  discover.mockResolvedValueOnce({ ok: true, value: { scope: next.scope, head: next.head, linked: true, extent: "checkout" } });
+  vi.mocked(git.snapshot).mockResolvedValueOnce({ ok: true, value: next });
+  await doubleClick("First");
+  await open();
+  expect(projectWorktrees).toHaveBeenLastCalledWith("new");
+  expect(otherRepositories()).toBeUndefined();
+  await answer("former-checkout");
+  expect(otherRepositories()).toBeUndefined();
+  await answer("current-checkout");
+  expectNeighbor("current-checkout");
+});
+
 it("drops the previous checkout's sidebar on failed discovery of its replacement lists", async () => {
   const { discover, git, changed, worktrees, remotes, open } = await client([], [origin], [linked]);
   let finish!: (value: GitResult<GitRemote[]>) => void;
@@ -2231,11 +2295,11 @@ it.each(["restore", "leave"] as const)("holds directory names through a changed 
 });
 
 it("keeps a focused working directory across new tips but opens only its latest registration", async () => {
-  const { worktrees, changed, openWorktree } = await client([], [], [linked]);
+  const { worktrees, changed, openWorktree } = await client([], [], [{ ...linked, registration: "registered" }]);
   const row = item("team");
   const detail = present(row.querySelector(".kdg-nav-detail"), "branch name");
   act(() => row.click());
-  const next = { ...linked, head: "e".repeat(40), id: "after-commit" };
+  const next = { ...linked, head: "e".repeat(40), id: "after-commit", registration: "registered" };
   worktrees.mockResolvedValueOnce({ ok: true, value: [next] });
   await act(async () => changed());
   expect(item("team")).toBe(row);
@@ -2244,18 +2308,21 @@ it("keeps a focused working directory across new tips but opens only its latest 
   expect(row.querySelector(".kdg-nav-detail")).toBe(detail);
   expect(detail.textContent).toBe("topic");
   await doubleClick("team");
-  expect(worktreeButton("Open as workspace").disabled).toBe(false);
-  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached" }] });
+  expect(worktreeButton("Open in Git").disabled).toBe(false);
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, id: "latest" }] });
+  await act(async () => changed());
+  expect(worktreeButton("Open in Git").dataset.gitOpen).toBe("latest");
+  worktrees.mockResolvedValueOnce({ ok: true, value: [{ ...next, branch: null, id: "detached", registration: "replacement" }] });
   await act(async () => changed());
   expect(item("team")).toBe(row);
   expect(detail.textContent).toBe("Detached · eeeeeeeee");
-  expect(worktreeButton("Open as workspace").disabled).toBe(true);
+  expect(worktreeButton("Open in Git").disabled).toBe(true);
   act(() => worktreeButton("Cancel").click());
   await doubleClick("team");
-  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open workspace");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="detached"]'), "open worktree");
   const click = new MouseEvent("click", { bubbles: true });
   await act(async () => { open.dispatchEvent(click); });
-  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click);
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "detached", click, expect.any(AbortSignal));
 });
 
 it("joins directories by exact path and opens a separate worktree only through its native button", async () => {
@@ -2272,27 +2339,23 @@ it("joins directories by exact path and opens a separate worktree only through i
   key(item("team"), "Enter");
   expect(openWorktree).not.toHaveBeenCalled();
   expect(discover).toHaveBeenCalledOnce();
-  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="linked"]'), "open workspace");
+  const open = present(host.querySelector<HTMLButtonElement>('[data-git-open="linked"]'), "open worktree");
   const click = new MouseEvent("click", { bubbles: true });
   await act(async () => { open.dispatchEvent(click); open.click(); });
-  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "linked", click);
+  expect(openWorktree).toHaveBeenCalledExactlyOnceWith("scope", "linked", click, expect.any(AbortSignal));
   await act(async () => { item("First").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); });
   expect(discover.mock.calls[1][1]).toBe("one");
 });
 
-it("keeps the result visible while opening a workspace cannot be cancelled", async () => {
+it("keeps the checkout operations held during worktree discovery and reports refusal", async () => {
   const { openWorktree } = await client([], [], [linked]);
   let finish!: (value: GitResult<void>) => void;
   openWorktree.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   key(item("team"), "Enter");
-  act(() => worktreeButton("Open as workspace").click());
-  expect(worktreeButton("Cancel").disabled).toBe(true);
-  act(() => worktreeButton("Cancel").click());
-  key(worktreeButton("Open as workspace"), "Escape");
-  expect(host.querySelector(".kdg-worktree-form [role=status]")?.textContent).toBe("Opening workspace…");
+  act(() => worktreeButton("Open in Git").click());
+  expect(host.querySelector(".kdg-panel")?.hasAttribute("inert")).toBe(true);
   await act(async () => finish({ ok: false, error: "stale" }));
-  expect(worktreeButton("Cancel").disabled).toBe(false);
-  expect(host.querySelector(".kdg-worktree-form [role=alert]")).not.toBeNull();
+  expect(host.textContent).toContain("Couldn’t open worktree.");
   expect(openWorktree).toHaveBeenCalledOnce();
 });
 
@@ -2755,7 +2818,7 @@ it("keeps export available under an index lock when the native picker returns fo
   discover.mockResolvedValue({ ok: true, value: {
     scope: "scope", head: snapshot([]).head, linked: false, extent: "checkout", indexLocked: true,
   } });
-  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  await act(async () => view.update({ ...panel, project: { ...workspace, instance: "next" } }));
   const point = { id: "saved", timestamp: 100, count: 1 };
   vi.mocked(git.discardPoints).mockResolvedValue({ ok: true, value: [point] });
   await act(async () => fetchButton("Restore discarded changes…").click());
@@ -2793,7 +2856,7 @@ it.each([true, false])("limits an export receipt to its own checkout when it set
     await act(async () => finish());
     expect(host.textContent).toContain("private-copy");
   }
-  await act(async () => view.update({ ...panel, workspace: { ...workspace, instance: "next" } }));
+  await act(async () => view.update({ ...panel, project: { ...workspace, instance: "next" } }));
   expect(host.textContent).not.toContain("Exporting copies");
   expect(fetchButton("Restore discarded changes…").disabled).toBe(false);
   if (!early) await act(async () => finish());

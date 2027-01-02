@@ -17,31 +17,31 @@ import { isStringRecord, keyList } from "../json";
  */
 
 /** Where a server lives — its distribution boundary. */
-export type McpScope = { kind: "global" } | { kind: "workspace"; wsId: string };
+export type McpScope = { kind: "global" } | { kind: "project"; projectId: string };
 
 /** Whether two scopes name the SAME library. Here rather than at a call site
  * because every surface that groups, filters or looks a server up asks it. */
 export function sameMcpScope(a: McpScope, b: McpScope): boolean {
   if (a.kind === "global") return b.kind === "global";
-  return b.kind === "workspace" && a.wsId === b.wsId;
+  return b.kind === "project" && a.projectId === b.projectId;
 }
 
 /** The scope a stored server lives in. Takes the stored row's shape
  * structurally — the domain must not reach for the IPC type that mirrors it. A
- * workspace row with no id keeps an empty id, which matches no real workspace
+ * project row with no id keeps an empty id, which matches no real project
  * and so stays out of every live library. */
 export function mcpScopeOf(stored: {
-  scope: "global" | "workspace";
-  wsId: string | null;
+  scope: "global" | "project";
+  projectId: string | null;
 }): McpScope {
   return stored.scope === "global"
     ? { kind: "global" }
-    : { kind: "workspace", wsId: stored.wsId ?? "" };
+    : { kind: "project", projectId: stored.projectId ?? "" };
 }
 
 /** A scope as a stable string — for a React key, a map key, a log line. */
 export const mcpScopeKey = (scope: McpScope): string =>
-  scope.kind === "global" ? "global" : `ws:${scope.wsId}`;
+  scope.kind === "global" ? "global" : `project:${scope.projectId}`;
 
 /** Which server a caller means: a library, and a name within it. */
 export interface McpServerRef {

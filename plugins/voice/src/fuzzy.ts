@@ -1,6 +1,6 @@
 /**
  * Fuzzy name resolution — the bridge between what STT heard and the real
- * workspace/agent names. Deliberately conservative: a confident unique best
+ * project/agent names. Deliberately conservative: a confident unique best
  * match or nothing; a tie or a weak match returns null and the command is
  * refused with the transcript shown, never executed against a guess.
  */
@@ -20,7 +20,7 @@ function score(candidate: string, spoken: string): number {
   const s = canon(spoken);
   if (!c || !s) return 0;
   if (c === s || packed(candidate) === packed(spoken)) return 100;
-  // Spoken references inflect and trail off ("кипдеке", "keepdeck workspace")
+  // Spoken references inflect and trail off ("кипдеке", "keepdeck project")
   // — a prefix either way is a strong signal.
   if (packed(candidate).startsWith(packed(spoken)) || packed(spoken).startsWith(packed(candidate)))
     return 80;
@@ -31,6 +31,24 @@ function score(candidate: string, spoken: string): number {
   const st = s.split(" ");
   const hit = st.filter((t) => ct.has(t)).length;
   return hit > 0 ? Math.round((hit / Math.max(ct.size, st.length)) * 40) : 0;
+}
+
+/** Whether `spoken` is this very name, however it is spaced. */
+export function isName(candidate: string, spoken: string): boolean {
+  return packed(candidate) === packed(spoken);
+}
+
+/** Whether `spoken` says this name and nothing after it: the same letters
+ * however they are spaced, or word for word with an ending added or dropped.
+ * For a caller that must not take a name with other words trailing it. */
+export function saysNameAlone(candidate: string, spoken: string): boolean {
+  if (isName(candidate, spoken)) return true;
+  const name = canon(candidate).split(" ");
+  const said = canon(spoken).split(" ");
+  return (
+    name.length === said.length &&
+    said.every((word, i) => word.startsWith(name[i]) || name[i].startsWith(word))
+  );
 }
 
 const FLOOR = 40;

@@ -205,8 +205,8 @@ impl Store {
         }
     }
 
-    pub fn load_workspace(&mut self, workspace: &str) -> Result<Option<StoredBoard>> {
-        self.read(|conn| board::load_workspace(conn, workspace))
+    pub fn load_project(&mut self, project: &str) -> Result<Option<StoredBoard>> {
+        self.read(|conn| board::load_project(conn, project))
     }
 
     pub fn apply(&mut self, change: &ChangeSet) -> Result<Applied> {
@@ -223,8 +223,8 @@ impl Store {
         self.read(|conn| search::search_marked(conn, query, board, limit))
     }
 
-    pub fn drop_workspace(&mut self, workspace: &str) -> Result<bool> {
-        self.write(|conn| board::drop_workspace(conn, workspace))
+    pub fn drop_project(&mut self, project: &str) -> Result<bool> {
+        self.write(|conn| board::drop_project(conn, project))
     }
 
     /// Whether a backup is due (none yet, or the newest older than an hour
@@ -384,13 +384,13 @@ mod tests {
         // A read that met damage — whatever the operation was.
         let met: Result<()> = Err(StoreError::Corrupt { detail: "page 3".into() });
         store.note(&met);
-        assert!(matches!(store.load_workspace("ws-1"), Err(StoreError::Corrupt { .. })));
+        assert!(matches!(store.load_project("ws-1"), Err(StoreError::Corrupt { .. })));
         assert!(matches!(store.status().unwrap(), StoreStatus::Damaged { .. }));
         assert!(store.backup_due(i64::MAX).unwrap().is_none());
         // A transient failure is no damage: the store stays open.
         let mut fresh = Store::open(tempfile::tempdir().unwrap().path()).unwrap();
         fresh.note(&Err::<(), _>(StoreError::DiskFull));
-        assert!(fresh.load_workspace("ws-1").unwrap().is_none());
+        assert!(fresh.load_project("ws-1").unwrap().is_none());
     }
 
     /// The step a refusal names, and that its words lead with the place.

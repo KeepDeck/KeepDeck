@@ -19,18 +19,18 @@ mod threads;
 mod totals;
 pub(super) use totals::index_pairs;
 
-// The workspace instance lives in the grant. A null presentation is reserved
+// The project instance lives in the grant. A null presentation is reserved
 // for operations that explicitly read or discard stored private drafts.
 const OWNED: &str =
     "SELECT review, message, thread, round, version, body, opened_review, git_source, payload,
     EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=d.message)
     , original_presentation, is_reply, discarded FROM anchored_drafts d
-    WHERE workspace = ?1 AND source = ?2 AND (presentation = ?3 OR ?3 IS NULL) AND author = ?4";
+    WHERE project = ?1 AND source = ?2 AND (presentation = ?3 OR ?3 IS NULL) AND author = ?4";
 const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
 const EDITING: &str = "EXISTS(SELECT 1 FROM review_inputs i
-     WHERE i.workspace=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
+     WHERE i.project=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
 
 fn damaged(column: usize) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(
@@ -94,8 +94,8 @@ pub(super) fn assignment(
     db.query_row(
         "SELECT a.assignment_uuid,a.epoch FROM review_assignments a
          JOIN public_reviews n ON n.review=a.review JOIN reviews r ON r.uid=n.review
-         WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
-        params![resource.workspace, source, uid],
+         WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND r.uid=?3",
+        params![resource.project, source, uid],
         |row| {
             Ok(Assignment {
                 assignment_uuid: row.get(0)?,
@@ -156,9 +156,9 @@ pub(super) fn inspect(
             .query_row(
                 "SELECT t.presentation FROM public_reviews n
                  JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
-                 WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+                 WHERE n.project=?1 AND r.project=n.project AND r.source=?2
                    AND r.uid=?3 AND t.number=?4",
-                params![resource.workspace, source, review_uid, round],
+                params![resource.project, source, review_uid, round],
                 |row| row.get(0),
             )
             .optional()
@@ -176,7 +176,7 @@ pub(super) fn inspect(
         let previous = tx
             .query_row(
                 &sql,
-                params![resource.workspace, source, presentation, author, key],
+                params![resource.project, source, presentation, author, key],
                 |row| {
                     if row.get::<_, bool>("discarded")? {
                         return Ok(Facts::Discarded);
@@ -195,25 +195,25 @@ pub(super) fn inspect(
     }
     match request {
         Request::Input(request) => super::input::Scope {
-            workspace: &resource.workspace, source: &source, author,
+            project: &resource.project, source: &source, author,
         }.inspect(tx, request),
-        Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
+        Request::Reviews{before}=>history::catalog(tx,&resource.project,&source,*before).map_err(unavailable),
         Request::Discussions { of, open_only, page } => {
-            discussions::page(tx, &resource.workspace, &source, of, *open_only, *page)
+            discussions::page(tx, &resource.project, &source, of, *open_only, *page)
                 .map_err(unavailable)
         }
         Request::DiscussionsAt { threads } => {
-            discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
+            discussions::at(tx, &resource.project, &source, threads).map_err(unavailable)
         }
         Request::DiscussionPlaces { of, since, after } => {
-            discussions::places(tx, &resource.workspace, &source, of, *since, *after)
+            discussions::places(tx, &resource.project, &source, of, *since, *after)
                 .map_err(unavailable)
         }
         Request::OpenDiscussions { of } => {
-            discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
+            discussions::open(tx, &resource.project, &source, of).map_err(unavailable)
         }
         Request::DiscussedReviews { of, after } => {
-            discussions::reviews(tx, &resource.workspace, &source, of, *after).map_err(unavailable)
+            discussions::reviews(tx, &resource.project, &source, of, *after).map_err(unavailable)
         }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
@@ -243,11 +243,11 @@ pub(super) fn inspect(
             let found = tx
                 .query_row(
                     "SELECT p.number, p.git_source FROM rounds p JOIN reviews r ON r.uid=p.review
-                     WHERE r.workspace=?1 AND r.source=?2 AND p.presentation=?3 AND r.uid=?5
+                     WHERE r.project=?1 AND r.source=?2 AND p.presentation=?3 AND r.uid=?5
                        AND p.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
                        AND (EXISTS(SELECT 1 FROM public_reviews WHERE review=r.uid)
                          OR EXISTS(SELECT 1 FROM messages WHERE review=r.uid AND author=?4))",
-                    params![resource.workspace, source, presentation, author, expected.review_uid],
+                    params![resource.project, source, presentation, author, expected.review_uid],
                     |row| {
                         Ok(Facts::Review {
                             round: Some(row.get(0)?),
@@ -270,26 +270,26 @@ pub(super) fn inspect(
                 "SELECT t.number,a.epoch FROM public_reviews n
                  JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
                  LEFT JOIN review_assignments a ON a.review=n.review
-                 WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                 WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND r.uid=?3
                  ORDER BY t.number DESC LIMIT 1",
-                params![resource.workspace, source, current.review_uid],
+                params![resource.project, source, current.review_uid],
                 |row| Ok(Facts::Assignment { latest: row.get(0)?, epoch: row.get(1)? }),
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::RoundSource { current } => {
             tx.query_row("SELECT t.provenance FROM public_reviews n
                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
-                WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
-                params![resource.workspace,source,current.review_uid,current.number],
+                WHERE r.project=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
+                params![resource.project,source,current.review_uid,current.number],
                 |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::CurrentRoundSource { current } => {
             tx.query_row("SELECT t.number,t.presentation,t.provenance FROM public_reviews n
                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
-                WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND r.uid=?3
                 ORDER BY t.number DESC LIMIT 1",
-                params![resource.workspace,source,current.review_uid],
+                params![resource.project,source,current.review_uid],
                 |row| Ok(Facts::CurrentRoundSource {
                     latest: row.get(0)?,
                     presentation: history::presentation(row)?,
@@ -302,19 +302,19 @@ pub(super) fn inspect(
             if let Request::Present { key, .. } = request {
                 let requested = serialized_provenance(provenance)?;
                 let previous=tx.query_row(
-                    "SELECT p.round,r.workspace=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
+                    "SELECT p.round,r.project=?1 AND r.source=?2 AND t.presentation=?3 AND p.review=?4
                         AND t.provenance IS ?7
                      FROM presentations p JOIN rounds t ON t.review=p.review AND t.number=p.round
                      JOIN reviews r ON r.uid=p.review WHERE p.author=?5 AND p.request_key=?6",
-                    params![resource.workspace,source,presentation,uid,author,key,requested],
+                    params![resource.project,source,presentation,uid,author,key,requested],
                     |row| Ok(Facts::Presented(row.get::<_,bool>(1)?.then_some(row.get(0)?)))
                 ).optional().map_err(unavailable)?;
                 if let Some(previous)=previous {return Ok(previous);}
             }
             tx.query_row("SELECT t.number,t.presentation=?3,t.provenance FROM public_reviews n
                 JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
-                WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?4 ORDER BY t.number DESC LIMIT 1",
-                params![resource.workspace,source,presentation,uid],
+                WHERE r.project=?1 AND r.source=?2 AND r.uid=?4 ORDER BY t.number DESC LIMIT 1",
+                params![resource.project,source,presentation,uid],
                 |row| Ok(Facts::Presentation(Box::new(crate::domain::round::Candidate {
                     latest: row.get(0)?,
                     same: row.get(1)?,
@@ -329,8 +329,8 @@ pub(super) fn inspect(
                 d.git_source,d.payload,d.original_presentation,t.number,d.is_reply,t.presentation=?3
                 FROM anchored_drafts d JOIN published_versions v ON v.message=d.message AND v.version=d.version
                 JOIN rounds t ON t.review=d.review AND t.number=(SELECT max(number) FROM rounds WHERE review=d.review)
-                WHERE d.workspace=?1 AND d.source=?2 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
-                params![resource.workspace,source,presentation,current.review_uid,thread_id],
+                WHERE d.project=?1 AND d.source=?2 AND d.review=?4 AND d.thread=?5 AND d.is_reply=0",
+                params![resource.project,source,presentation,current.review_uid,thread_id],
                 |row| Ok(Facts::Root {round:row.get(10)?, same:row.get(12)?, anchor:draft(row)?.anchor})
             ).optional().map(|f| f.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
@@ -345,7 +345,7 @@ pub(super) fn inspect(
                 .query_row(
                     &sql,
                     params![
-                        resource.workspace,
+                        resource.project,
                         source,
                         presentation,
                         author,
@@ -372,7 +372,7 @@ pub(super) fn inspect(
             tx.query_row(
                 &format!("SELECT d.*, {EDITING} AS editing
                           FROM ({OWNED} AND review=?5 AND message=?6 AND {LATEST}) d"),
-                params![resource.workspace, source, bound, author, message.review_uid, message.message_id],
+                params![resource.project, source, bound, author, message.review_uid, message.message_id],
                 |row| Ok(Facts::Removal {
                     version: row.get("version")?,
                     discarded: row.get("discarded")?,
@@ -382,7 +382,7 @@ pub(super) fn inspect(
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::DeleteComment { message } => deletion::inspect(
-            tx, &super::input::Scope { workspace: &resource.workspace, source: &source, author }, message,
+            tx, &super::input::Scope { project: &resource.project, source: &source, author }, message,
         ).map_err(unavailable),
         Request::Publish {
             review_uid,
@@ -406,7 +406,7 @@ pub(super) fn inspect(
         )
         .map_err(unavailable),
         Request::PublicationReceipt { review_uid, lookup } => {
-            publication::receipt(tx, &resource.workspace, &source, author, review_uid, lookup)
+            publication::receipt(tx, &resource.project, &source, author, review_uid, lookup)
                 .map_err(unavailable)
         }
         Request::Published { review_uid } => {
@@ -423,7 +423,7 @@ pub(super) fn inspect(
             link, thread_id, *after,
         ).map_err(unavailable),
         Request::Notify { current, thread_id, key, .. } => super::notices::notify_request(
-            tx, &resource.workspace, &source, author, current, thread_id.as_deref(), key,
+            tx, &resource.project, &source, author, current, thread_id.as_deref(), key,
         ).map_err(unavailable),
         Request::Inbox
         | Request::MailInbox
@@ -437,10 +437,10 @@ pub(super) fn inspect(
                 .map_err(unavailable)
         }
         Request::List { before } => history::drafts(
-            tx, &resource.workspace, &source, &presentation, author, *before,
+            tx, &resource.project, &source, &presentation, author, *before,
         ).map_err(unavailable),
         Request::PastDrafts { review_uid, before } => history::past_drafts(
-            tx, &resource.workspace, &source, author, review_uid, *before
+            tx, &resource.project, &source, author, review_uid, *before
         ).map_err(unavailable),
     }
 }
@@ -502,7 +502,7 @@ pub(super) fn apply(
         ) => {
             let source = serialized(serde_json::to_string(&target.resource.source))?;
             let scope = super::input::Scope {
-                workspace: &target.resource.workspace,
+                project: &target.resource.project,
                 source: &source,
                 author,
             };
@@ -518,7 +518,7 @@ pub(super) fn apply(
         ) => {
             let source = serialized(serde_json::to_string(&target.resource.source))?;
             super::input::Scope {
-                workspace: &target.resource.workspace,
+                project: &target.resource.project,
                 source: &source,
                 author,
             }
@@ -648,7 +648,7 @@ pub(super) fn apply(
             Some(Effect::Publish),
         ) => publication::publish(
             tx,
-            &target.resource.workspace,
+            &target.resource.project,
             author,
             review_uid,
             *round,
@@ -660,15 +660,15 @@ pub(super) fn apply(
             notices: Default::default(),
         })
         .map_err(unavailable),
-        (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
-            tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace])
+        (Operation::ForgetProject { project }, Some(Effect::Delete)) => {
+            tx.execute("DELETE FROM review_inputs WHERE project=?1", [project])
                 .map_err(unavailable)?;
             tx.execute(
-                "DELETE FROM input_revisions WHERE workspace=?1",
-                [workspace],
+                "DELETE FROM input_revisions WHERE project=?1",
+                [project],
             )
             .map_err(unavailable)?;
-            tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
+            tx.execute("DELETE FROM reviews WHERE project = ?1", [project])
                 .map_err(unavailable)?;
             for table in [
                 "review_pairs",
@@ -677,8 +677,8 @@ pub(super) fn apply(
                 "discussion_departures",
             ] {
                 tx.execute(
-                    &format!("DELETE FROM {table} WHERE workspace=?1"),
-                    [workspace],
+                    &format!("DELETE FROM {table} WHERE project=?1"),
+                    [project],
                 )
                 .map_err(unavailable)?;
             }
@@ -722,8 +722,8 @@ pub(super) fn apply(
                     } else {
                         let uid = uuid();
                         tx.execute(
-                            "INSERT INTO reviews (uid,workspace,source) VALUES (?1,?2,?3)",
-                            params![uid, target.resource.workspace, source],
+                            "INSERT INTO reviews (uid,project,source) VALUES (?1,?2,?3)",
+                            params![uid, target.resource.project, source],
                         )
                         .map_err(unavailable)?;
                         tx.execute(
@@ -734,7 +734,7 @@ pub(super) fn apply(
                         uid
                     };
                     let scope =
-                        history::draft_scope(&target.resource.workspace, &source, &presentation);
+                        history::draft_scope(&target.resource.project, &source, &presentation);
                     let message = Message {
                         review_uid,
                         message_id: uuid(),

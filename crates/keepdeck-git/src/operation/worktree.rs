@@ -8,6 +8,7 @@ use super::{control, exists, fingerprint, marker, Operation};
 use crate::{checkout::Checkout, cmd, guard, head, refs, repo, status, worktree_base, GitError};
 pub use apply::{reconcile, run, ResultState};
 use keepdeck_fs::beneath::{open_dir, Kind};
+pub use remove::check_nested;
 use std::fs::{File, Metadata};
 use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
@@ -74,8 +75,11 @@ pub enum Error {
 use Error::*;
 
 impl From<GitError> for Error {
-    fn from(_: GitError) -> Self {
-        Unavailable
+    fn from(error: GitError) -> Self {
+        match error {
+            GitError::ExternalFilter => ExternalFilter,
+            _ => Unavailable,
+        }
     }
 }
 impl From<branch::Error> for Error {
@@ -105,7 +109,8 @@ impl From<control::Error> for Error {
 
 type Identity = (u64, u64);
 
-type Stamp = (Identity, Option<std::time::SystemTime>);
+/// A directory's device and inode, and its birth where the volume keeps one.
+pub type Stamp = (Identity, Option<std::time::SystemTime>);
 
 fn stamp(meta: &Metadata) -> Stamp {
     ((meta.dev(), meta.ino()), meta.created().ok())
@@ -153,6 +158,16 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
     if checkout.layout().root != checkout.selected() {
         return Err(Unsupported);
     }
+    read_listing(checkout)
+}
+
+fn read_listing(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
+    let (rows, selected, key) = observe(checkout)?;
+    selected.then_some((rows, key)).ok_or(Changed)
+}
+
+/// The rows, and whether the checkout asked from is one of them.
+fn observe(checkout: &Checkout) -> Result<(Vec<Row>, bool, u64), Error> {
     checkout.verify().map_err(|_| Changed)?;
     let bytes = worktrees::listing(checkout)?;
     let entries = worktrees::parse(&bytes)?;
@@ -163,7 +178,7 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         if !paths.insert(entry.path) {
             return Err(Unsupported);
         }
-        if entry.path == checkout.selected() && entry.head.is_some() && !entry.gone {
+        if entry.path == checkout.layout().root && entry.head.is_some() && !entry.gone {
             selected = true;
         }
         let branch = entry
@@ -215,41 +230,190 @@ pub(super) fn read(checkout: &Checkout) -> Result<(Vec<Row>, u64), Error> {
         });
     }
     checkout.verify().map_err(|_| Changed)?;
-    if !selected {
-        return Err(Changed);
-    }
-    Ok((rows, fingerprint(bytes)))
+    Ok((rows, selected, fingerprint(bytes)))
 }
 
 pub fn list(checkout: &Checkout) -> Result<Vec<Row>, Error> {
     Ok(read(checkout)?.0)
 }
 
+/// A row to show, with what names its registration.
+pub struct Listed {
+    pub row: Row,
+    /// None for the main entry, and for a link that could not be proved.
+    pub linked: Option<LinkedStamps>,
+}
+
+/// Every row, from any folder of a checkout. Only the markers are read for
+/// each, as for [`Row::linked_id`]. Git names a branch before its directories
+/// are stamped, so a row is one registration only if a second reading finds
+/// it unchanged.
+pub fn listed(checkout: &Checkout) -> Result<Vec<Listed>, Error> {
+    let (rows, _, _) = observe(checkout)?;
+    let again = read_listing(checkout).map_or_else(|_| Vec::new(), |(rows, _)| rows);
+    Ok(rows
+        .into_iter()
+        .map(|row| Listed {
+            linked: row.stamps().filter(|_| again.contains(&row)),
+            row,
+        })
+        .collect())
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Registration {
+    /// Canonical checkout root, or the common directory for a bare main entry.
+    pub path: PathBuf,
+    /// The checkout's private Git directory.
+    pub private: PathBuf,
+    pub branch: Option<String>,
+    pub head: Option<String>,
+    pub main: bool,
+    pub bare: bool,
+    /// Read with the branch and HEAD above. None for the main entry.
+    pub linked: Option<LinkedStamps>,
+}
+
+/// What tells a linked registration from a later one at the same path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LinkedStamps {
+    pub checkout: Stamp,
+    pub admin: Stamp,
+}
+
+pub(crate) fn verified_registrations(checkout: &Checkout) -> Result<Vec<Registration>, Error> {
+    let rows = read_listing(checkout)?.0;
+    let registrations = rows
+        .iter()
+        .map(|row| {
+            let private = row.verify(checkout, Verification::Registration)?;
+            // Git reports a zero object ID for an unborn branch.
+            let head = row
+                .head
+                .as_ref()
+                .filter(|oid| oid.bytes().any(|b| b != b'0'));
+            if !row.bare && head.is_none() && row.branch.is_none() {
+                return Err(Changed);
+            }
+            Ok(Registration {
+                path: row.path.clone(),
+                private,
+                branch: row.branch.clone(),
+                head: head.cloned(),
+                main: row.main,
+                bare: row.bare,
+                linked: row.stamps(),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Git can silently omit an administrative directory with a missing gitdir.
+    // Each linked row was verified above, so any extra directory is unaccounted for.
+    if read_listing(checkout)?.0 != rows || worktrees::admin_count(checkout)? != rows.len() {
+        return Err(Changed);
+    }
+    Ok(registrations)
+}
+
+enum Verification {
+    Open,
+    Registration,
+}
+
+/// One linked registration, whatever it has checked out. Git can hand the
+/// same private directory to a copy of the checkout, and routing from the
+/// old path still works then. Only the link back tells them apart.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub struct Linked {
+    common: PathBuf,
+    path: PathBuf,
+    source: Stamp,
+    admin: Stamp,
+}
+
+impl Linked {
+    pub fn read(common: &Path, path: &Path) -> Result<Self, Error> {
+        let (source, admin, _) = registration(common, path)?;
+        Ok(Self { common: common.to_owned(), path: path.to_owned(), source, admin })
+    }
+
+    pub fn stamps(&self) -> LinkedStamps {
+        LinkedStamps { checkout: self.source, admin: self.admin }
+    }
+
+    pub fn id(&self) -> String {
+        format!("{:016x}", fingerprint(self))
+    }
+
+    pub fn verify(&self) -> Result<(), Error> {
+        (Self::read(&self.common, &self.path)? == *self).then_some(()).ok_or(Changed)
+    }
+}
+
 impl Row {
-    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+    fn stamps(&self) -> Option<LinkedStamps> {
+        let (checkout, admin) = self.source.zip(self.admin)?;
+        Some(LinkedStamps { checkout, admin })
+    }
+
+    fn registered_link(&self, common: &Path) -> Result<(Identity, Identity, File), Error> {
         let (source, admin, dir) = registration(common, &self.path)?;
         if self.source != Some(source) || self.admin != Some(admin) {
             return Err(Changed);
         }
+        Ok((source.0, admin.0, dir))
+    }
+
+    fn linked(&self, common: &Path) -> Result<(Identity, Identity), Error> {
+        let (source, admin, dir) = self.registered_link(common)?;
         for file in ["HEAD.lock", "index.lock", "BISECT_START"] {
             if exists(&dir, file, Kind::File)? {
                 return Err(Busy);
             }
         }
-        Ok((source.0, admin.0))
+        Ok((source, admin))
+    }
+
+    /// Names a linked row apart from its HEAD and lock, if both sides of its
+    /// registration still agree. Reads only the markers: a list has many rows.
+    pub fn linked_id(&self, checkout: &Checkout) -> Option<String> {
+        if self.main || self.bare {
+            return None;
+        }
+        let linked = Linked::read(&checkout.layout().common, &self.path).ok()?;
+        (self.source == Some(linked.source) && self.admin == Some(linked.admin)).then(|| linked.id())
     }
 
     /// A locked registration can outlive its volume, or name a directory
     /// now occupied by an unrelated repository.
     pub fn verify_open(&self, checkout: &Checkout) -> Result<(), Error> {
-        if self.bare || self.prunable || self.source != Some(directory_stamp(&self.path)?) {
+        self.verify(checkout, Verification::Open).map(drop)
+    }
+
+    /// For path reservations only. A busy neighbor still occupies its root.
+    /// The bare entry names the common directory, never a checkout to open.
+    pub fn verify_registration(&self, checkout: &Checkout) -> Result<(), Error> {
+        self.verify(checkout, Verification::Registration).map(drop)
+    }
+
+    fn verify(&self, checkout: &Checkout, purpose: Verification) -> Result<PathBuf, Error> {
+        if self.prunable || self.source != Some(directory_stamp(&self.path)?) {
             return Err(Changed);
         }
         let common = &checkout.layout().common;
+        if self.bare {
+            if matches!(purpose, Verification::Open) || !self.main || self.path != *common {
+                return Err(Changed);
+            }
+            checkout.verify().map_err(|_| Changed)?;
+            return Ok(common.clone());
+        }
         let admin = if self.main {
             identity(common)?
         } else {
-            self.linked(common)?.1
+            match purpose {
+                Verification::Open => self.linked(common)?.1,
+                Verification::Registration => self.registered_link(common)?.1,
+            }
         };
         let target = Checkout::open(&self.path).map_err(|_| Changed)?;
         let layout = target.layout();
@@ -260,7 +424,7 @@ impl Row {
         {
             return Err(Changed);
         }
-        Ok(())
+        Ok(layout.private.clone())
     }
 }
 
@@ -290,6 +454,41 @@ fn destination(path: &Path, rows: &[Row], common: &Path) -> Result<Identity, Err
     }
 }
 
+fn gitdir(line: &[u8]) -> Option<&Path> {
+    let path = line.strip_prefix(b"gitdir: ")?;
+    Some(Path::new(std::str::from_utf8(path).ok()?))
+}
+
+/// The nearest checkout's gitfile can survive the removal of its private
+/// directory. This is a one-way reference, never proof of registration.
+pub fn worktree_link(mut start: &Path) -> Option<(&Path, PathBuf)> {
+    // The recorded start can outlive a subdirectory. Skip only a missing
+    // suffix, stopping at symlinks, inaccessible entries and checkout roots.
+    while let Err(error) = start.symlink_metadata() {
+        if error.kind() != ErrorKind::NotFound {
+            return None;
+        }
+        start = start.parent()?;
+    }
+    for root in start.ancestors() {
+        let dir = directory(root).ok()?;
+        // A .git directory or an unreadable marker stops discovery here.
+        let Some(pointer) = marker(&dir, ".git", 8192).ok()? else {
+            continue;
+        };
+        let line = pointer.strip_suffix(b"\n").unwrap_or(&pointer);
+        let admin = root.join(gitdir(line.strip_suffix(b"\r").unwrap_or(line))?);
+        let worktrees = admin.parent()?;
+        if admin.file_name().is_none() || worktrees.file_name()? != "worktrees" {
+            return None;
+        }
+        // Resolve relative paths and aliases without requiring the admin
+        // directory (or even worktrees/) to exist.
+        return Some((root, worktrees.parent()?.canonicalize().ok()?));
+    }
+    None
+}
+
 // Read only the routing markers before asking Git anything in a linked
 // directory. Its private directory must be a direct child of our common
 // worktrees directory, pointing back at this exact .git file.
@@ -297,11 +496,9 @@ fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Erro
     let root = directory(path)?;
     let source = stamp(&root.metadata().map_err(|_| Changed)?);
     let pointer = marker(&root, ".git", 8192)?.ok_or(Changed)?;
-    let admin = std::str::from_utf8(&pointer)
-        .ok()
-        .and_then(|s| s.strip_prefix("gitdir: "))
-        .and_then(|s| s.strip_suffix('\n'))
-        .map(Path::new)
+    let admin = pointer
+        .strip_suffix(b"\n")
+        .and_then(gitdir)
         .ok_or(Unsupported)?;
     if admin.parent() != Some(common.join("worktrees").as_path()) {
         return Err(Unsupported);
@@ -317,17 +514,20 @@ fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Erro
     Ok((source, private, dir))
 }
 
-fn clean(common: &Path, path: &Path) -> Result<Checkout, Error> {
+fn clean(common: &Path, path: &Path, removal: Option<&guard::Frozen>) -> Result<Checkout, Error> {
     let checkout = Checkout::open(path).map_err(|_| Changed)?;
     let layout = checkout.layout();
     if layout.root != path || layout.common != common || layout.private == common {
         return Err(Changed);
     }
-    control::check_config(&checkout)?;
+    control::check_access(&checkout, access(removal))?;
     if super::read(&checkout)? != Operation::None {
         return Err(Busy);
     }
-    let (state, _) = status::read(path, layout, None)?;
+    let (state, config) = status::read(path, layout, None)?;
+    if removal.is_some_and(|frozen| frozen.fingerprint != config) {
+        return Err(Changed);
+    }
     if state.submodules_unchecked {
         return Err(Unsupported);
     }
@@ -387,10 +587,27 @@ fn creation(checkout: &Checkout, commit: &str, branch: Option<(&str, bool)>) -> 
     Ok(())
 }
 
+// Remove never checks files out. The only possible conversion is a clean
+// comparison, guarded by the same frozen settings through Git's own status.
+fn access(removal: Option<&guard::Frozen>) -> control::Access {
+    if removal.is_some() {
+        control::Access::Metadata
+    } else {
+        control::Access::WorkingTree
+    }
+}
+
 pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
+    prepare(checkout, action).map(|(plan, _)| plan)
+}
+
+fn prepare(checkout: &Checkout, action: &Action) -> Result<(Plan, Option<guard::Frozen>), Error> {
     let (rows, registration) = read(checkout)?;
     let repo = checkout.selected();
     let common = &checkout.layout().common;
+    let removal = matches!(action, Action::Remove { .. })
+        .then(|| guard::Frozen::capture(repo, checkout.layout()))
+        .transpose()?;
     // A linked worktree may activate a different set of hooks or drivers.
     let (git, shown) = guard::command(
         repo,
@@ -422,7 +639,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
     if matches!(action, Action::Lock { .. } | Action::Unlock { .. }) {
         control::check_config_and_hooks(checkout, &[], control::Access::Metadata)?;
     } else {
-        control::check_config(checkout)?;
+        control::check_access(checkout, access(removal.as_ref()))?;
     }
     let snapshot = crate::snapshot::read_for_index(checkout).map_err(control::Error::from)?;
     if snapshot.operation != Some(Operation::None) {
@@ -479,7 +696,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             plan.head = row.head.clone().ok_or(Unsupported)?;
             plan.branch = row.branch.clone();
             if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
-                let target = clean(common, &row.path)?;
+                let target = clean(common, &row.path, removal.as_ref())?;
                 if identity(&target.layout().private)? != admin {
                     return Err(Changed);
                 }
@@ -495,5 +712,8 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
         }
     }
     checkout.verify().map_err(|_| Changed)?;
-    Ok(plan)
+    if let Some(config) = &removal {
+        config.verify().map_err(|_| Changed)?;
+    }
+    Ok((plan, removal))
 }

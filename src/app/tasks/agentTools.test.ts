@@ -14,7 +14,7 @@ describe("the board's tools, as an agent is shown them", () => {
   it("are what the golden file says", async () => {
     const registry = createCommandRegistry();
     const asked = () => Promise.reject(new Error("a list of tools asks no board"));
-    registerTaskCommands(registry, { workspaces: () => [], doors: { read: asked, find: asked, intent: asked } });
+    registerTaskCommands(registry, { projects: () => [], doors: { read: asked, find: asked, intent: asked } });
     const port = { bind: () => ({ list: registry.list, execute: asked }) };
     const reply = await handleMcpLine(port, () => ({ name: "keepdeck", version: "0" }), JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), { pane: "pane-1" }).then(readMcpReply);
     const tools = listOf(recordOf(recordOf(JSON.parse(reply ?? ""), "the reply").result, "its result").tools, "the tools");

@@ -38,7 +38,7 @@ describe("SkillsDialog — the bundled tier", () => {
     await act(async () => {
       present(row("artifacts"), "row \"artifacts\"").click();
     });
-    // Bundled uses the same panel markup as Global and Workspace, plus its
+    // Bundled uses the same panel markup as Global and Project, plus its
     // ships-with note. Read-only preserves selection/copy without write controls.
     expect(document.querySelector(".library__editor-head")).not.toBeNull();
     expect(

@@ -1,23 +1,49 @@
-import type { ResumeBlock } from "../domain/agents";
-import type { SessionOffer } from "../domain/deck";
+import type { ResumeIssue } from "../ipc/generated/lifecycle/ResumeIssue";
+import { formatAge } from "./format";
+
+/** The lifecycle answer, or a request still pending on the page. */
+export type ResumeBlock = ResumeIssue | "checking" | null;
+
+const ISSUE_WORDS: Record<ResumeIssue, string> = {
+  unavailable: "resume is unavailable for this team",
+  "no-cwd": "no recorded directory — fork instead",
+  claimed: "already in a pane",
+  "busy-outside": "running in the background — fork a copy to continue here",
+  "dir-gone": "directory is gone — fork instead",
+  elsewhere: "recorded in another directory — fork a copy into this team",
+};
 
 /** Why a session cannot be resumed here, in the words every surface that
  * offers a resume uses — null when it can. */
 export function resumeBlockReason(block: ResumeBlock): string | null {
-  switch (block) {
-    case "no-cwd":
-      return "no recorded directory — fork instead";
-    case "claimed":
-      return "already in a pane";
-    case "busy-outside":
-      return "running in the background — fork a copy to continue here";
-    case "dir-gone":
-      return "directory is gone — fork instead";
-    case "elsewhere":
-      return "recorded in another directory — fork a copy into this team";
-    case null:
-      return null;
-  }
+  if (block === null) return null;
+  return block === "checking" ? "checking whether this session can resume…" : ISSUE_WORDS[block];
+}
+
+const PICK_CHECKING = "Checking whether this session can resume…";
+const pickRefused = (reason: string) => `Can't resume: ${reason}`;
+
+/** In the member dialog, about the picked session: the check, then what it
+ * answered. */
+export interface ResumePickView {
+  kind: "checking" | "ready" | "refused";
+  text: string;
+  /** What else may stand on a line of its own: it is as tall as the tallest of
+   * them. A ready line stays one line, whatever its path. */
+  alternatives: readonly string[];
+}
+
+export function resumePickView(block: ResumeBlock, cwd: string): ResumePickView {
+  const alternatives = [PICK_CHECKING, ...Object.values(ISSUE_WORDS).map(pickRefused)];
+  if (block === null) return { kind: "ready", text: `✓ Resumes in ${cwd}`, alternatives };
+  if (block === "checking") return { kind: "checking", text: PICK_CHECKING, alternatives };
+  return { kind: "refused", text: pickRefused(ISSUE_WORDS[block]), alternatives };
+}
+
+/** The picked session's second line in the list. The answer comes first: it is
+ * the age that a narrow row cuts. */
+export function resumePickLine(view: ResumePickView, mtime: number, now: number): string {
+  return `${view.text} · ${formatAge(mtime, now)}`;
 }
 
 export interface ResumeActionView {
@@ -46,7 +72,20 @@ export interface SessionRowActionsView {
   fork: { label: string; title: string } | null;
 }
 
-/** The domain's [`SessionOffer`] for a row, in words. */
+interface SessionOffer {
+  resume: { block: ResumeBlock } | null;
+  fork: boolean;
+}
+
+export function sessionOffer(
+  capabilities: { resume: boolean; fork: boolean },
+  wrongOwner: boolean,
+  block: ResumeBlock,
+): SessionOffer {
+  if (wrongOwner) return { resume: null, fork: false };
+  return { resume: capabilities.resume ? { block } : null, fork: capabilities.fork };
+}
+
 export function sessionRowActionsView(offer: SessionOffer, cwd: string): SessionRowActionsView {
   return {
     resume: offer.resume ? { label: "Resume", ...resumeActionView(offer.resume.block, cwd) } : null,

@@ -34,7 +34,7 @@ function harness() {
     connection: vi.fn(() =>
       Promise.resolve({ command: "/bin/keepdeck", args: ["--mcp-shim", "/s"] }),
     ),
-    identify: ({ pane }) => ({ id: pane, workspaceId: "ws-1", label: pane }),
+    identify: ({ pane }) => ({ id: pane, projectId: "ws-1", label: pane }),
   };
   return {
     deps,
@@ -159,8 +159,8 @@ describe("createMcpService", () => {
     const h = harness();
     let seen: CommandSource | null = null;
     h.registry.register({
-      id: "workspace.list",
-      title: "List workspaces",
+      id: "project.list",
+      title: "List projects",
       args: [],
       run: (_args, source) => {
         seen = source;
@@ -171,14 +171,14 @@ describe("createMcpService", () => {
     await flush();
     h.request(
       1,
-      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"workspace_list"}}',
+      '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_list"}}',
     );
     await flush();
-    const source = { kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1", label: "pane-1" } };
+    const source = { kind: "external", client: "mcp", pane: { id: "pane-1", projectId: "ws-1", label: "pane-1" } };
     expect(seen).toEqual(source);
     const journal = h.registry.journal();
     expect(journal[journal.length - 1]?.source).toEqual({
-      kind: "external", client: "mcp", pane: { id: "pane-1", workspaceId: "ws-1" },
+      kind: "external", client: "mcp", pane: { id: "pane-1", projectId: "ws-1" },
     });
   });
 
@@ -265,7 +265,7 @@ describe("createMcpService", () => {
     const heard: unknown[] = [];
     h.deps.identify = (caller) => {
       heard.push(caller);
-      return caller.pane === "pane-3" ? { id: "pane-3", workspaceId: "ws-1", label: "Codex 3" } : null;
+      return caller.pane === "pane-3" ? { id: "pane-3", projectId: "ws-1", label: "Codex 3" } : null;
     };
     createMcpService(h.deps);
     await flush();
@@ -292,7 +292,7 @@ describe("createMcpService", () => {
       {
         kind: "external",
         client: "mcp",
-        pane: { id: "pane-3", workspaceId: "ws-1", label: "Codex 3" },
+        pane: { id: "pane-3", projectId: "ws-1", label: "Codex 3" },
       },
     ]);
     expect(heard).toEqual([{ pane: "pane-3" }]);
@@ -302,7 +302,7 @@ describe("createMcpService", () => {
     // The wiring this pins: the injection reads the SETTLED status through
     // the service, so a pane asking while the enable is refused gets nothing
     // — the transport being wanted up never decides on its own.
-    const claude = { agentType: "claude", cwd: "/repo", workspaceId: "ws-1", client: "s" };
+    const claude = { agentType: "claude", cwd: "/repo", projectId: "ws-1", client: "s" };
     const h = harness();
     h.enable
       .mockRejectedValueOnce(new Error("already served by another process"))

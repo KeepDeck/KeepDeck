@@ -16,17 +16,17 @@ Git may need an external filter such as Git LFS to check a file against the inde
 
 ## Choose a directory or change branches
 
-Git opens the current team's working directory, even when no agent is selected. At the team cards or while a team's directory is being created, Git opens the workspace root. If you choose a directory in Git, your choice is kept when you reopen Git in the same team and the checkout is still valid. If you switch teams while Git is visible, the new team takes effect when you close and reopen Git.
+Git opens the current team's working directory, even when no agent is selected. At the team cards or while a team's directory is being created, Git opens the project folder if the project has exactly one. If you choose a directory in Git, your choice is kept when you reopen Git in the same team and the checkout is still valid. If you switch teams while Git is visible, the new team takes effect when you close and reopen Git.
 
 Open **Git navigation**. A single click selects a row. Double-click to open a directory or review a checkout.
 
 | Double-click | What happens |
 | --- | --- |
-| **Working directories** | Inspect the workspace or a team's existing working copy. Its branch and files stay as they are. For a separate worktree, use **Open as workspace…** when offered. |
+| **Working directories** | Inspect a project folder or a team's existing working copy. Its branch and files stay as they are. For a separate worktree, use **Open in Git…** when offered. |
 | **Local branches** | Review the target and directory. **Check out branch** switches that directory to the branch and updates its files. |
 | **Remote branches** | Check out the matching local tracking branch if Git can identify one. Otherwise, check the proposed name, choose **Review**, then **Create local branch**. Double-click the new local branch to check it out. |
 
-If another worktree holds the branch, check its path. Open the named team or workspace, or choose **Open as workspace…** when offered. To inspect a branch without switching, right-click it and choose **Show target commit**.
+If another worktree holds the branch, check its path. Open the named team or project, or choose **Open in Git…** when offered. To inspect a branch without switching, right-click it and choose **Show target commit**.
 
 ## Find and compare commits
 
@@ -47,9 +47,9 @@ Look in **Branch / tag** or, in a narrow graph, beside the message. A tag icon m
 
 Hover over the label or focus the commit with the keyboard to see the full list of branches, remote-tracking branches and tags. Click the label or press → to pin the list. Scroll inside the list or use Page Up and Page Down. Press Esc or click outside to close it. Click the message to inspect the commit.
 
-In **Git navigation**, use the sort button beside **Tags** to switch between newest first (the default) and oldest first. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in both orders. KeepDeck remembers the order per workspace.
+In **Git navigation**, use the sort button beside **Tags** to switch between newest first (the default) and oldest first. Date sorting uses the tagger date for annotated tags and the commit date for lightweight tags on commits. Tags without a known date come last in both orders. KeepDeck remembers the order per project.
 
-The date appears at the far right of the graph when there is room. Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per workspace. Search text stays out of saved settings.
+The date appears at the far right of the graph when there is room. Drag dividers to resize columns or navigation groups. Double-click to reset sizes. **Message** fills the remaining width. Each open group scrolls separately. KeepDeck remembers sizes, collapsed groups, navigation visibility, diff mode and **Wrap** per project. Search text stays out of saved settings.
 
 ### Read branch history
 
@@ -113,7 +113,7 @@ The preview uses the revision shown in **File**. For example, click a removed li
 
 For a whole file, use **+** beside the filename. For part of a modified text file, open **Hunks**, **Inline** or **Split**. Select added and removed lines in the margin, or use **≡** for a hunk. Choose **Stage selected**. In **Staged**, use **Unstage selected** to leave those edits in the working file. Partial staging needs a tracked regular file with unchanged path and mode.
 
-Write a title in **Commit message**. Leave a blank line before the optional description. You can paste the whole message into this field. It starts at six lines when space permits. Drag the handle above the field to resize it, or double-click the handle to reset it. KeepDeck remembers your preferred height per workspace. In a short dock, scroll the commit area to reach the actions.
+Write a title in **Commit message**. Leave a blank line before the optional description. You can paste the whole message into this field. It starts at six lines when space permits. Drag the handle above the field to resize it, or double-click the handle to reset it. KeepDeck remembers your preferred height per project. In a short dock, scroll the commit area to reach the actions.
 
 For a regular unsigned commit, leave both checkboxes clear. Choose **Preview**, check the staged files, then choose **Commit**. If the staged files change, review them again. Selecting either checkbox replaces **Preview** and **Commit** with a separate review.
 

@@ -29,31 +29,31 @@ function shownNewcomer(newcomers: readonly Newcomer[]): string | null {
  * kept on the stage (`settleLoneLoanOn`), not sent back to the shelf: the
  * person saw it as a plain tile, and the newcomers stand beside it.
  * `before`: the deck as it stood before they were. */
-function dropMasked(steps: RevealSteps & PaneSelectionPort, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
+function dropMasked(steps: RevealSteps & PaneSelectionPort, projectId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
   const first = newcomers[0];
-  const team = first && findPane(steps.getSnapshot().workspaces, workspaceId, first.pane)?.team.teamId;
-  if (!team || maximizedOn(before, workspaceId, team) !== null) return;
+  const team = first && findPane(steps.getSnapshot().projects, projectId, first.pane)?.team.teamId;
+  if (!team || maximizedOn(before, projectId, team) !== null) return;
   // Read off the deck before them: beside them, the member on loan no
   // longer stands alone.
-  settleLoneLoanOn(steps, workspaceId, team, before);
-  endMaximizeOn(steps, workspaceId, team);
+  settleLoneLoanOn(steps, projectId, team, before);
+  endMaximizeOn(steps, projectId, team);
 }
 
 /**
- * What the person sees of newcomers seated on a workspace's team, by who
+ * What the person sees of newcomers seated on a project's team, by who
  * asked for them, step by step over `steps` — `before`, the deck as it stood
  * before they were seated: a maximize is the one the stage showed then
  * (`dropMasked`). The one the person asked for is put in front of the
  * person as the person's "show" puts a pane (`inFrontOn` with `showOn`): its
- * workspace on screen, its team open, in the maximize when one is up on its
+ * project on screen, its team open, in the maximize when one is up on its
  * grid, else in its place — and selected last, so it holds the keyboard once
  * its terminal has an input. A newcomer an agent asked for, or one whose
  * draft was written before landings were, changes nothing of the view: no
- * selection, no workspace, the maximize kept.
+ * selection, no project, the maximize kept.
  */
-export function landOn(steps: RevealSteps & PaneSelectionPort, workspaceId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
-  dropMasked(steps, workspaceId, before, newcomers);
+export function landOn(steps: RevealSteps & PaneSelectionPort, projectId: string, before: DeckState, newcomers: readonly Newcomer[]): void {
+  dropMasked(steps, projectId, before, newcomers);
   const shown = shownNewcomer(newcomers);
   if (shown === null) return;
-  inFrontOn(steps, workspaceId, shown, showOn);
+  inFrontOn(steps, projectId, shown, showOn);
 }

@@ -12,10 +12,10 @@ export function teamFullMessage(maxPanes: number): string {
   return `The team is full — ${maxPanes} agents; close one first`;
 }
 
-/** The error when the workspace a pane was headed for is no longer in the
+/** The error when the project a pane was headed for is no longer in the
  * deck — every add re-resolves against the live store, and a close can land
  * inside the awaits a worktree create or a fork's surgery needs. */
-export const WORKSPACE_GONE_MESSAGE = "That workspace was closed.";
+export const PROJECT_GONE_MESSAGE = "That project was closed.";
 
 /** The error when a member is asked for while no agent is there to run it —
  * none installed or enabled. No agent is ever assumed in its place. */

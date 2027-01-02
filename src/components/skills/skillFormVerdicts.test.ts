@@ -186,7 +186,7 @@ describe("nameTaken", () => {
   it("a same NAME in another scope is not a collision", () => {
     const v = verdicts({
       form: draft({ name: "other" }),
-      skills: [skill("deploy"), skill("other", { kind: "workspace", wsId: "ws-1" })],
+      skills: [skill("deploy"), skill("other", { kind: "project", projectId: "ws-1" })],
     });
     expect(v.nameTaken).toBe(false);
   });

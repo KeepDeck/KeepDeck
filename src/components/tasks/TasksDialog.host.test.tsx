@@ -68,10 +68,10 @@ describe("the Tasks dialog, on the host", () => {
    * as the person does. */
   async function board() {
     const d = (deck = await startDeck(host()));
-    const { ws, paneId } = await d.agentUp();
+    const { project, paneId } = await d.agentUp();
     const teamId = present(d.pane(paneId).team, "the lead's team").teamId;
     const { tasksIntent } = await import("../../ipc/tasks");
-    const person: WriteSource = { workspace: ws.id };
+    const person: WriteSource = { project: project.id };
     const user: Asker = { kind: "user" };
     const ask = async (op: Op) => {
       const asked = await tasksIntent(person, user, ["lead"], op);
@@ -86,10 +86,10 @@ describe("the Tasks dialog, on the host", () => {
     /** Asks the board as the team's lead does, from its pane. */
     const leadAsks = async (op: Op) => {
       const seat = present(d.pane(paneId).team, "the lead's team");
-      const asked = await tasksIntent({ workspace: ws.id, team: teamId, pane: paneId }, { kind: "agent", seat: { address: seat.role, roleId: seat.roleId }, teamId }, [seat.role], op);
+      const asked = await tasksIntent({ project: project.id, team: teamId, pane: paneId }, { kind: "agent", seat: { address: seat.role, roleId: seat.roleId }, teamId }, [seat.role], op);
       if (asked.kind !== "applied") throw new Error(`not applied: ${JSON.stringify(asked)}`);
     };
-    return { d, wsId: ws.id, make, ask, leadAsks };
+    return { d, projectId: project.id, make, ask, leadAsks };
   }
 
   /** The deck's own words wait until a new terminal's program reads, and a
@@ -123,19 +123,19 @@ describe("the Tasks dialog, on the host", () => {
 
   /** The dialog in the deck's page, over the boards the runtime holds, with
    * the task `taskId` open. */
-  async function dialogOver(d: Deck, wsId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
+  async function dialogOver(d: Deck, projectId: string, artifacts: readonly ArtifactMetaRow[] = [], taskId: string | null = null) {
     installResizeObserver();
     restores.push(pinListViewport("tasks__list", 600, 900, 34), pinListViewport("tasks__detail-body", 4000, 440, 40));
     const { TasksDialog } = await import("./TasksDialog");
-    const workspace = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
+    const project = present(d.runtime.deckStore.getSnapshot().projects.find((one) => one.id === projectId), "the project");
     unmount = await renderInPage(d, function Dialog() {
       // As the modal router keeps it: a new one each time a task is asked for.
-      const [focus, setFocus] = useState<TaskFocus | null>(taskId === null ? null : { workspaceId: wsId, taskId });
+      const [focus, setFocus] = useState<TaskFocus | null>(taskId === null ? null : { projectId, taskId });
       const [closed, setClosed] = useState(false);
       // Its folds are the deck's, as the app hands them.
       const inDeck = useDeck(d.runtime.deckStore);
-      const boardFolds = useBoardFolds(inDeck, wsId);
-      const recentTasks = useRecentTasks(inDeck, wsId);
+      const boardFolds = useBoardFolds(inDeck, projectId);
+      const recentTasks = useRecentTasks(inDeck, projectId);
       // The doors outside the dialog reach it as they do in the app.
       useEffect(
         () =>
@@ -149,20 +149,20 @@ describe("the Tasks dialog, on the host", () => {
       );
       if (closed) return null;
       return createElement(TasksDialog, {
-        navigation: boardNavigation(workspace),
+        navigation: boardNavigation(project),
         tasks: d.runtime.tasks,
-        workspace,
-        stageTeam: workspace.teams?.[0]?.id ?? null,
+        project,
+        stageTeam: project.teams?.[0]?.id ?? null,
         target: null,
         focus,
-        onFocus: (ws: string, id: string | null) => setFocus((now) => focusAfter(now, ws, id)),
+        onFocus: (project: string, id: string | null) => setFocus((now) => focusAfter(now, project, id)),
         onClose: () => {},
         backTo: null,
         onBack: () => {},
         panes: {
-          goTo: (ws: string, paneId: string) => {
+          goTo: (project: string, paneId: string) => {
             setClosed(true);
-            d.runtime.application.showPane(ws, paneId);
+            d.runtime.application.showPane(project, paneId);
           },
           typeInto: d.runtime.application.typeInto,
         },
@@ -170,38 +170,38 @@ describe("the Tasks dialog, on the host", () => {
         onOpenUrl: () => {},
         boardFolds,
         recentTasks,
-        sessions: { records: inDeck.journal.records[wsId] ?? [], index: sessionIndex },
+        sessions: { records: inDeck.journal.records[projectId] ?? [], index: sessionIndex },
         agents: [],
       });
     });
   }
 
   it("stands every group: the parked and the closed work open folded, a count with no rows, and a fold opens them", async () => {
-    const { d, wsId, make, ask } = await board();
+    const { d, projectId, make, ask } = await board();
     await make("Ready to go");
     await make("Parked for later", { status: "backlog" });
     const stuck = await make("Stuck on review");
     await ask({ kind: "change", id: stuck.id, changes: [{ kind: "status", to: "blocked" }] });
     const dropped = await make("Dropped");
     await ask({ kind: "change", id: dropped.id, changes: [{ kind: "status", to: "cancelled" }] });
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length > 0);
     expect(headings().map((h) => h.textContent)).toEqual(["Blocked1", "Backlog1", "To do1", "In progress0", "Review0", "Done0", "Cancelled1"]);
     expect(rowTitles()).toEqual(["Stuck on review", "Ready to go"]);
     act(() => groupHeading("Cancelled").click());
     await flush();
     expect(rowTitles()).toEqual(["Stuck on review", "Ready to go", "Dropped"]);
-    // The fold is the team's, in the workspace's view: what deck.json keeps.
-    expect(Object.values(d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.foldedGroups ?? {})).toEqual([["backlog", "done"]]);
+    // The fold is the team's, in the project's view: what deck.json keeps.
+    expect(Object.values(d.runtime.deckStore.getSnapshot().viewByProject[projectId]?.foldedGroups ?? {})).toEqual([["backlog", "done"]]);
   });
 
   it("folds and opens a group of the list of all teams, kept in the deck beside each team's own", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     await make("Ready to go");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     await make("Parked on the site", { teamId: web, status: "backlog" });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length > 0);
     act(() => present(document.querySelector<HTMLElement>(".tasks__head-lead .dropdown__button"), "the team's field").click());
     await flush();
@@ -214,13 +214,13 @@ describe("the Tasks dialog, on the host", () => {
     act(() => groupHeading("To do").click());
     await flush();
     expect(rowTitles()).toEqual(["Parked on the site"]);
-    expect(d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.foldedGroups).toEqual({ all: ["todo", "done", "cancelled"] });
+    expect(d.runtime.deckStore.getSnapshot().viewByProject[projectId]?.foldedGroups).toEqual({ all: ["todo", "done", "cancelled"] });
   });
 
   it("a drag survives its row scrolling out of the window: the ghost stays, and the drop lands where it was let go", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     for (let i = 0; i < 60; i += 1) await make(`Task ${i}`);
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the long list shown", () => countOf("To do") === "60");
     act(() => void pointerAt("pointerdown", rowOpen("Task 0"), 10, 10));
     await flush();
@@ -256,10 +256,10 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("a row dragged onto a folded group lands there: the ghost is the row, and no group's fold moves", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     await make("Draft the skill", { assignee: "lead" });
     await make("Pooled work");
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length === 2);
     act(() => void pointerAt("pointerdown", rowOpen("Draft the skill"), 10, 10));
     await flush();
@@ -286,7 +286,7 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("tells an open card in review of its hand-in, and of the lead's acceptance without being opened again", async () => {
-    const { d, wsId, make, ask, leadAsks } = await board();
+    const { d, projectId, make, ask, leadAsks } = await board();
     const { id } = await make("Write the notes");
     await ask({ kind: "change", id, changes: [{ kind: "status", to: "in-progress" }] });
     // A comment of the move's own millisecond would be that move's.
@@ -294,7 +294,7 @@ describe("the Tasks dialog, on the host", () => {
     await host().until("a moment after the start", () => Date.now() > begun);
     await ask({ kind: "change", id, changes: [{ kind: "comment", body: "All written." }] });
     await ask({ kind: "change", id, changes: [{ kind: "status", to: "review" }] });
-    await dialogOver(d, wsId, [], id);
+    await dialogOver(d, projectId, [], id);
     const line = (place: string) => document.querySelector(`${place} .tasks__hand-in`)?.textContent ?? null;
     await answered("the hand-in said in the head", () => line(".tasks__detail-head") !== null);
     expect(line(".tasks__detail-head")).toMatch(/^Handed in by you, comment 1 · /);
@@ -306,12 +306,12 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("walks back through three tasks opened from one another to the link each was left by, and forward again", async () => {
-    const { d, wsId, make, ask } = await board();
+    const { d, projectId, make, ask } = await board();
     const last = await make("Write the notes");
     const middle = await make("Review the notes", { blockedBy: [last.id] });
     const first = await make("The release", { kind: "epic" });
     await ask({ kind: "change", id: middle.id, expectedAssignmentV: middle.assignmentV, expectedParent: "", parentAssignmentV: first.assignmentV, changes: [{ kind: "parent", to: first.id }] });
-    await dialogOver(d, wsId, [], first.id);
+    await dialogOver(d, projectId, [], first.id);
     const card = () => document.querySelector(".tasks__detail")?.getAttribute("aria-label");
     const link = (id: string) => document.querySelector<HTMLElement>(`.tasks__detail-body button[data-task="${id}"]`);
     const step = (name: string) => present(document.querySelector<HTMLButtonElement>(`.tasks__trail button[aria-label^="${name} · "]`), name);
@@ -333,13 +333,13 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("lists the tasks that name the open one, the newest first, opens one at the comment that does, and comes back to its row", async () => {
-    const { d, wsId, make, ask } = await board();
+    const { d, projectId, make, ask } = await board();
     const contract = await make("The contract");
     const brief = await make("Read the contract", { body: `Start from ${contract.id}.` });
     const thread = await make("Ship it");
     for (const body of ["Nothing yet.", `Waits for ${contract.id}.`]) await ask({ kind: "change", id: thread.id, changes: [{ kind: "comment", body }] });
     await make("Unrelated", { body: `See ${contract.id}0.` });
-    await dialogOver(d, wsId, [], contract.id);
+    await dialogOver(d, projectId, [], contract.id);
     const tab = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__link-tab")).find((one) => one.textContent === "Mentions 2");
     await answered("the mentions counted", () => tab() !== undefined);
     act(() => present(tab(), "the mentions").click());
@@ -355,11 +355,11 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("says where an open task's wait starts, past the blocker it names, and follows it as a blocker is done", async () => {
-    const { d, wsId, make, ask } = await board();
+    const { d, projectId, make, ask } = await board();
     const first = await make("Check the details");
     const contract = await make("The contract", { blockedBy: [first.id] });
     const keys = await make("The keys", { blockedBy: [contract.id] });
-    await dialogOver(d, wsId, [], keys.id);
+    await dialogOver(d, projectId, [], keys.id);
     const chain = () => document.querySelector(".tasks__link-chain")?.textContent ?? null;
     await shownOnce("where the wait starts", () => chain() !== null);
     expect(chain()).toBe(`The chain starts with${first.id} · Check the details`);
@@ -371,16 +371,16 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("links the open task from its one +: makes a subtask and a blocker of what is typed, says what would close a loop, and puts it under a parent and out", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const shop = await make("Move the shop");
     const waits = await make("Announce it", { blockedBy: [shop.id] });
     const year = await make("The year");
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId, [], shop.id);
+    await dialogOver(d, projectId, [], shop.id);
     await answered("its card", () => document.querySelector(".tasks__links-line") !== null);
     const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
     const facts = () => {
-      const held = heldBoard(d.runtime.tasks.feed.view(wsId));
+      const held = heldBoard(d.runtime.tasks.feed.view(projectId));
       return held && taskByKey(held, shop.id)?.facts;
     };
     const button = (name: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === name || one.getAttribute("aria-label") === name), `button "${name}"`);
@@ -429,12 +429,12 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     await make("Read the limits");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     const theirs = await make("Limits of the site", { teamId: web });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length === 1);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
     const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
@@ -447,17 +447,17 @@ describe("the Tasks dialog, on the host", () => {
     expect([...document.querySelectorAll(".palette__section")].map((one) => one.textContent)).toContain("Tasks of other teams");
     act(() => present(row(), "the other team's row").click());
     await shownOnce("it open on its board", () => rowTitles().join() === "Limits of the site" && document.querySelector(".tasks__detail") !== null);
-    await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByWs[wsId]?.recentTasks?.join() === theirs.uid);
+    await answered("it kept as opened last", () => d.runtime.deckStore.getSnapshot().viewByProject[projectId]?.recentTasks?.join() === theirs.uid);
   });
 
   it("gives a found task of another team to an agent of that team by ⌘K and ⌘Enter, the open card staying", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const mine = await make("Read the limits");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     await d.memberUp(web, "peer-1");
     const theirs = await make("Limits of the site", { teamId: web });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId, [], mine.id);
+    await dialogOver(d, projectId, [], mine.id);
     await answered("its card", () => document.querySelector(".tasks__detail") !== null);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
     const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
@@ -474,7 +474,7 @@ describe("the Tasks dialog, on the host", () => {
     // The team on screen has a lead alone: by its roster the board refuses.
     const { heldBoard, taskByKey } = await import("../../presentation/tasks/boardView");
     const holder = () => {
-      const held = heldBoard(d.runtime.tasks.feed.view(wsId));
+      const held = heldBoard(d.runtime.tasks.feed.view(projectId));
       return held && taskByKey(held, theirs.id)?.head.assignee;
     };
     await answered("it theirs", () => holder() === "peer-1");
@@ -484,10 +484,10 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("moves the open task by ⌘K, its new status typed and Enter", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const task = await make("Read the limits");
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId, [], task.id);
+    await dialogOver(d, projectId, [], task.id);
     await answered("its card", () => document.querySelector(".tasks__detail") !== null);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", code: "KeyK", metaKey: true, bubbles: true, cancelable: true })));
     const field = present(document.querySelector<HTMLInputElement>(".palette__field"), "the spotlight's field");
@@ -502,13 +502,13 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("narrows by ⌘F to what the board finds in a title, a brief and a comment, folded groups too, and again as the board changes", async () => {
-    const { d, wsId, make, ask } = await board();
+    const { d, projectId, make, ask } = await board();
     await make("Read the limits");
     await make("Parked", { status: "backlog", body: "It waits for the limits of the plan" });
     const said = await make("Write the notes");
     await ask({ kind: "change", id: said.id, changes: [{ kind: "comment", body: "The limits first" }] });
     await make("Something else");
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length === 3);
     act(() => void window.dispatchEvent(new KeyboardEvent("keydown", { key: "f", code: "KeyF", metaKey: true, bubbles: true, cancelable: true })));
     const field = document.activeElement;
@@ -525,13 +525,13 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("makes a task with its labels, blockers and artifacts in one act, and keeps the form whole when an epic picked after a blocker clashes with it", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     d.updateSettings({ artifacts: true });
     const epic = await make("The release", { kind: "epic" });
     const after = await make("Announce it", { blockedBy: [epic.id] });
     await make("Write the notes");
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId, [{ id: "kd-plan", title: "The plan", versionCount: 1, updatedAt: 0, generation: "g" }]);
+    await dialogOver(d, projectId, [{ id: "kd-plan", title: "The plan", versionCount: 1, updatedAt: 0, generation: "g" }]);
     await shownOnce("the board shown", () => rowTitles().length === 3);
 
     const button = (text: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === text), `button "${text}"`);
@@ -584,12 +584,12 @@ describe("the Tasks dialog, on the host", () => {
     act(() => button("Create task").click());
     await answered("the task made, the form put away", () => form() === null && rowTitles().includes("Ship it"));
     const { heldBoard } = await import("../../presentation/tasks/boardView");
-    const made = Object.values(heldBoard(d.runtime.tasks.feed.view(wsId))?.tasks ?? {}).find((task) => task.head.title === "Ship it");
+    const made = Object.values(heldBoard(d.runtime.tasks.feed.view(projectId))?.tasks ?? {}).find((task) => task.head.title === "Ship it");
     expect(made).toMatchObject({ head: { labels: ["copy-edit"], artifacts: ["kd-plan"] }, facts: { blockedBy: [after.id], epic: null } });
   });
 
   it("changes only the selected task’s team and keeps its status, children and dependencies", async () => {
-    const { d, wsId, make, ask, leadAsks } = await board();
+    const { d, projectId, make, ask, leadAsks } = await board();
     const cwd = join(host().work, "limits");
     mkdirSync(cwd);
     const limits = await d.teamUp("limits", { kind: "existing", cwd });
@@ -599,7 +599,7 @@ describe("the Tasks dialog, on the host", () => {
     await leadAsks({ kind: "change", id: notes.id, expectedAssignmentV: notes.assignmentV, changes: [{ kind: "assign", assignee: "lead" }, { kind: "status", to: "in-progress" }] });
     await ask({ kind: "change", id: epic.id, expectedAssignmentV: epic.assignmentV, changes: [{ kind: "assign", assignee: "lead" }] });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
-    await dialogOver(d, wsId, [], epic.id);
+    await dialogOver(d, projectId, [], epic.id);
     await answered("the card shown", () => document.querySelector(".tasks__detail-menu button") !== null);
     const press = async (label: string, find: () => HTMLElement | null | undefined) => {
       await answered(label, () => Boolean(find()));
@@ -612,7 +612,7 @@ describe("the Tasks dialog, on the host", () => {
     await press("the other team", among(".palette__item", "limits"));
     await press("Assign", among(".confirm button", "Assign"));
     const { heldBoard } = await import("../../presentation/tasks/boardView");
-    const shownNow = (uid: string) => heldBoard(d.runtime.tasks.feed.view(wsId))?.tasks[uid];
+    const shownNow = (uid: string) => heldBoard(d.runtime.tasks.feed.view(projectId))?.tasks[uid];
     await answered("the epic assigned to the other team", () => shownNow(epic.uid)?.head.teamId === limits);
     expect(shownNow(epic.uid)?.head).toMatchObject({ id: epic.id, status: "in-progress", assignee: null });
     expect(shownNow(notes.uid)).toMatchObject({ head: { teamId: notes.teamId, assignee: "lead" }, facts: { epic: epic.id } });
@@ -621,11 +621,11 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("tells the lead: the task's number in their input line and not sent, Tasks closed, the keyboard in their pane", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const task = await make("Settle the format");
-    const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    const lead = present(d.project().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
     await deckTypes(d, lead);
-    await dialogOver(d, wsId, [], task.id);
+    await dialogOver(d, projectId, [], task.id);
     const tell = () => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === "Tell lead"), "the button");
     await answered("the lead can be told", () => Array.from(document.querySelectorAll("button")).some((one) => one.textContent === "Tell lead" && !one.disabled));
     act(() => tell().click());
@@ -637,11 +637,11 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("makes a task and tells the lead of it: the new card says the board tells no one, over the list it is seen in", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     await make("Settle the format");
-    const lead = present(d.workspace().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
+    const lead = present(d.project().panes.find((pane) => pane.team.role === "lead"), "the lead").id;
     await deckTypes(d, lead);
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length === 1);
     const button = (text: string) => present(Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((one) => one.textContent === text), `button "${text}"`);
     const type = (selector: string, text: string) =>
@@ -672,17 +672,17 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("shows the sessions a task is named in, opens one's transcript, and Escape leaves the card with the keyboard", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const task = await make("Settle the format");
     const { indexUpsert } = await import("../../ipc/history");
-    const ran = present(d.runtime.deckStore.getSnapshot().journal.records[wsId]?.[0], "the lead's recorded session");
+    const ran = present(d.runtime.deckStore.getSnapshot().journal.records[projectId]?.[0], "the lead's recorded session");
     const row = { reference: "/store/ran", cwd: ran.cwd, title: "The format", transcriptPath: null, mtime: 1_000, size: 1 };
     await indexUpsert(ran.agent, [
       { ...row, sessionId: ran.sessionId, content: `Take ${task.id}, then say so.` },
-      // Not one of this workspace's.
+      // Not one of this project's.
       { ...row, sessionId: "elsewhere", reference: "/store/elsewhere", content: `Take ${task.id} too.` },
     ]);
-    await dialogOver(d, wsId, [], task.id);
+    await dialogOver(d, projectId, [], task.id);
     const lines = () => Array.from(document.querySelectorAll<HTMLButtonElement>(".tasks__session"));
     await answered("the session on the card", () => lines().length > 0);
     expect(lines()).toHaveLength(1);
@@ -700,12 +700,12 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("shows the task of a system banner clicked while a new task is being written, and keeps what was typed", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const task = await make("Settle the format");
-    await dialogOver(d, wsId);
+    await dialogOver(d, projectId);
     await shownOnce("the board shown", () => rowTitles().length > 0);
-    const { instance } = present(d.runtime.deckStore.getSnapshot().workspaces.find((one) => one.id === wsId), "the workspace");
-    const told: Notification = { id: "ntf-1", title: "Moved", severity: "info", at: 0, source: { type: "tasks", workspace: { id: wsId, instance }, taskId: task.id } };
+    const { instance } = present(d.runtime.deckStore.getSnapshot().projects.find((one) => one.id === projectId), "the project");
+    const told: Notification = { id: "ntf-1", title: "Moved", severity: "info", at: 0, source: { type: "tasks", project: { id: projectId, instance }, taskId: task.id } };
 
     const form = () => document.querySelector('aside[aria-label="New task"]');
     const title = () => present(form()?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Title"]'), "the form's title");
@@ -732,16 +732,16 @@ describe("the Tasks dialog, on the host", () => {
   });
 
   it("opens a task by its number pressed in a terminal, and says when this board has none", async () => {
-    const { d, wsId, make } = await board();
+    const { d, projectId, make } = await board();
     const task = await make("Settle the format");
     const opened: unknown[] = [];
     d.runtime.application.bindUi(uiOver((focus) => opened.push(focus) > 0));
     // The board as a surface that shows it holds it.
-    restores.push(d.runtime.tasks.feed.watch(wsId));
-    await host().until("the board held", () => d.runtime.tasks.feed.view(wsId)?.stage.kind === "ready");
-    expect(d.runtime.openReference("task-99")).toBe("task-99 is not on this workspace's board");
+    restores.push(d.runtime.tasks.feed.watch(projectId));
+    await host().until("the board held", () => d.runtime.tasks.feed.view(projectId)?.stage.kind === "ready");
+    expect(d.runtime.openReference("task-99")).toBe("task-99 is not on this project's board");
     expect(opened).toEqual([]);
     expect(d.runtime.openReference(task.id)).toBeNull();
-    expect(opened).toEqual([{ workspaceId: wsId, taskId: task.id }]);
+    expect(opened).toEqual([{ projectId, taskId: task.id }]);
   });
 });

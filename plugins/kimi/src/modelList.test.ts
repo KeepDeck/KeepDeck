@@ -32,7 +32,7 @@ const levels = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 function read(stdout: string) {
   const asked: PluginExecReadRequest[] = [];
   const exec = { read: async (request: PluginExecReadRequest) => (asked.push(request), { ok: true, stdout }) };
-  const list = async () => kimiModelList({ services: { exec } })({ workspace: { id: "ws", instance: "ws-1" }, cwd: "/repo" });
+  const list = async () => kimiModelList({ services: { exec } })({ project: { id: "ws", instance: "ws-1" }, cwd: "/repo" });
   return { list, asked };
 }
 

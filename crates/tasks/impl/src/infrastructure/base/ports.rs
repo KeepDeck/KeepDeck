@@ -36,9 +36,9 @@ pub enum ClaimRefusal {
     Failed { step: ClaimStep, detail: String },
 }
 
-/// The lifecycle checks the workspace and every team writing or assigned
+/// The lifecycle checks the project and every team writing or assigned
 /// work. Teams already leaving are fenced off. The check runs under the
-/// same store lock as workspace deletion.
+/// same store lock as project deletion.
 pub trait Fence: Send + Sync + 'static {
-    fn admits(&self, workspace: &str, team: Option<&str>) -> bool;
+    fn admits(&self, project: &str, team: Option<&str>) -> bool;
 }

@@ -12,6 +12,47 @@ pub struct GitWorktree {
     pub bare: bool,
     pub locked: bool,
     pub prunable: bool,
+    /// Identifies a verified linked checkout whatever its HEAD. Grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<String>,
+}
+
+/// A project inventory is display data. Its rows carry no local action ID.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitProjectWorktrees {
+    pub repositories: Vec<GitProjectRepository>,
+    pub unavailable: Vec<String>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitProjectRepository {
+    pub folder_id: Option<String>,
+    pub folder_path: String,
+    pub current: bool,
+    pub worktrees: Vec<GitProjectWorktree>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "gitOperations/")]
+pub struct GitProjectWorktree {
+    pub path: String,
+    pub head: Option<String>,
+    pub branch: Option<String>,
+    pub main: bool,
+    pub locked: bool,
+    pub available: bool,
+    pub project_folder: bool,
+    pub teams: Vec<keepdeck_lifecycle_api::TeamId>,
+    /// Identifies a verified linked checkout whatever its HEAD. Grants nothing.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub registration: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Deserialize, Serialize, TS)]

@@ -13,12 +13,12 @@ import { bySeverity, needsPerson, type PaneActivity } from "../status";
 import type { Pane } from "./panes";
 import { teamOfPane } from "./teams/collection";
 import type { Team } from "./teams/model";
-import type { Workspace } from "./workspaces";
+import type { Project } from "./projects";
 
 export interface BlockedAgent {
-  ws: Workspace;
+  project: Project;
   pane: Pane;
-  /** The pane's place in its workspace — its display title numbers by it. */
+  /** The pane's place in its project — its display title numbers by it. */
   index: number;
   team: Team;
   activity: PaneActivity;
@@ -31,15 +31,15 @@ function sinceOf(activity: PaneActivity): number {
 }
 
 export function blockedAgents(
-  workspaces: readonly Workspace[],
+  projects: readonly Project[],
   activities: ReadonlyMap<string, PaneActivity>,
 ): BlockedAgent[] {
   const found: BlockedAgent[] = [];
-  for (const ws of workspaces) {
-    ws.panes.forEach((pane, index) => {
+  for (const project of projects) {
+    project.panes.forEach((pane, index) => {
       const activity = activities.get(pane.id);
       if (!activity || !needsPerson(activity.state) || pane.idle) return;
-      found.push({ ws, pane, index, team: teamOfPane(ws, pane), activity, since: sinceOf(activity) });
+      found.push({ project, pane, index, team: teamOfPane(project, pane), activity, since: sinceOf(activity) });
     });
   }
   return found.sort(

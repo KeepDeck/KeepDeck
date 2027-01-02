@@ -71,7 +71,7 @@ html[data-terminals="below"] .deck,
 html[data-terminals="below"] .deck__main,
 html[data-terminals="below"] .deck__body,
 html[data-terminals="below"] .deck__stage,
-html[data-terminals="below"] .deck__workspace,
+html[data-terminals="below"] .deck__project,
 html[data-terminals="below"] .deck__gridwrap,
 html[data-terminals="below"] .deck__grid,
 html[data-terminals="below"] .pane,
@@ -295,7 +295,12 @@ html[data-terminals="below"] .pane__body {
   cursor: pointer;
 }
 
-.kd-terminal-caption__action:hover {
+.kd-terminal-caption__action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.kd-terminal-caption__action:hover:not(:disabled) {
   background-color: var(--kd-hover);
   color: var(--kd-text-2);
 }

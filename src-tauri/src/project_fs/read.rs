@@ -601,7 +601,7 @@ mod tests {
         fs::create_dir_all(&inside).unwrap();
         write(&root.join("outside/secret.txt"), "nope");
 
-        // Root allows only `ws`; `ws/../outside` climbs out.
+        // Root allows only `project`; `ws/../outside` climbs out.
         let escape = inside.join("../outside").to_string_lossy().into_owned();
         let result = project_fs_read_dir(escape, roots(&inside), false);
         assert!(result.is_err());
@@ -656,7 +656,7 @@ mod tests {
     }
 
     #[test]
-    fn workspace_scope_with_empty_roots_authorizes_nothing() {
+    fn project_scope_with_empty_roots_authorizes_nothing() {
         let root = temp_root();
         write(&root.join("a.txt"), "hi");
 

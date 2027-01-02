@@ -2,9 +2,9 @@
 import { act, createElement, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { encodeJournalEvent } from "../domain/journal/persist";
-import type { JournalEvent } from "../domain/journal";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { decodeJournalLines, encodeJournalEvent } from "../domain/journal/persist";
+import { foldJournal, type JournalEvent } from "../domain/journal";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
@@ -25,20 +25,21 @@ const ipc = vi.hoisted(() => ({
   loadJournal: vi.fn<() => Promise<string[]>>(),
   appendJournal: vi.fn<(lines: string[]) => Promise<void>>(() => Promise.resolve()),
   compactJournal: vi.fn<(lines: string[]) => Promise<void>>(() => Promise.resolve()),
+  pruneJournal: vi.fn<() => Promise<number>>(() => Promise.resolve(0)),
 }));
 vi.mock("../ipc/journal", () => ipc);
 
 const T = "2026-07-18T10:00:00.000Z";
 
-const storedLine = (wsId: string, sessionId: string): string =>
+const storedLine = (projectId: string, sessionId: string, agent = "claude", cwd = "/repo"): string =>
   encodeJournalEvent({
     e: "bound",
-    v: 1,
-    wsId,
+    v: 2,
+    projectId,
     record: {
-      agent: "claude",
+      agent,
       sessionId,
-      cwd: "/repo",
+      cwd,
       boundAt: T,
       paneId: "pane-1",
     },
@@ -73,14 +74,17 @@ function mutablePersistence(initial: DeckPersistenceSnapshot): {
   };
 }
 
-function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
+type ProbeProps = { restoring: boolean; frozen: boolean; waitingForHost?: boolean; savedProjects?: ReadonlySet<string> };
+
+function Probe({ restoring, frozen, waitingForHost = false, savedProjects }: ProbeProps) {
   const [owners] = useState(() => {
     const store = createDeckStore();
     const persistence = mutablePersistence({
       restoring,
-      waitingForHost: false,
+      waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
       load: frozen ? "readFailed" : null,
+      savedProjects,
     });
     return {
       store,
@@ -91,37 +95,38 @@ function Probe({ restoring, frozen }: { restoring: boolean; frozen: boolean }) {
   useEffect(() => {
     owners.persistence.set({
       restoring,
-      waitingForHost: false,
+      waitingForHost,
       frozen: frozen ? { kind: "unreadable" } : null,
-      load: frozen ? "readFailed" : null,
+      load: frozen ? "readFailed" : restoring ? null : "loaded",
+      savedProjects,
     });
-  }, [frozen, owners, restoring]);
+  }, [frozen, owners, restoring, waitingForHost, savedProjects]);
   journalPersistence = owners.journal;
   deck = useDeck(owners.store);
   transitions = draftActions(owners.store);
   return null;
 }
 
-/** Workspace `id` with one agent on its root team. */
+/** Project `id` with one agent on its root team. */
 const oneAgent = (id: string) =>
   seatOnRoot({
     id,
-    instance: createWorkspaceInstance(),
+    instance: createProjectInstance(),
     name: id,
-    cwd: "/repo",
+    folders: [{ id: "root", path: "/repo" }],
     worktreeBaseDir: null,
     panes: [{ id: `${id}-pane-1`, agentType: "claude" }],
   });
 
-const addWorkspace = (id: string) => deck.createWorkspace(oneAgent(id));
+const addProject = (id: string) => deck.createProject(oneAgent(id));
 
-/** Hydrate the deck with one workspace, as a real boot restore would —
- * journal keys only attach to RESTORED workspace ids. */
-const restoreWorkspace = (id: string) =>
+/** Hydrate the deck with one project, as a real boot restore would —
+ * journal keys only attach to RESTORED project ids. */
+const restoreProject = (id: string) =>
   deck.hydrate({
-    workspaces: [oneAgent(id)],
+    projects: [oneAgent(id)],
     activeId: id,
-    viewByWs: {},
+    viewByProject: {},
     recentTeams: [],
     journal: { records: {}, tail: [] },
   });
@@ -143,21 +148,25 @@ describe("useJournalPersistence", () => {
     journalPersistence.dispose();
   });
 
-  const mount = async (props: { restoring: boolean; frozen: boolean }) => {
+  const mount = async (props: ProbeProps) => {
     await act(async () => root.render(createElement(Probe, props)));
     await act(async () => {});
   };
 
-  it("hydrates after the deck restored: demotes live records, prunes orphans, appends the convergence events", async () => {
+  it("hydrates after the deck restored and never writes an orphan's absence as a close", async () => {
     ipc.loadJournal.mockResolvedValue([
       storedLine("ws-1", "s-old"),
       storedLine("ws-ghost", "s-orphan"),
     ]);
     await mount({ restoring: true, frozen: false });
     act(() => {
-      restoreWorkspace("ws-1");
+      restoreProject("ws-1");
     });
     expect(deck.journal.records).toEqual({}); // not hydrated while restoring
+    await mount({ restoring: false, frozen: false, waitingForHost: true });
+    expect((await journalPersistence.read)?.records["ws-1"][0].state).toBe("live");
+    expect(deck.journal.records).toEqual({});
+    expect(ipc.appendJournal).not.toHaveBeenCalled();
 
     await mount({ restoring: false, frozen: false });
 
@@ -167,12 +176,10 @@ describe("useJournalPersistence", () => {
       state: "closed", // demoted: its process died with the previous run
     });
     expect("ws-ghost" in deck.journal.records).toBe(false);
-    // The convergence events (orphan prune + demotion seal) were appended
-    // and the outbox drained.
     await act(async () => {});
     expect(deck.journal.tail).toEqual([]);
     const appended = ipc.appendJournal.mock.calls.flat(2).join("\n");
-    expect(appended).toContain('"wsDeleted"');
+    expect(appended).not.toContain('"ws-ghost"');
     expect(appended).toContain('"sealed"');
   });
 
@@ -180,7 +187,7 @@ describe("useJournalPersistence", () => {
     ipc.loadJournal.mockResolvedValue([]);
     await mount({ restoring: false, frozen: false });
     act(() => {
-      addWorkspace("ws-1");
+      addProject("ws-1");
     });
     ipc.appendJournal.mockClear();
 
@@ -202,7 +209,7 @@ describe("useJournalPersistence", () => {
     ipc.loadJournal.mockResolvedValue([]);
     await mount({ restoring: false, frozen: false });
     act(() => {
-      addWorkspace("ws-1");
+      addProject("ws-1");
     });
     ipc.appendJournal.mockRejectedValueOnce(new Error("disk full"));
 
@@ -220,21 +227,30 @@ describe("useJournalPersistence", () => {
     expect(calls[calls.length - 1][0]).toHaveLength(2);
   });
 
-  it("a failed append re-arms itself on a timer — an idle quit must not lose the tail", async () => {
+  it.each([
+    { partial: [], count: 1, garbage: undefined },
+    { partial: ["{torn"], count: 2, garbage: 1 },
+    { partial: [storedLine("ws-1", "an-unseen-session")], count: null, garbage: undefined },
+  ])("recounts a successful retry against the index after a failed append ($count)", async ({ partial, count, garbage }) => {
     vi.useFakeTimers();
     try {
-      ipc.loadJournal.mockResolvedValue([]);
+      const disk: string[] = [];
+      ipc.loadJournal.mockImplementation(async () => [...disk]);
       await mount({ restoring: false, frozen: false });
       act(() => {
-        addWorkspace("ws-1");
+        addProject("ws-1");
       });
-      ipc.appendJournal.mockRejectedValueOnce(new Error("disk full"));
+      ipc.appendJournal.mockImplementationOnce(async () => {
+        disk.push(...partial);
+        throw new Error("disk full");
+      }).mockImplementation(async (lines) => { disk.push(...lines); });
 
       act(() =>
         deck.setPaneSession("ws-1", "ws-1-pane-1", { id: "s-new", boundAt: T }),
       );
       await act(async () => {});
       expect(deck.journal.tail).toHaveLength(1); // the flight failed
+      expect(journalPersistence.current().journalLines).toBeNull();
 
       // NO further journal events happen — only the retry timer fires.
       await act(async () => {
@@ -242,6 +258,8 @@ describe("useJournalPersistence", () => {
       });
       await act(async () => {});
       expect(deck.journal.tail).toEqual([]);
+      expect(journalPersistence.current().journalLines).toBe(count);
+      expect(journalPersistence.current().incomplete?.garbage).toBe(garbage);
     } finally {
       vi.useRealTimers();
     }
@@ -257,7 +275,7 @@ describe("useJournalPersistence", () => {
   });
 
   it("says what the file held, whatever this run binds beside it", async () => {
-    const foreign = JSON.stringify({ e: "moved", v: 1, wsId: "ws-1" });
+    const foreign = JSON.stringify({ e: "moved", v: 2, projectId: "ws-1" });
     ipc.loadJournal.mockResolvedValue([storedLine("ws-ghost", "s-orphan"), "{torn", foreign]);
     await mount({ restoring: false, frozen: false });
     const read = await journalPersistence.read;
@@ -275,7 +293,7 @@ describe("useJournalPersistence", () => {
   describe("what a conversation last ran on", () => {
     const alpha = { id: "alpha", effort: "high" };
     const said = (choice: ModelChoice) =>
-      encodeJournalEvent({ e: "ran", v: 1, wsId: "ws-1", sessionId: "s-old", choice, at: T });
+      JSON.stringify({ e: "ran", v: 2, projectId: "ws-1", sessionId: "s-old", choice, at: T });
     const stored = () => [storedLine("ws-1", "s-old"), said(alpha)];
 
     it("waits for the file, and is known before the deck has taken it", async () => {
@@ -297,17 +315,105 @@ describe("useJournalPersistence", () => {
     });
   });
 
-  it("compacts a long, mostly-garbage log before hydrating", async () => {
-    ipc.loadJournal.mockResolvedValue([
-      storedLine("ws-1", "s-old"),
-      ...Array.from({ length: 800 }, () => "{torn"),
-    ]);
-    await mount({ restoring: false, frozen: false });
-    await act(async () => {});
+  const history = [
+    ...Array.from({ length: 600 }, () => storedLine("ws-1", "shared")),
+    storedLine("ws-1", "shared", "codex", "/other"),
+  ];
 
-    expect(ipc.compactJournal).toHaveBeenCalledTimes(1);
-    // The rewrite is the folded state — one record line, no garbage.
-    expect(ipc.compactJournal.mock.calls[0][0]).toHaveLength(1);
-    expect(ipc.compactJournal.mock.calls[0][0][0]).toContain('"record"');
+  const restoreHistory = async (lines: string[]) => {
+    ipc.loadJournal.mockImplementation(async () => [...lines]);
+    await mount({ restoring: true, frozen: false });
+    act(() => restoreProject("ws-1"));
+    await mount({ restoring: false, frozen: false, savedProjects: new Set(["ws-1"]) });
+    return journalPersistence.read;
+  };
+
+  async function reload(lines: string[]) {
+    ipc.loadJournal.mockResolvedValue([...lines, ...ipc.appendJournal.mock.calls.flat(2)]);
+    const persistence = mutablePersistence({
+      restoring: true, waitingForHost: false, frozen: null, load: null,
+    });
+    const next = createJournalPersistence(createDeckStore(), persistence.port);
+    try {
+      return await next.read;
+    } finally {
+      next.dispose();
+    }
+  }
+
+  it("queues a recovered binding before a close can overtake boot compaction", async () => {
+    const project = oneAgent("ws-1");
+    const pane = project.panes[0];
+    pane.session = { id: "shared", boundAt: T };
+    pane.start = { kind: "fixed", cwd: "/old", branch: "original" };
+    const store = createDeckStore();
+    const actions = draftActions(store);
+    actions.hydrate({ ...store.getSnapshot(), projects: [project], activeId: project.id });
+    const persistence = mutablePersistence({ restoring: false, waitingForHost: false, frozen: null, load: "loaded", savedProjects: new Set([project.id]) });
+    ipc.loadJournal.mockResolvedValue(Array.from({ length: 600 }, () => storedLine(project.id, "shared", "codex", "/other")));
+    let finish = () => {};
+    const compacted = new Promise<void>(resolve => (finish = resolve));
+    ipc.compactJournal.mockReturnValueOnce(compacted);
+    journalPersistence = createJournalPersistence(store, persistence.port, () => [
+      { project: project.id, pane: pane.id, conversation: { agent: "claude", session: "shared" } },
+    ]);
+    await journalPersistence.read;
+    actions.closeAgent(project.id, pane.id);
+    expect(store.getSnapshot().journal.tail[0]).toMatchObject({
+      e: "bound", record: { agent: "claude", sessionId: "shared", cwd: "/old", branch: "original", boundAt: T },
+    });
+    finish();
+    await compacted;
+    const replay = await reload(ipc.compactJournal.mock.calls[0][0]);
+    expect(replay?.records[project.id]).toMatchObject([
+      { agent: "codex", state: "closed", cwd: "/other" },
+      { agent: "claude", state: "closed", cwd: "/old", branch: "original" },
+    ]);
+  });
+
+  it("keeps both agents' paths and their own changes through compaction and reload", async () => {
+    const key = { v: 2, projectId: "ws-1", sessionId: "shared", at: T } as const;
+    await restoreHistory([
+      ...history,
+      encodeJournalEvent({ ...key, e: "ran", agent: "codex", choice: { id: "alpha" } }),
+      encodeJournalEvent({ ...key, e: "sealed", agent: "claude", title: "before" }),
+    ]);
+
+    const [snapshot] = ipc.compactJournal.mock.calls[0];
+    expect(snapshot).toHaveLength(2);
+    const { records } = foldJournal(decodeJournalLines(snapshot).events);
+    expect(records["ws-1"]).toMatchObject([
+      { agent: "claude", cwd: "/repo", state: "closed", title: "before", endedAt: T },
+      { agent: "codex", cwd: "/other", state: "live", ran: { choice: { id: "alpha" }, at: T } },
+    ]);
+    expect(records["ws-1"][0].ran).toBeUndefined();
+    const replay = await reload(snapshot);
+    expect(replay?.records).toEqual(deck.journal.records);
+    expect(replay?.incomplete).toBeUndefined();
+  });
+
+  it.each([false, true])("recounts a failed boot compaction only if its source still agrees with the index (changed: %s)", async (changed) => {
+    const lines = [...history];
+    ipc.compactJournal.mockImplementationOnce(async () => {
+      if (changed) lines[0] = storedLine("ws-1", "external");
+      throw new Error("disk full");
+    });
+    await restoreHistory(lines);
+    expect(journalPersistence.current().journalLines).toBe(changed ? null : lines.length + 2);
+  });
+
+  it.each([
+    ["torn", "{torn"],
+    ["foreign", '{"v":3,"e":"bound","projectId":"ws-1"}'],
+    ["ambiguous", '{"v":2,"e":"deleted","projectId":"ws-1","sessionId":"shared","at":"2"}'],
+  ])("retains evidence of incomplete history after reload (%s line)", async (_, line) => {
+    const lines = [...history, line];
+    const read = await restoreHistory(lines);
+    expect(ipc.compactJournal).not.toHaveBeenCalled();
+    expect(read?.incomplete).toBeDefined();
+    expect(ipc.appendJournal).not.toHaveBeenCalled();
+    const replay = await reload(lines);
+    expect(replay?.incomplete).toEqual(read?.incomplete);
+    expect(replay?.records["ws-1"].map((r) => r.cwd)).toEqual(["/repo", "/other"]);
   });
 });

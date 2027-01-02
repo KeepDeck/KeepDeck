@@ -3,7 +3,7 @@
 diesel::table! {
     boards (board) {
         board -> Text,
-        workspace -> Nullable<Text>,
+        project -> Nullable<Text>,
         next_id -> BigInt,
         rev -> BigInt,
         receipt -> Nullable<Text>,

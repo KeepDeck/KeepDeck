@@ -38,7 +38,7 @@ function currentView(ctx: PaletteContext, typed: TypedLabel, now: number): PageV
     case "root": return sections[mode].rows(ctx, now);
     case "members": return navigationRows(ctx, now);
     case "destination": return destinationRows(ctx);
-    case "tasks": return ctx.workspace ? taskRows(ctx, now) : unavailable();
+    case "tasks": return ctx.project ? taskRows(ctx, now) : unavailable();
     case "task":
     case "preview":
     case "field": return taskStep(ctx, typed, now);

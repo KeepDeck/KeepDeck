@@ -1,12 +1,17 @@
-use super::{content, GitOperations, Pin, Reply};
+use super::{content, matches_folder, GitOperations, Pin, Reply};
 use crate::domain::wire::{GitConflictOutcome, GitTarget};
 use crate::domain::{
-    wire::{GitFailure, GitWorktree, GitWorktreeAction, GitWorktreePlan, GitWorktreeRequest},
+    wire::{GitFailure, GitLinked, GitProjectRepository, GitProjectWorktree, GitProjectWorktrees, GitWorktree,
+        GitWorktreeAction, GitWorktreePlan, GitWorktreeRequest},
     Approval, Event, Observed, Preview,
 };
-use keepdeck_git::checkout::Checkout;
+use keepdeck_git::checkout::{open_if_present, Checkout};
 use keepdeck_git::operation::worktree;
-use std::sync::{atomic::AtomicBool, Arc};
+use keepdeck_lifecycle_api::{LiveProject, TeamId};
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::{AtomicBool, Ordering}, Arc};
 use uuid::Uuid;
 
 pub(super) type Manage = Arc<
@@ -20,11 +25,10 @@ impl GitOperations {
         &self,
         owner: String,
         key: String,
-        opening: Option<String>,
     ) -> Result<Vec<GitWorktree>, GitFailure> {
         match self
             .request(|ask| Event::Catalog {
-                catalog: super::Catalog::Worktrees { opening },
+                catalog: super::Catalog::Worktrees,
                 ask,
                 owner,
                 key,
@@ -54,6 +58,32 @@ impl GitOperations {
             .await?
         {
             Observed::Approved(Approval::Worktree(plan)) => Ok(plan),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn project_worktrees(&self, owner: String, key: String) -> Result<GitProjectWorktrees, GitFailure> {
+        self.project_catalog(|ask| Event::Catalog {
+            catalog: super::Catalog::ProjectWorktrees,
+            ask,
+            owner,
+            key,
+            roots: (self.latest)(),
+        }).await
+    }
+
+    pub async fn vacant_project_worktrees(&self, owner: String, selection: u64) -> Result<GitProjectWorktrees, GitFailure> {
+        self.project_catalog(|ask| Event::VacantProjectWorktrees {
+            ask,
+            owner,
+            selection,
+            roots: (self.latest)(),
+        }).await
+    }
+
+    async fn project_catalog(&self, event: impl FnOnce(u64) -> Event) -> Result<GitProjectWorktrees, GitFailure> {
+        match self.request(event).await? {
+            Observed::ProjectWorktrees(catalog) => Ok(catalog),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -113,23 +143,14 @@ fn path(value: &std::path::Path) -> Result<String, GitFailure> {
         .ok_or(GitFailure::WorktreeUnsupported)
 }
 
-pub(super) fn list(pin: &Pin, opening: Option<&str>, cancelled: &AtomicBool) -> Reply {
+pub(super) fn list(pin: &Pin, cancelled: &AtomicBool) -> Reply {
     let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
-    let rows = content::checked(checkout, cancelled, || {
-        let rows = worktree::list(checkout).map_err(failure)?;
-        if let Some(id) = opening {
-            let row = rows
-                .iter()
-                .find(|row| row.id == id)
-                .ok_or(GitFailure::Stale)?;
-            row.verify_open(checkout).map_err(failure)?;
-        }
-        Ok(rows)
-    })?;
+    let rows = content::checked(checkout, cancelled, || worktree::list(checkout).map_err(failure))?;
     let rows = rows
         .into_iter()
         .map(|r| {
             Ok(GitWorktree {
+                registration: r.linked_id(checkout),
                 id: r.id,
                 path: path(&r.path)?,
                 head: r.head,
@@ -142,6 +163,148 @@ pub(super) fn list(pin: &Pin, opening: Option<&str>, cancelled: &AtomicBool) -> 
         })
         .collect::<Result<Vec<_>, GitFailure>>()?;
     Ok(Observed::Worktrees(rows))
+}
+
+fn physical_directory(path: &Path) -> Result<(u64, u64), GitFailure> {
+    path.metadata().ok().filter(|info| info.is_dir())
+        .map(|info| (info.dev(), info.ino())).ok_or(GitFailure::Unavailable)
+}
+
+pub(super) fn project(
+    pin: &Pin,
+    project: &LiveProject,
+    stamp: fn(&Path) -> Option<String>,
+    cancelled: &AtomicBool,
+) -> Reply {
+    let read = |current_common| {
+        let folders: BTreeSet<_> = project.folders.values()
+            .filter_map(|folder| Path::new(&folder.cwd).canonicalize().ok()).collect();
+        let mut teams = BTreeMap::<PathBuf, Vec<TeamId>>::new();
+        for (id, team) in &project.teams {
+            if let Ok(path) = Path::new(&team.cwd).canonicalize() {
+                teams.entry(path).or_default().push(id.clone());
+            }
+        }
+        let unproven = project.unproven.iter().filter_map(|id| Some((id, &project.folders.get(id)?.cwd, None)));
+        let sources = unproven.chain(project.git_folders.iter().map(|(id, folder)| {
+            (id, &folder.directory.cwd, Some(folder))
+        }));
+        let mut seen = BTreeSet::new();
+        let mut catalog = GitProjectWorktrees { repositories: Vec::new(), unavailable: Vec::new() };
+        for (id, cwd, folder) in sources {
+            if cancelled.load(Ordering::Acquire) {
+                return Err(GitFailure::Stale);
+            }
+            let result = (|| -> Result<Option<GitProjectRepository>, GitFailure> {
+                let requested = Path::new(cwd);
+                let source = if let Some(folder) = folder {
+                    let checkout = Checkout::open(requested).map_err(|_| GitFailure::Unavailable)?;
+                    if !matches_folder(&checkout, folder, stamp) {
+                        return Err(GitFailure::Unavailable);
+                    }
+                    checkout
+                } else {
+                    let Some(checkout) = open_if_present(requested).map_err(|_| GitFailure::Unavailable)? else {
+                        return Ok(None);
+                    };
+                    checkout
+                };
+                let common = physical_directory(&source.layout().common)?;
+                if !seen.insert(common) {
+                    return Ok(None);
+                }
+                let current = Some(common) == current_common;
+                let mut worktrees = Vec::new();
+                if !current {
+                    let root = (source.selected() != source.layout().root)
+                        .then(|| Checkout::open(&source.layout().root).map_err(|_| GitFailure::Unavailable))
+                        .transpose()?;
+                    let checkout = root.as_ref().unwrap_or(&source);
+                    if checkout.layout() != source.layout() {
+                        return Err(GitFailure::Unavailable);
+                    }
+                    for row in worktree::list(checkout).map_err(failure)?.into_iter().filter(|row| !row.bare) {
+                        if cancelled.load(Ordering::Acquire) {
+                            return Err(GitFailure::Stale);
+                        }
+                        let available = row.verify_registration(checkout).is_ok();
+                        worktrees.push(GitProjectWorktree {
+                            registration: if available { row.linked_id(checkout) } else { None },
+                            path: path(&row.path)?, head: row.head, branch: row.branch,
+                            main: row.main, locked: row.locked, available,
+                            project_folder: available && folders.contains(&row.path),
+                            teams: if available { teams.get(&row.path).cloned().unwrap_or_default() } else { Vec::new() },
+                        });
+                    }
+                }
+                content::verify(&source, cancelled)?;
+                Ok(Some(GitProjectRepository {
+                    folder_id: Some(id.clone()), folder_path: cwd.clone(), current, worktrees,
+                }))
+            })();
+            match result {
+                Ok(Some(repository)) => catalog.repositories.push(repository),
+                Ok(None) => (),
+                Err(_) if cancelled.load(Ordering::Acquire) => return Err(GitFailure::Stale),
+                Err(_) => catalog.unavailable.push(cwd.clone()),
+            }
+        }
+        Ok(catalog)
+    };
+    let catalog = if let Some(active) = pin.checkout.get() {
+        content::checked(active, cancelled, || read(Some(physical_directory(&active.layout().common)?)))
+    } else {
+        let destination = pin.destination.get().ok_or(GitFailure::Stale)?;
+        destination.verify().map_err(|_| GitFailure::Stale)?;
+        let catalog = read(None);
+        destination.verify().map_err(|_| GitFailure::Stale)?;
+        catalog
+    };
+    // A catalogue error does not retire the local scope or affect its operations.
+    catalog.map(Observed::ProjectWorktrees).map_err(|error| match error {
+        GitFailure::Changed => GitFailure::Stale,
+        error => error,
+    })
+}
+
+/// A linked checkout's proof: the project folder it was reached through, held
+/// open, and the registration in that folder's repository.
+pub(super) struct Picked {
+    source: Checkout,
+    registration: worktree::Linked,
+}
+
+impl Picked {
+    pub(super) fn verify(&self) -> Result<(), GitFailure> {
+        self.source.verify().map_err(|_| GitFailure::Changed)?;
+        self.registration.verify().map_err(|_| GitFailure::Changed)
+    }
+}
+
+/// Open the row the user picked, or nothing. `source` is the project folder's
+/// verified checkout, the only proof of whose registration this may be.
+pub(super) fn open_linked(
+    pin: &Pin,
+    source: Checkout,
+    picked: &GitLinked,
+) -> Result<Checkout, GitFailure> {
+    let common = &source.layout().common;
+    let root = Path::new(&picked.path);
+    let registration = worktree::Linked::read(common, root).map_err(|_| GitFailure::Changed)?;
+    if registration.id() != picked.registration {
+        return Err(GitFailure::Changed);
+    }
+    let checkout = Checkout::open(root).map_err(|_| GitFailure::Changed)?;
+    if checkout.selected() != root
+        || checkout.layout().root != root
+        || checkout.layout().common != *common
+    {
+        return Err(GitFailure::Changed);
+    }
+    let linked = Picked { source, registration };
+    linked.verify()?;
+    pin.linked.set(linked).map_err(|_| GitFailure::Changed)?;
+    Ok(checkout)
 }
 
 fn prepare(

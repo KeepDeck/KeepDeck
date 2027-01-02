@@ -1,5 +1,5 @@
 //! The boards' links to the lifecycle machine, both ways. What the
-//! lifecycle says of each workspace whose board the registry follows: the
+//! lifecycle says of each project whose board the registry follows: the
 //! lifecycle's own question answers it (`queries::board_facts`), and each
 //! change of the answer goes to the one board it is about. And the
 //! lifecycle's commands to the boards, carried to the registry and answered
@@ -12,33 +12,33 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use keepdeck_fsm_runtime::request::Response;
 use keepdeck_fsm_runtime::At;
 use keepdeck_lifecycle::domain::command::{Cmd, Outcome, Owner, Why};
-use keepdeck_lifecycle::domain::ids::{CommandId, WorkspaceId};
+use keepdeck_lifecycle::domain::ids::{CommandId, ProjectId};
 use keepdeck_lifecycle::domain::machine::queries::board_facts;
 use keepdeck_lifecycle::domain::machine::snapshot::{due_commands, Due};
 use keepdeck_lifecycle::domain::machine::State;
 use keepdeck_tasks::domain::machine::Forgot;
-use keepdeck_tasks::infrastructure::board::registry::{Registry, WorkspaceFacts, Workspaces};
+use keepdeck_tasks::infrastructure::board::registry::{Registry, ProjectFacts, Projects};
 use tokio::sync::watch;
 
-/// Each followed workspace's facts, off the lifecycle machine's states.
-pub struct LifecycleWorkspaces {
+/// Each followed project's facts, off the lifecycle machine's states.
+pub struct LifecycleProjects {
     states: watch::Receiver<At<State>>,
-    /// Under one lock with the follower's pass, so a workspace followed
+    /// Under one lock with the follower's pass, so a project followed
     /// starts on the state the pass after it is measured against.
-    followed: Mutex<HashMap<String, watch::Sender<WorkspaceFacts>>>,
+    followed: Mutex<HashMap<String, watch::Sender<ProjectFacts>>>,
 }
 
-impl LifecycleWorkspaces {
+impl LifecycleProjects {
     /// Follows the machine's `states` from now, until the machine is gone:
-    /// each followed workspace hears each change of its own facts, and of
+    /// each followed project hears each change of its own facts, and of
     /// no other's. Call where a tokio runtime is entered.
-    pub fn start(states: watch::Receiver<At<State>>) -> Arc<LifecycleWorkspaces> {
-        let workspaces = Arc::new(LifecycleWorkspaces { states, followed: Mutex::default() });
-        tokio::spawn(Arc::clone(&workspaces).follow_all());
-        workspaces
+    pub fn start(states: watch::Receiver<At<State>>) -> Arc<LifecycleProjects> {
+        let projects = Arc::new(LifecycleProjects { states, followed: Mutex::default() });
+        tokio::spawn(Arc::clone(&projects).follow_all());
+        projects
     }
 
-    fn followed(&self) -> MutexGuard<'_, HashMap<String, watch::Sender<WorkspaceFacts>>> {
+    fn followed(&self) -> MutexGuard<'_, HashMap<String, watch::Sender<ProjectFacts>>> {
         self.followed.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -48,8 +48,8 @@ impl LifecycleWorkspaces {
         while states.changed().await.is_ok() {
             let followed = self.followed();
             let at = states.borrow_and_update();
-            for (ws, sender) in followed.iter() {
-                let now = facts_of(&at.value, ws);
+            for (project, sender) in followed.iter() {
+                let now = facts_of(&at.value, project);
                 sender.send_if_modified(|facts| {
                     let changed = *facts != now;
                     *facts = now;
@@ -60,10 +60,10 @@ impl LifecycleWorkspaces {
     }
 }
 
-impl Workspaces for LifecycleWorkspaces {
-    fn follow(&self, ws: &str) -> watch::Receiver<WorkspaceFacts> {
+impl Projects for LifecycleProjects {
+    fn follow(&self, project: &str) -> watch::Receiver<ProjectFacts> {
         let mut followed = self.followed();
-        let sender = followed.entry(ws.to_string()).or_insert_with(|| watch::Sender::new(facts_of(&self.states.borrow().value, ws)));
+        let sender = followed.entry(project.to_string()).or_insert_with(|| watch::Sender::new(facts_of(&self.states.borrow().value, project)));
         sender.subscribe()
     }
 }
@@ -124,14 +124,14 @@ async fn answered(id: CommandId, work: impl Future<Output = Outcome> + Send + 's
     answer(id, outcome);
 }
 
-/// Only workspace removal forgets a board. Acknowledge legacy team
+/// Only project removal forgets a board. Acknowledge legacy team
 /// cleanup commands without deleting data. The board releases assignments
 /// when Lifecycle confirms which teams remain.
 async fn outcome_of(cmd: Cmd, registry: Option<Registry>) -> Outcome {
     let applied = Outcome::Applied { revision: None };
     match cmd {
-        Cmd::ForgetBoards { workspace } => match registry {
-            Some(registry) => forgotten(&workspace, registry.forget(&workspace.0).await),
+        Cmd::ForgetBoards { project } => match registry {
+            Some(registry) => forgotten(&project, registry.forget(&project.0).await),
             None => applied,
         },
         Cmd::DeleteTeamTasks { .. } | Cmd::RetainTeams { .. } => applied,
@@ -139,14 +139,14 @@ async fn outcome_of(cmd: Cmd, registry: Option<Registry>) -> Outcome {
     }
 }
 
-/// What a forget of the boards of `workspace` answers: applied only once
+/// What a forget of the boards of `project` answers: applied only once
 /// its rows are gone; refused, as failed, however else it went — the close
 /// it is for never settles on rows still there.
-fn forgotten(workspace: &WorkspaceId, response: Response<Forgot>) -> Outcome {
+fn forgotten(project: &ProjectId, response: Response<Forgot>) -> Outcome {
     match response {
         Response::Replied(Forgot::Dropped) => Outcome::Applied { revision: None },
         Response::Replied(Forgot::Rejected) => {
-            log::warn!("tasks: the boards of {} were not forgotten — their rows stay", workspace.0);
+            log::warn!("tasks: the boards of {} were not forgotten — their rows stay", project.0);
             refused("failed", None)
         }
         Response::Replied(Forgot::Closed) | Response::NotSent | Response::Unanswered => refused("failed", None),
@@ -162,9 +162,9 @@ fn refused(kind: &str, command: Option<serde_json::Value>) -> Outcome {
     Outcome::Rejected { why: Why(why) }
 }
 
-fn facts_of(state: &State, ws: &str) -> WorkspaceFacts {
-    let facts = board_facts(state, &WorkspaceId(ws.to_string()));
-    WorkspaceFacts { leaving: facts.leaving.into_iter().map(|id| id.0).collect(), teams: facts.teams.map(|teams| teams.into_iter().map(|team| team.0).collect::<BTreeSet<_>>()), forgotten: facts.forgotten }
+fn facts_of(state: &State, project: &str) -> ProjectFacts {
+    let facts = board_facts(state, &ProjectId(project.to_string()));
+    ProjectFacts { leaving: facts.leaving.into_iter().map(|id| id.0).collect(), teams: facts.teams.map(|teams| teams.into_iter().map(|team| team.0).collect::<BTreeSet<_>>()), forgotten: facts.forgotten }
 }
 
 #[cfg(test)]

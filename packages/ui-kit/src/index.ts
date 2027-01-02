@@ -35,6 +35,8 @@ export {
 } from "./badges.tsx";
 export {
   Button,
+  ButtonLabel,
+  type ButtonLabelProps,
   type ButtonProps,
   type ButtonSize,
   type ButtonVariant,

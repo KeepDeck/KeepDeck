@@ -1,0 +1,71 @@
+{
+  "format": 1,
+  "op": 12,
+  "workspace": "ws-a1b2c3d4",
+  "work": {
+    "kind": "manageWorktree",
+    "request": {
+      "workspace": "ws-a1b2c3d4",
+      "team": "team-b2",
+      "folder_id": "folder-1",
+      "generation": 7,
+      "ticket": {
+        "repo": "/repo",
+        "repo_link": {
+          "checkout": "16777234:18000000000000000001",
+          "admin": "16777234:7"
+        },
+        "path": "/workspace/wt",
+        "branch": "workspace",
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "action": {
+          "Lock": {
+            "id": "w"
+          }
+        },
+        "common": [
+          1,
+          18000000000000000001
+        ],
+        "source": [
+          1,
+          2
+        ],
+        "admin": [
+          1,
+          3
+        ],
+        "parent": [
+          1,
+          4
+        ],
+        "root": [
+          1,
+          5
+        ],
+        "registration": 9,
+        "version": "workspace"
+      }
+    },
+    "space": "/repo/.git"
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 12,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "worktreeRecovery",
+          "workspace": "ws-a1b2c3d4",
+          "path": "/workspace/wt",
+          "partial": true
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

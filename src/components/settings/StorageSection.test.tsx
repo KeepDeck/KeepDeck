@@ -23,8 +23,8 @@ const reviews = vi.hoisted(() => ({
 }));
 vi.mock("../../ipc/discussionStorage", () => ({ discussionStorage: reviews }));
 const deck = vi.hoisted(() => {
-  type Workspace = { id: string; name: string };
-  let snapshot: { workspaces: Workspace[] } = { workspaces: [] };
+  type Project = { id: string; name: string };
+  let snapshot: { projects: Project[] } = { projects: [] };
   const listeners = new Set<() => void>();
   return {
     subscribe(listener: () => void) {
@@ -32,8 +32,8 @@ const deck = vi.hoisted(() => {
       return () => { listeners.delete(listener); };
     },
     getSnapshot: () => snapshot,
-    show(workspaces: Workspace[]) {
-      snapshot = { workspaces };
+    show(projects: Project[]) {
+      snapshot = { projects };
       listeners.forEach(listener => listener());
     },
   };
@@ -41,10 +41,10 @@ const deck = vi.hoisted(() => {
 vi.mock("../../app/runtimeContext", () => ({ useRuntimePart: () => deck }));
 
 const report: DiscussionStorage = {
-  version: 3, limits: { workspaceMib: 128, profileMib: 512 },
+  version: 3, limits: { projectMib: 128, profileMib: 512 },
   warningPercent: 80, reservePercent: 10,
   profile: { used: 120 * 1024 * 1024, level: "normal" },
-  workspaces: [{ workspace: "ws-1", budget: { used: 120 * 1024 * 1024, level: "reserved" } }],
+  projects: [{ project: "ws-1", budget: { used: 120 * 1024 * 1024, level: "reserved" } }],
   databaseBytes: 140 * 1024 * 1024, freePages: 12, pageBytes: 4096,
 };
 
@@ -148,7 +148,7 @@ describe("clearing the history in Storage", () => {
     expect(button("Save limits").disabled).toBe(true);
     await editLimit(0, "256");
     await editLimit(1, "600");
-    const updated = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 600 }, workspaces: [] };
+    const updated = { ...report, version: 4, limits: { projectMib: 256, profileMib: 600 }, projects: [] };
     reviews.set.mockResolvedValue(updated);
     expect(reviews.read).toHaveBeenCalledTimes(1);
     await press("Save limits");
@@ -167,14 +167,14 @@ describe("clearing the history in Storage", () => {
     reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     await act(async () => deck.show([]));
     expect(reviews.read).toHaveBeenCalledTimes(2);
-    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("Other project");
     expect(host.textContent).not.toContain("120 of");
-    reviews.read.mockResolvedValue({ ...report, profile: { used: 0, level: "normal" }, workspaces: [] });
+    reviews.read.mockResolvedValue({ ...report, profile: { used: 0, level: "normal" }, projects: [] });
     const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
     await act(async () => cleaned());
     expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
     await act(async () => finish(report));
-    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("Other project");
     expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
     expect(reviews.cleaned).toHaveBeenCalledTimes(1);
   });
@@ -187,8 +187,8 @@ describe("clearing the history in Storage", () => {
     await press("Save limits");
     await act(async () => cleaned());
     expect(reviews.read).toHaveBeenCalledTimes(1);
-    const saved = { ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } };
-    reviews.read.mockResolvedValue({ ...saved, profile: { used: 0, level: "normal" }, workspaces: [] });
+    const saved = { ...report, version: 4, limits: { projectMib: 256, profileMib: 512 } };
+    reviews.read.mockResolvedValue({ ...saved, profile: { used: 0, level: "normal" }, projects: [] });
     await act(async () => finish(saved));
     expect(reviews.read).toHaveBeenCalledTimes(2);
     expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
@@ -221,7 +221,7 @@ describe("clearing the history in Storage", () => {
   it("replaces a saved confirmation and limits with the current report on return", async () => {
     const { StorageSection } = await import("./StorageSection");
     await editLimit(0, "256");
-    reviews.set.mockResolvedValue({ ...report, version: 4, limits: { workspaceMib: 256, profileMib: 512 } });
+    reviews.set.mockResolvedValue({ ...report, version: 4, limits: { projectMib: 256, profileMib: 512 } });
     await press("Save limits");
     expect(host.textContent).toContain("Limits saved");
     await act(async () => root.render(createElement(StorageSection, { active: false })));
@@ -230,7 +230,7 @@ describe("clearing the history in Storage", () => {
     await act(async () => root.render(createElement(StorageSection, { active: true })));
     expect(host.textContent).not.toContain("Limits saved");
     expect(host.textContent).not.toContain("Profile usage");
-    await act(async () => finish({ ...report, version: 5, limits: { workspaceMib: 444, profileMib: 900 } }));
+    await act(async () => finish({ ...report, version: 5, limits: { projectMib: 444, profileMib: 900 } }));
     expect(host.textContent).not.toContain("Limits saved");
     expect([...host.querySelectorAll<HTMLInputElement>('input[type="number"]')].map(input => input.value))
       .toEqual(["444", "900"]);
@@ -259,14 +259,14 @@ describe("clearing the history in Storage", () => {
     await act(async () => root.render(createElement(StorageSection, { active: true })));
     reviews.set.mockRejectedValueOnce("conflict");
     await press("Save limits");
-    expect(reviews.set).toHaveBeenCalledWith(3, { workspaceMib: 256, profileMib: 512 });
+    expect(reviews.set).toHaveBeenCalledWith(3, { projectMib: 256, profileMib: 512 });
     expect(host.textContent).toContain("Limits changed elsewhere");
     expect(button("Save limits").disabled).toBe(true);
     await press("Discard edits and reload");
     await editLimit(1, "900");
     reviews.set.mockRejectedValueOnce("unavailable");
     await press("Save limits");
-    expect(reviews.set).toHaveBeenLastCalledWith(4, { workspaceMib: 128, profileMib: 900 });
+    expect(reviews.set).toHaveBeenLastCalledWith(4, { projectMib: 128, profileMib: 900 });
     expect(host.textContent).toContain("Could not confirm");
   });
 

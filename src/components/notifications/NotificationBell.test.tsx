@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import {
   createNotificationCenter,
   type NotificationCenter,
@@ -18,7 +18,7 @@ vi.mock("../../ipc/notify", () => ({
 
 const paneSource = {
   type: "pane",
-  workspace: { id: "ws-1", instance: createWorkspaceInstance() },
+  project: { id: "ws-1", instance: createProjectInstance() },
   paneId: "p-1",
 } as const;
 
@@ -35,7 +35,7 @@ describe("NotificationBell", () => {
       root.render(
         createElement(NotificationBell, {
           needsYou: { rows, onOpen: onOpenRow },
-          notifications: feedOn ? { center, onOpen, places: { workspaces: [], onScreen: null } } : null,
+          notifications: feedOn ? { center, onOpen, places: { projects: [], onScreen: null } } : null,
         }),
       );
     });
@@ -140,7 +140,7 @@ describe("NotificationBell", () => {
       act(() => {
         notify({
           title: "task-12 moved to Blocked",
-          source: { type: "tasks", workspace: paneSource.workspace, taskId: "task-12" },
+          source: { type: "tasks", project: paneSource.project, taskId: "task-12" },
           task: { team: "web", who: "impl-1", what: "moved task-12 to Blocked", title: "Draft", status: "blocked" },
         });
       });
@@ -283,7 +283,7 @@ describe("NotificationBell", () => {
 
   describe("who needs you", () => {
     const row = (paneId: string, tone: NeedsYouRow["tone"]): NeedsYouRow => ({
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId,
       tone,
       title: `agent ${paneId}`,

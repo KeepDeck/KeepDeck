@@ -2,7 +2,7 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deckState, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import { deckState, teamedProject } from "../domain/deck/reducer.testSupport";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { createDeckStore, type DeckStore } from "./deckStore";
 import { AppRuntimeProvider } from "./runtimeContext";
@@ -13,11 +13,11 @@ import { PRESS, trackDoor, zonesDoor } from "./stageGesture.test-support";
 import { createStageMeasure } from "./stageMeasure";
 import { useStageFrame } from "./useStageFrame";
 
-/** The deck as it was saved: one workspace, its team of two open. */
+/** The deck as it was saved: one project, its team of two open. */
 const SAVED = deckState({
-  workspaces: [teamedWorkspace("ws-1", ["pane-1", "pane-2"], "team-1")],
+  projects: [teamedProject("ws-1", ["pane-1", "pane-2"], "team-1")],
   activeId: "ws-1",
-  viewByWs: { "ws-1": { teamOpen: "team-1" } },
+  viewByProject: { "ws-1": { teamOpen: "team-1" } },
 });
 
 /** Past every promise and timer queued so far. */
@@ -33,15 +33,15 @@ describe("useStageFrame", () => {
   /** What the stage was told on its last render: whether it shows. */
   let shows: boolean | null;
   /** The frame the stage read on its last render for the deck's first
-   *  workspace, as the deck stood then. */
+   *  project, as the deck stood then. */
   let frame: StageFrame | null;
 
   function Stage({ ready }: { ready: boolean }) {
     const read = useStageFrame(ready);
     shows = read.shows;
     const deck = store.getSnapshot();
-    const ws = deck.workspaces[0];
-    frame = ws === undefined ? null : read.of(ws, deck.viewByWs[ws.id]);
+    const project = deck.projects[0];
+    frame = project === undefined ? null : read.of(project, deck.viewByProject[project.id]);
     return null;
   }
 
@@ -101,7 +101,7 @@ describe("useStageFrame", () => {
     expect(shows).toBe(true);
 
     door.hold();
-    act(() => store.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" }));
+    act(() => store.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" }));
     expect(frames.filled()).toBe(false);
     render(true);
     expect(shows).toBe(true);
@@ -114,7 +114,7 @@ describe("useStageFrame", () => {
     expect(shows).toBe(true);
 
     door.hold();
-    act(() => store.dispatch({ type: "toggleMinimize", wsId: "ws-1", paneId: "pane-2" }));
+    act(() => store.dispatch({ type: "toggleMinimize", projectId: "ws-1", paneId: "pane-2" }));
     render(true);
     expect(frame).toBeNull();
 
@@ -125,7 +125,7 @@ describe("useStageFrame", () => {
     expect(frame?.ask.view.hidden).toEqual(["pane-2"]);
   });
 
-  it("reads the press's picture of a divider's gesture in place of the workspace's frame while one is pinned, and the frame again once it goes", async () => {
+  it("reads the press's picture of a divider's gesture in place of the project's frame while one is pinned, and the frame again once it goes", async () => {
     store.dispatch({ type: "hydrate", state: SAVED });
     await flush();
     render(true);

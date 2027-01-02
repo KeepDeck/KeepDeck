@@ -6,7 +6,7 @@ const row = (id: string, generation: string): ArtifactIncarnation => ({
   generation,
 });
 
-const held: RowRef = { workspaceId: "ws-1", id: "draft", generation: "gen-a" };
+const held: RowRef = { projectId: "ws-1", id: "draft", generation: "gen-a" };
 
 describe("fateOf", () => {
   it("stands while its own row is there, unchanged", () => {
@@ -15,8 +15,8 @@ describe("fateOf", () => {
     );
   });
 
-  it("is gone when the workspace moved under it", () => {
-    // `workspace.switch` is an agent command, so this happens without the
+  it("is gone when the project moved under it", () => {
+    // `project.switch` is an agent command, so this happens without the
     // user — and ws-2 may well have a `draft` of its own.
     expect(fateOf(held, "ws-2", [row("draft", "gen-z")])).toBe("gone");
   });

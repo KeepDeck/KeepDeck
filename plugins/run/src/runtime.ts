@@ -19,7 +19,7 @@ export interface RunRuntime {
  * presets, the "Open in" choice and the log read: the log is a run's
  * terminal, shown by the host's terminal view. */
 export interface RunViewPorts {
-  storage: Pick<PluginStorage, "workspace">;
+  storage: Pick<PluginStorage, "project">;
   events: Pick<PluginEvents, "onDeckChanged">;
   settings: Pick<PluginSettings, "read" | "onChange">;
   services: { opener: Pick<PluginOpener, "openPathWith"> };

@@ -40,6 +40,7 @@ impl Session {
     async fn open(root: &Path) -> Self {
         let state = roots(root);
         let ops = GitOperations::start(
+            |_| None,
             |_, _, _| unreachable!(),
             root.parent().unwrap().join("journal"),
             |_, _, write, publish| {

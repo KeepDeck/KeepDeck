@@ -145,7 +145,7 @@ function teamHint(catalog: RoleCatalog): string {
     return role.label.toLowerCase();
   };
   return (
-    `To build a team: use the team button in the workspace bar. Name the team, put agents on it, and give each a role — ${roles}. ` +
+    `To build a team: use the + Team button in the top bar. Name the team, put agents on it, and give each a role — ${roles}. ` +
     `The role says what a member is for; where it sits is the role's pseudonym — the address teammates write to, numbered when a team may hold several (impl-1, impl-2). ` +
     `A role of yours sits at a pseudonym of its own, or at a built-in's, as a role that heads the team always sits at ${catalog.head}. An address is one member, whichever role is on it. ` +
     `A led team needs exactly one head: the built-in ${builtIn("leads")}, or a role of yours that heads the team. ` +

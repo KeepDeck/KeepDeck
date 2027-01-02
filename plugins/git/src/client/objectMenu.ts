@@ -1,4 +1,4 @@
-import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { GitBranchAction, GitIntegrationKind, GitRewriteRequest, GitGraphRow, GitRangeChoice, GitRemote, GitWorktree, ProjectSnapshot } from "@keepdeck/plugin-api";
 import type { MenuAction } from "@keepdeck/ui-kit";
 import { canOpenWorktree, type NavigationItem, type ReferenceGroups } from "./navigationModel";
 import { gitName } from "./names";
@@ -48,8 +48,9 @@ export type RemoteTarget = { kind: "add" } | { kind: "rename" | "remove" | "setU
 export type RemoteSelection = RemoteTarget | { kind: "contact"; remote: GitRemote };
 export type WorktreeTarget = { kind: "create"; commit: string; branch: string | null }
   | { kind: "open" | "move" | "lock" | "unlock" | "remove"; tree: GitWorktree };
+export const openWorktreeLabel = "Open in Git";
 
-export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect: (row: GitGraphRow) => void,
+export function actionsFor(item: GitItem, workspace: ProjectSnapshot, inspect: (row: GitGraphRow) => void,
   activate: (item: NavigationItem) => void, copy: (value: string) => void,
   plan?: (target: PlanTarget) => void,
   branches?: { reset?(oid: string | null): void; push?(target: PushTarget): void; tag?(target: TagTarget): void; track?(target: TrackingTarget): void;
@@ -202,6 +203,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   }
   const tree = item.worktree;
   const cwd = item.standalone ? item.worktree.path
+    : item.folder ? item.folder.cwd
     : item.teamId === undefined ? workspace.cwd : workspace.teams.find(t => t.id === item.teamId)?.cwd;
   if (!cwd) return [];
   const actions: MenuAction[] = [];
@@ -211,7 +213,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
   }
   if (worktrees && tree) {
     if (item.standalone && canOpenWorktree(tree, worktrees.cwd)) actions.push({
-      id: "workspace", label: "Open as workspace…", onSelect: () => worktrees.open({ kind: "open", tree }),
+      id: "workspace", label: openWorktreeLabel + "…", onSelect: () => worktrees.open({ kind: "open", tree }),
     });
     if (worktrees.writable) {
       const manage = (kind: "move" | "lock" | "unlock" | "remove"): MenuAction => {
@@ -219,7 +221,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
           : tree.path === worktrees.cwd ? "Switch to a different working directory first."
           : tree.bare || tree.prunable ? worktreeRefusals.worktreeUnsupported
           : tree.locked && kind !== "unlock" ? worktreeRefusals.worktreeLocked
-          : kind === "remove" && !item.standalone ? "This directory belongs to a workspace or team." : undefined;
+          : kind === "remove" && !item.standalone ? "This directory belongs to a project or team." : undefined;
         return { id: kind, label: worktreeLabels[kind] + "…", disabled: !!refusal, refusal,
           onSelect: () => worktrees.open({ kind, tree }) };
       };

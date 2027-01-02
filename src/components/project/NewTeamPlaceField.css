@@ -1,0 +1,386 @@
+.team-place__fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.team-place {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.team-place__folder,
+.team-place__pair {
+  margin-bottom: 20px;
+}
+
+.team-place__folder:last-child {
+  margin-bottom: 0;
+}
+
+.team-place__option,
+.team-place__where {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.team-place__where {
+  flex: 1;
+}
+
+.team-place__option-path,
+.team-place__where-path {
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.team-place__option-path {
+  color: var(--kd-text-3);
+}
+
+.team-place__where-path {
+  color: var(--kd-text);
+  white-space: pre-wrap;
+}
+
+.team-place__row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+}
+
+.team-place__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.team-place__group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* Inside the list the gap is the group's. */
+.team-place__group .team-place__note,
+.team-place__group .team-place__error {
+  margin: 0;
+}
+
+/* For a screen reader: the spinner says it to the eye. */
+.team-place__reading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The folder's row, with its cross laid over the row's right edge. */
+.team-place__entry {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.team-place__entry > .ui-remove {
+  position: absolute;
+  top: calc(50% - var(--ui-remove-size) / 2);
+  right: 8px;
+}
+
+/* Every row keeps the cross's room, whether or not it may have one now: the
+ * first folder added and the last one detached lay out alike. */
+.team-place__list .team-place__row {
+  padding-right: 36px;
+}
+
+.team-place__row--tree {
+  margin-left: 16px;
+}
+
+.team-place__of {
+  color: var(--kd-text-3);
+}
+
+.team-place__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.team-place__acts + .form__label {
+  margin-top: 20px;
+}
+
+.team-place__acts [aria-pressed="true"] {
+  border-color: var(--kd-ok);
+}
+
+.team-place__row--choice {
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-place__row--choice:hover:not(:disabled) {
+  background-color: var(--kd-hover);
+}
+
+.team-place__row--choice[aria-pressed="true"] {
+  border-color: var(--kd-ok);
+}
+
+/* Chosen, and not yet or not at all to be taken. */
+.team-place__row--checking[aria-pressed="true"] {
+  border-color: var(--kd-seam-strong);
+}
+
+.team-place__row--refused[aria-pressed="true"] {
+  border-color: var(--kd-err);
+  border-style: dashed;
+}
+
+.team-place__row--choice:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.team-place__row--choice:focus-visible {
+  outline: 1px solid var(--kd-focus);
+  outline-offset: -1px;
+}
+
+.team-place__holders {
+  color: var(--kd-warn);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.team-place__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.team-place__branch svg {
+  flex: none;
+}
+
+/* A current place's branch leaves its path the most of the row. */
+.team-place__row > .team-place__branch {
+  max-width: 44%;
+}
+
+/* Its one-line words must not widen the form that cuts them. */
+.team-place__head {
+  contain: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.team-place__title,
+.team-place__head .team-place__holders,
+.team-place__head .team-place__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status keeps its words the longest; the branch has what is left. */
+.team-place__head .team-place__holders {
+  flex: none;
+  max-width: 65%;
+}
+
+.team-place__head .team-place__branch {
+  flex: 1 1 0;
+  justify-content: flex-end;
+  min-width: 4em;
+}
+
+.team-place__labelled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The branch icon's box. */
+.team-place__spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.team-place__labelled .team-place__spinner {
+  width: 11px;
+  height: 11px;
+}
+
+.team-place__spinner {
+  border: 2px solid var(--kd-seam);
+  border-top-color: var(--kd-text-3);
+  border-radius: 50%;
+  animation: browser-spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-place__spinner {
+    animation: none;
+  }
+}
+
+.team-place__pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px;
+}
+
+.team-place__pair > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.team-place .team-place__path {
+  margin-bottom: 0;
+}
+
+.team-place__current {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 20px;
+}
+
+.team-place__start {
+  display: block;
+  margin-top: 4px;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-mono);
+  font-size: var(--kd-font-small);
+  overflow-wrap: anywhere;
+}
+
+.team-place__note,
+.team-place__error {
+  margin: 10px 0 0;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+  overflow-wrap: anywhere;
+}
+
+.team-place__error {
+  color: var(--kd-err);
+}
+
+/* The place held while there is no row: a row's own lines, unseen, with the
+ * note laid over them. */
+.team-place__row.team-place__row--bare {
+  display: grid;
+  padding-right: 36px;
+  border-style: dashed;
+}
+
+.team-place__row--bare > * {
+  grid-area: 1 / 1;
+}
+
+.team-place__row--bare > .team-place__where {
+  visibility: hidden;
+}
+
+.team-place__row--bare > p {
+  align-self: center;
+  margin: 0;
+}
+
+/* One line, so that a long path is no taller than a short one. Whole on hover
+ * and to a screen reader. */
+.team-place__where-path.team-place__where-path--line {
+  contain: inline-size;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* A listed row's refusal: its short words stand at the end of the name's line,
+ * in the room the line holds for them, and the whole of it is their tip. */
+.team-place__why-room {
+  flex: none;
+  margin-left: auto;
+  visibility: hidden;
+}
+
+.kd-tip__anchor.team-place__why {
+  position: absolute;
+  /* The row's border and padding; the cross's room on the right. */
+  top: 11px;
+  right: 37px;
+  align-items: center;
+  height: 1lh;
+}
+
+.team-place__why:focus-visible {
+  outline: 1px solid var(--kd-focus);
+}
+
+.team-place__why-text {
+  color: var(--kd-err);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
+/* The check of a chosen folder, under its path: its mark stands to the left
+ * of its words. */
+.team-place__verdict {
+  position: relative;
+  display: grid;
+  padding-left: 19px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+.team-place__verdict--refused {
+  color: var(--kd-err);
+}
+
+/* The shared label is a button's: here its words are read from the left. */
+.team-place__verdict > .kd-btn-label {
+  display: grid;
+  justify-items: start;
+}
+
+.team-place__verdict .team-place__spinner,
+.team-place__mark {
+  position: absolute;
+  top: 1px;
+  left: 0;
+}
+
+.team-place__mark {
+  width: 13px;
+  text-align: center;
+}

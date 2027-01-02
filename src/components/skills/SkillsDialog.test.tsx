@@ -88,11 +88,11 @@ describe("SkillsDialog", () => {
     expect(document.body.textContent).toContain("A skill needs a name");
   });
 
-  it("names the scope from its GROUP, not from whichever workspace is active", async () => {
+  it("names the scope from its GROUP, not from whichever project is active", async () => {
     // The chip is the only thing on screen saying which library a save lands in,
-    // and it used to answer a different question — "what is the active workspace
+    // and it used to answer a different question — "what is the active project
     // called" — so it stamped that name over any other scope's skill.
-    lib.skills = [skill("mine", "workspace", "ws-1"), skill("shared")];
+    lib.skills = [skill("mine", "project", "ws-1"), skill("shared")];
     await host.mount({ id: "ws-1", name: "My project" });
 
     act(() => present(row("mine"), "row \"mine\"").click());
@@ -126,25 +126,25 @@ describe("SkillsDialog", () => {
     expect(document.body.textContent).toContain("A skill needs a name");
   });
 
-  it("groups the library: global plus the ACTIVE workspace only", async () => {
+  it("groups the library: global plus the ACTIVE project only", async () => {
     lib.skills = [
       skill("review"),
-      skill("mine", "workspace", "ws-1"),
-      skill("foreign", "workspace", "ws-9"),
+      skill("mine", "project", "ws-1"),
+      skill("foreign", "project", "ws-9"),
     ];
     await host.mount();
 
     expect(row("review")).toBeDefined();
     expect(row("mine")).toBeDefined();
-    // Another workspace's skill is not this dialog's business.
+    // Another project's skill is not this dialog's business.
     expect(row("foreign")).toBeUndefined();
-    // The workspace group is titled by the workspace's own name.
+    // The project group is titled by the project's own name.
     expect(document.body.textContent).toContain("My project");
   });
 
-  it("without a workspace there is no workspace group at all", async () => {
+  it("without a project there is no project group at all", async () => {
     await host.mount(null);
-    expect(buttonByTitle("New workspace skill")).toBeNull();
+    expect(buttonByTitle("New project skill")).toBeNull();
     expect(buttonByTitle("New global skill")).not.toBeNull();
   });
 
@@ -187,14 +187,14 @@ describe("SkillsDialog", () => {
 
   it("creates a skill in the scope whose + New was clicked", async () => {
     await host.mount();
-    act(() => present(buttonByTitle("New workspace skill"), "buttonByTitle \"New workspace skill\"").click());
+    act(() => present(buttonByTitle("New project skill"), "buttonByTitle \"New project skill\"").click());
     type(input("skill-name"), "deploy");
     type(input("skill-description"), "Ships it");
     type(textarea("skill-body"), "Steps");
     await act(async () => present(button("Create"), "button \"Create\"").click());
 
     expect(lib.save).toHaveBeenCalledWith(
-      { kind: "workspace", wsId: "ws-1" },
+      { kind: "project", projectId: "ws-1" },
       {
         name: "deploy",
         description: "Ships it",

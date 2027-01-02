@@ -226,14 +226,14 @@ async fn a_team_leaving_before_commit_cannot_release_work_but_the_other_writer_l
     // Team 1 now appears only in the writers of the frozen batch.
     tokio::time::timeout(Duration::from_secs(5), gate.recv()).await.expect("the writer was checked").unwrap();
     let active = Some(BTreeSet::from(["team-1".into(), "team-2".into()]));
-    deck.set("ws-1", WorkspaceFacts { teams: active, leaving: BTreeSet::from(["team-1".into()]), forgotten: false });
+    deck.set("ws-1", ProjectFacts { teams: active, leaving: BTreeSet::from(["team-1".into()]), forgotten: false });
     states.wait_for(|at| at.value.facts.leaving.contains("team-1")).await.unwrap();
     allow.send(false).unwrap();
-    deck.set("ws-1", WorkspaceFacts { teams: Some(BTreeSet::from(["team-2".into()])), leaving: BTreeSet::new(), forgotten: false });
+    deck.set("ws-1", ProjectFacts { teams: Some(BTreeSet::from(["team-2".into()])), leaving: BTreeSet::new(), forgotten: false });
     assert!(matches!(release.await.unwrap(), Asked::Refused { .. }));
     assert!(matches!(other.await.unwrap(), Asked::Applied { store_rev: 3, unsaved: None, .. }));
 
-    let stored = base.with_store(|store| store.load_workspace("ws-1")).unwrap().unwrap();
+    let stored = base.with_store(|store| store.load_project("ws-1")).unwrap().unwrap();
     assert_eq!((stored.rev, stored.next_id, stored.tasks.len()), (3, 3, 2));
     let released = &stored.tasks[0];
     assert_eq!((released.team_id.as_deref(), released.assignment_v, released.log.len()), (None, 1, 1));

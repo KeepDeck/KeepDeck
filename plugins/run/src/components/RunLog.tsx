@@ -1,6 +1,7 @@
 import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
 import { CloseIcon, RefreshIcon, StopFillIcon } from "@keepdeck/ui-kit/icons";
 import { shortPath } from "@keepdeck/ui-kit/paths";
+import { FOLDER_GONE } from "./RunCommandRow";
 import { logOf, sessionNote, type RunSession } from "../domain";
 import { useRunRuntime } from "../runtime";
 
@@ -8,12 +9,14 @@ interface RunLogHeaderProps {
   session: RunSession;
   expanded: boolean;
   ready: boolean;
+  /** The project still has the folder it ran in. */
+  attached: boolean;
   toggle(): void;
   restart(): void;
   hide(): void;
 }
 
-export function RunLogHeader({ session, expanded, toggle, ready, restart, hide }: RunLogHeaderProps) {
+export function RunLogHeader({ session, expanded, toggle, ready, attached, restart, hide }: RunLogHeaderProps) {
   const { manager } = useRunRuntime();
   const note = sessionNote(session) || "running";
   return (
@@ -27,7 +30,12 @@ export function RunLogHeader({ session, expanded, toggle, ready, restart, hide }
       toggle={toggle}
     >
       {ready && (
-        <TerminalAction title="Restart" label={`Restart ${session.name}`} onClick={restart}>
+        <TerminalAction
+          title={attached ? "Restart" : FOLDER_GONE}
+          label={`Restart ${session.name}`}
+          disabled={!attached}
+          onClick={restart}
+        >
           <RefreshIcon />
         </TerminalAction>
       )}

@@ -2,7 +2,7 @@
  * The library's scope groups — which rows the nav shows, under which
  * heading, in which order.
  *
- * A pure function of the listed library and the active workspace: no
+ * A pure function of the listed library and the active project: no
  * React, no store, nothing to mock. It lives beside the nav it feeds
  * rather than inside the dialog because the ORDER is a rule about the
  * library (user content outranks app content), not about the dialog that
@@ -10,17 +10,18 @@
  */
 import { sameSkillScope, type SkillLibraryScope, type SkillScope } from "../../domain/skills";
 import type { LibrarySkill } from "../../app/skillsLibrary";
+import { SKILLS_PROJECT_LABEL } from "../../presentation/skillWords";
 import type { SkillsNavGroup } from "./SkillsNav";
 
-/** The workspace a "This workspace" group would belong to; `null` (no
- * workspace yet) leaves only the global scope. */
-export interface GroupWorkspace {
+/** The project a "This project" group would belong to; `null` (no
+ * project yet) leaves only the global scope. */
+export interface GroupProject {
   id: string;
   name: string;
 }
 
 /**
- * Build the nav's groups: Global, the active workspace when there is
+ * Build the nav's groups: Global, the active project when there is
  * one, then Bundled.
  *
  * Membership goes through the domain predicate, like every other scope
@@ -29,7 +30,7 @@ export interface GroupWorkspace {
  */
 export function buildSkillGroups(
   skills: LibrarySkill[] | null,
-  activeWs: GroupWorkspace | null,
+  activeProject: GroupProject | null,
 ): SkillsNavGroup[] {
   const all = skills ?? [];
   const built: SkillsNavGroup[] = [
@@ -40,10 +41,10 @@ export function buildSkillGroups(
       createScope: { kind: "global" },
     },
   ];
-  if (activeWs) {
-    const scope: SkillLibraryScope = { kind: "workspace", wsId: activeWs.id };
+  if (activeProject) {
+    const scope: SkillLibraryScope = { kind: "project", projectId: activeProject.id };
     built.push({
-      label: activeWs.name,
+      label: activeProject.name,
       scope,
       items: all.filter((s) => sameSkillScope(s.scope, scope)),
       createScope: scope,
@@ -70,9 +71,9 @@ export function buildSkillGroups(
  * The heading a scope is shown under.
  *
  * From the GROUPS, which pair each scope with its name — the one place
- * that knows which workspace a scope belongs to. Re-deriving the label
- * from the active workspace answers a different question ("what is the
- * active workspace called") and so stamps its name on any scope but its
+ * that knows which project a scope belongs to. Re-deriving the label
+ * from the active project answers a different question ("what is the
+ * active project called") and so stamps its name on any scope but its
  * own: the editor can outlive the switch that changed it, and the chip
  * is the only thing on screen saying which library a save lands in.
  */
@@ -82,6 +83,6 @@ export function labelForScope(
 ): string {
   return (
     groups.find((group) => sameSkillScope(group.scope, scope))?.label ??
-    "Workspace"
+    SKILLS_PROJECT_LABEL
   );
 }

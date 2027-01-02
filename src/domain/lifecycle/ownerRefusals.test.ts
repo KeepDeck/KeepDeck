@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { ownerRefusalOf, roleRefused, type OwnerRefusal } from "./ownerRefusals";
 
 const EVERY: OwnerRefusal[] = [
-  { kind: "gone", what: "workspace" },
+  { kind: "gone", what: "project" },
   { kind: "unreadable", what: "team" },
   { kind: "notTaken", what: "move" },
   { kind: "teamFull" },
@@ -35,7 +35,7 @@ describe("ownerRefusalOf", () => {
       42,
       {},
       { kind: "gone", what: "pane" },
-      { kind: "notTaken", what: "workspace" },
+      { kind: "notTaken", what: "project" },
       { kind: "role", why: "rude", role: "lead" },
       { kind: "role", why: "taken" },
       { kind: "role", why: "taken", role: "lead", open: "impl-1" },

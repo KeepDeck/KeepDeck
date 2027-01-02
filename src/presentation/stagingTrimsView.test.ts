@@ -2,14 +2,14 @@ import { describe, expect, it } from "vitest";
 import { STAGING_TRIM_KINDS, type StagingTrim } from "../domain/skills";
 import { stagingTrimLines } from "./stagingTrimsView";
 
-const trim = (over: Partial<StagingTrim & { workspaceInstance: string; workspaceName: string }>) => ({
+const trim = (over: Partial<StagingTrim & { projectInstance: string; projectName: string }>) => ({
   scope: "global" as const,
   skill: "review",
   kind: "link-out" as const,
   path: null,
   count: 1,
-  workspaceInstance: "life-web",
-  workspaceName: "web",
+  projectInstance: "life-web",
+  projectName: "web",
   ...over,
 });
 
@@ -25,12 +25,12 @@ describe("stagingTrimLines", () => {
     ]);
   });
 
-  it("names a workspace skill's workspace, and says a global one once however many stages said it", () => {
+  it("names a project skill's project, and says a global one once however many stages said it", () => {
     const lines = stagingTrimLines([
-      trim({ workspaceInstance: "life-web", workspaceName: "web" }),
-      trim({ workspaceInstance: "life-api", workspaceName: "api" }),
-      trim({ scope: "workspace", skill: "mine", workspaceInstance: "life-web", workspaceName: "web" }),
-      trim({ scope: "workspace", skill: "mine", workspaceInstance: "life-api", workspaceName: "api" }),
+      trim({ projectInstance: "life-web", projectName: "web" }),
+      trim({ projectInstance: "life-api", projectName: "api" }),
+      trim({ scope: "project", skill: "mine", projectInstance: "life-web", projectName: "web" }),
+      trim({ scope: "project", skill: "mine", projectInstance: "life-api", projectName: "api" }),
     ]);
     expect(lines.map((line) => line.text)).toEqual([
       "review: links outside the skill — left out",
@@ -40,10 +40,10 @@ describe("stagingTrimLines", () => {
     expect(new Set(lines.map((line) => line.key)).size).toBe(lines.length);
   });
 
-  it("keeps two workspaces' skills apart even when the workspaces share a name — two things to fix", () => {
+  it("keeps two projects' skills apart even when the projects share a name — two things to fix", () => {
     const lines = stagingTrimLines([
-      trim({ scope: "workspace", skill: "mine", workspaceInstance: "life-1", workspaceName: "web" }),
-      trim({ scope: "workspace", skill: "mine", workspaceInstance: "life-2", workspaceName: "web" }),
+      trim({ scope: "project", skill: "mine", projectInstance: "life-1", projectName: "web" }),
+      trim({ scope: "project", skill: "mine", projectInstance: "life-2", projectName: "web" }),
     ]);
     expect(lines).toHaveLength(2);
     expect(new Set(lines.map((line) => line.key)).size).toBe(2);

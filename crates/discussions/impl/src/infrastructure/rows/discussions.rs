@@ -29,7 +29,7 @@ struct Found {
 /// None for a review that is not public in this work.
 fn find(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     of: &DiscussionScope,
 ) -> Result<Option<Found>> {
@@ -38,7 +38,7 @@ fn find(
         DiscussionScope::Unrecorded => Some(totals::unrecorded(source)),
         DiscussionScope::Review(uid) => {
             return Ok(
-                totals::of_review(tx, workspace, source, uid)?.map(|(home, totals)| Found {
+                totals::of_review(tx, project, source, uid)?.map(|(home, totals)| Found {
                     pair: home.pair,
                     only: Some(home.rank),
                     totals,
@@ -52,7 +52,7 @@ fn find(
     Ok(Some(Found {
         pair,
         only: None,
-        totals: totals::of_pair(tx, workspace, source, &pair)?,
+        totals: totals::of_pair(tx, project, source, &pair)?,
     }))
 }
 
@@ -62,7 +62,7 @@ fn merged(columns: &str, table: &str, apart: &str, range: &str, order: &str, ope
     let part = |done: u8| {
         format!(
             "SELECT {columns} FROM {table}
-              WHERE workspace=?1 AND pair=?2 AND {apart}={done} AND {range}"
+              WHERE project=?1 AND pair=?2 AND {apart}={done} AND {range}"
         )
     };
     let all = if open {
@@ -108,12 +108,12 @@ fn number(rank: i64) -> Result<u32> {
 
 pub(super) fn reviews(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     of: &DiscussionScope,
     after: Option<DiscussedReviewPlace>,
 ) -> Result<Facts> {
-    let Some(found) = find(tx, workspace, source, of)? else {
+    let Some(found) = find(tx, project, source, of)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
@@ -135,7 +135,7 @@ pub(super) fn reviews(
             false
         )
     ))?;
-    let mut rows = query.query(params![workspace, found.pair, from, to, PAGE + 1])?;
+    let mut rows = query.query(params![project, found.pair, from, to, PAGE + 1])?;
     let mut reviews: Vec<DiscussedReview> = Vec::new();
     let mut next = None;
     while let Some(row) = rows.next()? {
@@ -157,11 +157,11 @@ pub(super) fn reviews(
 
 pub(super) fn open(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     of: &DiscussionScope,
 ) -> Result<Facts> {
-    Ok(find(tx, workspace, source, of)?
+    Ok(find(tx, project, source, of)?
         .map_or(Facts::Missing, |found| Facts::OpenDiscussions(found.totals)))
 }
 
@@ -202,13 +202,13 @@ fn listed(row: &Row<'_>) -> Result<Pending> {
 
 pub(super) fn page(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     of: &DiscussionScope,
     open_only: bool,
     page: DiscussionPage,
 ) -> Result<Facts> {
-    let Some(found) = find(tx, workspace, source, of)? else {
+    let Some(found) = find(tx, project, source, of)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
@@ -249,7 +249,7 @@ pub(super) fn page(
         )
     ))?;
     let mut threads = query
-        .query_map(params![workspace, found.pair, rank, at, PAGE + 1], listed)?
+        .query_map(params![project, found.pair, rank, at, PAGE + 1], listed)?
         .collect::<Result<Vec<_>>>()?;
     let more = threads.len() > PAGE as usize;
     threads.truncate(PAGE as usize);
@@ -277,7 +277,7 @@ pub(super) fn page(
             ))?;
             let found = query
                 .query_map(
-                    params![workspace, found.pair, first.rank, last.rank],
+                    params![project, found.pair, first.rank, last.rank],
                     discussed,
                 )?
                 .collect::<Result<Vec<_>>>()?;
@@ -315,13 +315,13 @@ const CHANGES: usize = 128;
 
 pub(super) fn places(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     of: &DiscussionScope,
     since: Option<i64>,
     after: Option<DiscussionPlace>,
 ) -> Result<Facts> {
-    let Some(found) = find(tx, workspace, source, of)? else {
+    let Some(found) = find(tx, project, source, of)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
@@ -334,11 +334,11 @@ pub(super) fn places(
         if after.is_none() {
             let mut query = tx.prepare(
                 "SELECT rank FROM discussion_departures
-                  WHERE workspace=?1 AND pair=?2 AND revision>?3 ORDER BY revision LIMIT ?4",
+                  WHERE project=?1 AND pair=?2 AND revision>?3 ORDER BY revision LIMIT ?4",
             )?;
             left = query
                 .query_map(
-                    params![workspace, found.pair, since, CHANGES as i64 + 1],
+                    params![project, found.pair, since, CHANGES as i64 + 1],
                     |row| number(row.get(0)?),
                 )?
                 .collect::<Result<Vec<_>>>()?;
@@ -365,7 +365,7 @@ pub(super) fn places(
         Some(_) => (
             format!(
                 "SELECT {columns} FROM discussion_threads INDEXED BY discussion_places
-                  WHERE workspace=?1 AND pair=?2 AND place IS NOT NULL AND (placed,rank,at)>(?5,?3,?4)
+                  WHERE project=?1 AND pair=?2 AND place IS NOT NULL AND (placed,rank,at)>(?5,?3,?4)
                   ORDER BY placed,rank,at"
             ),
             CHANGES,
@@ -381,7 +381,7 @@ pub(super) fn places(
     };
     let mut query = tx.prepare(&format!("{query} LIMIT ?6"))?;
     let mut rows = query.query(params![
-        workspace,
+        project,
         found.pair,
         rank,
         at,
@@ -447,14 +447,14 @@ pub(super) fn places(
 /// all of them comes with two statements, however many reviews they are of.
 pub(super) fn at(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     threads: &[DiscussionAt],
 ) -> Result<Facts> {
     let named: Vec<_> = threads.iter().map(|t| (&t.review_uid, t.at)).collect();
     let named = serde_json::to_string(&named).map_err(|_| rusqlite::Error::InvalidQuery)?;
     // The first columns are those a published message is read from. The
-    // review's own workspace and source are checked for each.
+    // review's own project and source are checked for each.
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
@@ -464,14 +464,14 @@ pub(super) fn at(
           CROSS JOIN reviews r ON r.uid=n.review
           CROSS JOIN messages m INDEXED BY review_roots ON m.review=n.review AND m.is_reply=0
                  AND m.visible_at=json_extract(named.value,'$[1]')
-          CROSS JOIN discussion_threads t ON t.workspace=n.workspace AND t.pair=n.pair
+          CROSS JOIN discussion_threads t ON t.project=n.project AND t.pair=n.pair
                  AND t.closed IN (0,1) AND t.rank=-n.number AND t.at=m.visible_at
           CROSS JOIN published_versions v ON v.message=m.id
           CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2
           ORDER BY n.number DESC,m.visible_at",
     )?;
-    let mut rows = query.query(params![workspace, source, named])?;
+    let mut rows = query.query(params![project, source, named])?;
     let mut roots = Vec::new();
     while let Some(row) = rows.next()? {
         let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
@@ -497,13 +497,13 @@ pub(super) fn at(
         "SELECT k.* FROM json_each(?3) named
           CROSS JOIN public_reviews n ON n.review=named.value
           CROSS JOIN reviews r ON r.uid=n.review
-          CROSS JOIN discussion_reviews k ON k.workspace=n.workspace AND k.pair=n.pair
+          CROSS JOIN discussion_reviews k ON k.project=n.project AND k.pair=n.pair
                  AND k.done IN (0,1) AND k.rank=-n.number
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2
           ORDER BY k.rank",
     )?;
     let reviews = query
-        .query_map(params![workspace, source, of], discussed)?
+        .query_map(params![project, source, of], discussed)?
         .collect::<Result<Vec<_>>>()?;
     let mut of = reviews.iter().map(|review| &review.review.current);
     let mut current = of.next();

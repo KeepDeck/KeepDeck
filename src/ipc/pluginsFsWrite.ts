@@ -3,7 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 /**
  * The `fsWrite` capability's backend ([F8] session-store surgery): narrow
  * write primitives for one plugin, containment-checked in Rust against that
- * plugin's own roots — its declared prefixes and the workspace directories
+ * plugin's own roots — its declared prefixes and the project directories
  * it was handed, looked up natively by its id. A leading `~/` in a path
  * expands to the user's home on the Rust side.
  */

@@ -2,6 +2,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { flushed } from "../../testing/host/stage";
 import { useHost } from "../../testing/host/host";
 import { startDeck, type Deck } from "../../testing/host/deck";
 import { alive } from "../../testing/host/serviceProcess";
@@ -105,7 +106,9 @@ describe("shared services through the host", () => {
     const file = (name: string) => join(host().work, name);
     const read = (name: string) => existsSync(file(name)) ? readFileSync(file(name), "utf8") : "";
     await host().until("the first client connects", () => d.slot(a) === "live" && !!d.pane(a).session?.id);
-    const b = await d.addAgent({ role: "lead", asker: "user" });
+    await flushed(host(), d);
+    await d.deckSaved();
+    const b = await d.addAgent({ role: "lead", asker: "user", share: true });
     expect(d.pane(a).team.teamId).not.toBe(d.pane(b).team.teamId);
     await host().until("the second client connects", () => d.slot(b) === "live" && !!d.pane(b).session?.id);
     // One process, named once: its start is written before it is connected to.
@@ -116,13 +119,13 @@ describe("shared services through the host", () => {
     expect(d.pane(a).session?.id).not.toBe(d.pane(b).session?.id);
     await host().until("the tool socket is available", () => !!d.runtime.mcp.status().socket);
     const socket = d.runtime.mcp.status().socket;
-    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspace_list", arguments: {} } });
+    const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project_list", arguments: {} } });
     async function ask(pane: string, key: string) {
       await d.type(pane, `mcp ${socket} ${file(key)} ${call}`);
       await host().until("the client received its answer", () => !!read(key));
       expect(JSON.parse(read(key))).toMatchObject({ id: 1, result: { isError: false } });
       expect(d.journal()).toContainEqual(expect.objectContaining({
-        commandId: "workspace.list",
+        commandId: "project.list",
         source: expect.objectContaining({ pane: expect.objectContaining({ id: pane }) }),
       }));
     }

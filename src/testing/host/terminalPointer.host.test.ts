@@ -34,7 +34,7 @@ describe("the pointer over a terminal's view, through the core's doors", () => {
    * ready: what the terminals told the page. */
   async function shown(script: string) {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     const facts = await claimTerminals();
     const launch = await d.leaseLaunch();
     const session = await openSession(paneShell(script), launch.permit, launch.owner, () => {});

@@ -9,7 +9,7 @@
  * - the BUNDLED tier — servers KeepDeck ships, each a contributor that
  *   decides for itself whether it has anything for this pane (see
  *   [`BundledMcpContributor`]);
- * - the user's LIBRARY for this pane's workspace, which knows nothing of the
+ * - the user's LIBRARY for this pane's project, which knows nothing of the
  *   deck's transport and is never gated on it — a socket that has not come up
  *   must not cost the user the servers they configured themselves.
  *
@@ -39,7 +39,7 @@ import type { BundledMcpContributor } from "./bundled";
 export interface McpInjectionTarget {
   agentType: string;
   cwd: string;
-  workspaceId: string;
+  projectId: string;
   /** The pane secret this spawn's clients announce, so the deck can name the
    * pane behind a connection — null for a pane launched without its bridge. */
   client: string | null;
@@ -49,19 +49,19 @@ export interface McpInjectionTarget {
  * environment must carry for it — the values the spec only names. The two
  * travel as ONE thing so that whoever drops the spec drops its values too. */
 export interface McpInjectable {
-  /** Resolved by the host. A workspace override keeps its own connection
+  /** Resolved by the host. A project override keeps its own connection
    * even when its configuration matches the global entry byte for byte. */
-  workspace?: string;
+  project?: string;
   oauth?: string;
   spec: McpServerSpec;
   env: [string, string][];
 }
 
-/** The user's library, as this consumer needs it: one workspace's effective
- * set, already resolved (a workspace entry over a global one by name is the
+/** The user's library, as this consumer needs it: one project's effective
+ * set, already resolved (a project entry over a global one by name is the
  * library's rule, not this module's). */
 export interface McpServerSource {
-  serversFor(workspaceId: string): Promise<McpInjectable[]>;
+  serversFor(projectId: string): Promise<McpInjectable[]>;
 }
 
 /**
@@ -119,12 +119,12 @@ export function createMcpInjection({
     return answers.filter((spec): spec is McpServerSpec => spec !== null);
   }
 
-  /** The library's servers for one workspace. A library that cannot be read
+  /** The library's servers for one project. A library that cannot be read
    * costs the pane its library servers, never its bundled ones and never its
    * process — and says so once, here. */
-  async function libraryFor(workspaceId: string): Promise<McpInjectable[]> {
+  async function libraryFor(projectId: string): Promise<McpInjectable[]> {
     try {
-      return await library.serversFor(workspaceId);
+      return await library.serversFor(projectId);
     } catch (e) {
       log.warn("web:mcp", `MCP library unreadable — pane spawns without it: ${errorMessage(e)}`);
       return [];
@@ -135,7 +135,7 @@ export function createMcpInjection({
     async access(target) {
       const [bundled, fromLibrary] = await Promise.all([
         bundledFor(target),
-        libraryFor(target.workspaceId),
+        libraryFor(target.projectId),
       ]);
       // A bundled server carries no values of its own: what it needs, the
       // shim reads from the pane's bridge variable.

@@ -70,7 +70,7 @@ describe("the status channel, on the host", () => {
     it("hears nothing for a spawn that fails: no terminal places a sender, and nothing outlives it", async () => {
       // The agent's program is gone between its plan and its spawn.
       const d = await open({ programGone: true });
-      await d.workspaceUp();
+      await d.projectUp();
       const spawning = host().hold({ request: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawning.caught;
@@ -89,7 +89,7 @@ describe("the status channel, on the host", () => {
     it("reads started for a live process of an agent with a voice, and not before it is live", async () => {
       // The agent says nothing at start: what the pane reads is the host's.
       const d = await open({ unbound: true });
-      await d.workspaceUp();
+      await d.projectUp();
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;
@@ -112,7 +112,7 @@ describe("the status channel, on the host", () => {
 
     it("reads nothing for a process launched bare: it can never report a turn to end the Started", async () => {
       const d = await open({ spawnPlanFails: "the stub's plan cannot be built" });
-      await d.workspaceUp();
+      await d.projectUp();
       const paneId = await d.addAgent({ role: "lead" });
       await until("its process runs", () => d.slot(paneId) === "live");
       // Its own bin, with nothing of the plan's — no bridge to report through.
@@ -237,7 +237,7 @@ describe("the status channel, on the host", () => {
 
     it("answers nothing by a key pressed before the session is live: the write went nowhere", async () => {
       const d = await open({ startsWaiting: true });
-      await d.workspaceUp();
+      await d.projectUp();
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;

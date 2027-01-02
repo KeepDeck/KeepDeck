@@ -60,7 +60,7 @@ describe("the server form's verdicts", () => {
     expect(mcpRowAt(rows, GLOBAL, "github")?.name).toBe("github");
     expect(mcpRowAt(rows, { kind: "bundled" }, "keepdeck")?.name).toBe("keepdeck");
     expect(mcpRowAt(rows, GLOBAL, "keepdeck")).toBeUndefined();
-    expect(mcpRowAt(rows, { kind: "workspace", wsId: "ws-1" }, "github")).toBeUndefined();
+    expect(mcpRowAt(rows, { kind: "project", projectId: "ws-1" }, "github")).toBeUndefined();
   });
 
   it("names why an open file could not be read — the editor is repairing it", () => {

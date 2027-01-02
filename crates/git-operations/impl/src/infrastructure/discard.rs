@@ -78,6 +78,8 @@ impl GitOperations {
                     }
                 }.map_err(failure)?;
                 current(&c, &request.version)?;
+                // Unpacking takes time, and a picked registration can go meanwhile.
+                access.checkout().ok_or(Revoked)?;
                 access.hold(&latest().live).ok_or(Revoked)?;
                 copies.save(&parent).map_err(|e| match e {
                     Error::Uncertain => GitFailure::RecoveryIncomplete,

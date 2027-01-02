@@ -1,7 +1,7 @@
 use super::*;
 
 fn stop(instance: &str) -> Intent {
-    Intent::Stop { workspace: ws(), instance: instance.into(), pane: PaneId(1) }
+    Intent::Stop { project: test_project_id(), instance: instance.into(), pane: PaneId(1) }
 }
 
 #[test]
@@ -57,13 +57,13 @@ fn stop_follows_only_its_panes_open_terminals_including_late_unconfirmed_ones() 
 }
 
 #[test]
-fn a_single_pane_does_not_narrow_the_workspace_or_folder_of_a_teardown() {
-    for (intent, dir) in [(Intent::Archive { workspace: ws() }, "/repo"), (disband("1", consent_for_team_1()), "/wt/kd-app-1")] {
+fn a_single_pane_does_not_narrow_the_project_or_folder_of_a_teardown() {
+    for (intent, dir) in [(Intent::Archive { project: test_project_id() }, "/repo"), (disband("1", consent_for_team_1()), "/wt/kd-app-1")] {
         let mut deck = deck();
-        deck.workspaces[0].panes.truncate(1);
+        deck.projects[0].panes.truncate(1);
         let mut sim = Sim::booted_with(deck, vec![]);
         sim.drive();
-        let session = sim.appear(LaunchOwner::Plugin { plugin: "run".into(), workspace: ws() }, None, Some(dir));
+        let session = sim.appear(LaunchOwner::Plugin { plugin: "run".into(), project: test_project_id() }, None, Some(dir));
         sim.close(intent);
         for _ in 0..4 {
             sim.write_journals();

@@ -5,7 +5,7 @@
  *
  * Kept apart from the flow that shows it because the sentence has its own
  * history of being wrong (see [`closeMessageFor`]) and its own reason to
- * change; here it is addressable without a workspace and a render. It reads
+ * change; here it is addressable without a project and a render. It reads
  * the slice of a pending close it needs ([`CloseWordsTarget`]) — the flow's
  * `ClosingTarget` is one — and never reaches into the app.
  */
@@ -26,7 +26,29 @@ export type CloseWordsTarget =
       last: { name: string; folders: readonly { stays?: boolean }[] } | null;
     }
   | { kind: "team"; count: number }
-  | { kind: "workspace"; count: number };
+  | { kind: "project"; count: number };
+
+/** The heading for the target whose close the person is confirming. */
+export type CloseTitleTarget =
+  | { kind: "agent"; label: string }
+  | { kind: "team"; name: string }
+  | { kind: "project"; name: string };
+
+export function closeTitleFor(closing: CloseTitleTarget): string {
+  switch (closing.kind) {
+    case "agent":
+      return `Close agent "${closing.label}"?`;
+    case "team":
+      return `Disband team "${closing.name}"?`;
+    case "project":
+      return `Close project "${closing.name}"?`;
+  }
+}
+
+/** What closing a project erases, whether or not it has agents. Worktrees
+ * are not named here: the dialog's checkbox decides about them. */
+const PROJECT_ERASED =
+  "KeepDeck permanently deletes this project’s teams, task board, artifacts, skills and MCP servers. Global resources are disconnected. Project folders stay on disk.";
 
 /** The sentence about the sessions a close of `count` agents ends, of
  * which `running` still hold one. Only the agents that actually HOLD a
@@ -54,11 +76,11 @@ function sessionsEnded(count: number, running: number, removes: string): string 
  * keeps, to end sessions of agents that were already stopped, and to end one
  * a pane had never opened — and every correction was verified only by driving
  * the whole hook. Here the table is addressable on its own, so a case can be
- * pinned without a workspace, a probe and a render.
+ * pinned without a project, a probe and a render.
  */
 export function closeMessageFor(
   closing: CloseWordsTarget | null,
-  /** For a team or workspace close: how many of its agents still hold a
+  /** For a team or project close: how many of its agents still hold a
    * session. The only fact this cannot take from the snapshot, because
    * such a close is about panes it does not name individually. */
   runningAgents: number,
@@ -80,9 +102,12 @@ export function closeMessageFor(
         : closing.kind === "agent"
           ? "\nIts conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the pane, not any work in progress."
           : "\nAt least one conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the panes, not any work in progress.";
-  if (closing.kind === "workspace") {
-    if (closing.count === 0) return "This workspace has no agents." + note;
-    return sessionsEnded(closing.count, runningAgents, "closing") + note;
+  if (closing.kind === "project") {
+    const agents =
+      closing.count === 0
+        ? "This project has no agents."
+        : sessionsEnded(closing.count, runningAgents, "closing");
+    return `${PROJECT_ERASED}\n${agents}${note}`;
   }
   if (closing.kind === "team") {
     if (closing.count === 0) {
@@ -128,7 +153,10 @@ function leftLine(name: string, why: string): string {
 /** The notice the lifecycle leaves when a close's cleanup could not delete a
  * worktree: the folder, and the reason the cleanup was given. */
 export function worktreeNotDeletedNotice(path: string, reason: string): { title: string; body: string } {
-  return { title: "Failed to delete worktree", body: leftLine(path, reason) };
+  const why = reason === "git_worktree_changed"
+    ? "KeepDeck couldn’t verify that this was the same worktree. Check the folder before trying again."
+    : reason;
+  return { title: "Failed to delete worktree", body: leftLine(path, why) };
 }
 
 export function worktreeRecoveryNotice(path: string, partial: boolean): { title: string; body: string } {

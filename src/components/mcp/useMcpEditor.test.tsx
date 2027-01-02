@@ -21,7 +21,7 @@ vi.mock("../../ipc/log", () => ({ log: { warn: vi.fn() } }));
 
 let editor: ReturnType<typeof useMcpEditor>;
 function Harness() {
-  editor = useMcpEditor({ activeWs: null, canClose: true, onClose: vi.fn() });
+  editor = useMcpEditor({ activeProject: null, canClose: true, onClose: vi.fn() });
   return null;
 }
 

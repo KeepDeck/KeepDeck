@@ -1,15 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceInstance } from "../workspaceInstance";
+import { createProjectInstance } from "../projectInstance";
 import { deckReducer, initialDeckState, type DeckState } from "./reducer";
-import { deckState as state, workspace as ws } from "./reducer.testSupport";
-import type { Workspace } from "./workspaces";
+import { deckState as state, project as project } from "./reducer.testSupport";
+import type { Project } from "./projects";
 
 const AT = "2026-07-19T12:00:00.000Z";
-const journalWorkspace = (): Workspace => ({
+const journalProject = (): Project => ({
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "ws-1",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [
     { id: "pane-1", agentType: "codex", team: { roleId: null, teamId: "team-r", role: "lead" }, name: "auth bug", yolo: true },
@@ -23,10 +23,10 @@ const journalWorkspace = (): Workspace => ({
 
 const boundState = (): DeckState =>
   deckReducer(
-    state({ workspaces: [journalWorkspace()], activeId: "ws-1" }),
+    state({ projects: [journalProject()], activeId: "ws-1" }),
     {
       type: "setPaneSession",
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-1",
       session: { id: "s-1", boundAt: AT },
       transcriptPath: "/t/s-1.jsonl",
@@ -56,11 +56,24 @@ describe("deckReducer journal", () => {
         boundAt: AT,
         state: "live",
         paneId: "pane-1",
-        // The root team's name, as any team's.
+        teamId: "team-r",
         team: "ws-1",
       },
     ]);
     expect(bound.journal.tail).toHaveLength(1);
+  });
+
+  it("records the saved start and ignores late reports for an unresolved session", () => {
+    const project = journalProject();
+    const [fixed, unknown] = project.panes;
+    fixed.start = { kind: "fixed", cwd: "/old", branch: "before" };
+    unknown.session = { id: "s-1", boundAt: AT };
+    unknown.start = { kind: "unresolved", original: { agent: unknown.agentType, sessionId: "s-1", cwd: "/original" } };
+    const before = state({ projects: [project], activeId: project.id });
+    const report = { type: "setPaneSession", projectId: project.id, session: { id: "s-1", boundAt: AT }, at: AT } as const;
+    const bound = deckReducer(before, { ...report, paneId: fixed.id });
+    expect(bound.journal.records[project.id][0]).toMatchObject({ cwd: "/old", branch: "before" });
+    expect(deckReducer(bound, { ...report, paneId: unknown.id })).toBe(bound);
   });
 
   it("keeps what the pane's own conversation runs on, and drops a word of another", () => {
@@ -75,12 +88,29 @@ describe("deckReducer journal", () => {
     }
   });
 
+  it("keeps the other agent live when two panes report the same id and model", () => {
+    const both = deckReducer(boundState(), {
+      type: "setPaneSession", projectId: "ws-1", paneId: "pane-2",
+      session: { id: "s-1", boundAt: AT }, at: AT,
+    });
+    const word = { type: "conversationRan", sessionId: "s-1", choice: { id: "alpha" }, at: AT } as const;
+    const first = deckReducer(both, { ...word, paneId: "pane-1" });
+    const second = deckReducer(first, { ...word, paneId: "pane-2" });
+    const closed = deckReducer(second, {
+      type: "closeAgent", projectId: "ws-1", paneId: "pane-2", at: AT, sealTitle: "review",
+    });
+    expect(closed.journal.records["ws-1"]).toMatchObject([
+      { agent: "codex", teamId: "team-r", state: "live", cwd: "/repo", ran: { choice: word.choice } },
+      { agent: "claude", teamId: "team-1", state: "closed", cwd: "/repo/wt", ran: { choice: word.choice }, title: "review" },
+    ]);
+  });
+
   it("uses a worktree pane's own cwd and branch", () => {
     const bound = deckReducer(
-      state({ workspaces: [journalWorkspace()], activeId: "ws-1" }),
+      state({ projects: [journalProject()], activeId: "ws-1" }),
       {
         type: "setPaneSession",
-        wsId: "ws-1",
+        projectId: "ws-1",
         paneId: "pane-2",
         session: { id: "s-2", boundAt: AT },
         at: AT,
@@ -90,8 +120,6 @@ describe("deckReducer journal", () => {
       agent: "claude",
       cwd: "/repo/wt",
       branch: "kd/ws/2",
-      // The team's NAME rides along for the row — never a key a resume
-      // goes by, which is the directory.
       team: "wt",
     });
   });
@@ -99,7 +127,7 @@ describe("deckReducer journal", () => {
   it("seals the previous session on rebind, titled as the action says, and opens the next one", () => {
     const rebound = deckReducer(boundState(), {
       type: "setPaneSession",
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-1",
       session: { id: "s-2", boundAt: AT },
       at: AT,
@@ -126,7 +154,7 @@ describe("deckReducer journal", () => {
   it("seals a journal row when its binding is cleared", () => {
     const cleared = deckReducer(boundState(), {
       type: "setPaneSession",
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-1",
       session: null,
       at: AT,
@@ -140,7 +168,7 @@ describe("deckReducer journal", () => {
   it("seals a bound row on agent close and ignores a never-bound pane", () => {
     const closed = deckReducer(boundState(), {
       type: "closeAgent",
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-1",
       at: AT,
       sealTitle: "auth bug",
@@ -151,40 +179,40 @@ describe("deckReducer journal", () => {
       endedAt: AT,
     });
     const start = state({
-      workspaces: [journalWorkspace()],
+      projects: [journalProject()],
       activeId: "ws-1",
     });
     expect(
       deckReducer(start, {
         type: "closeAgent",
-        wsId: "ws-1",
+        projectId: "ws-1",
         paneId: "pane-2",
         at: AT,
       }).journal,
     ).toBe(start.journal);
   });
 
-  it("prunes a workspace journal on close", () => {
+  it("prunes a project journal on close", () => {
     const closed = deckReducer(boundState(), {
-      type: "closeWorkspace",
+      type: "closeProject",
       id: "ws-1",
       at: AT,
     });
     expect(closed.journal.records).toEqual({});
     expect(closed.journal.tail[closed.journal.tail.length - 1]).toMatchObject({
-      e: "wsDeleted",
-      wsId: "ws-1",
+      e: "projectClosing",
+      projectId: "ws-1",
     });
   });
 
-  it("creates a workspace without touching the journal — a minted id is never one it knows", () => {
+  it("creates a project without touching the journal — a minted id is never one it knows", () => {
     const bound = boundState();
     const created = deckReducer(bound, {
-      type: "createWorkspace",
-      workspace: { ...journalWorkspace(), id: "ws-a1b2c3d4", panes: [] },
+      type: "createProject",
+      project: { ...journalProject(), id: "ws-a1b2c3d4", panes: [] },
       at: AT,
     });
-    expect(created.workspaces.map((ws) => ws.id)).toContain("ws-a1b2c3d4");
+    expect(created.projects.map((project) => project.id)).toContain("ws-a1b2c3d4");
     expect(created.journal).toBe(bound.journal);
   });
 
@@ -193,18 +221,18 @@ describe("deckReducer journal", () => {
     const hydrated = deckReducer(bound, {
       type: "hydrate",
       state: state({
-        workspaces: [journalWorkspace()],
+        projects: [journalProject()],
         activeId: "ws-1",
       }),
     });
     expect(hydrated.journal).toBe(bound.journal);
   });
 
-  it("hydrates records only for live workspaces, pruning a gone one's", () => {
+  it("hydrates records only for live projects, pruning a gone one's", () => {
     const restored = deckReducer(boundState(), {
       type: "hydrate",
       state: state({
-        workspaces: [journalWorkspace()],
+        projects: [journalProject()],
         activeId: "ws-1",
       }),
     });
@@ -224,19 +252,19 @@ describe("deckReducer journal", () => {
     ).toEqual(["past", "s-1"]);
   });
 
-  it("keeps another restored workspace's history when one closes first", () => {
+  it("keeps another restored project's history when one closes first", () => {
     const restored = deckReducer(initialDeckState, {
       type: "hydrate",
       state: state({
-        workspaces: [
-          journalWorkspace(),
-          { ...journalWorkspace(), id: "ws-2", name: "ws-2" },
+        projects: [
+          journalProject(),
+          { ...journalProject(), id: "ws-2", name: "ws-2" },
         ],
         activeId: "ws-1",
       }),
     });
     const closed = deckReducer(restored, {
-      type: "closeWorkspace",
+      type: "closeProject",
       id: "ws-2",
       at: AT,
     });
@@ -267,12 +295,12 @@ describe("deckReducer journal claims on addAgentPane", () => {
   it("claims a live record for a pane that arrives with a session", () => {
     // The pane's directory is its team's: the record is written from the
     // team the pane arrives on.
-    const teamed: Workspace = {
-      ...ws("ws-1", []),
+    const teamed: Project = {
+      ...project("ws-1", []),
       teams: [{ id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt", branch: "kd/x/9" } }],
     };
     const added = deckReducer(
-      state({ workspaces: [teamed], activeId: "ws-1" }),
+      state({ projects: [teamed], activeId: "ws-1" }),
       {
         type: "addAgentPane",
         id: "ws-1",
@@ -294,11 +322,11 @@ describe("deckReducer journal claims on addAgentPane", () => {
     });
   });
 
-  it("preserves frozen metadata when reclaiming a sealed record", () => {
+  it("keeps frozen metadata and records the new team when reclaiming a sealed record", () => {
     const start = state({
-      workspaces: [
+      projects: [
         {
-          ...ws("ws-1", []),
+          ...project("ws-1", []),
           teams: [{ id: "team-1", name: "x", location: { kind: "attached", cwd: "/repo/wt" } }],
         },
       ],
@@ -310,6 +338,8 @@ describe("deckReducer journal claims on addAgentPane", () => {
               agent: "kimi",
               sessionId: "s-res",
               cwd: "/repo/wt",
+              team: "x",
+              teamId: "team-old",
               title: "polish pass",
               transcriptPath: "/t/s-res",
               boundAt: "2026-07-18T00:00:00.000Z",
@@ -333,6 +363,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
     });
     expect(added.journal.records["ws-1"][0]).toMatchObject({
       state: "live",
+      teamId: "team-1",
       title: "polish pass",
       transcriptPath: "/t/s-res",
       boundAt: AT,
@@ -341,7 +372,7 @@ describe("deckReducer journal claims on addAgentPane", () => {
 
   it("leaves the journal untouched for a pane without a session", () => {
     const start = state({
-      workspaces: [ws("ws-1", [])],
+      projects: [project("ws-1", [])],
       activeId: "ws-1",
     });
     const added = deckReducer(start, {

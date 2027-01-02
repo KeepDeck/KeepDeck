@@ -2,13 +2,13 @@
   "id": "keepdeck.files",
   "name": "Files",
   "version": "0.1.0",
-  "minApiVersion": 103,
+  "minApiVersion": 114,
   "category": "deck",
-  "description": "Browse the workspace file tree and preview file contents, scoped to the workspace folder and its worktrees.",
+  "description": "Browse the project file tree and preview file contents, scoped to the project folder and its worktrees.",
   "capabilities": [
     {
       "kind": "fs",
-      "scope": "workspace"
+      "scope": "project"
     },
     {
       "kind": "open"

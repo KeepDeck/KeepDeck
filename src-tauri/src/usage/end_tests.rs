@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::lifecycle::testing::owners_until_idle_but;
-use crate::session_machine::tests::{rig_told, ws, Rig};
+use crate::session_machine::tests::{rig_told, test_project_id, Rig};
 use crate::test_app;
 
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -237,7 +237,7 @@ impl App {
     /// Closed as its dialog would, and carried out as the page does it: the
     /// pane's plan first, then its row, and its process stopped.
     async fn closes(&self, pane: u64) {
-        let close = |consent| Intent::CloseAgent { workspace: ws(), pane: PaneId(pane), consent };
+        let close = |consent| Intent::CloseAgent { project: test_project_id(), pane: PaneId(pane), consent };
         let lifecycle = self.rig.lifecycle();
         let offer = preview(&lifecycle.machine().state().borrow().value, &close(Consent::default()));
         let intent = close(Consent { stops: offer.stops, ..Consent::default() });

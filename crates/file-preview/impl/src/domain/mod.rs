@@ -3,6 +3,7 @@
 pub(crate) mod page;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod pdf;
+pub mod project_access;
 pub mod text;
 
 use keepdeck_fsm::{stay, to, Next};
@@ -133,30 +134,61 @@ pub(crate) fn opened(path: String, bytes: Vec<u8>, size: u64, version: String) -
 }
 
 /// The assignment seen at the gesture can only narrow the native grant.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, TS)]
+#[ts(export, export_to = "filePreview/")]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PreviewTarget {
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub team: Option<String>,
+    #[ts(type = "number")]
     pub assigned_at: u64,
+    /// The directory of a pane whose team has moved on. Absent for project
+    /// folders and for teams, and in requests written before it existed.
+    #[serde(default)]
+    #[ts(optional)]
+    pub start: Option<String>,
 }
 
 impl PreviewTarget {
     fn matches(&self, binding: &Binding) -> bool {
-        self.workspace == binding.workspace
+        self.project == binding.project
             && self.instance == binding.instance
             && self.team == binding.team
             && self.assigned_at == binding.directory.assigned_at
+            && match &self.start {
+                None => !binding.start,
+                Some(cwd) => binding.start && root_name(cwd) == root_name(&binding.directory.cwd),
+            }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, Serialize)]
 pub(crate) struct Binding {
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub team: Option<String>,
     pub directory: LiveDirectory,
+    /// Held by panes alone, not by a project folder or a team.
+    #[serde(default)]
+    pub start: bool,
+}
+
+impl Binding {
+    fn new(
+        project: &keepdeck_lifecycle_api::ProjectId,
+        instance: &str,
+        team: Option<String>,
+        directory: &LiveDirectory,
+    ) -> Self {
+        Self {
+            project: project.0.clone(),
+            instance: instance.to_owned(),
+            team,
+            directory: directory.clone(),
+            start: false,
+        }
+    }
 }
 
 /// Only Darwin's fixed aliases are interchangeable with the names returned
@@ -172,22 +204,26 @@ pub(crate) fn path_name(path: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+fn root_name(cwd: &str) -> std::borrow::Cow<'_, str> {
+    path_name(cwd.trim_end_matches('/'))
+}
+
 // Input paths are absolute and normalized by the descriptor adapter.
-// A workspace and its teams can intentionally share the workspace directory.
+// A project folder and the teams in it intentionally share one directory.
 // A separate worktree, even a nested one, owns its own dependencies.
 pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFailure> {
     let path = path_name(path);
     let mut best = None;
     let mut depth = 0;
-    for (id, ws) in roots.0.iter() {
-        let home = path_name(ws.directory.cwd.trim_end_matches('/'));
-        let teams = ws
+    for (id, project) in roots.0.iter() {
+        let at_folder = |dir: &LiveDirectory| project.folders.values().any(|folder| root_name(&folder.cwd) == root_name(&dir.cwd));
+        let teams = project
             .teams
             .iter()
-            .filter(|(_, dir)| path_name(dir.cwd.trim_end_matches('/')) != home)
+            .filter(|(_, dir)| !at_folder(dir))
             .map(|(team, dir)| (Some(team.0.clone()), dir));
-        for (team, directory) in std::iter::once((None, &ws.directory)).chain(teams) {
-            let root = path_name(directory.cwd.trim_end_matches('/'));
+        for (team, directory) in project.folders.values().map(|folder| (None, folder)).chain(teams) {
+            let root = root_name(&directory.cwd);
             if root.is_empty()
                 || root.len() < depth
                 || !path
@@ -201,11 +237,35 @@ pub(crate) fn select(roots: &LiveRoots, path: &str) -> Result<Binding, PreviewFa
                 continue;
             }
             depth = root.len();
+            best = Some(Binding::new(id, &project.instance, team, directory));
+        }
+    }
+    // A pane's own directory only adds a deeper root. At an equal path the
+    // project folder or team found above decides, a conflict there included.
+    let mut holder = None;
+    for (id, project) in roots.0.iter() {
+        for directory in project.starts.values() {
+            let root = root_name(&directory.cwd);
+            if root.len() < depth
+                || (root.len() == depth && holder.is_none())
+                || !path
+                    .strip_prefix(root.as_ref())
+                    .is_some_and(|tail| tail.starts_with('/'))
+            {
+                continue;
+            }
+            if root.len() == depth {
+                // Two spellings in one project are the same directory.
+                if holder != Some(id) {
+                    best = None;
+                }
+                continue;
+            }
+            depth = root.len();
+            holder = Some(id);
             best = Some(Binding {
-                workspace: id.0.clone(),
-                instance: ws.instance.clone(),
-                team,
-                directory: directory.clone(),
+                start: true,
+                ..Binding::new(id, &project.instance, None, directory)
             });
         }
     }

@@ -1,3 +1,4 @@
+import { teamPreview } from "../../testing/teamPreview";
 import { createCommandRegistry } from "../commands/registry";
 /**
  * The host the core commands are registered against: the mocked IPC they
@@ -6,24 +7,23 @@ import { createCommandRegistry } from "../commands/registry";
  * Every suite must import THIS module before anything else that reaches the
  * mocked IPC. The doubles below register when this module evaluates, and
  * `../coreCommands` — which every suite also wants — pulls the real
- * `ipc/worktree` in if it is imported first.
+ * `ipc/lifecycle` in if it is imported first.
  */
 import { vi } from "vitest";
 import type { AgentInfo } from "../../domain/agents";
 import { type CommandSource } from "../../domain/commands";
 import {
   nextAutoTeamName,
+  normalizePath,
   sameDirectory,
   teamFull,
   teamIdsOf,
   teamNameTaken,
-  updateWorkspace,
   type AgentLifecycle,
-  type TeamLocation,
-  type Workspace,
+  type Project,
 } from "../../domain/deck";
 import { seatOnRoot, testTeamId, type SeatedPane } from "../../domain/deck/teams/testSupport";
-import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type Site, type SuspendResult } from "../../domain/lifecycle";
+import { memberDraft, roleRefused, type AgentDraft, type IntentOutcome, type MemberAsker, type Minted, type OwnerRefusal, type ResumeOutcome, type SuspendResult } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
 import type { PaneActivity } from "../../domain/status";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
@@ -34,7 +34,7 @@ import type { ControlRefusal } from "../../ipc/generated/roles/ControlRefusal";
 import type { Seating } from "../../ipc/generated/roles/Seating";
 import type { SpawnRefusal } from "../../ipc/generated/roles/SpawnRefusal";
 import type { Asker } from "../../ipc/generated/shell/Asker";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import type { CreatePaneRequest, CreateTeamRequest } from "../agentOrchestrator";
 import { fakeMcpLibrary } from "../mcpLibrary.fake";
 import { fakeSkillsLibrary } from "../skillsLibrary.fake";
@@ -44,57 +44,21 @@ import { registerCoreCommands, type CommandDeck, type CoreCommandDeps } from "."
 const GONE: IntentOutcome = { kind: "refused", refusal: { kind: "notFound" } };
 const rejected = (why: OwnerRefusal): IntentOutcome => ({ kind: "refused", refusal: { kind: "rejected", why } });
 
-/** Where the deck draws a team the machine made at `site`: attached to the
- * root or a folder that exists, or a worktree card heading for its place —
- * the one typed, else the workspace's first. */
-function locationAt(ws: Workspace, site: Site): TeamLocation {
-  switch (site.kind) {
-    case "root":
-      return { kind: "attached", cwd: ws.cwd };
-    case "existing":
-      return { kind: "attached", cwd: site.cwd };
-    case "new":
-      return {
-        kind: "provisioning",
-        intent: {
-          repo: ws.cwd,
-          path: site.place?.path ?? `${ws.worktreeBaseDir ?? "/wt"}/kd-${ws.name}-1`,
-          branch: site.place?.branch ?? `kd/${ws.name}/1`,
-          index: 0,
-        },
-      };
-  }
-}
-
 /** The person's call, as it reaches a command: through a plugin it drives
  * — voice — which acts on the person's gesture. */
 export const PERSON: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
-// Repo inspection is per-test switchable; probes report every path free.
-const hoistedRepoMode = vi.hoisted(() => ({
-  isRepo: false,
-  inspect: null as null | (() => Promise<{
-    isRepo: boolean;
-    head: string;
-    branch: string;
-  }>),
-}));
-export const repoMode = hoistedRepoMode;
-vi.mock("../../ipc/worktree", () => ({
-  inspectRepo: () =>
-    hoistedRepoMode.inspect?.() ??
-    Promise.resolve({
-      isRepo: hoistedRepoMode.isRepo,
-      head: "abc",
-      branch: "main",
-    }),
-  probeWorktree: async () => ({
-    exists: false,
-    isWorktree: false,
-    empty: false,
-    branch: null,
-  }),
-}));
+vi.mock("../../ipc/lifecycle", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../ipc/lifecycle")>();
+  const checkTeamShare: typeof actual.checkTeamShare = async (site, shared, confirmation) => {
+    if (site.kind !== "checked") return { kind: "allowed", site };
+    if (site.users.length && (!shared || confirmation !== "test-share")) {
+      return { kind: "required", checked: site.checked, users: site.users, confirmation: "test-share" };
+    }
+    return { kind: "allowed", site: { ...site, share: shared } };
+  };
+  return { ...actual, checkTeamShare };
+});
 
 const hoistedSettingsState = vi.hoisted(() => ({
   current: null as { defaultYolo?: boolean } | null,
@@ -145,46 +109,36 @@ export const AGENTS: AgentInfo[] = [
   },
 ];
 
-/** A workspace as a case writes it — a pane that names no seat on its root
+/** A project as a case writes it — a pane that names no seat on its root
  * team (`seatOnRoot`). */
-export const workspace = ({ panes = [], ...over }: Partial<Omit<Workspace, "panes">> & { panes?: SeatedPane[] }): Workspace =>
-  seatOnRoot({ id: "ws-1", instance: createWorkspaceInstance(), name: "web", cwd: "/repo", worktreeBaseDir: null, ...over, panes });
+export const project = ({ panes = [], ...over }: Partial<Omit<Project, "panes">> & { panes?: SeatedPane[] }): Project =>
+  seatOnRoot({ id: "ws-1", instance: createProjectInstance(), name: "web", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, ...over, panes });
 
-/** Two workspaces, ws-1 active and ws-2 not — what every case about addressing
- * one workspace rather than another needs. Beside `workspace` because three
+/** Two projects, ws-1 active and ws-2 not — what every case about addressing
+ * one project rather than another needs. Beside `project` because three
  * suites had each arranged it inline. */
-export const twoWorkspaces = (): Workspace[] => [
-  workspace({}),
-  workspace({ id: "ws-2", name: "site" }),
+export const twoProjects = (): Project[] => [
+  project({}),
+  project({ id: "ws-2", name: "site" }),
 ];
 
-/** A deck stub: the live workspaces array + recording actions. An edit goes
+/** A deck stub: the live projects array + recording actions. An edit goes
  * through the domain's own transition, as the real action does. */
-function fakeDeck(workspaces: Workspace[]) {
+function fakeDeck(projects: Project[]) {
   const deck = {
-    workspaces,
-    activeId: workspaces[0]?.id ?? "",
+    projects,
+    activeId: projects[0]?.id ?? "",
     viewOf: vi.fn<CommandDeck["viewOf"]>(() => ({})),
-    selectWorkspace: vi.fn<CommandDeck["selectWorkspace"]>(),
+    selectProject: vi.fn<CommandDeck["selectProject"]>(),
     renameTeam: vi.fn<CommandDeck["renameTeam"]>(),
   } satisfies CommandDeck;
   return deck;
 }
 
-/** The workspace edit door over the deck stub: the domain's own transition,
- * as the real door makes it. */
-function editDoor(deck: { workspaces: Workspace[] }) {
-  return vi.fn<CoreCommandDeps["updateWorkspace"]>((ref, patch) => {
-    const result = updateWorkspace(deck.workspaces, ref, patch);
-    if (result.ok) deck.workspaces = result.workspaces;
-    return result;
-  });
-}
-
-export function setup(workspaces: Workspace[]) {
+export function setup(projects: Project[]) {
   const registry = createCommandRegistry();
-  const deck = fakeDeck(workspaces);
-  const updateWorkspace = editDoor(deck);
+  const deck = fakeDeck(projects);
+  const updateProject = vi.fn<CoreCommandDeps["updateProject"]>();
   const requestCloseAgent = vi.fn();
   const close = vi.fn<CoreCommandDeps["close"]>(async () => accepted({}));
   const previewClose = vi.fn<CoreCommandDeps["previewClose"]>(async () => ({ refusal: null, stops: [], folders: [], creations: [], lastOf: null }));
@@ -197,19 +151,19 @@ export function setup(workspaces: Workspace[]) {
   const requestSuspendTeam = vi.fn<CoreCommandDeps["requestSuspendTeam"]>(() => true);
   const resumeTeam = vi.fn<CoreCommandDeps["resumeTeam"]>(async () => []);
   const retryProvisioning = vi.fn(
-    async (_wsId: string, _teamId: string): Promise<IntentOutcome> => ({ kind: "accepted", op: 0, minted: { workspace: null, team: null, panes: [] } }),
+    async (_projectId: string, _teamId: string): Promise<IntentOutcome> => ({ kind: "accepted", op: 0, minted: { project: null, team: null, panes: [] } }),
   );
-  const stopAgent = vi.fn(async (_ws: Pick<Workspace, "id" | "instance">, _paneId: string): Promise<IntentOutcome> => accepted({}));
+  const stopAgent = vi.fn(async (_project: Pick<Project, "id" | "instance">, _paneId: string): Promise<IntentOutcome> => accepted({}));
   const restartAgent = vi.fn<CoreCommandDeps["restartAgent"]>(async () => accepted({}));
-  const suspendAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<SuspendResult> => ({ kind: "suspending" }));
-  const resumeAgent = vi.fn(async (_wsId: string, _paneId: string): Promise<ResumeOutcome> => ({ kind: "resuming" }));
-  const lifetime = (ref: CreatePaneRequest["workspace"]) =>
-    workspaces.find((candidate) => candidate.id === ref.id && candidate.instance === ref.instance);
+  const suspendAgent = vi.fn(async (_projectId: string, _paneId: string): Promise<SuspendResult> => ({ kind: "suspending" }));
+  const resumeAgent = vi.fn(async (_projectId: string, _paneId: string): Promise<ResumeOutcome> => ({ kind: "resuming" }));
+  const lifetime = (ref: CreatePaneRequest["project"]) =>
+    projects.find((candidate) => candidate.id === ref.id && candidate.instance === ref.instance);
   let ops = 0;
   /** What the machine answers for what it made: the next op, and its ids. */
   const accepted = (minted: Partial<Minted>): IntentOutcome => {
     ops += 1;
-    return { kind: "accepted", op: ops, minted: { workspace: null, team: null, panes: [], ...minted } };
+    return { kind: "accepted", op: ops, minted: { project: null, team: null, panes: [], ...minted } };
   };
   /** A new pane's id: twelve digits, as the host draws them, and like those
    * it follows from no pane there is. */
@@ -232,8 +186,8 @@ export function setup(workspaces: Workspace[]) {
   // machine's.
   /** `pane` seated under `role` on team `teamId` of `landing` — the team
    * a new one when `fresh` — as the deck's cap and the catalog allow,
-   * written into `ws`; or the refusal, with nothing written. */
-  const seat = (ws: Workspace, landing: Workspace, teamId: string, fresh: string | null, pane: AgentDraft, role: string, asker: MemberAsker): IntentOutcome => {
+   * written into `project`; or the refusal, with nothing written. */
+  const seat = (project: Project, landing: Project, teamId: string, fresh: string | null, pane: AgentDraft, role: string, asker: MemberAsker): IntentOutcome => {
     if (teamFull(landing, teamId)) return rejected({ kind: "teamFull" });
     const seated = roster.admit(seatsOnTeam(landing, teamId), [role]);
     if (seated.kind === "refused") {
@@ -242,19 +196,19 @@ export function setup(workspaces: Workspace[]) {
     }
     const address = seated.seats[0].address;
     const id = nextPaneId();
-    ws.teams = landing.teams;
+    project.teams = landing.teams;
     // The member as the real door writes it — trimmed and sparse — under
     // the address the catalog seated it with; its landing is the view's,
     // never the pane's row.
     const { role: _asked, session: _none, landing: _view, ...kept } = memberDraft(pane, address, asker);
-    ws.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
+    project.panes.push({ id, ...kept, team: { teamId, role: address, roleId: seated.seats[0].roleId } });
     return accepted({ team: fresh, panes: [id] });
   };
-  const createPane = vi.fn(async ({ workspace: ref, pane, team, role, asker }: CreatePaneRequest): Promise<IntentOutcome> => {
-    const ws = lifetime(ref);
-    if (!ws) return GONE;
-    if (!ws.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
-    return seat(ws, ws, team, null, pane, role, asker);
+  const createPane = vi.fn(async ({ project: ref, pane, team, role, asker }: CreatePaneRequest): Promise<IntentOutcome> => {
+    const project = lifetime(ref);
+    if (!project) return GONE;
+    if (!project.teams?.some((candidate) => candidate.id === team)) return rejected({ kind: "gone", what: "team" });
+    return seat(project, project, team, null, pane, role, asker);
   });
   /**
    * The team door, as a double: a team made at the site it asked for,
@@ -262,15 +216,18 @@ export function setup(workspaces: Workspace[]) {
    * seated as `createPane` seats one — or EMPTY, from the person's door —
    * refused, as the deck refuses it, under a name a team here holds.
    */
-  const createTeam = vi.fn(async ({ workspace: ref, name, site, member }: CreateTeamRequest): Promise<IntentOutcome> => {
-    const ws = lifetime(ref);
-    if (!ws) return GONE;
-    const teamName = name.trim() || nextAutoTeamName(ws);
-    if (teamNameTaken(ws, teamName)) return rejected({ kind: "notTaken", what: "team" });
-    const id = testTeamId(teamIdsOf(workspaces));
-    const landing: Workspace = { ...ws, teams: [...(ws.teams ?? []), { id, name: teamName, location: locationAt(ws, site) }] };
-    if (member) return seat(ws, landing, id, id, member.pane, member.role, member.asker);
-    ws.teams = landing.teams;
+  const createTeam = vi.fn(async ({ project: ref, name, site, member }: CreateTeamRequest): Promise<IntentOutcome> => {
+    const project = lifetime(ref);
+    if (!project) return GONE;
+    const teamName = name.trim() || nextAutoTeamName(project);
+    if (teamNameTaken(project, teamName)) return rejected({ kind: "notTaken", what: "team" });
+    const id = testTeamId(teamIdsOf(projects));
+    if (site.kind !== "checked") throw new Error("team.create needs a checked directory");
+    const landing: Project = {
+      ...project, teams: [...(project.teams ?? []), { id, name: teamName, location: { kind: "attached", cwd: site.checked.cwd } }],
+    };
+    if (member) return seat(project, landing, id, id, member.pane, member.role, member.asker);
+    project.teams = landing.teams;
     return accepted({ team: id });
   });
   /** The spawn judge, as the catalog would answer: by default nothing in
@@ -287,13 +244,21 @@ export function setup(workspaces: Workspace[]) {
   };
   /** The machine's word on who works in a folder: here, the teams the deck
    * draws attached there. */
-  const teamsIn = vi.fn(async (path: string) =>
-    workspaces.flatMap((ws) =>
-      (ws.teams ?? [])
-        .filter((candidate) => candidate.location.kind === "attached" && sameDirectory(candidate.location.cwd, path))
-        .map((candidate) => candidate.id),
-    ),
-  );
+  const previewMcpTeam = vi.fn<CoreCommandDeps["previewMcpTeam"]>(async (project, directory) => {
+    const path = normalizePath(directory);
+    if (!path || path === "root") return { kind: "refused", refusal: { kind: "directoryRequired" } };
+    const folder = project.folders.find((row) => sameDirectory(row.path, path));
+    if (!folder || directory.trim() !== directory) return { kind: "refused", refusal: { kind: "folderUnavailable", path } };
+    const target = { kind: "projectPath" as const, path };
+    const preview = teamPreview(project, folder.id, target, projects.flatMap((row) =>
+      (row.teams ?? []).filter((team) => team.location.kind === "attached" && sameDirectory(team.location.cwd, path))
+        .map(({ id }) => ({ project: row.id, team: id, user: { kind: "team" as const, team: id, path } })),
+    ));
+    return preview.kind === "ready"
+      ? { kind: "ready", cwd: preview.checked.cwd, site: { kind: "checked", checked: preview.checked, users: preview.users, share: false } }
+      : preview;
+  });
+  const mcpWorktrees = vi.fn<CoreCommandDeps["mcpWorktrees"]>(async () => []);
   const openSettings = vi.fn(() => true);
   const openUsage = vi.fn(() => true);
   // A fake library, not the real one over a mocked IPC: the library's own rules
@@ -335,13 +300,14 @@ export function setup(workspaces: Workspace[]) {
     restartAgent,
     suspendAgent,
     resumeAgent,
-    updateWorkspace,
+    updateProject,
     createPane,
     createTeam,
     judgeSpawn,
     judgeControl,
     models,
-    teamsIn,
+    mcpWorktrees,
+    previewMcpTeam,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,
@@ -373,14 +339,15 @@ export function setup(workspaces: Workspace[]) {
     restartAgent,
     suspendAgent,
     resumeAgent,
-    updateWorkspace,
+    updateProject,
     roster,
     createPane,
     createTeam,
     judgeSpawn,
     judgeControl,
     models,
-    teamsIn,
+    mcpWorktrees,
+    previewMcpTeam,
     activateTeam,
     requestDisbandTeam,
     requestSuspendTeam,
@@ -393,8 +360,6 @@ export function setup(workspaces: Workspace[]) {
 }
 
 export function resetCoreCommandTestState() {
-  repoMode.isRepo = false;
-  repoMode.inspect = null;
   settingsState.current = null;
   paneTerminals.sessions.clear();
   paneTerminals.sent.splice(0);

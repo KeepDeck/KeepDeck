@@ -5,7 +5,7 @@
 
 /**
  * `prefix-` and a random token, drawn again while `taken` holds it. Random
- * rather than counted, so nothing a team or a workspace leaves behind — a
+ * rather than counted, so nothing a team or a project leaves behind — a
  * task board, the replies addressed to it, a store kept under its id — can
  * pass to a later one: no counter to release when one goes, or to forget
  * across a restart.
@@ -23,11 +23,11 @@ export function mintTeamId(taken: ReadonlySet<string>): string {
   return mintTokenId("team", taken);
 }
 
-/** Mint a workspace id: `ws-` and a random token, never one the deck holds.
+/** Mint a project id: `project-` and a random token, never one the deck holds.
  * Older decks hold `ws-N`; those stay valid and are never handed out again
  * either, since no counter mints them any more. */
-export function mintWorkspaceId(taken: ReadonlySet<string>): string {
-  return mintTokenId("ws", taken);
+export function mintProjectId(taken: ReadonlySet<string>): string {
+  return mintTokenId("project", taken);
 }
 
 /** Mint a per-pane bridge token — the secret a pane's reporters and MCP
@@ -38,7 +38,7 @@ export function mintBridgeToken(): string {
 }
 
 /** Mint a task uid — the task's own identity, global and permanent
- * (`Task.uid`): a whole UUID, since tasks of every workspace share its
+ * (`Task.uid`): a whole UUID, since tasks of every project share its
  * space and none is ever handed out twice. */
 export function mintTaskUid(): string {
   return crypto.randomUUID();

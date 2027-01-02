@@ -1,8 +1,8 @@
 //! The native application menu.
 //!
 //! Replaces Tauri's default menu so the deck owns its hotkeys: ⌘N creates a
-//! workspace, ⌘T spawns an agent, ⌘W closes the selected one (an empty
-//! workspace: the workspace itself), ⇧⌘W suspends it, ⇧⌘M toggles its
+//! project, ⌘T spawns an agent, ⌘W closes the selected one (an empty
+//! project: the project itself), ⇧⌘W suspends it, ⇧⌘M toggles its
 //! maximize, View → Minimize Agent (no chord) minimizes it, ⇧⌘T opens Tasks,
 //! ⌘J toggles Tools, ⇧⌘J pins or unpins it, and ⌘, opens Settings.
 //! The default menu binds ⌘W to "Close Window", and macOS resolves menu
@@ -23,8 +23,8 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "menu/")]
 pub enum MenuAction {
-    /// File → New Workspace… (⌘N).
-    NewWorkspace,
+    /// File → New Project… (⌘N).
+    NewProject,
     /// File → New Agent… (⌘T).
     NewAgent,
     /// File → Close Agent (⌘W).
@@ -54,7 +54,7 @@ impl MenuAction {
     /// it to the page's generated `MenuAction`, which names every variant, so
     /// an action left out of it fails that test rather than going unheard.
     const ALL: [MenuAction; 10] = [
-        MenuAction::NewWorkspace,
+        MenuAction::NewProject,
         MenuAction::NewAgent,
         MenuAction::CloseAgent,
         MenuAction::SuspendAgent,
@@ -69,7 +69,7 @@ impl MenuAction {
     /// The id its item is built with.
     fn id(self) -> &'static str {
         match self {
-            MenuAction::NewWorkspace => "new-workspace",
+            MenuAction::NewProject => "new-project",
             MenuAction::NewAgent => "new-agent",
             MenuAction::CloseAgent => "close-agent",
             MenuAction::SuspendAgent => "suspend-agent",
@@ -88,7 +88,7 @@ impl MenuAction {
 /// dropping them would break copy/paste inside the webview. No "Close Window"
 /// anywhere: its default ⌘W accelerator would collide with Close Agent.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let new_workspace = MenuItemBuilder::with_id(MenuAction::NewWorkspace.id(), "New Workspace…")
+    let new_project = MenuItemBuilder::with_id(MenuAction::NewProject.id(), "New Project…")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
     let new_agent = MenuItemBuilder::with_id(MenuAction::NewAgent.id(), "New Agent…")
@@ -147,7 +147,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
 
     let file = SubmenuBuilder::new(app, "File")
-        .item(&new_workspace)
+        .item(&new_project)
         .item(&new_agent)
         .separator()
         .item(&suspend_agent)

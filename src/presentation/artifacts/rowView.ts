@@ -53,7 +53,7 @@ export function artifactRowView(
 ): ArtifactRowView {
   const meta = rowMeta(row, now);
   // The FULL ref, not the id: the effect that drops a stale history runs
-  // after paint, and an id alone would draw one workspace's versions
+  // after paint, and an id alone would draw one project's versions
   // under another's artifact of the same name for that frame.
   const history = open !== null && isRow(open, row) ? historyOf(open, now) : null;
   return {

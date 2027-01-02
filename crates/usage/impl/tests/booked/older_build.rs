@@ -178,9 +178,9 @@ async fn what_a_restore_puts_back_is_the_older_builds_own_store() {
 
 /// The journal bound the session to a team.
 fn teams_known(app: &App) {
-    let binding = Binding { agent: "claude".into(), session: "s".into(), workspace_id: "ws".into(), branch: None, at: Some(BOUND), team: Some("statistics".into()) };
+    let binding = Binding { agent: "claude".into(), session: "s".into(), project_id: "ws".into(), branch: None, at: Some(BOUND), team: Some("statistics".into()) };
     let journal = Some(ReadJournal { bindings: vec![binding], foreign: false });
-    app.send(Event::TeamsKnown(Box::new(KnownTeams { deck: DeckRead::Loaded, workspaces: Default::default(), journal })));
+    app.send(Event::TeamsKnown(Box::new(KnownTeams { deck: DeckRead::Loaded, projects: Default::default(), journal })));
 }
 
 async fn is_filled(app: &App) {
@@ -196,7 +196,7 @@ async fn a_copy_is_there_before_old_usage_gets_its_teams() {
     let app = App::start(&path).await;
     app.bound(&session("s"), BOUND).await;
     app.reported("s", AT, vec![call("a", AT, tokens(100.0))]).await;
-    let copy = dir.path().join("usage.sqlite.v5.bak");
+    let copy = dir.path().join("usage.sqlite.v6.bak");
     assert!(!copy.exists());
     teams_known(&app);
     is_filled(&app).await;

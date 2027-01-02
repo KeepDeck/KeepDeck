@@ -181,21 +181,21 @@ impl Base {
         result
     }
 
-    /// Delete the workspace's board — its rows: through the open database,
+    /// Delete the project's board — its rows: through the open database,
     /// under `generation`, the file the asking board follows — a call made
     /// for another file than the one in place does nothing at all; with none
     /// open, under a claim taken for it and let go. Nothing stored is nothing
     /// to delete, and nothing is claimed for it. No file is touched: the
-    /// board files a workspace had before the database stay where they are,
+    /// board files a project had before the database stay where they are,
     /// unread.
-    pub fn delete(&self, workspace: &str, generation: u64) -> Result<Deleted, DeleteFault> {
+    pub fn delete(&self, project: &str, generation: u64) -> Result<Deleted, DeleteFault> {
         if let Ok(lease) = self.lease() {
-            return self.delete_live(&lease, workspace, generation);
+            return self.delete_live(&lease, project, generation);
         }
         let _claiming = lock(&self.0.claiming);
         // Opened while this waited for the claim: through it, then.
         if let Ok(lease) = self.lease() {
-            return self.delete_live(&lease, workspace, generation);
+            return self.delete_live(&lease, project, generation);
         }
         let root = &self.0.root;
         if fs::symlink_metadata(root.join(db::db::DB_FILE)).is_err() {
@@ -205,14 +205,14 @@ impl Base {
         // Opened as the next enable opens it: a schema this build moves
         // forward is moved forward here.
         let mut store = Store::open(root).map_err(DeleteFault::Store)?;
-        let rows = store.drop_workspace(workspace);
+        let rows = store.drop_project(project);
         store.close();
         rows.map_err(DeleteFault::Store)?;
         Ok(Deleted::Cold)
     }
 
-    fn delete_live(&self, lease: &Lease, workspace: &str, generation: u64) -> Result<Deleted, DeleteFault> {
-        let deleted = lease.run(|store| store.at(generation)?.drop_workspace(workspace));
+    fn delete_live(&self, lease: &Lease, project: &str, generation: u64) -> Result<Deleted, DeleteFault> {
+        let deleted = lease.run(|store| store.at(generation)?.drop_project(project));
         match deleted {
             Ok(_) => Ok(Deleted::Live),
             Err(StoreError::Stale { generation }) => Err(DeleteFault::Stale { generation }),
@@ -234,9 +234,9 @@ impl Lease {
         result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
 
-    /// The workspace's board, read under `generation`.
-    pub fn load(&self, workspace: &str, generation: u64) -> StoreResult<Option<StoredBoard>> {
-        self.run(|store| store.at(generation)?.load_workspace(workspace))
+    /// The project's board, read under `generation`.
+    pub fn load(&self, project: &str, generation: u64) -> StoreResult<Option<StoredBoard>> {
+        self.run(|store| store.at(generation)?.load_project(project))
     }
 
     /// `change` written under `generation`, unless what it is for is fenced
@@ -280,12 +280,12 @@ fn publish(inner: &Inner, store: &mut Store) {
 
 /// A writer can release a task or move it to another team. Check the
 /// writers as well as the final assignments, never historical signatures.
-/// Check the workspace last so its deletion takes precedence over a team.
+/// Check the project last so its deletion takes precedence over a team.
 fn admitted(fence: &dyn Fence, change: &ChangeSet, writers: &BTreeSet<String>) -> StoreResult<()> {
     let board = &change.board;
     let assigned = board.tasks.iter().filter_map(|task| task.team_id.as_ref());
-    let teams_live = writers.iter().chain(assigned).all(|team| fence.admits(&board.workspace, Some(team)));
-    if !fence.admits(&board.workspace, None) {
+    let teams_live = writers.iter().chain(assigned).all(|team| fence.admits(&board.project, Some(team)));
+    if !fence.admits(&board.project, None) {
         return Err(StoreError::Forgotten);
     }
     if !teams_live {

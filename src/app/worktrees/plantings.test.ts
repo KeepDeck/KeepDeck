@@ -37,7 +37,7 @@ describe("skillsFor", () => {
 
   it("never hands a later launch what an earlier stage came out short of", async () => {
     // The codex pane that found one skill in .agents/skills: the first stage
-    // saw only the bundled tier, and every later launch in the workspace was
+    // saw only the bundled tier, and every later launch in the project was
     // served that same answer until the user edited a skill.
     const short = { dir: "/staging/ws-1/skills", skills: [{ name: "artifacts", content: "---\ndescription: A\n---\n" }] };
     skills.stageSkills.mockResolvedValueOnce({ view: short, trims: [] });
@@ -46,7 +46,7 @@ describe("skillsFor", () => {
     expect(await plantings.skillsFor(ref("ws-1"))).toEqual(stagedFor("ws-1"));
   });
 
-  it("stages to the durable workspace id, whichever lifetime asks", async () => {
+  it("stages to the durable project id, whichever lifetime asks", async () => {
     await plantings.skillsFor(ref("ws-1", "life-2"));
     // The DISK key is the durable id — that's where the user's library is.
     expect(skills.stageSkills).toHaveBeenLastCalledWith("ws-1", []);
@@ -54,12 +54,12 @@ describe("skillsFor", () => {
 
   it("stages without the rows the codec finds no description in — judged here, not natively", async () => {
     skills.fetchSkills.mockResolvedValue([
-      { scope: "global", wsId: null, name: "fine", content: "---\ndescription: Reviews\n---\n" },
-      { scope: "global", wsId: null, name: "bare", content: "no frontmatter" },
+      { scope: "global", projectId: null, name: "fine", content: "---\ndescription: Reviews\n---\n" },
+      { scope: "global", projectId: null, name: "bare", content: "no frontmatter" },
     ]);
     await plantings.skillsFor(ref("ws-1"));
     expect(skills.stageSkills).toHaveBeenLastCalledWith("ws-1", [
-      { scope: "global", wsId: null, name: "bare" },
+      { scope: "global", projectId: null, name: "bare" },
     ]);
   });
 
@@ -73,7 +73,7 @@ describe("skillsFor", () => {
   });
 
   it("a failed stage costs its own launch alone", async () => {
-    // One transient error used to cost every later pane in the workspace its
+    // One transient error used to cost every later pane in the project its
     // skills until the user happened to edit one (task-568).
     skills.stageSkills.mockRejectedValueOnce(new Error("disk full"));
     expect(await plantings.skillsFor(ref("ws-1"))).toBeNull();
@@ -92,25 +92,25 @@ describe("what staging could not hand out whole", () => {
     deck = [{ id: "ws-1" }];
   });
 
-  it("is said under the workspace lifetime that staged it, and only beside the views", async () => {
+  it("is said under the project lifetime that staged it, and only beside the views", async () => {
     skills.stageSkills.mockResolvedValue({ view: stagedFor("ws-1"), trims: [linkOut] });
     // The spawn is handed the views alone.
     expect(await plantings.skillsFor(ref("ws-1"))).toEqual(stagedFor("ws-1"));
     expect(trims.get()).toEqual([
-      { ...linkOut, workspaceId: "ws-1", workspaceInstance: "ws-1-life-1", workspaceName: "ws-1" },
+      { ...linkOut, projectId: "ws-1", projectInstance: "ws-1-life-1", projectName: "ws-1" },
     ]);
   });
 
-  it("is not said by the stage of a lifetime that is gone, even once a new workspace holds its id", async () => {
+  it("is not said by the stage of a lifetime that is gone, even once a new project holds its id", async () => {
     // Closed while its stage was in flight, and the slot handed to a new
-    // workspace: that one has not staged yet, so nothing stands under it.
+    // project: that one has not staged yet, so nothing stands under it.
     deck = [{ id: "ws-1", instance: "life-2" }];
     skills.stageSkills.mockResolvedValue({ view: stagedFor("ws-1"), trims: [linkOut] });
     await plantings.skillsFor(ref("ws-1", "life-1"));
     expect(trims.get()).toEqual([]);
   });
 
-  it("is replaced by the workspace's next stage — a fixed skill leaves the list", async () => {
+  it("is replaced by the project's next stage — a fixed skill leaves the list", async () => {
     skills.stageSkills.mockResolvedValueOnce({ view: stagedFor("ws-1"), trims: [linkOut] });
     await plantings.skillsFor(ref("ws-1"));
     expect(trims.get()).toHaveLength(1);
@@ -142,7 +142,7 @@ describe("what staging could not hand out whole", () => {
   it("survives a failed stage — a failure says nothing about the library", async () => {
     skills.stageSkills.mockResolvedValueOnce({ view: stagedFor("ws-1"), trims: [linkOut] });
     await plantings.skillsFor(ref("ws-1"));
-    // The same workspace re-staged after the library moved, and failing.
+    // The same project re-staged after the library moved, and failing.
     plantings.invalidateSkills();
     trims.record({ id: "ws-1", instance: "ws-1-life-1", name: "ws-1" }, [linkOut]);
     skills.stageSkills.mockRejectedValueOnce(new Error("disk full"));
@@ -154,7 +154,7 @@ describe("what staging could not hand out whole", () => {
 describe("what an agent's plugin plants in a pane's cwd", () => {
   const request = (cwd: string) => ({
     pluginId: "p",
-    workspaceId: "ws-1",
+    projectId: "ws-1",
     cwd,
     arms: [{ kind: "file" as const, path: ".agent/conf", content: "{}" }],
     skillsDir: null,

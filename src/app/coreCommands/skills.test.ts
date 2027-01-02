@@ -4,8 +4,8 @@ import {
   PERSON,
   resetCoreCommandTestState,
   setup,
-  twoWorkspaces,
-  workspace,
+  twoProjects,
+  project,
 } from "./testSupport";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CommandRegistry, CommandSource } from "../../domain/commands";
@@ -17,11 +17,11 @@ beforeEach(() => {
   resetCoreCommandTestState();
 });
 
-/** An agent calling from its own pane, in `wsId`. */
-const paneIn = (wsId: string): CommandSource => ({
+/** An agent calling from its own pane, in `projectId`. */
+const paneIn = (projectId: string): CommandSource => ({
   kind: "external",
   client: "claude",
-  pane: { id: "p1", workspaceId: wsId, label: "Claude 1" },
+  pane: { id: "p1", projectId, label: "Claude 1" },
 });
 
 const row = (over: Partial<LibrarySkill> = {}): LibrarySkill => ({
@@ -59,7 +59,7 @@ describe("the skills set as MCP tools", () => {
     // go through the registry, and the projection has its own suite that knows
     // nothing about skills. A command whose ArgSpecs the projection cannot express
     // would register fine and be unusable from the door this branch exists to open.
-    const { registry } = setup([workspace({})]);
+    const { registry } = setup([project({})]);
     const tools = await projectSkillTools(registry);
 
     expect([...tools.keys()].sort()).toEqual([
@@ -93,7 +93,7 @@ describe("the skills set as MCP tools", () => {
 
 describe("skills.list", () => {
   it("names each skill and what it is for, in the scope asked for", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
     vi.mocked(skills.list).mockResolvedValue([row()]);
 
     const result = await registry.execute("skills.list", { scope: "global" }, PERSON);
@@ -107,39 +107,39 @@ describe("skills.list", () => {
     expect(skills.list).toHaveBeenCalledWith({ kind: "global" });
   });
 
-  it("gives an agent its OWN workspace, not the one on screen", async () => {
+  it("gives an agent its OWN project, not the one on screen", async () => {
     // ws-1 is active; the caller's pane lives in ws-2. Handing it the active
-    // workspace would let an agent write into a library it cannot see.
-    const { registry, skills } = setup(twoWorkspaces());
+    // project would let an agent write into a library it cannot see.
+    const { registry, skills } = setup(twoProjects());
 
-    await registry.execute("skills.list", { scope: "workspace" }, paneIn("ws-2"));
+    await registry.execute("skills.list", { scope: "project" }, paneIn("ws-2"));
 
-    expect(skills.list).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-2" });
+    expect(skills.list).toHaveBeenCalledWith({ kind: "project", projectId: "ws-2" });
   });
 
-  it("gives a host caller the workspace the user is in", async () => {
-    // Voice, a hotkey or a palette has no pane; "this workspace" can only mean
+  it("gives a host caller the project the user is in", async () => {
+    // Voice, a hotkey or a palette has no pane; "this project" can only mean
     // the active one.
-    const { registry, skills } = setup(twoWorkspaces());
+    const { registry, skills } = setup(twoProjects());
 
-    await registry.execute("skills.list", { scope: "workspace" }, PERSON);
+    await registry.execute("skills.list", { scope: "project" }, PERSON);
 
-    expect(skills.list).toHaveBeenCalledWith({ kind: "workspace", wsId: "ws-1" });
+    expect(skills.list).toHaveBeenCalledWith({ kind: "project", projectId: "ws-1" });
   });
 
   it("refuses a scope that is neither library", async () => {
     // The registry validates the TYPE; only the handler knows the two values.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute("skills.list", { scope: "everywhere" }, PERSON);
 
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.message).toContain('"global" or "workspace"');
+    if (!result.ok) expect(result.error.message).toContain('"global" or "project"');
     expect(skills.list).not.toHaveBeenCalled();
   });
 
   it("refuses a call with no scope at all — the registry's own guard", async () => {
-    const { registry } = setup([workspace({})]);
+    const { registry } = setup([project({})]);
 
     const result = await registry.execute("skills.list", {}, PERSON);
 
@@ -147,26 +147,26 @@ describe("skills.list", () => {
     if (!result.ok) expect(result.error.code).toBe("invalid-args");
   });
 
-  it("refuses a host caller's workspace scope when no workspace is open", async () => {
+  it("refuses a host caller's project scope when no project is open", async () => {
     // `activeId` is a plain string whose "none" is `""`, so a null check was
-    // dead code and the scope silently became `{wsId: ""}` — a library that
+    // dead code and the scope silently became `{projectId: ""}` — a library that
     // exists nowhere, answered with a cheerful empty list.
     const { registry, skills } = setup([]);
 
-    const result = await registry.execute("skills.list", { scope: "workspace" }, PERSON);
+    const result = await registry.execute("skills.list", { scope: "project" }, PERSON);
 
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain('scope "global"');
     expect(skills.list).not.toHaveBeenCalled();
   });
 
-  it("refuses a host caller's workspace scope when the active id names nothing", async () => {
-    // The id can also outlive the workspace it names, which an id-only check
+  it("refuses a host caller's project scope when the active id names nothing", async () => {
+    // The id can also outlive the project it names, which an id-only check
     // would still let through.
-    const { registry, deck, skills } = setup([workspace({ id: "ws-1" })]);
+    const { registry, deck, skills } = setup([project({ id: "ws-1" })]);
     deck.activeId = "ws-gone";
 
-    const result = await registry.execute("skills.list", { scope: "workspace" }, PERSON);
+    const result = await registry.execute("skills.list", { scope: "project" }, PERSON);
 
     expect(result.ok).toBe(false);
     expect(skills.list).not.toHaveBeenCalled();
@@ -175,7 +175,7 @@ describe("skills.list", () => {
 
 describe("skills.read", () => {
   it("answers the name, the description and the body", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
     vi.mocked(skills.read).mockResolvedValue({
       name: "review",
       description: "Reviews a diff",
@@ -205,7 +205,7 @@ describe("skills.read", () => {
     // The handler decides NOTHING about absence: `read` refuses, in the same
     // words every mutation uses, and this door only carries the sentence out.
     // It used to word its own, and the two had already drifted apart.
-    const { registry, skills } = setup(twoWorkspaces());
+    const { registry, skills } = setup(twoProjects());
     // An OBVIOUSLY fake sentence, deliberately. Feeding the fake production's real
     // wording and asserting it back is self-fulfilling: reword `describeScope` and
     // this suite stays green asserting a sentence production no longer emits. What
@@ -214,7 +214,7 @@ describe("skills.read", () => {
 
     const result = await registry.execute(
       "skills.read",
-      { scope: "workspace", name: "missing" },
+      { scope: "project", name: "missing" },
       paneIn("ws-2"),
     );
 
@@ -227,12 +227,12 @@ describe("skills.create", () => {
   it("writes the draft it was given, naming the pane that wrote it", async () => {
     // The library's door refuses a writer the lifecycle has forgotten, under
     // its own lock (integration row B26): the agent's pane must reach it.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.create",
       {
-        scope: "workspace",
+        scope: "project",
         name: "deploy",
         description: "Ships the app",
         body: "Run the script.\n",
@@ -242,20 +242,20 @@ describe("skills.create", () => {
 
     expect(result.ok).toBe(true);
     expect(skills.create).toHaveBeenCalledWith(
-      { kind: "workspace", wsId: "ws-1" },
+      { kind: "project", projectId: "ws-1" },
       {
         name: "deploy",
         description: "Ships the app",
         body: "Run the script.\n",
         extraFrontmatter: [],
       },
-      expect.objectContaining({ workspace: "ws-1", pane: "p1" }),
+      expect.objectContaining({ project: "ws-1", pane: "p1" }),
     );
   });
 
   it("reports the library's refusal verbatim", async () => {
     // Validation belongs to the library; this only has to not swallow it.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
     vi.mocked(skills.create).mockRejectedValueOnce(
       new CommandRefusal('"Deploy It" is not a valid skill name'),
     );
@@ -276,7 +276,7 @@ describe("skills.update", () => {
     // It does NOT read first: the library refuses an update of a skill that is
     // not there, and carries the stored file's other frontmatter over itself —
     // so both doors behave the same and neither can forget the step.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.update",
@@ -299,7 +299,7 @@ describe("skills.update", () => {
   });
 
   it("reports the library's refusal for a skill that is not there", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
     // Fake wording again: the sentence is the library's and pinned in its suite.
     vi.mocked(skills.update).mockRejectedValueOnce(new CommandRefusal("the library said no"));
 
@@ -316,7 +316,7 @@ describe("skills.update", () => {
 
 describe("skills.rename and skills.delete", () => {
   it("renames through the library, reporting the new name", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.rename",
@@ -331,7 +331,7 @@ describe("skills.rename and skills.delete", () => {
   });
 
   it("deletes through the library", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.delete",
@@ -346,7 +346,7 @@ describe("skills.rename and skills.delete", () => {
 
   it("reports a refusal from either, rather than answering done", async () => {
     // The library owns "it has to be there"; these only must not swallow it.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
     vi.mocked(skills.rename).mockRejectedValueOnce(new CommandRefusal('No skill "ghost"'));
     vi.mocked(skills.remove).mockRejectedValueOnce(new CommandRefusal('No skill "ghost"'));
 
@@ -368,10 +368,10 @@ describe("skills.rename and skills.delete", () => {
 
 describe("arguments are read the same way as everywhere else in the set", () => {
   it("trims, like every other core command's string argument", async () => {
-    // `workspace.switch {workspace: "web "}` has always trimmed; this set began
+    // `project.switch {project: "web "}` has always trimmed; this set began
     // with a bare String(), so one MCP surface trimmed some arguments and not
     // others.
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.create",
@@ -390,7 +390,7 @@ describe("arguments are read the same way as everywhere else in the set", () => 
   });
 
   it("refuses a blank required argument instead of passing it down", async () => {
-    const { registry, skills } = setup([workspace({})]);
+    const { registry, skills } = setup([project({})]);
 
     const result = await registry.execute(
       "skills.delete",
@@ -409,7 +409,7 @@ describe("the agent door's bundled negative pin", () => {
     // required arg and list filters); a speculative bundled scope gets
     // the throw that names the legal values — pinned deliberate, not
     // incidental (the agents' bundled surface is the staged briefing).
-    const { registry } = setup([workspace({})]);
+    const { registry } = setup([project({})]);
     const result = await registry.execute(
       "skills.list",
       { scope: "bundled" },
@@ -418,7 +418,7 @@ describe("the agent door's bundled negative pin", () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.message).toMatch(
-        /scope must be "global" or "workspace"/,
+        /scope must be "global" or "project"/,
       );
     }
   });

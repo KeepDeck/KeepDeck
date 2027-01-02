@@ -4,13 +4,16 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value};
 
-/// The version this build writes. A file with it, or a higher one, had the
-/// changes this build brought recorded quietly.
+/// The version this build writes.
 ///
 /// FOR A LATER BUILD: what is new goes into a field beside. `notified` and
 /// `kept` stay lists of ids, for this build drops anything else when it
 /// writes, and keeps no copy of it.
-pub const VERSION: u64 = 4;
+pub const VERSION: u64 = 5;
+
+/// From this version on the measures are those of today. What a later version
+/// changed is how ids are spelt, which wins nothing.
+pub const TODAYS_MEASURES: u64 = 4;
 
 /// From this version on the day ladders count in the reader's days.
 pub const LOCAL_DAYS: u64 = 3;
@@ -37,15 +40,32 @@ impl Filed {
         self.kept.union(&self.notified).cloned().collect()
     }
 
-    /// With the ids of today. An older one's have to be carried over once, by
-    /// its own version: some old ids are also ids of today, of another step.
+    /// With the ids of today. A recalibrated step has to be carried over once,
+    /// by the file's own version: some old ids are also ids of today, of
+    /// another step. A renamed one is no id of today, so it is carried over
+    /// wherever it stands, also where an older build added it to a newer file.
     pub fn carried(self) -> Filed {
-        if self.version >= RECALIBRATED {
-            return self;
-        }
-        let carried = |ids: BTreeSet<String>| ids.into_iter().map(|id| today(&id).map_or(id, str::to_string)).collect();
+        let recalibrate = self.version < RECALIBRATED;
+        let carried = |ids: BTreeSet<String>| {
+            ids.into_iter()
+                .map(|id| {
+                    let id = match recalibrate {
+                        true => today(&id).map_or(id, str::to_string),
+                        false => id,
+                    };
+                    renamed(&id).map_or(id, str::to_string)
+                })
+                .collect()
+        };
         Filed { notified: carried(self.notified), kept: carried(self.kept), ..self }
     }
+}
+
+/// The ladder of workspaces is that of projects.
+const RENAMED: [(&str, &str); 3] = [("workspaces-2", "projects-2"), ("workspaces-5", "projects-5"), ("workspaces-10", "projects-10")];
+
+fn renamed(old: &str) -> Option<&'static str> {
+    RENAMED.iter().find(|(from, _)| *from == old).map(|(_, to)| *to)
 }
 
 /// The step that took the place of an old one; none for one that stayed.
@@ -123,11 +143,22 @@ mod tests {
         assert_eq!(filed(2).won(), ids(&["spendUsd-1", "spendUsd-10", "of-a-newer-build"]));
     }
 
+    /// Of any version: an older build puts the old ids into a newer file.
+    #[test]
+    fn the_awards_of_workspaces_are_those_of_projects_in_both_lists() {
+        for version in [1, 4, VERSION] {
+            let old = Filed { notified: ids(&["workspaces-2", "workspaces-10", "workspaces-3"]), kept: ids(&["workspaces-5", "sessions-1"]), ..filed(version) };
+            let new = old.carried();
+            assert_eq!((new.notified, new.kept), (ids(&["projects-2", "projects-10", "workspaces-3"]), ids(&["projects-5", "sessions-1"])), "{version}");
+        }
+    }
+
     #[test]
     fn every_old_award_is_one_of_today_or_becomes_one_of_its_own_ladder() {
         let known: BTreeSet<String> = LADDERS.iter().flat_map(Ladder::tiers).map(|tier| tier.id()).collect();
         for id in BEFORE {
-            assert!(known.contains(today(id).unwrap_or(id)), "{id} is lost");
+            let carried = Filed { notified: ids(&[id]), ..filed(1) }.carried().notified;
+            assert!(carried.iter().all(|id| known.contains(id)), "{id} is lost");
         }
         let ladder = |id: &'static str| id.split_once('-').map(|(ladder, _)| ladder);
         for (from, to) in MOVED {

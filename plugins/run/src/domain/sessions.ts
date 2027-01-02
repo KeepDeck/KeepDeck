@@ -1,5 +1,5 @@
 import { runEnv, type RunPreset } from "./presets";
-import type { WorkspaceRef } from "@keepdeck/plugin-api";
+import type { ProjectRef } from "@keepdeck/plugin-api";
 
 /**
  * Run sessions — the model behind the Run panel.
@@ -23,16 +23,19 @@ export type RunStatus =
 export interface RunSession {
   /** Manager-minted (`rs-N`), unique across the plugin activation's lifetime. */
   id: string;
-  /** The workspace whose presets launched it — its runs die with it. */
-  workspace: WorkspaceRef;
+  /** The project whose presets launched it — its runs die with it. */
+  project: ProjectRef;
   /** Display name: the preset's, or the command line for ad-hoc runs. */
   name: string;
   /** The preset this run came from; ad-hoc runs have none. */
   presetId?: string;
   /** The command line snapshot at launch. */
   command: string;
-  /** The directory it runs in (a worktree, or the workspace folder). */
+  /** The directory it runs in (a worktree, or the project folder). */
   worktree: string;
+  /** The attachment it was started in. Once the project no longer offers it,
+   * the run cannot be started again from here. */
+  place: string;
   branch?: string;
   /** KEEPDECK_PORT base; absent when allocation failed (the env then simply
    * lacks the variable — no invented default). */
@@ -44,9 +47,9 @@ export interface RunSession {
   terminal: string | null;
 }
 
-export function sameWorkspace(
-  left: WorkspaceRef,
-  right: WorkspaceRef,
+export function sameProject(
+  left: ProjectRef,
+  right: ProjectRef,
 ): boolean {
   return left.id === right.id && left.instance === right.instance;
 }
@@ -68,7 +71,7 @@ export type CommandRow =
   | { preset: RunPreset; session?: RunSession; elsewhere: RunSession[] }
   | { preset?: undefined; session: RunSession; elsewhere: RunSession[] };
 
-/** Fuse the workspace's presets with its live sessions for `currentTarget`.
+/** Fuse the project's presets with its live sessions for `currentTarget`.
  * Every preset gets a row (idle ones too); sessions whose preset is gone trail
  * as orphan rows so a running process never becomes invisible. */
 export function commandRows(
@@ -100,6 +103,7 @@ export function commandRows(
 export function runSpawnOptions(session: {
   command: string;
   worktree: string;
+  place: string;
   branch?: string;
   port?: number;
 }): {
@@ -107,6 +111,7 @@ export function runSpawnOptions(session: {
   args: string[];
   env: [string, string][];
   cwd: string;
+  place: string;
   cols: number;
   rows: number;
 } {
@@ -119,6 +124,7 @@ export function runSpawnOptions(session: {
       port: session.port,
     }),
     cwd: session.worktree,
+    place: session.place,
     cols: 120,
     rows: 30,
   };

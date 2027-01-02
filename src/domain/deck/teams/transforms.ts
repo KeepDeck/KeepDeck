@@ -1,31 +1,31 @@
 /**
- * The team transforms: one workspace list in, the next one out.
+ * The team transforms: one project list in, the next one out.
  *
- * Pure and total like the pane transforms: an unknown workspace or pane
+ * Pure and total like the pane transforms: an unknown project or pane
  * leaves the list untouched, and a change that changes nothing returns the
  * SAME array so nothing re-renders.
  */
-import type { PaneTeam } from "../panes/model";
-import type { Workspace } from "../workspaces";
+import type { Pane, PaneTeam } from "../panes/model";
+import type { Project } from "../projects";
 import type { Team } from "./model";
 
-/** Apply a team-list transform to the workspace with `id`, leaving the rest
- * as-is — the team-side twin of `mapWorkspace`. An emptied list leaves the
- * key off the workspace, so the sparse shape survives every edit. */
-export function mapWorkspaceTeams(
-  workspaces: Workspace[],
+/** Apply a team-list transform to the project with `id`, leaving the rest
+ * as-is — the team-side twin of `mapProject`. An emptied list leaves the
+ * key off the project, so the sparse shape survives every edit. */
+export function mapProjectTeams(
+  projects: Project[],
   id: string,
   transform: (teams: readonly Team[]) => readonly Team[],
-): Workspace[] {
-  return workspaces.map((ws) => {
-    if (ws.id !== id) return ws;
-    const next = transform(ws.teams ?? []);
-    if (next === ws.teams) return ws;
+): Project[] {
+  return projects.map((project) => {
+    if (project.id !== id) return project;
+    const next = transform(project.teams ?? []);
+    if (next === project.teams) return project;
     if (next.length === 0) {
-      const { teams: _none, ...rest } = ws;
+      const { teams: _none, ...rest } = project;
       return rest;
     }
-    return { ...ws, teams: [...next] };
+    return { ...project, teams: [...next] };
   });
 }
 
@@ -35,7 +35,7 @@ export function mapWorkspaceTeams(
  * team.
  *
  * It neither finds nor makes a team. Whether `teamId` names a team the
- * workspace has and whether the team has room are `joinTeam`'s and
+ * project has and whether the team has room are `joinTeam`'s and
  * `settleRoster`'s questions; whether the role is free is the role
  * catalog's, judged by the deck's owner — all asked before this is
  * reached. A membership spoken by NAME does not exist here any more: a name
@@ -43,24 +43,25 @@ export function mapWorkspaceTeams(
  * minted a roster with no directory — and a directory is what an agent
  * runs in.
  *
- * The SAME array for an unknown workspace or pane, and for a write of what
+ * The SAME array for an unknown project or pane, and for a write of what
  * is already there.
  */
 export function setMembership(
-  workspaces: Workspace[],
-  workspaceId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   team: PaneTeam,
-): Workspace[] {
-  const ws = workspaces.find((candidate) => candidate.id === workspaceId);
-  const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-  if (!ws || !pane) return workspaces;
+  start?: Pane["start"],
+): Project[] {
+  const project = projects.find((candidate) => candidate.id === projectId);
+  const pane = project?.panes.find((candidate) => candidate.id === paneId);
+  if (!project || !pane) return projects;
   if (pane.team.teamId === team.teamId && pane.team.role === team.role && pane.team.roleId === team.roleId) {
-    return workspaces;
+    return projects;
   }
-  return workspaces.map((candidate) =>
-    candidate.id !== workspaceId
+  return projects.map((candidate) =>
+    candidate.id !== projectId
       ? candidate
-      : { ...candidate, panes: candidate.panes.map((p) => (p.id === paneId ? { ...p, team } : p)) },
+      : { ...candidate, panes: candidate.panes.map((p) => (p.id === paneId ? { ...p, team, start } : p)) },
   );
 }

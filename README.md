@@ -35,4 +35,4 @@ The app isn't signed yet, so the script clears the macOS quarantine flag for you
 
 <img src="docs/images/task-board.png" width="880" alt="The task board: tasks grouped by status, with one open to show its brief and the comments the agents left on it">
 
-[Git in KeepDeck](docs/git.md) · [Build from source](docs/dev/building.md) · [Agent integrations](docs/agents/README.md) · [Apache-2.0](LICENSE)
+[Git in KeepDeck](docs/git.md) · [From workspaces to projects](docs/projects-migration.md) · [Build from source](docs/dev/building.md) · [Agent integrations](docs/agents/README.md) · [Apache-2.0](LICENSE)

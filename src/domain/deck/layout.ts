@@ -1,9 +1,9 @@
 import { teamFullMessage } from "./placementRefusals";
 import { membersOf } from "./teams/collection";
-import type { Workspace } from "./workspaces";
+import type { Project } from "./projects";
 
 /** Max agents ONE TEAM holds at once — a hard product cap, measured where
- * a pane joins a team. A workspace holds as many teams as it likes. */
+ * a pane joins a team. A project holds as many teams as it likes. */
 export const MAX_PANES = 16;
 
 /** The error thrown when a pane can't join because its team is at
@@ -16,26 +16,26 @@ export const TEAM_FULL_MESSAGE = teamFullMessage(MAX_PANES);
  * the doors that offer a member and the seam that lands one. `except` is a
  * pane already counted that is moving rather than joining. */
 export function teamFull(
-  ws: Pick<Workspace, "panes">,
+  project: Pick<Project, "panes">,
   teamId: string,
   except?: string,
 ): boolean {
-  return !teamTakes(ws, teamId, 1, except);
+  return !teamTakes(project, teamId, 1, except);
 }
 
 /** Whether `teamId` has room for `count` more agents — members landing
  * together counted as one landing. */
 export function teamTakes(
-  ws: Pick<Workspace, "panes">,
+  project: Pick<Project, "panes">,
   teamId: string,
   count: number,
   except?: string,
 ): boolean {
-  return membersOf(ws, teamId).filter((member) => member.id !== except).length + count <= MAX_PANES;
+  return membersOf(project, teamId).filter((member) => member.id !== except).length + count <= MAX_PANES;
 }
 
 /** Why no member can be added to `teamId`, in the words every door says it
  * with — or null when one can. */
-export function memberRefusal(ws: Pick<Workspace, "panes">, teamId: string): string | null {
-  return teamFull(ws, teamId) ? TEAM_FULL_MESSAGE : null;
+export function memberRefusal(project: Pick<Project, "panes">, teamId: string): string | null {
+  return teamFull(project, teamId) ? TEAM_FULL_MESSAGE : null;
 }

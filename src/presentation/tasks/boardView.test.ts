@@ -5,7 +5,7 @@ import { heldAt as shown } from "./published.test-support";
 describe("a board as the page holds it", () => {
   it("is held in the stage that holds one, and in no other", () => {
     const { board } = shown(1, 9);
-    const at = (stage: BoardView["stage"]): BoardView => ({ ws: "ws-1", life: 1, version: 9, stage });
+    const at = (stage: BoardView["stage"]): BoardView => ({ project: "ws-1", life: 1, version: 9, stage });
     expect(heldBoard(at({ kind: "ready", board }))).toBe(board);
     expect(heldBoard(at({ kind: "loading" }))).toBeNull();
     expect(heldBoard(at({ kind: "forgetting" }))).toBeNull();

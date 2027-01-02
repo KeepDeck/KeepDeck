@@ -53,10 +53,10 @@ const refusalShown = (): string | null =>
 let registry: ArtifactsRegistry;
 let host: HTMLDivElement;
 let root: Root;
-let workspaceId: string | null;
+let projectId: string | null;
 
 function Probe() {
-  registry = useArtifactsRegistry(workspaceId, reads);
+  registry = useArtifactsRegistry(projectId, reads);
   return null;
 }
 
@@ -91,7 +91,7 @@ const shown = (): readonly string[] | string =>
     : registry.view.kind;
 
 beforeEach(() => {
-  workspaceId = "ws-1";
+  projectId = "ws-1";
   // The app-wide status is a singleton; a landed enable is the neutral
   // state every case but the contention one starts from.
   artifactsEnableStatus.record({ desired: true, ok: true, detail: null });
@@ -119,23 +119,23 @@ afterEach(() => {
 });
 
 describe("useArtifactsRegistry", () => {
-  it("reads the list through the port it is handed, for the workspace it shows", async () => {
+  it("reads the list through the port it is handed, for the project it shows", async () => {
     // Distinguishable rows: only the port could have produced them, and only
-    // for this workspace — the surface names no transport of its own.
+    // for this project — the surface names no transport of its own.
     listed.mockResolvedValueOnce([row("from-the-port")]);
     mount();
     await settle();
-    expect(listed).toHaveBeenCalledWith({ workspaceId: "ws-1" });
+    expect(listed).toHaveBeenCalledWith({ projectId: "ws-1" });
     expect(shown()).toEqual(["from-the-port"]);
   });
 
-  it("reads a history through the port it is handed, by workspace and slug", async () => {
+  it("reads a history through the port it is handed, by project and slug", async () => {
     history.mockResolvedValueOnce([{ n: 7, at: 7_000, size: 70, message: "from the port" }]);
     mount();
     await settle();
     act(() => registry.toggleVersions("auth-flow"));
     await settle();
-    expect(history).toHaveBeenCalledWith({ workspaceId: "ws-1", slug: "auth-flow" });
+    expect(history).toHaveBeenCalledWith({ projectId: "ws-1", slug: "auth-flow" });
     expect(registry.expanded?.versions).toEqual([
       { n: 7, at: 7_000, size: 70, message: "from the port" },
     ]);
@@ -146,10 +146,10 @@ describe("useArtifactsRegistry", () => {
     expect(shown()).toBe("loading");
     await settle();
     expect(shown()).toEqual(["auth-flow", "deck-layout"]);
-    expect(listed).toHaveBeenCalledWith({ workspaceId: "ws-1" });
+    expect(listed).toHaveBeenCalledWith({ projectId: "ws-1" });
   });
 
-  it("renders a refusal as itself, never as a workspace that published nothing", async () => {
+  it("renders a refusal as itself, never as a project that published nothing", async () => {
     // The store's own sentence — "turn Fleet artifacts on first"
     // — is the only thing that explains an empty screen honestly.
     listed.mockRejectedValueOnce(
@@ -160,7 +160,7 @@ describe("useArtifactsRegistry", () => {
     expect(refusalShown()).toBe(
       "artifact store is off — turn Fleet artifacts on first",
     );
-    // A refusal, NOT an empty workspace — the two are one row apart in
+    // A refusal, NOT an empty project — the two are one row apart in
     // the classification and a world apart on screen.
     expect(shown()).toBe("refusal");
   });
@@ -191,7 +191,7 @@ describe("useArtifactsRegistry", () => {
     expect(resolved).not.toHaveBeenCalled();
     act(() => registry.open("auth-flow"));
     await settle();
-    expect(resolved).toHaveBeenCalledWith({ workspaceId: "ws-1" }, "auth-flow");
+    expect(resolved).toHaveBeenCalledWith({ projectId: "ws-1" }, "auth-flow");
     expect(opened).toHaveBeenCalledWith("http://127.0.0.1:56513/a/tok/auth-flow");
   });
 
@@ -233,7 +233,7 @@ describe("useArtifactsRegistry", () => {
     // looking at. The stamp rides along so the answer belongs to THIS
     // row rather than to whatever wears its id later.
     expect(registry.confirm).toEqual({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       id: "auth-flow",
       title: "The auth-flow",
       generation: "gen-auth-flow",
@@ -257,7 +257,7 @@ describe("useArtifactsRegistry", () => {
     // The generation rides along: the store refuses if the id came to
     // mean something else between the question and the answer.
     expect(removed).toHaveBeenCalledWith({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       slug: "auth-flow",
       expectedGeneration: "gen-auth-flow",
     });
@@ -293,7 +293,7 @@ describe("useArtifactsRegistry", () => {
 
   it("keeps the question standing while its own row is untouched", async () => {
     // The cure must not be a surface that closes itself whenever anything
-    // else in the workspace is published.
+    // else in the project is published.
     mount();
     await settle();
     act(() => registry.requestDelete("auth-flow"));
@@ -303,24 +303,24 @@ describe("useArtifactsRegistry", () => {
     await settle();
 
     expect(registry.confirm).toEqual({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       id: "auth-flow",
       title: "The auth-flow",
       generation: "gen-auth-flow",
     });
   });
 
-  it("refuses an answer given after the workspace moved, without waiting for a re-read", async () => {
-    // `workspace.switch` is an agent command: the workspace under an
+  it("refuses an answer given after the project moved, without waiting for a re-read", async () => {
+    // `project.switch` is an agent command: the project under an
     // open dialog can change between the question and the answer. The
     // effect that notices runs a render later, so the refusal has to be
-    // synchronous — otherwise the press deletes the OTHER workspace's
+    // synchronous — otherwise the press deletes the OTHER project's
     // artifact of the same name.
     mount();
     await settle();
     act(() => registry.requestDelete("auth-flow"));
 
-    workspaceId = "ws-2";
+    projectId = "ws-2";
     act(() => root.render(createElement(Probe)));
     act(() => registry.confirmDelete());
     await settle();
@@ -353,13 +353,13 @@ describe("useArtifactsRegistry", () => {
 
     act(() => registry.toggleVersions("auth-flow"));
     expect(registry.expanded).toEqual({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       id: "auth-flow",
       generation: "gen-auth-flow",
       versions: null,
     });
     await settle();
-    expect(history).toHaveBeenCalledWith({ workspaceId: "ws-1", slug: "auth-flow" });
+    expect(history).toHaveBeenCalledWith({ projectId: "ws-1", slug: "auth-flow" });
     expect(registry.expanded?.versions).toHaveLength(2);
 
     // A second row replaces the first rather than growing the dialog
@@ -373,16 +373,16 @@ describe("useArtifactsRegistry", () => {
     expect(registry.expanded).toBeNull();
   });
 
-  it("does not show one workspace's history under another's artifact", async () => {
-    // Both workspaces have a `draft`. The read is still out when
-    // `workspace.switch` — an agent command — moves the ground.
+  it("does not show one project's history under another's artifact", async () => {
+    // Both projects have a `draft`. The read is still out when
+    // `project.switch` — an agent command — moves the ground.
     const answer = heldHistory();
     listed.mockResolvedValue([row("draft")]);
     mount();
     await settle();
     act(() => registry.toggleVersions("draft"));
 
-    workspaceId = "ws-2";
+    projectId = "ws-2";
     act(() => root.render(createElement(Probe)));
     await settle();
     act(() => answer([{ n: 1, at: 1, size: 1 }]));
@@ -453,15 +453,15 @@ describe("useArtifactsRegistry", () => {
     expect(registry.busyId).toBeNull();
   });
 
-  it("does not let a workspace's late answer paint under another's name", async () => {
+  it("does not let a project's late answer paint under another's name", async () => {
     const answers: Array<(rows: ArtifactMetaRow[]) => void> = [];
     listed.mockImplementation(() => new Promise((res) => answers.push(res)));
     mount();
     // Switch before the first read lands, then answer them in the order
     // they were asked — the stale one first.
-    workspaceId = "ws-2";
+    projectId = "ws-2";
     act(() => root.render(createElement(Probe)));
-    // Rows in hand belong to the workspace that was just left, so the
+    // Rows in hand belong to the project that was just left, so the
     // list is UNKNOWN from the moment of the switch — not stale content
     // under a new name.
     expect(shown()).toBe("loading");
@@ -471,14 +471,14 @@ describe("useArtifactsRegistry", () => {
     expect(shown()).toEqual(["deck-layout"]);
   });
 
-  it("reads no store at all without a workspace, and says which nothing it is", async () => {
-    // Distinct from "nothing published": there is no workspace to have
+  it("reads no store at all without a project, and says which nothing it is", async () => {
+    // Distinct from "nothing published": there is no project to have
     // published into, and the two placeholders say different things.
-    workspaceId = null;
+    projectId = null;
     mount();
     await settle();
     expect(listed).not.toHaveBeenCalled();
-    expect(shown()).toBe("noWorkspace");
+    expect(shown()).toBe("noProject");
     expect(refusalShown()).toBeNull();
   });
 

@@ -486,7 +486,7 @@ async fn connect(
                     return Err(Failure::InvalidRequest);
                 }
                 let access = accounts
-                    .access(recipe.workspace.as_deref(), &recipe.name, url, id, headers)
+                    .access(recipe.project.as_deref(), &recipe.name, url, id, headers)
                     .map_err(|_| Failure::HttpInitialize)?;
                 let client = authorized::Authorized::new(url, access)?;
                 // A normal client shutdown still sends DELETE for a live session.

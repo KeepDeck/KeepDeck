@@ -2,7 +2,7 @@
 name = "keepdeck-file-preview"
 version = "0.1.0"
 edition = "2021"
-description = "Bounded file previews attached to the live workspace that owns the document."
+description = "Bounded file previews attached to the live project that owns the document."
 
 [dependencies]
 base64 = "0.22"

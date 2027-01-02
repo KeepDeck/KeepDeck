@@ -307,7 +307,12 @@
   display: inline-flex;
 }
 
-.run__g-act:hover {
+.run__g-act:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.run__g-act:hover:not(:disabled) {
   background-color: var(--kd-hover);
 }
 

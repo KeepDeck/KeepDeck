@@ -8,13 +8,13 @@
  * reads it synchronously: a frame is in before the deck it is for is shown.
  *
  * - Once the machine took this page's deck (the feed's gate), the frames
- *   of every workspace on the stage are filled in one call of the door —
+ *   of every project on the stage are filled in one call of the door —
  *   and again on each deck change or snapshot, for whatever the deck shows
  *   that is not in yet: a deck written past the writers (a hydrate) is
  *   filled before it is shown, and a fill that failed is asked again.
- *   Switching the workspace on screen is therefore a synchronous read.
+ *   Switching the project on screen is therefore a synchronous read.
  * - A writer of the deck prepares the deck it is about to write: the frames
- *   of every workspace on the stage in it, in one call for those not in
+ *   of every project on the stage in it, in one call for those not in
  *   yet, before the write. A write that asks no frame the deck shown does
  *   not ask — no key of its own, no team renewed — leaves the stage as it
  *   was, and waits for none: what the deck shown lacks, the fill brings.
@@ -28,7 +28,7 @@
  *   stage never shows a hole — but it is not in for a prepare, nor for a
  *   fill: both ask it again, and again while an answer comes below.
  */
-import type { DeckState, Workspace, WorkspaceView } from "../domain/deck";
+import type { DeckState, Project, ProjectView } from "../domain/deck";
 import type { arrangementFrame, FrameFault } from "../ipc/arrangement";
 import type { Framed } from "../ipc/generated/arrangement/Framed";
 import { log } from "../ipc/log";
@@ -65,10 +65,10 @@ export interface StageFrames {
    *  older than its `rev` are stale from now on, and are not in until one
    *  of that state or a newer one is laid. */
   prepare(next: DeckState, renew?: Renew): Promise<Prepared>;
-  /** The frame `ws`'s stage shows in `view`, if it is in; null at the cards
+  /** The frame `project`'s stage shows in `view`, if it is in; null at the cards
    *  level too. */
-  of(ws: Workspace, view: WorkspaceView | undefined): StageFrame | null;
-  /** Whether the frame of every workspace on the stage is in. */
+  of(project: Project, view: ProjectView | undefined): StageFrame | null;
+  /** Whether the frame of every project on the stage is in. */
   filled(): boolean;
   /** Be told of each change of the frames held. */
   subscribe(listener: () => void): () => void;
@@ -261,8 +261,8 @@ export function createStageFrames({ deck, door, feed }: StageFramesDeps): StageF
       const fault = await bring(asks);
       return fault === null ? { kind: "ready" } : { kind: "failed", fault };
     },
-    of(ws, view) {
-      const ask = askOf(ws, view);
+    of(project, view) {
+      const ask = askOf(project, view);
       return ask === null ? null : (cache.get(frameKey(ask))?.shown ?? null);
     },
     filled: () => stageAsks(deck.getSnapshot()).every(({ key }) => cache.has(key)),

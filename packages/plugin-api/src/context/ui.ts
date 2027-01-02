@@ -1,13 +1,13 @@
 import type { ComponentType } from "react";
 import type { Disposable } from "./disposable.ts";
-import type { WorkspaceRef, WorkspaceSnapshot } from "./snapshots.ts";
+import type { ProjectRef, ProjectSnapshot } from "./snapshots.ts";
 
 /**
  * UI contributions. This is the one module of the contract that knows React:
  * a plugin without UI never imports it.
  */
 export interface PluginUi {
-  /** Publish metadata. The host calls create on first display per workspace. */
+  /** Publish metadata. The host calls create on first display per project. */
   registerView(view: ViewContribution): Disposable;
   /** Contribute a RESIDENT overlay: the host keeps it mounted for the whole
    * time the plugin is active, independent of any dock or panel state —
@@ -65,15 +65,29 @@ export interface TerminalViewProps {
   cwd: string;
 }
 
+/** A directory of the project a tab can offer: one of its folders, a team's
+ * directory, or the one a pane stayed in. `id` names this attachment, not the
+ * path: a folder detached and attached again has another. */
+export interface ProjectPlace {
+  readonly id: string;
+  readonly cwd: string;
+  /** The branch of a team's or a pane's directory. */
+  readonly branch?: string;
+}
+
 /** Initial facts are always visible, even when a modal holds input. */
 export interface VisibleView {
   place: "panel" | "window";
   interactive: boolean;
-  workspace: WorkspaceSnapshot;
+  project: ProjectSnapshot;
   selectedPaneId: string | null;
   /** The team open on the stage, or null at the team cards. Older hosts
    * omit this fact. Service access is determined by the host. */
   openTeamId?: string | null;
+  /** The directories this plugin can offer in the project. Given to built-in
+   * plugins that run the user's shell or read project files, and to Git. None stands in
+   * for another: with several, the person chooses. */
+  places?: readonly ProjectPlace[];
 }
 
 export type ViewFacts = VisibleView | { place: "hidden" };
@@ -134,5 +148,5 @@ export interface PaneActionContribution {
   id: string;
   title: string;
   Icon?: ComponentType;
-  run(target: { workspace: WorkspaceRef; paneId: string }): void;
+  run(target: { project: ProjectRef; paneId: string }): void;
 }

@@ -4,16 +4,16 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import { installResizeObserver, pinListViewport } from "@keepdeck/ui-kit/virtualGeometry.test-support";
-import { SEARCH_DELAY_MS, appliedAs, boardRig, boardsShut, createDeckStore, teamedWorkspaces, type DeckStore } from "../../app/testing";
+import { SEARCH_DELAY_MS, appliedAs, boardRig, boardsShut, createDeckStore, teamedProjects, type DeckStore } from "../../app/testing";
 import { heldAt, shownAt } from "../../presentation/tasks/published.test-support";
 import { useDeck } from "../../app/useDeck";
 import { useGoTo } from "../../app/useGoTo";
 import { useModalRouter } from "../../app/useModalRouter";
-import { findWorkspace, openTeamOf } from "../../domain/deck";
-import { deckState, teamedWorkspace } from "../../domain/deck/reducer.testSupport";
+import { findProject, openTeamOf } from "../../domain/deck";
+import { deckState, teamedProject } from "../../domain/deck/reducer.testSupport";
 import { GoToWindow } from "./GoToWindow";
 
-/** The palette over a deck of two workspaces, held by the owner the app
+/** The palette over a deck of two projects, held by the owner the app
  * mounts; the doors write the deck as the stage's writer does. */
 describe("GoToWindow", () => {
   let root: Root;
@@ -25,13 +25,13 @@ describe("GoToWindow", () => {
   const resumeTeam = vi.fn();
   const teamActs = vi.fn<Parameters<typeof useGoTo>[0]["teamActs"]>(() => null);
   let runningTeams: Record<string, string[]>;
-  const activateTeam = (wsId: string, teamId: string) => void store.dispatchAll([{ type: "selectWorkspace", id: wsId }, { type: "openTeam", wsId, teamId }]);
+  const activateTeam = (projectId: string, teamId: string) => void store.dispatchAll([{ type: "selectProject", id: projectId }, { type: "openTeam", projectId, teamId }]);
   function Probe({ blocked }: { blocked: boolean }) {
     const deck = useDeck(store);
     const modal = useModalRouter({ transactionOpen: false });
-    const active = findWorkspace(deck.workspaces, deck.activeId);
+    const active = findProject(deck.projects, deck.activeId);
     const openTeamId = (active && openTeamOf(active, deck.viewOf(deck.activeId))?.id) ?? null;
-    const goTo = useGoTo({ deck, teamActs, requestSuspendTeam, openTeamId, runningTeams, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, pushAlert: vi.fn(), doors: { activateTeam, showPane, resumeTeam, openTask: vi.fn(), selectWorkspace: vi.fn() } });
+    const goTo = useGoTo({ deck, teamActs, requestSuspendTeam, openTeamId, runningTeams, markOf: () => "idle", modal, blocked: blocked || modal.anyDialogOpen, pushAlert: vi.fn(), doors: { activateTeam, showPane, resumeTeam, openTask: vi.fn(), selectProject: vi.fn() } });
     if (modal.tasksOpen) return createElement("output", null, modal.tasksFocus?.taskId);
     return goTo.window && createElement(GoToWindow, { ...goTo.window, tasks, recent: [] });
   }
@@ -60,9 +60,9 @@ describe("GoToWindow", () => {
       "team-1": ["pane-1", "pane-2", "pane-3"], "team-2": ["pane-5"], "team-r": ["pane-7"], "team-s": ["pane-9"],
     };
     store = createDeckStore(deckState({
-      workspaces: [teamedWorkspace("one", ["a-lead"], "api"), teamedWorkspace("two", ["d-lead", "d-impl"], "docs"), teamedWorkspace("three", ["w-lead"], "web")],
+      projects: [teamedProject("one", ["a-lead"], "api"), teamedProject("two", ["d-lead", "d-impl"], "docs"), teamedProject("three", ["w-lead"], "web")],
       activeId: "one",
-      viewByWs: { one: { teamOpen: "api" } },
+      viewByProject: { one: { teamOpen: "api" } },
     }));
     document.body.innerHTML = "<div id='host'></div>";
     root = createRoot(present(document.getElementById("host"), "the host element"));
@@ -73,7 +73,7 @@ describe("GoToWindow", () => {
     restore();
   });
 
-  it("goes back to the team before by ⌘K and Enter, there and back, in whatever workspace it is", () => {
+  it("goes back to the team before by ⌘K and Enter, there and back, in whatever project it is", () => {
     act(() => activateTeam("three", "web"));
     cmdK();
     key("Enter");
@@ -105,10 +105,10 @@ describe("GoToWindow", () => {
     const button = [...document.querySelectorAll("button")].find((item) => (item.querySelector(".palette__name") ?? item).textContent === name);
     present(button, name).click();
   });
-  const board = (rig: ReturnType<typeof boardRig>, workspaces = teamedWorkspaces(), teamOpen?: string) => {
+  const board = (rig: ReturnType<typeof boardRig>, projects = teamedProjects(), teamOpen?: string) => {
     tasks = rig.access;
     rig.publish(shownAt(4, 27));
-    store = createDeckStore(deckState({ workspaces, activeId: "ws-1", viewByWs: teamOpen ? { "ws-1": { teamOpen } } : {} }));
+    store = createDeckStore(deckState({ projects, activeId: "ws-1", viewByProject: teamOpen ? { "ws-1": { teamOpen } } : {} }));
     draw();
     cmdK();
   };
@@ -129,9 +129,9 @@ describe("GoToWindow", () => {
     expect(onScreen()).toBe("two");
   });
 
-  it("uses the running teams across workspaces, keeping hidden teams' tasks and the toggle reachable", () => {
+  it("uses the running teams across projects, keeping hidden teams' tasks and the toggle reachable", () => {
     runningTeams = { "team-1": ["pane-2"], "team-s": ["pane-9"] };
-    const spaces = teamedWorkspaces();
+    const spaces = teamedProjects();
     for (const pane of spaces[0].panes) {
       if (pane.id === "pane-1" || pane.id === "pane-5") pane.idle = { reason: "suspended", at: "2026-07-25T10:00:00.000Z" };
     }
@@ -253,7 +253,7 @@ describe("GoToWindow", () => {
     const { snapshot } = heldAt(4, 27);
     const find = (id: string) => present(snapshot.tasks.find((task) => task.head.id === id), id).head;
     const rig = boardRig({
-      paletteSearch: async (_ws, _text, _teams, range) => {
+      paletteSearch: async (_project, _text, _teams, range) => {
         const head = find(range?.start ? "task-6" : "task-2");
         // An empty delta can leave the published board one version behind.
         return { life: 4, version: 28, rev: 1, answer: {
@@ -274,7 +274,7 @@ describe("GoToWindow", () => {
     expect(active()).toBe(find("task-2").title);
     click("More tasks…");
     await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
-    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: snapshot } }));
+    act(() => rig.publish({ kind: "board", project: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: snapshot } }));
     expect(document.body.textContent).not.toContain("Previous tasks");
     await act(() => new Promise((resolve) => setTimeout(resolve, SEARCH_DELAY_MS + 20)));
     expect(active()).toBeUndefined();
@@ -285,7 +285,7 @@ describe("GoToWindow", () => {
 
   it("restarts without selecting a replacement when the next search reads a different snapshot", async () => {
     const { snapshot } = heldAt(4, 27);
-    const search = vi.fn(async (_ws: string, _text: string, _teams: Record<string, string>, range?: { start: number }) => {
+    const search = vi.fn(async (_project: string, _text: string, _teams: Record<string, string>, range?: { start: number }) => {
       const head = snapshot.tasks[range?.start ? 1 : 0].head;
       return { life: 4, version: range?.start ? 29 : 28, rev: 1, answer: {
         hits: [{ id: head.id, uid: head.uid, number: false, title: [], snippet: null }],
@@ -305,7 +305,7 @@ describe("GoToWindow", () => {
 
   it("keeps the title separate from the destination search and sends only the confirmed assignment", async () => {
     const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
-    board(rig, teamedWorkspaces(), "team-2");
+    board(rig, teamedProjects(), "team-2");
     key("Tab");
     const names = () => [...document.querySelectorAll(".palette__name")].map((item) => item.textContent);
     expect(names().filter((name) => name === "New task…")).toHaveLength(1);
@@ -349,7 +349,7 @@ describe("GoToWindow", () => {
     expect(rig.intents).toEqual([expect.objectContaining({
       kind: "create", task: expect.objectContaining({ teamId: "team-1", assignee: "impl-1" }),
     })]);
-    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 5, version: 1, stage: { kind: "ready", board: heldAt(4, 27).snapshot } }));
+    act(() => rig.publish({ kind: "board", project: "ws-1", life: 5, version: 1, stage: { kind: "ready", board: heldAt(4, 27).snapshot } }));
     key("Enter");
     await act(async () => {});
     expect(rig.intents).toHaveLength(1);
@@ -396,8 +396,8 @@ describe("GoToWindow", () => {
 
   it("creates a project task from the deck even before a team exists", async () => {
     const rig = boardRig({ intent: async () => ({ kind: "not-sent" }) });
-    const [workspace] = teamedWorkspaces();
-    board(rig, [{ ...workspace, teams: [], panes: [] }]);
+    const [project] = teamedProjects();
+    board(rig, [{ ...project, teams: [], panes: [] }]);
     key("Tab");
     click("New task…");
     expect(document.querySelector(".palette__crumb")?.textContent).toBe("No team");
@@ -486,7 +486,7 @@ describe("GoToWindow", () => {
       expect.objectContaining({ kind: "change", id: "task-6", expectedAssignmentV: 0 }),
       { life: 4, uid: task.head.uid, teamId: "team-2" });
     const tasks = snapshot.tasks.map((item) => item === task ? changed : item);
-    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    act(() => rig.publish({ kind: "board", project: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
     expect(document.querySelector(".palette__crumb")?.textContent).toBe(task.head.id);
     expect(document.querySelector("output")).toBeNull();
   });
@@ -504,7 +504,7 @@ describe("GoToWindow", () => {
     const tasks = snapshot.tasks.map((task) => task.head.id === "task-6"
       ? { ...task, head: { ...task.head, teamId: "team-1", assignmentV: task.head.assignmentV + 1 } }
       : task);
-    act(() => rig.publish({ kind: "board", ws: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
+    act(() => rig.publish({ kind: "board", project: "ws-1", life: 4, version: 28, stage: { kind: "ready", board: { ...snapshot, tasks } } }));
     key("Tab");
     key("Enter");
     await act(async () => {});

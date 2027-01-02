@@ -471,7 +471,7 @@ impl Scope {
 
     fn cursor_at(self, confirmed: &Confirmed, team: &str, rev: i64) -> Option<String> {
         let id = confirmed.id.as_deref()?;
-        // A store ID can contain separators (run/workspace/life/write).
+        // A store ID can contain separators (run/project/life/write).
         // Empty components would allow an absolute path in place of an ID.
         if id.split('/').any(str::is_empty) || !(0..=confirmed.store_rev).contains(&rev) {
             return None;

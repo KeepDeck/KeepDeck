@@ -34,7 +34,7 @@ interface MinimizedItemProps {
   stopped?: boolean;
   /** Accessible action label for the whole control, e.g. "Show Claude 1". */
   label: string;
-  /** False while the source workspace is mounted but inactive. */
+  /** False while the source project is mounted but inactive. */
   active: boolean;
   /** Stable focus target when one stand-in is replaced by another. */
   restorePaneId?: string;

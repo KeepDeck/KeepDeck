@@ -63,7 +63,7 @@ export function PlusIcon() {
 }
 
 /** The archive — a box under its lid, where what is put away is kept: the
- * strip's door into the archived workspaces. */
+ * strip's door into the archived projects. */
 export function ArchiveIcon() {
   return (
     <svg {...iconProps}>
@@ -192,18 +192,6 @@ export function StopFillIcon() {
   return (
     <svg {...iconProps} fill="currentColor" strokeWidth={0} width={10} height={10}>
       <rect x="5" y="5" width="14" height="14" rx="1.5" />
-    </svg>
-  );
-}
-
-/** Arrow driving into the next fixed slot — "use the next available one"
- * (Lucide `arrow-right-to-line`, ISC). */
-export function NextIcon() {
-  return (
-    <svg {...iconProps}>
-      <path d="M17 12H3" />
-      <path d="m11 18 6-6-6-6" />
-      <path d="M21 5v14" />
     </svg>
   );
 }

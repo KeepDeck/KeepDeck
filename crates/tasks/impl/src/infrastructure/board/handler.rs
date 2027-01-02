@@ -21,15 +21,15 @@ use crate::domain::machine::{BoardStore, BoardWrite, DropFault, Effect, Event, L
 const STEP_LIMIT: Duration = Duration::from_secs(30);
 
 pub struct Handler {
-    ws: String,
+    project: String,
     store: Arc<dyn BoardStore>,
     replies: PendingReplies,
     commands: PendingCommands,
 }
 
 impl Handler {
-    pub fn new(ws: impl Into<String>, store: Arc<dyn BoardStore>, replies: PendingReplies, commands: PendingCommands) -> Handler {
-        Handler { ws: ws.into(), store, replies, commands }
+    pub fn new(project: impl Into<String>, store: Arc<dyn BoardStore>, replies: PendingReplies, commands: PendingCommands) -> Handler {
+        Handler { project: project.into(), store, replies, commands }
     }
 
     /// `call` on the store, off the machine's task, within `limit` if it has
@@ -42,8 +42,8 @@ impl Handler {
         call: impl FnOnce(&dyn BoardStore, &str) -> T + Send + 'static,
         event: impl FnOnce(Result<T, String>) -> Event + Send + 'static,
     ) {
-        let (store, ws) = (Arc::clone(&self.store), self.ws.clone());
-        events.spawn(async move { Some(event(bounded(limit, move || call(store.as_ref(), &ws)).await)) });
+        let (store, project) = (Arc::clone(&self.store), self.project.clone());
+        events.spawn(async move { Some(event(bounded(limit, move || call(store.as_ref(), &project)).await)) });
     }
 }
 
@@ -75,13 +75,13 @@ impl Effects<Effect, Event> for Handler {
             Effect::Load { generation, attempt } => self.spawn(
                 events,
                 Some(STEP_LIMIT),
-                move |store, ws| store.load(ws, generation),
+                move |store, project| store.load(project, generation),
                 move |read| Event::Loaded { generation, attempt, read: read.unwrap_or_else(no_answer) },
             ),
             Effect::Reread { generation, attempt } => self.spawn(
                 events,
                 Some(STEP_LIMIT),
-                move |store, ws| store.load(ws, generation),
+                move |store, project| store.load(project, generation),
                 move |read| Event::Reread { generation, attempt, read: read.unwrap_or_else(no_answer) },
             ),
             Effect::Write { id, attempt, generation, board, expected_rev, change, writers } => {
@@ -89,7 +89,7 @@ impl Effects<Effect, Event> for Handler {
                 self.spawn(
                     events,
                     Some(STEP_LIMIT),
-                    move |store, ws| store.write(ws, &write),
+                    move |store, project| store.write(project, &write),
                     // No answer is not "not written": it may have landed.
                     move |outcome| {
                         let outcome = outcome.unwrap_or_else(|detail| {
@@ -103,7 +103,7 @@ impl Effects<Effect, Event> for Handler {
             Effect::Drop { generation, attempt } => self.spawn(
                 events,
                 None,
-                move |store, ws| store.delete(ws, generation),
+                move |store, project| store.delete(project, generation),
                 move |result| {
                     let result = result.unwrap_or_else(|detail| {
                         log::warn!("tasks: a board's delete gave no answer: {detail}");

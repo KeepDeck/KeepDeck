@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Project, ProjectView } from "../domain/deck";
 import type { StageFrame } from "../presentation/stage/frameKey";
 import { stageShows } from "../presentation/stage/stageShows";
 import { useRuntimePart } from "./runtimeContext";
@@ -9,13 +9,13 @@ import { shownFrame, type PinnedGesture, type StageGesture } from "./stageGestur
 /** The stage's frames as the app reads them. */
 export interface StageFrameRead {
   /** Whether the stage shows (stageShows): from the moment the deck was
-   *  ready with every workspace on the stage's frame in, for the rest of the
+   *  ready with every project on the stage's frame in, for the rest of the
    *  page's life. */
   shows: boolean;
-  /** The frame `ws`'s open team is laid in, as `view` shows it, if it is
+  /** The frame `project`'s open team is laid in, as `view` shows it, if it is
    *  in — the press's picture while a divider's gesture is pinned there
    *  (`shownFrame`); null at the cards level too. */
-  of(ws: Workspace, view: WorkspaceView | undefined): StageFrame | null;
+  of(project: Project, view: ProjectView | undefined): StageFrame | null;
 }
 
 /** A read of `frames` and `gesture` for useSyncExternalStore: a new one on
@@ -42,7 +42,7 @@ function readerOf(frames: StageFrames, gesture: StageGesture) {
       shows = stageShows(shows, ready, frames.filled());
       const pinned = gesture.getSnapshot();
       if (last === null || last.changes !== changes || last.pinned !== pinned || last.read.shows !== shows) {
-        last = { changes, pinned, read: { shows, of: (ws, view) => shownFrame(frames, gesture, ws, view) } };
+        last = { changes, pinned, read: { shows, of: (project, view) => shownFrame(frames, gesture, project, view) } };
       }
       return last.read;
     },
@@ -52,7 +52,7 @@ function readerOf(frames: StageFrames, gesture: StageGesture) {
 /**
  * The stage's frames, from the runtime's data owner of them and the owner
  * of a divider's gesture: whether the stage shows on the deck `ready` says
- * is loaded or not, and each workspace's frame — read again on each change.
+ * is loaded or not, and each project's frame — read again on each change.
  */
 export function useStageFrame(ready: boolean): StageFrameRead {
   const frames = useRuntimePart("stageFrames");

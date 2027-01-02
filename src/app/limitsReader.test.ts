@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AccountUsage, AgentUsage, LimitsRead } from "@keepdeck/plugin-api";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { createDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
 
@@ -26,8 +26,8 @@ function lane(reads: Record<string, () => Promise<LimitsRead>>, { live = [] as s
   const store = createDeckStore();
   const actions = createDeckActions(store);
   const start = (agentType: string, id: string) =>
-    actions.createWorkspace(
-      seatOnRoot({ id: `ws-${id}`, instance: createWorkspaceInstance(), name: id, cwd: "/repo", worktreeBaseDir: null, panes: [{ id, agentType }] }),
+    actions.createProject(
+      seatOnRoot({ id: `ws-${id}`, instance: createProjectInstance(), name: id, folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null, panes: [{ id, agentType }] }),
     );
   const stop = (id: string) => actions.suspendPanes(`ws-${id}`, [id]);
   live.forEach((agent, index) => start(agent, `live-${index}`));

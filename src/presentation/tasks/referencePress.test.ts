@@ -3,7 +3,7 @@ import type { BoardView, ViewStage } from "./boardView";
 import { heldAt } from "./published.test-support";
 import { referencePress } from "./referencePress";
 
-const at = (stage: ViewStage): BoardView => ({ ws: "ws-1", life: 1, version: 9, stage });
+const at = (stage: ViewStage): BoardView => ({ project: "ws-1", life: 1, version: 9, stage });
 
 describe("a press on a task's number in a terminal", () => {
   const held = at({ kind: "ready", board: heldAt(1, 9).board });
@@ -13,7 +13,7 @@ describe("a press on a task's number in a terminal", () => {
   });
 
   it("says that the board has no such task, and opens nothing", () => {
-    expect(referencePress("task-99", held)).toEqual({ kind: "say", words: "task-99 is not on this workspace's board" });
+    expect(referencePress("task-99", held)).toEqual({ kind: "say", words: "task-99 is not on this project's board" });
   });
 
   it("opens on a board that is not held: whether it has the task is not known, and Tasks says how it stands", () => {

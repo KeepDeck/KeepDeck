@@ -10,7 +10,7 @@ function spawnSpec(overrides: Partial<CommandSpec> = {}): CommandSpec {
     id: "agent.spawn",
     title: "Spawn agent",
     args: [
-      { name: "workspace", type: "string", required: true, description: "ws" },
+      { name: "project", type: "string", required: true, description: "ws" },
       { name: "task", type: "string", description: "prompt" },
     ],
     run: () => ({ paneId: "p1" }),
@@ -55,7 +55,7 @@ describe("createCommandRegistry", () => {
     reg.register(spawnSpec());
     const result = await reg.execute(
       "agent.spawn",
-      { workspace: "web", task: "fix header" },
+      { project: "web", task: "fix header" },
       PERSON,
     );
     expect(result).toEqual({ ok: true, value: { paneId: "p1" } });
@@ -64,7 +64,7 @@ describe("createCommandRegistry", () => {
   it("normalizes a void handler result to null", async () => {
     const reg = createCommandRegistry();
     reg.register(spawnSpec({ run: () => undefined }));
-    const result = await reg.execute("agent.spawn", { workspace: "w" }, PERSON);
+    const result = await reg.execute("agent.spawn", { project: "w" }, PERSON);
     expect(result).toEqual({ ok: true, value: null });
   });
 
@@ -90,14 +90,14 @@ describe("createCommandRegistry", () => {
     reg.register(
       spawnSpec({
         run: () => {
-          throw new CommandRefusal("no such workspace");
+          throw new CommandRefusal("no such project");
         },
       }),
     );
-    const result = await reg.execute("agent.spawn", { workspace: "x" }, PERSON);
+    const result = await reg.execute("agent.spawn", { project: "x" }, PERSON);
     expect(result).toEqual({
       ok: false,
-      error: { code: "failed", message: "no such workspace" },
+      error: { code: "failed", message: "no such project" },
     });
   });
 
@@ -109,7 +109,7 @@ describe("createCommandRegistry", () => {
         plugin: thrown instanceof CommandRefusal ? "example" : undefined,
         run: () => { throw thrown; },
       }));
-      const result = await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+      const result = await reg.execute("agent.spawn", { project: "web" }, PERSON);
       expect(result).toEqual({ ok: false, error: { code: "failed", message: commandFailed } });
     }
   });
@@ -118,7 +118,7 @@ describe("createCommandRegistry", () => {
     let t = 0;
     const reg = createCommandRegistry({ now: () => ++t });
     reg.register(spawnSpec());
-    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+    await reg.execute("agent.spawn", { project: "web" }, PERSON);
     await reg.execute("nope.nope", {}, { kind: "plugin", pluginId: "voice" });
     await reg.execute("agent.spawn", {}, { kind: "plugin", pluginId: "mcp" });
 
@@ -147,9 +147,9 @@ describe("createCommandRegistry", () => {
     reg.register(spawnSpec());
     const seen: JournalEntry[] = [];
     const off = reg.onDidExecute((e) => seen.push(e));
-    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+    await reg.execute("agent.spawn", { project: "web" }, PERSON);
     off();
-    await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+    await reg.execute("agent.spawn", { project: "web" }, PERSON);
     expect(seen).toHaveLength(1);
     expect(seen[0].commandId).toBe("agent.spawn");
   });
@@ -170,7 +170,7 @@ describe("createCommandRegistry", () => {
     // The command's side effects already happened by the time listeners run —
     // an {ok:false} here would invite the caller to re-run a done (possibly
     // destructive) action.
-    const result = await reg.execute("agent.spawn", { workspace: "web" }, PERSON);
+    const result = await reg.execute("agent.spawn", { project: "web" }, PERSON);
     expect(result.ok).toBe(true);
     // One journal entry, outcome "ok" — not a second "error" re-record.
     expect(reg.journal().map((e) => e.outcome)).toEqual(["ok"]);

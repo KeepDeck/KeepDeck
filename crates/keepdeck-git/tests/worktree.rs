@@ -347,29 +347,26 @@ fn roots_from_the_common_git_dir_are_every_live_working_tree() {
 }
 
 #[test]
-fn an_add_that_fails_takes_back_the_branch_it_made_and_never_one_that_was_there() {
-    use std::os::unix::fs::PermissionsExt;
+fn an_incomplete_add_does_not_authorize_deleting_a_branch_at_the_base() {
     let repo_dir = init_repo();
     let base = repo::resolve_commit(&repo_dir, "HEAD").unwrap();
-    let parent = unique_dir("locked-parent");
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o555)).unwrap();
+    let parent = repo_dir.join("not-a-directory");
+    fs::write(&parent, "keep").unwrap();
+    // Git versions differ on whether they create the ref before finding
+    // this invalid parent. Compare with the same failure without the adapter.
+    let target = parent.join("wt");
+    let raw = Command::new("git").current_dir(&repo_dir)
+        .args(["worktree", "add", "--no-track", "-b", "kd/test/raw", "--"])
+        .arg(&target).arg(&base).output().unwrap();
+    assert!(!raw.status.success());
+    assert!(worktree::add(&repo_dir, &target, "kd/test/failed", &base).is_err());
+    assert_eq!(repo::branch_exists(&repo_dir, "kd/test/failed").unwrap(), repo::branch_exists(&repo_dir, "kd/test/raw").unwrap());
 
-    // git makes the branch before it checks the tree out, and leaves it when
-    // the checkout cannot be made.
-    let failed = worktree::add(&repo_dir, &parent.join("wt"), "kd/test/failed", &base);
-    assert!(failed.is_err(), "nothing can be made under a folder that takes no entry");
-    assert!(!repo::branch_exists(&repo_dir, "kd/test/failed").unwrap(), "the branch went with the failed add");
-
-    // A branch that was there before the add is someone's: a failed add
-    // leaves it as it found it.
-    git(&repo_dir, &["branch", "kd/test/theirs"]);
-    assert!(worktree::add(&repo_dir, &parent.join("wt2"), "kd/test/theirs", &base).is_err());
-    assert!(repo::branch_exists(&repo_dir, "kd/test/theirs").unwrap());
-
-    fs::set_permissions(&parent, fs::Permissions::from_mode(0o755)).unwrap();
-    worktree::add(&repo_dir, &parent.join("wt"), "kd/test/failed", &base).expect("the same add goes once it can");
-    fs::remove_dir_all(&parent).ok();
-    fs::remove_dir_all(&repo_dir).ok();
+    git(&repo_dir, &["branch", "kd/test/existing", &base]);
+    assert!(worktree::add(&repo_dir, &repo_dir.join("other"), "kd/test/existing", &base).is_err());
+    assert_eq!(repo::resolve_commit(&repo_dir, "refs/heads/kd/test/existing").unwrap(), base);
+    assert_eq!(fs::read(parent).unwrap(), b"keep");
+    fs::remove_dir_all(&repo_dir).unwrap();
 }
 
 #[test]

@@ -28,7 +28,7 @@ import {
 /** The lead of team-1 — a case about another standing says its own role. */
 const sender: MailSender = {
   paneId: "pane-1",
-  workspaceId: "ws-1",
+  projectId: "ws-1",
   label: "Agent 1",
   role: "lead",
   team: { id: "team-1" },

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { ReviewTask } from "../ipc/reviewNotices";
 import { heldBoard, taskByKey, type BoardView } from "../presentation/tasks/boardView";
@@ -11,13 +11,13 @@ import type { BoardAccess } from "./tasks/useBoardDialog";
 import { useHeldBoard } from "./tasks/useHeldBoard";
 import { useOneSend } from "./tasks/useOneSend";
 
-export interface ReviewTaskAlert extends Pick<ReviewDestination, "selection" | "workspace" | "number"> {
+export interface ReviewTaskAlert extends Pick<ReviewDestination, "selection" | "project" | "number"> {
   result: ReviewTaskResult;
   task?: string;
 }
 
 export interface TaskDoors {
-  workspace: Workspace;
+  project: Project;
   tasks: BoardAccess;
   onOpenTask(focus: TaskFocus): void;
   pushAlert(alert: ReviewTaskAlert): void;
@@ -33,10 +33,10 @@ function linkedHead(view: BoardView | null, uid: string, added?: AddedTask) {
 }
 
 export function useReviewTasks(
-  { workspace, tasks, onOpenTask, pushAlert }: TaskDoors, review: ReviewDestination,
+  { project, tasks, onOpenTask, pushAlert }: TaskDoors, review: ReviewDestination,
   thread: string, linked: readonly string[], deny: (value: true) => void,
 ) {
-  const board = useHeldBoard(tasks.feed, workspace.id);
+  const board = useHeldBoard(tasks.feed, project.id);
   const [added, setAdded] = useState<Map<string, AddedTask>>(() => new Map());
   const [key, setKey] = useState("");
   const [retry, setRetry] = useState<{ uid: string; life: number } | null>(null);
@@ -57,14 +57,14 @@ export function useReviewTasks(
     const pending = [...added.values()].filter(item => !item.available);
     if (!pending.length) return;
     return tasks.feed.listen(event => {
-      if (event.ws !== workspace.id || (event.kind !== "board" && event.kind !== "delta") || !review.current()) return;
-      const fresh = tasks.feed.view(workspace.id);
+      if (event.project !== project.id || (event.kind !== "board" && event.kind !== "delta") || !review.current()) return;
+      const fresh = tasks.feed.view(project.id);
       if (!fresh) return;
       for (const item of pending) {
         const { uid, task, life } = item;
         if (fresh.life !== life || linkedHead(fresh, uid)?.id !== task) continue;
-        void tasks.doors.task(workspace.id, task, { kind: "details" }).then(row => {
-          if (!here.current || !review.current() || tasks.feed.view(workspace.id) !== fresh
+        void tasks.doors.task(project.id, task, { kind: "details" }).then(row => {
+          if (!here.current || !review.current() || tasks.feed.view(project.id) !== fresh
             || row.life !== life || row.version < fresh.version || row.answer.kind !== "details"
             || row.answer.task.uid !== uid || row.answer.task.id !== task) return;
           setAdded(previous => previous.get(uid) === item
@@ -72,11 +72,11 @@ export function useReviewTasks(
         }, () => { /* Keep the link withheld until another board update. */ });
       }
     });
-  }, [added, review, tasks, workspace.id]);
+  }, [added, review, tasks, project.id]);
 
   const current = () => here.current && review.current();
   const uids = [...new Set([...linked, ...added.keys()])];
-  const view = tasks.feed.view(workspace.id);
+  const view = tasks.feed.view(project.id);
   const life = view?.life;
   const found = board && taskByKey(board, key.trim())?.head;
   const candidate = retry && (retry.uid !== found?.uid || retry.life !== life) ? null : found;
@@ -85,8 +85,8 @@ export function useReviewTasks(
   // Once Tasks has received the intent, closing the dialog cannot cancel it.
   // Keep the result visible without disclosing task data after revocation.
   function notify(result: ReviewTaskResult, task?: string) {
-    const { selection, number, workspace: { id, instance } } = review;
-    const origin = { selection, number, workspace: { id, instance } };
+    const { selection, number, project: { id, instance } } = review;
+    const origin = { selection, number, project: { id, instance } };
     pushAlert(review.current() && result !== "revoked" ? { ...origin, result, task } : { ...origin, result: "revoked" });
   }
 
@@ -124,8 +124,8 @@ export function useReviewTasks(
     available: !!board,
     linked: uids.map(uid => linkedHead(view, uid, added.get(uid))),
     open(uid: string) {
-      const now = linkedHead(tasks.feed.view(workspace.id), uid, added.get(uid));
-      if (current() && now) onOpenTask({ workspaceId: workspace.id, taskId: now.id, expanded: true });
+      const now = linkedHead(tasks.feed.view(project.id), uid, added.get(uid));
+      if (current() && now) onOpenTask({ projectId: project.id, taskId: now.id, expanded: true });
     },
     sending, issue, title, setTitle, key,
     setKey(value: string) {
@@ -144,7 +144,7 @@ export function useReviewTasks(
       if (!current()) return;
       if (!page) return deny(true);
       const uid = mintTaskUid();
-      const answer = await personIntent(tasks, workspace,
+      const answer = await personIntent(tasks, project,
         { kind: "create", task: { title: name }, uid }, { life, uid: null });
       if (answer.kind !== "applied") {
         return createIssue(answer.kind === "unanswered" ? "uncertain" : "create");

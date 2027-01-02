@@ -1,18 +1,18 @@
-import type { ResumeBlock, SessionPickRow } from "../domain/agents";
-import { baseName, sessionClaimant, type Pane, type Workspace } from "../domain/deck";
+import type { SessionPickRow } from "../domain/agents";
+import { baseName, sessionClaimant, type Pane, type Project } from "../domain/deck";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import { rowKeyOf } from "../domain/journal/sessionRow";
 import { formatAge } from "./format";
-import { resumeBlockReason } from "./sessionResumeView";
+import { resumeBlockReason, type ResumeBlock } from "./sessionResumeView";
 
 /** How sessions ran, for the YOLO toggle to start from: a lookup over the
- * journals of every workspace, built once for as many sessions as are asked.
+ * journals of every project, built once for as many sessions as are asked.
  *
  * A session is one conversation in one store, whichever of the clients
- * reading that store ran it (`storeId`). The `home` workspace's record
+ * reading that store ran it (`storeId`). The `home` project's record
  * answers first. Without one the others must agree: the toggle starts on
  * only when every record of the session ran in YOLO, so no order of
- * workspaces turns it on. Undefined when no journal has a record of it. On
+ * projects turns it on. Undefined when no journal has a record of it. On
  * a record, an absent `yolo` means it ran without. */
 export function recordedYolo(
   journal: JournalRecords,
@@ -22,8 +22,8 @@ export function recordedYolo(
   const keyOf = ({ agent, sessionId }: Pick<SessionHandle, "agent" | "sessionId">) =>
     rowKeyOf({ agent: storeId(agent), sessionId });
   const ran = new Map<string, boolean>();
-  for (const [wsId, records] of Object.entries(journal)) {
-    if (wsId === home) continue;
+  for (const [projectId, records] of Object.entries(journal)) {
+    if (projectId === home) continue;
     for (const record of records) {
       const key = keyOf(record);
       ran.set(key, record.yolo === true && ran.get(key) !== false);
@@ -38,7 +38,7 @@ export function recordedYolo(
  * changed mode after the launch the journal recorded; any other as the
  * journals remember it ([`recordedYolo`]). */
 export function sessionYolo(
-  deck: { workspaces: readonly Workspace[]; journal: JournalRecords },
+  deck: { projects: readonly Project[]; journal: JournalRecords },
   home: string,
   storeId: (agent: string) => string,
   runsYolo: (pane: Pane) => boolean,
@@ -47,7 +47,7 @@ export function sessionYolo(
   return (session) => {
     // Held or not is all that is asked: whether the pane reads as stopped
     // has no say, so no blocked folder is looked up.
-    const holder = sessionClaimant(deck.workspaces, session, () => false, storeId);
+    const holder = sessionClaimant(deck.projects, session, () => false, storeId);
     return holder ? runsYolo(holder.pane) : recorded(session);
   };
 }
@@ -117,7 +117,10 @@ export function sessionPickItems(
 ): SessionPickItem[] {
   const items: SessionPickItem[] = rows.map((row, index) => {
     const block = facts.blockOf ? facts.blockOf(row) : null;
-    const reason = resumeBlockReason(block);
+    const active = facts.pickedId === row.handle.sessionId;
+    // Nothing is said against a row until the check has answered.
+    const checking = block === "checking";
+    const reason = checking ? (active ? "checking…" : null) : resumeBlockReason(block);
     const where = baseName(row.handle.cwd) || "no directory";
     return {
       kind: "session",
@@ -125,8 +128,8 @@ export function sessionPickItems(
       row,
       name: row.handle.title ?? row.handle.sessionId,
       meta: `${where} · ${formatAge(row.mtime, facts.now)}${reason === null ? "" : ` · ${reason}`}`,
-      active: facts.pickedId === row.handle.sessionId,
-      blocked: block !== null,
+      active,
+      blocked: block !== null && !checking,
       busy: block === "busy-outside",
       seam: index < rows.length - 1 || facts.loadingMore,
     };

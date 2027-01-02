@@ -17,20 +17,21 @@ import {
   ARTIFACT_ROW_ESTIMATE_PX,
   artifactRowKey,
   placeholderView,
+  SEARCH_PLACEHOLDER,
   type PlaceholderView,
 } from "../../presentation/artifacts/view";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { RemoveButton } from "../../ui/RemoveButton";
 
 interface ArtifactsDialogProps {
-  /** The workspace whose artifacts these are; `null` when no workspace is
-   * open — the store is workspace-scoped, so there is nothing to list. */
-  activeWs: { id: string; name: string } | null;
+  /** The project whose artifacts these are; `null` when no project is
+   * open — the store is project-scoped, so there is nothing to list. */
+  activeProject: { id: string; name: string } | null;
   /** The store as this surface may read it — bound once at the composition
    * root and handed down as the same object. */
   reads: ArtifactsRegistryReadPort;
   /** To a task that holds one of them, this window gone. */
-  onOpenTask(workspaceId: string, taskId: string): void;
+  onOpenTask(projectId: string, taskId: string): void;
   onClose(): void;
   /** False while a transaction is stacked over this dialog: `onClose`
    * refuses then, so Escape must not be claimed either. */
@@ -50,15 +51,15 @@ interface ArtifactsDialogProps {
  * belongs to `useArtifactsRegistry`.
  */
 export function ArtifactsDialog({
-  activeWs,
+  activeProject,
   reads,
   onOpenTask,
   onClose,
   canClose = true,
 }: ArtifactsDialogProps) {
-  const registry = useArtifactsRegistry(activeWs?.id ?? null, reads);
+  const registry = useArtifactsRegistry(activeProject?.id ?? null, reads);
   const { view, busyId, confirm, expanded, query } = registry;
-  const board = useHeldBoard(useRuntimePart("tasks").feed, activeWs?.id ?? null);
+  const board = useHeldBoard(useRuntimePart("tasks").feed, activeProject?.id ?? null);
   /** The rows whose every task is shown. */
   const [allTasksOf, setAllTasksOf] = useState<ReadonlySet<string>>(new Set());
   // Escape belongs to the confirm while one is stacked over this dialog:
@@ -72,7 +73,7 @@ export function ArtifactsDialog({
   const now = useWallClock(
     view.kind === "rows" ? (view.rows[0]?.updatedAt ?? 0) : 0,
   );
-  // A workspace's artifacts have no ceiling — an agent publishes as many
+  // A project's artifacts have no ceiling — an agent publishes as many
   // as the work needs, and nothing prunes them — so the list is windowed
   // like the sessions browser's, on the app's one list (below). Measured,
   // not assumed: an item is a row plus, when it is the open one, its whole
@@ -103,7 +104,7 @@ export function ArtifactsDialog({
           <input
             className="artifacts__search"
             value={query}
-            placeholder="Search this workspace — titles and ids"
+            placeholder={SEARCH_PLACEHOLDER}
             aria-label="Search artifacts"
             onChange={(e) => registry.search(e.target.value)}
           />
@@ -183,10 +184,10 @@ export function ArtifactsDialog({
                     <RemoveButton label={item.deleteLabel} onClick={() => registry.requestDelete(row.id)} />
                   </div>
                 </div>
-                {holders !== null && activeWs !== null && (
+                {holders !== null && activeProject !== null && (
                   <div className="artifacts__tasks" role="group" aria-label={holders.label}>
                     {holders.tasks.map((task) => (
-                      <button key={task.id} type="button" className="kd-tag kd-tag--outline artifacts__task" title={task.title} aria-label={task.label} onClick={() => onOpenTask(activeWs.id, task.id)}>
+                      <button key={task.id} type="button" className="kd-tag kd-tag--outline artifacts__task" title={task.title} aria-label={task.label} onClick={() => onOpenTask(activeProject.id, task.id)}>
                         <StatusRing {...task.ring} />
                         {task.id}
                       </button>
@@ -253,7 +254,7 @@ export function ArtifactsDialog({
 }
 
 /** The body's one seat for the text states — loading, empty, no match,
- * no workspace, a store's refusal — drawn from their view. */
+ * no project, a store's refusal — drawn from their view. */
 function Placeholder({ view }: { view: PlaceholderView }) {
   return (
     <div className="artifacts__placeholder">

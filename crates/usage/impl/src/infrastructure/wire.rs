@@ -408,7 +408,7 @@ mod tests {
     fn a_report_reads_as_the_page_writes_it() {
         let report: CallReport = serde_json::from_str(
             r#"{"agent":"claude","named":null,"held":"s","at":11,
-                "place":{"workspaceId":"ws-1","workspaceName":"Deck","workspaceCwd":"/r",
+                "place":{"projectId":"ws-1","projectName":"Deck","projectCwd":"/r",
                          "paneId":"p","paneName":"n","worktree":{"path":"/w","branch":"b","repo":"/r"},
                          "team":{"kind":"member","id":"team-1","name":"statistics","role":"lead"}},
                 "calls":[{"id":"msg_1","at":9,"provider":"anthropic","model":"claude-opus-5-5","mode":"fast",
@@ -427,7 +427,7 @@ mod tests {
     fn what_cannot_be_read_costs_nothing_else_of_the_message() {
         let call = |id: &str, at: Value| serde_json::json!({ "id": id, "at": at, "provider": "p", "model": "m", "tokens": { "input": 1, "output": 1 } });
         let report = |pane: &str, calls: Vec<Value>| {
-            let place = serde_json::json!({ "workspaceId": "w", "workspaceName": "w", "workspaceCwd": "/w", "paneId": pane, "paneName": pane });
+            let place = serde_json::json!({ "projectId": "w", "projectName": "w", "projectCwd": "/w", "paneId": pane, "paneName": pane });
             serde_json::json!({ "agent": "claude", "named": null, "held": "s", "place": place, "at": 1, "calls": calls })
         };
         let good = |id: &str| call(id, 1.into());

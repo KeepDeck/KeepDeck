@@ -63,7 +63,7 @@ describe("claude's list of models", () => {
     ["a row without a name", answer("models", [OPUS, { value: "secret" }])],
   ])("rejects over %s, without a word of it", async (_what, stdout) => {
     const list = claudeModels({ services: { exec: { read: async () => ({ ok: true, stdout }) } } });
-    await expect(list({ workspace: { id: "ws", instance: "ws-1" }, cwd: "/repo" })).rejects.toThrow(
+    await expect(list({ project: { id: "ws", instance: "ws-1" }, cwd: "/repo" })).rejects.toThrow(
       /^claude gave no list of its models that can be read$/,
     );
   });
@@ -71,7 +71,7 @@ describe("claude's list of models", () => {
   it("is asked of one run in the folder, and counts though the run failed", async () => {
     const read = vi.fn(async (_request: PluginExecReadRequest) => ({ ok: false, stdout: answer("models", [OPUS]) }));
     const { models } = await claudeModels({ services: { exec: { read } } })({
-      workspace: { id: "ws", instance: "ws-1" },
+      project: { id: "ws", instance: "ws-1" },
       cwd: "/repo",
     });
     expect(models.map(({ id }) => id)).toEqual(["opus"]);

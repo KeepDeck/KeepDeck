@@ -1,5 +1,5 @@
 /**
- * A per-workspace library as UI STATE: the stored list, the last failure in
+ * A per-project library as UI STATE: the stored list, the last failure in
  * words, and a reload after each write. The library itself — validating a
  * draft, composing its file, persisting it, telling the spawn path — belongs
  * to the library's owner (`skillsLibrary`, `mcpLibrary`), reached through the

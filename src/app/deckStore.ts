@@ -6,7 +6,8 @@ import {
   type TitleAgent,
 } from "../domain/deck";
 import { deckTransition } from "../presentation/stage/selection";
-import type { StartWorkspace } from "../ipc/generated/lifecycle/StartWorkspace";
+import { sameFact, teamSourceOf } from "./lifecycle/startFacts";
+import type { StartProject } from "../ipc/generated/lifecycle/StartProject";
 
 export interface DeckStore {
   getSnapshot(): DeckState;
@@ -15,16 +16,19 @@ export interface DeckStore {
    * wrote — the lifecycle holds a change durable once a save reaches it. */
   revision(): number;
   /** One identity per live root, independent of how often facts are sent. */
-  workspaceRoots(): ReadonlyMap<string, StartWorkspace>;
+  projectRoots(): ReadonlyMap<string, StartProject>;
+  /** Lifecycle also checks the folders of archived projects. */
+  lifecycleRoots(): ReadonlyMap<string, StartProject>;
   subscribe(listener: () => void): () => void;
   /** Apply one domain transition synchronously and return its resulting state. */
   dispatch(action: DeckAction): DeckState;
-  /** Apply `actions` in order as one change, and return its resulting state:
+  /** Apply `actions` in order as one change, and return the resulting state
+   * and the revision at which the batch landed:
    * the deck they make lands at one revision and listeners hear of it once,
    * so none sees a deck between them. The deck's one queue of writes lands a
    * step so — the frames it prepared are the last deck's, not those of the
    * decks on the way. */
-  dispatchAll(actions: readonly DeckAction[]): DeckState;
+  dispatchAll(actions: readonly DeckAction[]): { state: DeckState; revision: number };
   /** What naming a pane needs from the agent catalog, read now — the deck's
    * actions title a sealed journal record with it, as the header showed. */
   titleAgents(): readonly TitleAgent[];
@@ -54,53 +58,80 @@ export function createDeckStore(
 ): DeckStore {
   let state = initialState;
   let revision = initialRevision;
-  let roots = new Map<string, StartWorkspace>();
+  let roots = new Map<string, StartProject>();
+  let allRoots = new Map<string, StartProject>();
   function trackRoots(deck: DeckState): void {
-    const next = new Map<string, StartWorkspace>();
-    for (const [index, ws] of deck.workspaces.entries()) {
-      if (ws.archived) continue;
-      const old = roots.get(ws.id);
-      const same = old?.instance === ws.instance && old.cwd === ws.cwd;
-      const previous = state.workspaces[index];
-      if (same && previous?.id === ws.id && previous.teams === ws.teams) {
-        next.set(ws.id, old);
+    const next = new Map<string, StartProject>();
+    const archived = new Map<string, StartProject>();
+    for (const [index, project] of deck.projects.entries()) {
+      const old = allRoots.get(project.id);
+      const known = old?.instance === project.instance ? old : undefined;
+      const same = known !== undefined && Boolean(known.archived) === Boolean(project.archived);
+      const assignedAt = same ? known.assignedAt : revision;
+      const previous = state.projects[index];
+      const unmoved = previous?.id === project.id && previous.folders === project.folders;
+      // A folder keeps its own stamp while the project is put away and back.
+      const folders = known && unmoved ? known.folders : Object.fromEntries(project.folders.map(({ id, path }) => {
+        const prior = known?.folders[id];
+        return [id, prior?.cwd === path ? prior : { cwd: path, assignedAt: revision }];
+      }));
+      if (project.archived) {
+        archived.set(project.id, same && unmoved ? known : {
+          instance: project.instance, archived: true, assignedAt, folders, teams: {},
+        });
         continue;
       }
-      const attached = new Map<string, StartWorkspace["teams"][string]>();
-      for (const { id, location } of teamsOf(ws)) {
-        if (location.kind !== "attached") continue;
-        const prior = same ? old.teams[id] : undefined;
-        attached.set(id, prior?.cwd === location.cwd ? prior : { cwd: location.cwd, assignedAt: revision });
+      if (same && unmoved && previous.teams === project.teams) {
+        next.set(project.id, known);
+        continue;
       }
-      next.set(ws.id, { instance: ws.instance, cwd: ws.cwd, assignedAt: same ? old.assignedAt : revision, teams: Object.fromEntries(attached) });
+      const attached = new Map<string, StartProject["teams"][string]>();
+      for (const team of teamsOf(project)) {
+        const { id, location } = team;
+        if (location.kind !== "attached") continue;
+        const prior = same ? known.teams[id] : undefined;
+        const source = teamSourceOf(team);
+        attached.set(id, prior?.cwd === location.cwd && sameFact(prior.source, source) ? prior : {
+          cwd: location.cwd, assignedAt: revision, source,
+        });
+      }
+      next.set(project.id, { instance: project.instance, assignedAt, folders, teams: Object.fromEntries(attached) });
     }
     roots = next;
+    allRoots = archived.size ? new Map([...next, ...archived]) : next;
   }
   trackRoots(state);
   const listeners = new Set<() => void>();
 
   /** Hold `next`, if it is a change: one revision, and the listeners told. */
-  const land = (next: DeckState): DeckState => {
-    if (next === state) return state;
-    revision += 1;
+  const land = (next: DeckState): number => {
+    if (next === state) return revision;
+    const landed = ++revision;
     // A listener can dispatch again before other subscribers run. Record
     // every root change here, before either listeners or batched senders.
-    if (next.workspaces !== state.workspaces) trackRoots(next);
+    if (next.projects !== state.projects) trackRoots(next);
     state = next;
     for (const listener of [...listeners]) listener();
-    return state;
+    return landed;
   };
 
   return {
     getSnapshot: () => state,
     revision: () => revision,
-    workspaceRoots: () => roots,
+    projectRoots: () => roots,
+    lifecycleRoots: () => allRoots,
     titleAgents,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    dispatch: (action) => land(deckTransition(state, action)),
-    dispatchAll: (actions) => land(actions.reduce(deckTransition, state)),
+    dispatch(action) {
+      land(deckTransition(state, action));
+      return state;
+    },
+    dispatchAll(actions) {
+      const next = actions.reduce(deckTransition, state);
+      return { state: next, revision: land(next) };
+    },
   };
 }

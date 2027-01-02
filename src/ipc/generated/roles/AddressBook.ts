@@ -2,7 +2,7 @@
 import type { Bench } from "./Bench";
 
 /**
- * The deck as a resolve reads it: each workspace's teams, by id, and the
+ * The deck as a resolve reads it: each project's teams, by id, and the
  * seats their members hold.
  */
-export type AddressBook = { workspaces: Array<Bench>, };
+export type AddressBook = { projects: Array<Bench>, };

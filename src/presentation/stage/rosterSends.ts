@@ -3,7 +3,7 @@
  * them it is told again.
  *
  * The machine keeps a shape for every team of the deck — one not on the
- * stage, in an archived workspace, too — and reconciles it with the members
+ * stage, in an archived project, too — and reconciles it with the members
  * the page says the team has, in the deck's order, each with the seat it
  * holds (the door reads the lead off it). The page tells it the whole deck
  * once, then a team again whenever its members part from those it was told
@@ -16,13 +16,13 @@ import { seatOf } from "../../domain/mail";
 import type { PageMember } from "../../ipc/generated/arrangement/PageMember";
 import type { PageRoster } from "../../ipc/generated/arrangement/PageRoster";
 
-/** Every team of the deck — of every workspace, an archived one's too — with
+/** Every team of the deck — of every project, an archived one's too — with
  * its members in the deck's order, each with its seat. */
-export function rostersOf(deck: Pick<DeckState, "workspaces">): PageRoster[] {
-  return deck.workspaces.flatMap((ws) =>
-    teamsOf(ws).map((team) => ({
+export function rostersOf(deck: Pick<DeckState, "projects">): PageRoster[] {
+  return deck.projects.flatMap((project) =>
+    teamsOf(project).map((team) => ({
       team: team.id,
-      members: membersOf(ws, team.id).map((pane) => ({ pane: pane.id, seat: seatOf(pane) })),
+      members: membersOf(project, team.id).map((pane) => ({ pane: pane.id, seat: seatOf(pane) })),
     })),
   );
 }

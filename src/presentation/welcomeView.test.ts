@@ -4,7 +4,7 @@ import { WELCOME_RECENT_FIRST, WELCOME_ROW_ESTIMATE_PX, WELCOME_STEPS, WELCOME_W
 const DAY = 86_400_000;
 const NOW = 100 * DAY;
 const HOME = "/Users/me";
-const project = (root: string, sessions: number, lastAt: number) => ({ root, sessions, lastAt });
+const folder = (root: string, sessions: number, lastAt: number) => ({ root, sessions, lastAt });
 const MARK = { viewBox: "0 0 24 24", paths: [{ d: "M0 0h24v24H0z" }] };
 const agents = [
   { label: "claude", installed: true, icon: MARK },
@@ -12,7 +12,7 @@ const agents = [
   { label: "kimi", installed: true },
 ];
 const view = (over: Partial<Parameters<typeof welcomeView>[0]> = {}) =>
-  welcomeView({ projects: [], home: HOME, showAll: false, agents, now: NOW, ...over });
+  welcomeView({ folders: [], home: HOME, showAll: false, agents, now: NOW, ...over });
 
 describe("what the welcome screen says", () => {
   it("greets a first run in one column, with the way in, its key and the steps — and no list where agents have worked nowhere", () => {
@@ -24,14 +24,14 @@ describe("what the welcome screen says", () => {
     expect(first.steps).toBe(WELCOME_STEPS);
   });
 
-  it("welcomes back, beside the list, once there is one project to come back to", () => {
-    const back = view({ projects: [project(`${HOME}/x`, 1, NOW)] });
+  it("welcomes back, beside the list, once there is one folder to come back to", () => {
+    const back = view({ folders: [folder(`${HOME}/x`, 1, NOW)] });
     expect(back.title).toBe(WELCOME_WORDS.backTitle);
     expect(back.className).toBe("welcome welcome--with-recent");
   });
 
-  it("shows each project by its folder's name, the path under ~, its sessions and age", () => {
-    const back = view({ projects: [project(`${HOME}/Projects/KeepDeck`, 76, NOW - 3 * DAY), project("/opt/x", 1, NOW)] });
+  it("shows each folder by its name, the path under ~, its sessions and age", () => {
+    const back = view({ folders: [folder(`${HOME}/Projects/KeepDeck`, 76, NOW - 3 * DAY), folder("/opt/x", 1, NOW)] });
     expect(back.recent?.rows).toEqual([
       { key: `${HOME}/Projects/KeepDeck`, dir: `${HOME}/Projects/KeepDeck`, name: "KeepDeck", path: "~/Projects/KeepDeck", sessions: "76 sessions", age: "3d ago" },
       { key: "/opt/x", dir: "/opt/x", name: "x", path: "/opt/x", sessions: "1 session", age: "now" },
@@ -41,12 +41,12 @@ describe("what the welcome screen says", () => {
   });
 
   it("shows the first few, offers the rest, and all of them once asked", () => {
-    const projects = Array.from({ length: WELCOME_RECENT_FIRST + 2 }, (_, i) => project(`/p${i}`, 1, NOW - i));
-    const first = view({ projects });
-    expect(first.recent?.rows.map((row) => row.dir)).toEqual(projects.slice(0, WELCOME_RECENT_FIRST).map((p) => p.root));
+    const folders = Array.from({ length: WELCOME_RECENT_FIRST + 2 }, (_, i) => folder(`/p${i}`, 1, NOW - i));
+    const first = view({ folders });
+    expect(first.recent?.rows.map((row) => row.dir)).toEqual(folders.slice(0, WELCOME_RECENT_FIRST).map((p) => p.root));
     expect(first.recent?.more).toBe(WELCOME_WORDS.showAll);
-    const all = view({ projects, showAll: true });
-    expect(all.recent?.rows).toHaveLength(projects.length);
+    const all = view({ folders, showAll: true });
+    expect(all.recent?.rows).toHaveLength(folders.length);
     expect(all.recent?.more).toBeNull();
   });
 
@@ -63,7 +63,7 @@ describe("what the welcome screen says", () => {
     expect(view({ agents: [{ label: "codex", installed: false }] }).agents.label).toBe(WELCOME_WORDS.noAgents);
   });
 
-  it("names a project at the filesystem's root by its whole path", () => {
-    expect(view({ projects: [project("/", 1, NOW)] }).recent?.rows[0].name).toBe("/");
+  it("names a folder at the filesystem's root by its whole path", () => {
+    expect(view({ folders: [folder("/", 1, NOW)] }).recent?.rows[0].name).toBe("/");
   });
 });

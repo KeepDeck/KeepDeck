@@ -3,8 +3,9 @@ import type { PreviewFailure } from "./generated/filePreview/PreviewFailure";
 import type { PreviewOpen } from "./generated/filePreview/PreviewOpen";
 import type { PreviewMode } from "./generated/filePreview/PreviewMode";
 import type { PreviewRender } from "./generated/filePreview/PreviewRender";
+import type { PreviewTarget } from "./generated/filePreview/PreviewTarget";
 
-export type { PreviewFailure, PreviewOpen, PreviewMode, PreviewRender };
+export type { PreviewFailure, PreviewOpen, PreviewMode, PreviewRender, PreviewTarget };
 
 function failure(reason: unknown): PreviewFailure {
   switch (reason) {
@@ -31,13 +32,6 @@ async function request<T>(command: string, args: Record<string, unknown>, signal
   } finally {
     signal?.removeEventListener("abort", cancel);
   }
-}
-
-export interface PreviewTarget {
-  workspace: string;
-  instance: string;
-  team: string | null;
-  assignedAt: number;
 }
 
 export function projectPreviewOpen(path: string, signal?: AbortSignal, target?: PreviewTarget): Promise<PreviewOpen> {

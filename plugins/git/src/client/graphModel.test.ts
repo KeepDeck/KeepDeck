@@ -8,7 +8,7 @@ import { tagRef } from "./tagComparison";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
+  project: { id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [], teams: [] },
 };
 const ok = <T>(value: T) => ({ ok: true, value } as const);
 const hit: GitGraphRow = {
@@ -374,7 +374,7 @@ it("keeps invalid queries and pending edits out of Git after navigation or a che
     vi.advanceTimersByTime(250);
     expect(graph.history.getSnapshot().selected?.oid).toBe("a".repeat(40));
     graph.find("old checkout", "typing");
-    session.update({ ...panel, workspace: { ...panel.workspace, instance: "two" } });
+    session.update({ ...panel, project: { ...panel.project, instance: "two" } });
     await vi.advanceTimersByTimeAsync(250);
     expect(session.getSnapshot().snapshot?.repository?.graphVersion).toBe("b");
     expect(graph.getInput().text).toBe("");

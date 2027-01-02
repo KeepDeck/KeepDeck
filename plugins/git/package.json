@@ -2,7 +2,7 @@
   "name": "@keepdeck-plugins/git",
   "private": true,
   "version": "0.2.0",
-  "description": "Browse Git history, inspect changes and compare files in the workspace and team worktrees.",
+  "description": "Browse Git history, inspect changes and compare files in the project and team worktrees.",
   "type": "module",
   "peerDependencies": {
     "react": "^19.1.0"

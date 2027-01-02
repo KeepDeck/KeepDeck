@@ -121,7 +121,7 @@ function readPlugins(
   if (isJsonRecord(value.values)) {
     for (const [id, v] of Object.entries(value.values)) {
       // The per-plugin values object is opaque past this point — kept
-      // verbatim, like a workspace's plugin slot.
+      // verbatim, like a project's plugin slot.
       if (isJsonRecord(v)) values[id] = v;
       else discard(`plugins.values.${id}`);
     }
@@ -182,7 +182,7 @@ function readTasksBoard(value: unknown, discard: Discard): Settings["tasksBoard"
 
 /** The list's arrangement. A stored `foldedEpics` (the folded epics lived
  * here at v26) is consumed: read for nothing, never written back — they
- * are a workspace's view now (deck.json). */
+ * are a project's view now (deck.json). */
 function readTasksList(value: Record<string, unknown>, discard: Discard): Settings["tasksBoard"]["list"] {
   const folded = readFoldedGroups(value.folded, discard);
   return folded === undefined ? {} : { folded };

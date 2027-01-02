@@ -18,21 +18,21 @@ describe("the page on the host", () => {
     deck = null;
   });
 
-  it("makes a workspace and an agent in it, and the agent starts and binds its conversation", async () => {
+  it("makes a project and an agent in it, and the agent starts and binds its conversation", async () => {
     deck = await startDeck(host());
     const { runtime } = deck;
-    const made = await runtime.orchestrator.createWorkspace({ name: "ws", cwd: host().work, worktreeBaseDir: null });
+    const made = await runtime.orchestrator.createProject({ name: "ws", folders: [host().work], worktreeBaseDir: null });
     expect(made.kind).toBe("accepted");
-    const ws = runtime.deckStore.getSnapshot().workspaces[0];
-    if (!ws) throw new Error("no workspace on the deck");
+    const project = runtime.deckStore.getSnapshot().projects[0];
+    if (!project) throw new Error("no project on the deck");
     const added = await runtime.orchestrator.createTeam({
-      workspace: { id: ws.id, instance: ws.instance },
+      project: { id: project.id, instance: project.instance },
       name: "",
-      site: { kind: "root" },
+      site: { kind: "existing", cwd: host().work },
       member: { pane: { agentType: STUB_AGENT }, role: "lead", asker: "agent" },
     });
     expect(added.kind).toBe("accepted");
-    await host().until("the agent bound its conversation", () => runtime.deckStore.getSnapshot().workspaces[0]?.panes[0]?.session !== undefined, 15_000);
+    await host().until("the agent bound its conversation", () => runtime.deckStore.getSnapshot().projects[0]?.panes[0]?.session !== undefined, 15_000);
   });
 
   it("hears of system banners opened while it lives, and no longer", async () => {

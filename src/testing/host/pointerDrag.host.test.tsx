@@ -64,7 +64,7 @@ describe("a file row's pointer drag, on the app itself", () => {
    * tile, and the panes the row's drops named. */
   async function paneUnderRows(script: string) {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     const heard: TerminalFact[] = [];
     d.runtime.terminals.subscribe((fact) => heard.push(fact));
     await d.runtime.terminals.claimed();
@@ -83,7 +83,7 @@ describe("a file row's pointer drag, on the app itself", () => {
     // The pane's tile on the visible stage, the top-left of the window;
     // its terminal's hole inside it, the hole's text input inside that.
     const stage = document.body.appendChild(document.createElement("main"));
-    stage.className = "deck__workspace";
+    stage.className = "deck__project";
     const tile = stage.appendChild(document.createElement("section"));
     tile.dataset.paneId = PANE;
     tile.style.visibility = "visible";

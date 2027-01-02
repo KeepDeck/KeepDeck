@@ -11,7 +11,7 @@ use ts_rs::TS;
 use super::mode::SessionMode;
 use super::sessions::Secret;
 
-/// The host allows a single active recipe per plugin across all workspaces.
+/// The host allows a single active recipe per plugin across all projects.
 /// Each terminal keeps its own directory, credentials and team.
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, Hash, PartialEq, TS)]
 #[serde(rename_all = "camelCase")]

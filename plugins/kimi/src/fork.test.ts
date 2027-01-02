@@ -138,7 +138,7 @@ function fixture(
 
 const forkInput = (cwd: string): ForkPlanInput => ({
   paneId: "pane-1",
-  workspace: { id: "ws-1", instance: "wsi-1" } as ForkPlanInput["workspace"],
+  project: { id: "ws-1", instance: "wsi-1" } as ForkPlanInput["project"],
   cwd,
   sessionId: "session_orig-1",
   sourceCwd: "/old/place",

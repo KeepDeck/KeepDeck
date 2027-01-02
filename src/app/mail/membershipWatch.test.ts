@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Pane, Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { Pane, Project } from "../../domain/deck";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { createMembershipWatch } from "./membershipWatch";
 
 const on = (id: string, teamId: string, role: string): Pane => ({
@@ -15,12 +15,12 @@ function setup(initial: Pane[], restoring = false) {
   const listeners = new Set<() => void>();
   const told: (readonly string[])[] = [];
   const watch = createMembershipWatch({
-    workspaces: (): Workspace[] => [
+    projects: (): Project[] => [
       {
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "ws",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes,
         teams: [

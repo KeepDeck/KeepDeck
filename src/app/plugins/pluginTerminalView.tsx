@@ -13,11 +13,11 @@ import { TerminalView } from "../../components/terminal/TerminalView";
  */
 export function pluginTerminalView(
   pluginId: string,
-  terminalOf: (pluginId: string, terminal: string, workspace?: string) => SessionId | null,
+  terminalOf: (pluginId: string, terminal: string, project?: string) => SessionId | null,
 ): ComponentType<TerminalViewProps> {
   function PluginTerminalView({ terminal, input, autoFocus, cwd }: TerminalViewProps) {
     const owner = useContext(TerminalRetentionContext);
-    const session = owner ? terminalOf(pluginId, terminal, owner.workspace) : terminalOf(pluginId, terminal);
+    const session = owner ? terminalOf(pluginId, terminal, owner.project) : terminalOf(pluginId, terminal);
     if (session === null) return null;
     return <TerminalView key={session} session={session} input={input} autoFocus={autoFocus} cwd={cwd} />;
   }

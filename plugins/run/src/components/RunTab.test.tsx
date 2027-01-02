@@ -3,13 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ViewInstance, VisibleView, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ViewInstance, VisibleView, ProjectSnapshot } from "@keepdeck/plugin-api";
 import type { RunPreset, RunSession } from "../domain";
 import { inertViewPorts } from "../runPorts.test-support";
 import { createRunView } from "./RunTab";
 import { present } from "@keepdeck/plugin-api/testing";
 
-const workspace: WorkspaceSnapshot = {
+const project: ProjectSnapshot = {
   id: "ws-1",
   instance: "instance-1",
   name: "app",
@@ -21,8 +21,14 @@ const workspace: WorkspaceSnapshot = {
   teams: [],
 };
 
+const PLACES = [
+  { id: "a#1", cwd: "/wt/a", branch: "kd/a" },
+  { id: "b#1", cwd: "/wt/b", branch: "kd/b" },
+  { id: "repo#1", cwd: "/repo" },
+];
+
 const panel = (selectedPaneId = "pane-2"): VisibleView => ({
-  place: "panel", interactive: true, workspace, selectedPaneId,
+  place: "panel", interactive: true, project, selectedPaneId, places: PLACES,
 });
 let view: ViewInstance | undefined;
 
@@ -33,11 +39,12 @@ const PRESETS: RunPreset[] = [
 
 const running = (over: Partial<RunSession> = {}): RunSession => ({
   id: "s1",
-  workspace,
+  project,
   name: "Dev",
   presetId: "run-1",
   command: "pnpm dev",
   worktree: "/wt/b",
+  place: "b#1",
   branch: "kd/b",
   port: 17_040,
   status: { kind: "running" },
@@ -65,7 +72,7 @@ const kv = { get: vi.fn(), set: vi.fn(async () => {}), delete: vi.fn(async () =>
 let settingsBag: Record<string, unknown> = {};
 const openPathWith = vi.fn(async (_path: string, _application: string) => {});
 const ctx = inertViewPorts({
-  storage: { workspace: vi.fn(() => kv) },
+  storage: { project: vi.fn(() => kv) },
   events: { onDeckChanged: vi.fn(() => ({ dispose: vi.fn() })) },
   services: { opener: { openPathWith } },
   settings: {
@@ -137,8 +144,8 @@ describe("RunTab — the merged Commands list", () => {
 
     await act(async () => present(button("Run: Dev"), "Run Dev").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
-      { worktree: "/wt/b", branch: "kd/b" },
+      project,
+      { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
   });
@@ -172,7 +179,7 @@ describe("RunTab — the merged Commands list", () => {
 
   it("an instance in ANOTHER target indents as a child row with its own controls", async () => {
     manager.sessions = [
-      running({ worktree: "/wt/a", branch: "kd/a", status: { kind: "exited", code: 1 } }),
+      running({ worktree: "/wt/a", place: "a#1", branch: "kd/a", status: { kind: "exited", code: 1 } }),
     ];
     await mount(PRESETS); // current target = /wt/b
 
@@ -185,8 +192,8 @@ describe("RunTab — the merged Commands list", () => {
     // command (the manager replaces the dead session for that target).
     await act(async () => present(button("Run again: Dev (kd/a)"), "Run Dev again in kd/a").click());
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
-      { worktree: "/wt/a", branch: "kd/a" },
+      project,
+      { worktree: "/wt/a", place: "a#1", branch: "kd/a" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
     expect(manager.restartRun).not.toHaveBeenCalled();
@@ -203,8 +210,8 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Run again: Dev"), "Run Dev again").click());
     // The edited preset command wins over the dead session's snapshot.
     expect(manager.launchRun).toHaveBeenCalledWith(
-      workspace,
-      { worktree: "/wt/b", branch: "kd/b" },
+      project,
+      { worktree: "/wt/b", place: "b#1", branch: "kd/b" },
       { presetId: "run-1", command: "pnpm dev", name: "Dev" },
     );
     expect(manager.restartRun).not.toHaveBeenCalled();
@@ -273,7 +280,7 @@ describe("RunTab — the merged Commands list", () => {
 
   it("restarts the shown run in its own worktree with the latest preset", async () => {
     manager.sessions = [
-      running({ command: "pnpm dev --old", worktree: "/wt/a", branch: "kd/a" }),
+      running({ command: "pnpm dev --old", worktree: "/wt/a", place: "a#1", branch: "kd/a" }),
       running({ id: "s2", name: "Tests", presetId: "run-2" }),
     ];
     await mount(PRESETS);
@@ -281,6 +288,43 @@ describe("RunTab — the merged Commands list", () => {
     await act(async () => present(button("Restart Dev"), "Restart Dev").click());
     expect(manager.restartRun).toHaveBeenCalledWith("s1", PRESETS[0]);
     expect(manager.launchRun).not.toHaveBeenCalled();
+  });
+
+  it("offers a detached folder's run only through a new choice of the folder", async () => {
+    const folders = { ...project, cwd: undefined, panes: [] };
+    const show = (...places: NonNullable<VisibleView["places"]>) => act(async () => {
+      present(view, "the Run view").update({ ...panel(), project: folders, selectedPaneId: null, places });
+    });
+    const a = { id: "A#1", cwd: "/A" }, b = { id: "B#1", cwd: "/B" };
+    const run = (name: string) => present(button(name), name);
+    const choose = async (path: string) => {
+      act(() => present(pickerNamed("Run in"), "the picker").click());
+      await act(async () => present(Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+        .find((option) => option.textContent === path), path).click());
+    };
+    manager.sessions = [running({ worktree: "/A", place: a.id, branch: undefined, status: { kind: "exited", code: 0 } })];
+    await mount(PRESETS);
+
+    // Nothing is chosen for the person, in either order.
+    await show(b, a);
+    expect(document.querySelector(".run__cmds")).toBeNull();
+    await choose("B");
+    await show(a, b);
+    await act(async () => run("Run: Dev").click());
+    expect(manager.launchRun).toHaveBeenLastCalledWith(expect.anything(), { worktree: "/B", place: b.id }, expect.anything());
+    expect(run("Restart Dev").disabled).toBe(false);
+    expect(run("Run again: Dev (A)").disabled).toBe(false);
+
+    await show(b);
+    expect(run("Restart Dev").disabled).toBe(true);
+    expect(run("Run again: Dev (A)").disabled).toBe(true);
+    const again = { id: "A#2", cwd: "/A" };
+    await show(again, b);
+    expect(run("Restart Dev").disabled).toBe(true);
+    await choose("A");
+    await act(async () => run("Run again: Dev").click());
+    expect(manager.launchRun).toHaveBeenLastCalledWith(expect.anything(), { worktree: "/A", place: again.id }, expect.anything());
+    expect(manager.restartRun).not.toHaveBeenCalled();
   });
 
   it("restores the draft and the picked live terminal without taking focus", async () => {
@@ -396,7 +440,7 @@ describe("RunTab — the merged Commands list", () => {
     act(() => present(button("Delete preset Tests"), "the button with text \"Delete preset Tests\"").click());
     // Dead sessions of the deleted command are swept — without this a
     // same-named orphan row made the delete look like it didn't work.
-    expect(manager.removeDeadRunsFor).toHaveBeenCalledWith(workspace, "run-2");
+    expect(manager.removeDeadRunsFor).toHaveBeenCalledWith(project, "run-2");
     expect(kv.set).toHaveBeenLastCalledWith(
       "presets",
       expect.not.arrayContaining([expect.objectContaining({ id: "run-2" })]),
@@ -427,13 +471,13 @@ describe("RunTab — target follows the highlighted pane", () => {
       present(Array.from(
         document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
       )
-        .find((o) => o.textContent === "Workspace folder"), "the matching item")
+        .find((o) => o.textContent === "Project folder"), "the matching item")
         .click(),
     );
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
     act(() => present(view, "the Run view").update({ place: "hidden" }));
     await renderTab("pane-1"); // same highlight → the manual pick holds
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
   });
 
   it("shows the target list above the open log and picks from its portal", async () => {
@@ -447,19 +491,19 @@ describe("RunTab — target follows the highlighted pane", () => {
     const listbox = present(document.querySelector<HTMLElement>('[role="listbox"]'), "the [role=\"listbox\"] element");
     expect(document.body.contains(listbox)).toBe(true);
     expect(config.contains(listbox)).toBe(false);
-    const workspaceOption = present([...listbox.querySelectorAll<HTMLButtonElement>(
+    const projectOption = present([...listbox.querySelectorAll<HTMLButtonElement>(
       '[role="option"]',
-    )].find((option) => option.textContent === "Workspace folder"), "the matching item");
+    )].find((option) => option.textContent === "Project folder"), "the matching item");
 
     act(() => {
-      workspaceOption.dispatchEvent(
+      projectOption.dispatchEvent(
         new Event("pointerdown", { bubbles: true }),
       );
     });
     expect(document.querySelector('[role="listbox"]')).toBe(listbox);
-    act(() => workspaceOption.click());
+    act(() => projectOption.click());
 
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
     expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.querySelector(".run__logbox")).not.toBeNull();
   });
@@ -491,7 +535,7 @@ describe("RunTab — Open in", () => {
     );
   });
 
-  it("a pick is written to the workspace slot and used on open", async () => {
+  it("a pick is written to the project slot and used on open", async () => {
     await renderTab();
     act(() =>
       present(present(row(), "the row").querySelector<HTMLButtonElement>(".dropdown__button"), "the .dropdown__button element").click(),
@@ -502,7 +546,7 @@ describe("RunTab — Open in", () => {
     expect(openPathWith).toHaveBeenCalledWith("/wt/b", "IntelliJ IDEA");
   });
 
-  it("hydrates the stored pick from the workspace slot", async () => {
+  it("hydrates the stored pick from the project slot", async () => {
     kv.get.mockImplementation(async (key: unknown) =>
       key === "openApp" ? "IntelliJ IDEA" : [],
     );

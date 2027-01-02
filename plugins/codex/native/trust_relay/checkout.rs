@@ -3,7 +3,7 @@
 //! (`resolve_root_git_project_for_trust`, rust-v0.179.0). It reads files and
 //! never runs git, so neither git's environment nor a layout git would accept
 //! but Codex would not can lead the relay to trust more than the server.
-//! KeepDeck's own `keepdeck_git::project::project_root` answers a nearby
+//! KeepDeck's own `keepdeck_git::folder::folder_root` answers a nearby
 //! question by its own rules (a bare repository named `.git`, for one); only
 //! the server's rules may decide what the relay saves.
 use std::fs;

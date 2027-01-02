@@ -4,16 +4,16 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { heldAt, shownAt } from "../presentation/tasks/published.test-support";
 import type { ReviewDestination } from "./reviewNotices";
-import { appliedAs, boardRig, teamedWorkspaces } from "./tasks/testSupport";
+import { appliedAs, boardRig, teamedProjects } from "./tasks/testSupport";
 import { useReviewTasks, type TaskDoors } from "./useReviewTasks";
 
-async function mountTasks(workspace: TaskDoors["workspace"], review: ReviewDestination, tasks: TaskDoors["tasks"]) {
+async function mountTasks(project: TaskDoors["project"], review: ReviewDestination, tasks: TaskDoors["tasks"]) {
   const denied = vi.fn();
   const onOpenTask = vi.fn();
   const pushAlert = vi.fn();
   let view: ReturnType<typeof useReviewTasks>;
   function Probe() {
-    view = useReviewTasks({ workspace, tasks, onOpenTask, pushAlert }, review, "thread", [], denied);
+    view = useReviewTasks({ project, tasks, onOpenTask, pushAlert }, review, "thread", [], denied);
     return null;
   }
   const root = createRoot(document.createElement("div"));
@@ -27,9 +27,9 @@ it("confirms a lost receipt only when the thread contains the selected UID", asy
   const task = heldAt(1, 3).snapshot.tasks[0].head;
   const link = vi.fn<ReviewDestination["link"]>().mockResolvedValue(false);
   const links = [task.id];
-  const workspace = teamedWorkspaces()[0];
-  const { read, close } = await mountTasks(workspace, {
-    workspace, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link,
+  const project = teamedProjects()[0];
+  const { read, close } = await mountTasks(project, {
+    project, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link,
     thread: async () => ({
       root: { id: "original", body: "comment", round: 1 }, quote: null, tasks: links, replies: [], next: null,
     }),
@@ -42,12 +42,12 @@ it("confirms a lost receipt only when the thread contains the selected UID", asy
     const { snapshot } = heldAt(1, 3);
     const replacement = { ...snapshot.tasks[0], head: { ...task, uid: "other" } };
     act(() => publish({
-      kind: "board", ws: workspace.id, life: 1, version: 4,
+      kind: "board", project: project.id, life: 1, version: 4,
       stage: { kind: "ready", board: { ...snapshot, tasks: [replacement] } },
     }));
     await act(async () => read().attach());
     expect(link).toHaveBeenCalledTimes(1);
-    act(() => publish({ kind: "board", ws: workspace.id, life: 1, version: 5, stage: { kind: "ready", board: snapshot } }));
+    act(() => publish({ kind: "board", project: project.id, life: 1, version: 5, stage: { kind: "ready", board: snapshot } }));
     links.push(task.uid);
     await act(async () => read().attach());
     expect(read().issue).toBeNull();
@@ -60,7 +60,7 @@ it("confirms a lost receipt only when the thread contains the selected UID", asy
 });
 
 it("rechecks an unavailable link on fresh board data and never follows a recycled number", async () => {
-  const workspace = teamedWorkspaces()[0];
+  const project = teamedProjects()[0];
   const { snapshot } = heldAt(1, 3);
   const sample = snapshot.tasks[0];
   const { id, uid } = sample.head;
@@ -72,12 +72,12 @@ it("rechecks an unavailable link on fresh board data and never follows a recycle
     .mockResolvedValueOnce({ life: 1, version: 6, rev: null, answer: { kind: "details", task } });
   const { access, publish } = boardRig({ task: lookup });
   const show = (version: number, life = 1, head = sample.head) => publish({
-    kind: "board", ws: workspace.id, life, version,
+    kind: "board", project: project.id, life, version,
     stage: { kind: "ready", board: { ...snapshot, tasks: [{ ...sample, head }] } },
   });
   show(3);
-  const { read, close, onOpenTask } = await mountTasks(workspace, {
-    workspace, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {},
+  const { read, close, onOpenTask } = await mountTasks(project, {
+    project, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {},
     link: async () => "unavailable", thread: vi.fn(),
   }, access);
   try {
@@ -95,7 +95,7 @@ it("rechecks an unavailable link on fresh board data and never follows a recycle
     expect(read().linked).toEqual([sample.head]);
     const open = read().open;
     open(uid);
-    expect(onOpenTask).toHaveBeenCalledWith({ workspaceId: workspace.id, taskId: id, expanded: true });
+    expect(onOpenTask).toHaveBeenCalledWith({ projectId: project.id, taskId: id, expanded: true });
     act(() => show(7, 1, { ...sample.head, uid: "other" }));
     expect(read().linked).toEqual([undefined]);
     open(uid);
@@ -109,7 +109,7 @@ it("rechecks an unavailable link on fresh board data and never follows a recycle
 });
 
 it("only links the selected UID, creates from a typed title once and keeps the key on a failed link", async () => {
-  const workspace = teamedWorkspaces()[0];
+  const project = teamedProjects()[0];
   const sample = heldAt(1, 3).snapshot.tasks[0];
   const { access, intents, publish } = boardRig({
     intent: async (_source, asker, _roster, op, guard) => {
@@ -122,13 +122,13 @@ it("only links the selected UID, creates from a typed title once and keeps the k
   publish(shownAt(1, 3));
   const link = vi.fn<ReviewDestination["link"]>().mockResolvedValueOnce(true).mockResolvedValue(false);
   const review: ReviewDestination = {
-    workspace, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link,
+    project, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link,
     thread: async () => ({
       root: { id: "original", body: "private to review", round: 1 },
       quote: "code", tasks: [], replies: [], next: null,
     }),
   };
-  const { read, denied, onOpenTask, close } = await mountTasks(workspace, review, access);
+  const { read, denied, onOpenTask, close } = await mountTasks(project, review, access);
   try {
     expect(intents).toEqual([]);
     expect(link).not.toHaveBeenCalled();
@@ -137,7 +137,7 @@ it("only links the selected UID, creates from a typed title once and keeps the k
     expect(link).toHaveBeenCalledWith("thread", { task: sample.head.id, uid: sample.head.uid, life: 1 });
     expect(intents).toEqual([]);
     act(() => read().open(sample.head.uid));
-    expect(onOpenTask).toHaveBeenCalledWith({ workspaceId: workspace.id, taskId: sample.head.id, expanded: true });
+    expect(onOpenTask).toHaveBeenCalledWith({ projectId: project.id, taskId: sample.head.id, expanded: true });
     act(() => read().setTitle("Check rendering"));
     await act(async () => { await Promise.all([read().create(), read().create()]); });
     expect(intents).toEqual([{ kind: "create", uid: expect.any(String), task: { title: "Check rendering" } }]);
@@ -156,7 +156,7 @@ it("only links the selected UID, creates from a typed title once and keeps the k
 });
 
 it.each(["linked", "missing", "revoked"] as const)("reports %s after closing during task creation", async outcome => {
-  const workspace = teamedWorkspaces()[0];
+  const project = teamedProjects()[0];
   const sample = heldAt(1, 3).snapshot.tasks[0];
   let finish!: () => void;
   let live = true;
@@ -175,8 +175,8 @@ it.each(["linked", "missing", "revoked"] as const)("reports %s after closing dur
     replies: [], next: null,
   }));
   const selection = Symbol();
-  const { read, close, pushAlert } = await mountTasks(workspace, {
-    workspace, selection, number: 7, choices: [], current: () => live, subscribe: () => () => {}, link, thread,
+  const { read, close, pushAlert } = await mountTasks(project, {
+    project, selection, number: 7, choices: [], current: () => live, subscribe: () => () => {}, link, thread,
   }, access);
   let pending!: Promise<void>;
   act(() => read().setTitle("Private title"));
@@ -190,7 +190,7 @@ it.each(["linked", "missing", "revoked"] as const)("reports %s after closing dur
   expect(thread).toHaveBeenCalledTimes(live ? 2 : 1);
   expect(pushAlert).toHaveBeenCalledTimes(1);
   expect(pushAlert).toHaveBeenCalledWith({
-    workspace: { id: workspace.id, instance: workspace.instance }, selection, number: 7,
+    project: { id: project.id, instance: project.instance }, selection, number: 7,
     result: outcome === "missing" ? "link" : outcome,
     ...(live ? { task: "task-42" } : {}),
   });
@@ -199,11 +199,11 @@ it.each(["linked", "missing", "revoked"] as const)("reports %s after closing dur
 });
 
 it("clears the submitted title on an unanswered create so another click cannot create twice", async () => {
-  const workspace = teamedWorkspaces()[0];
+  const project = teamedProjects()[0];
   const { access, intents, publish } = boardRig({ intent: async () => ({ kind: "unanswered" }) });
   publish(shownAt(1, 3));
-  const { read, close } = await mountTasks(workspace, {
-    workspace, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link: vi.fn(),
+  const { read, close } = await mountTasks(project, {
+    project, selection: Symbol(), number: 7, choices: [], current: () => true, subscribe: () => () => {}, link: vi.fn(),
     thread: async () => ({
       root: { id: "original", body: "comment", round: 1 }, quote: null, tasks: [], replies: [], next: null,
     }),

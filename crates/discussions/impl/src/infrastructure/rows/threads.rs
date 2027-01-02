@@ -55,7 +55,7 @@ fn add(tx: &Transaction<'_>, home: &Home, revision: i64, root: &str) -> Result<(
         .transpose()?;
     let (text, cut) = preview(&text);
     let added = tx.execute(
-        "INSERT INTO discussion_threads(workspace,pair,closed,rank,at,review,thread,author,round,
+        "INSERT INTO discussion_threads(project,pair,closed,rank,at,review,thread,author,round,
                                         presentation,place,placed,preview,cut)
          SELECT ?2,?3,0,?4,m.visible_at,m.review,m.thread,m.author,m.round,o.presentation,?5,?8,?6,?7
            FROM messages m
@@ -64,7 +64,7 @@ fn add(tx: &Transaction<'_>, home: &Home, revision: i64, root: &str) -> Result<(
           WHERE m.id=?1 AND m.is_reply=0 AND m.visible_at IS NOT NULL",
         params![
             root,
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             place,
@@ -110,11 +110,11 @@ fn answered(
 ) -> Result<()> {
     one(tx.execute(
         "UPDATE discussion_threads SET replies=replies+?4,last_reply=?5
-          WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3
+          WHERE project=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3
             AND at=(SELECT visible_at FROM messages
                      WHERE review=?6 AND thread=?7 AND is_reply=0 AND visible_at IS NOT NULL)",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             more,
@@ -142,9 +142,9 @@ pub(super) fn erased(tx: &Transaction<'_>, home: &Home, message: &str) -> Result
     one(tx.execute(
         &format!(
             "UPDATE discussion_threads SET {set}
-              WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3 AND at=?4"
+              WHERE project=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3 AND at=?4"
         ),
-        params![home.workspace, home.pair, home.rank, at],
+        params![home.project, home.pair, home.rank, at],
     )?)
 }
 
@@ -185,12 +185,12 @@ pub(super) fn listed(
                      ORDER BY r.visible_at DESC LIMIT 1
                 ),0) END AS seen
            FROM asked a
-          CROSS JOIN discussion_threads t ON t.workspace=?1 AND t.pair=?2
+          CROSS JOIN discussion_threads t ON t.project=?1 AND t.pair=?2
                  AND t.closed IN (0,1) AND t.rank=?3 AND t.at=a.at",
     )?;
     let found = query
         .query_map(
-            params![home.workspace, home.pair, home.rank, review, threads, until],
+            params![home.project, home.pair, home.rank, review, threads, until],
             |row| {
                 let listed = Listed {
                     replies: row.get("replies")?,
@@ -229,11 +229,11 @@ pub(super) fn decided(
     let standing = Standing::of(last);
     let (closed, at): (bool, i64) = tx.query_row(
         "SELECT closed,at FROM discussion_threads
-          WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3
+          WHERE project=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3
             AND at=(SELECT visible_at FROM messages
                      WHERE review=?4 AND thread=?5 AND is_reply=0 AND visible_at IS NOT NULL)",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             home.rank,
             last.current.review_uid,
@@ -248,9 +248,9 @@ pub(super) fn decided(
     one(tx.execute(
         "UPDATE discussion_threads SET closed=?6,closure=?7,ready=?8,version=?9,
                 placed=CASE WHEN closed=?6 THEN placed ELSE ?10 END
-          WHERE workspace=?1 AND pair=?2 AND closed=?3 AND rank=?4 AND at=?5",
+          WHERE project=?1 AND pair=?2 AND closed=?3 AND rank=?4 AND at=?5",
         params![
-            home.workspace,
+            home.project,
             home.pair,
             closed,
             home.rank,
@@ -270,12 +270,12 @@ pub(super) fn decided(
 pub(super) fn moved(tx: &Transaction<'_>, from: &Home, revision: i64, to: &[u8; 32]) -> Result<()> {
     tx.execute(
         "UPDATE discussion_threads SET pair=?4,placed=?5
-          WHERE workspace=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3",
-        params![from.workspace, from.pair, from.rank, to, revision],
+          WHERE project=?1 AND pair=?2 AND closed IN (0,1) AND rank=?3",
+        params![from.project, from.pair, from.rank, to, revision],
     )?;
     tx.execute(
-        "INSERT INTO discussion_departures(workspace,pair,revision,rank) VALUES(?1,?2,?3,?4)",
-        params![from.workspace, from.pair, revision, from.rank],
+        "INSERT INTO discussion_departures(project,pair,revision,rank) VALUES(?1,?2,?3,?4)",
+        params![from.project, from.pair, revision, from.rank],
     )?;
     Ok(())
 }

@@ -1,6 +1,6 @@
 /** Capability to hand keyboard input to an addressed live pane. */
 export interface PaneInputFocusPort {
-  requestFocus(paneId: string, navigation?: { workspaceId: string }): void;
+  requestFocus(paneId: string, navigation?: { projectId: string }): void;
 }
 
 export interface PaneInputFocusRequest {
@@ -8,7 +8,7 @@ export interface PaneInputFocusRequest {
   readonly version: number;
   /** A successful navigation can uncover its destination. Returning focus
    * after a click or closing a search field must leave a pinned dock alone. */
-  readonly navigation?: { workspaceId: string };
+  readonly navigation?: { projectId: string };
 }
 
 export interface PaneInputFocusSource {

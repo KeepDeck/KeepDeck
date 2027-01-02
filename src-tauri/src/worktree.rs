@@ -9,7 +9,10 @@
 //! Every write takes the repository's lock ([`RepoLocks`], Tauri managed
 //! state), since concurrent git writes race on the shared `.git` locks.
 
+pub(crate) mod creation;
+pub(crate) mod project;
 mod managed;
+pub(crate) mod unheld;
 pub(crate) use managed::{execute_worktree, manage_worktree, resolved};
 
 use std::os::unix::fs::MetadataExt;
@@ -18,10 +21,13 @@ use std::sync::{Arc, RwLock, TryLockError};
 
 use crate::keyed_locks::{KeyedLocks, PoisonPolicy};
 use keepdeck_fsm_runtime::request::Response;
-use keepdeck_git::{branch, head, provenance, repo, worktree, worktree_base};
+use keepdeck_git::{branch, checkout, head, operation::{self, worktree::Listed}, provenance, repo, worktree, worktree_base};
 use keepdeck_git_operations::domain::wire::{GitFailure, GitTarget};
 use keepdeck_git_operations::infrastructure::Write as GitWrite;
-use keepdeck_lifecycle::domain::machine::Event;
+use keepdeck_lifecycle::domain::doors::{CreateError, LinkedKey, Protection};
+use keepdeck_lifecycle::domain::journal::CreationIssue;
+use keepdeck_lifecycle::domain::dir::Dir;
+use keepdeck_lifecycle::domain::machine::{Event, WriteTarget};
 use keepdeck_lifecycle::domain::model::{Answer, Refusal};
 use keepdeck_lifecycle::infrastructure::requester::{Requester, Writing};
 use serde::Serialize;
@@ -44,6 +50,7 @@ fn identity(path: &Path) -> std::io::Result<DirectoryId> {
 
 /// Shared refs and worktree changes take the common directory exclusively.
 /// An index write shares that lock and excludes only its own private directory.
+/// A listing shares it as well, so a check of the same repository can run beside it.
 /// The main checkout uses the same directory in both roles, hence two maps.
 ///
 /// Two agents spawning at once would otherwise race on the repo's `.git`
@@ -74,7 +81,11 @@ impl Default for RepoLocks {
 impl RepoLocks {
     fn for_repo(&self, repo: &Path) -> Result<Arc<RwLock<()>>, String> {
         let common = head::git_common_dir(repo).map_err(|e| e.to_string())?;
-        Ok(self.common.for_key(identity(&common).map_err(|e| e.to_string())?))
+        self.for_common_dir(&common)
+    }
+
+    fn for_common_dir(&self, common: &Path) -> Result<Arc<RwLock<()>>, String> {
+        Ok(self.common.for_key(identity(common).map_err(|e| e.to_string())?))
     }
 
     /// Called inside the blocking worker after confirmation. The closure
@@ -88,9 +99,9 @@ impl RepoLocks {
         kind: GitWrite<'_>,
         write: impl FnOnce() -> Result<T, GitFailure>,
     ) -> Result<T, GitFailure> {
-        let (shared_dir, private_dir) = match kind {
+        let linked = target.linked.as_ref().map(|picked| linked_dir(&picked.path, &kind)).transpose()?;
+        let (shared_dir, private_dir, root) = match kind {
             GitWrite::Submodule { parent, relative, child } => {
-                use keepdeck_lifecycle::domain::dir::Dir;
                 let path = parent.root.join(relative);
                 let nested = Dir::new(path.to_str().ok_or(GitFailure::OperationUnsupported)?);
                 if child.is_some_and(|layout| layout.root != path) {
@@ -114,9 +125,19 @@ impl RepoLocks {
                 if resolved != nested {
                     return Err(GitFailure::Stale);
                 }
-                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginNestedWrite {
-                    ask, workspace: target.workspace.clone(), team: target.team.as_ref().map(|t| t.id.clone()),
-                    generation, relative: relative.into(), resolved: Some(resolved),
+                let registration = registered(&parent.common, &parent.root);
+                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
+                    let (project, folder_id) = (target.project.clone(), target.folder_id.clone());
+                    let (relative, resolved) = (relative.into(), Some(resolved));
+                    match linked {
+                        Some(dir) => Event::BeginLinkedWrite {
+                            ask, project, folder_id, generation, dir, target: WriteTarget::Nested { relative, resolved },
+                        },
+                        None => Event::BeginNestedWrite {
+                            ask, project, team: target.team.as_ref().map(|t| t.id.clone()), folder_id, generation,
+                            registration: registration.clone(), relative, resolved,
+                        },
+                    }
                 }));
                 let (permit, protected) = match reply {
                     Response::Replied(Answer::NestedLease { permit, protected }) => (permit, protected),
@@ -125,6 +146,9 @@ impl RepoLocks {
                     _ => return Err(GitFailure::Unavailable),
                 };
                 let _writing = Writing { machine, permit };
+                if registered(&parent.common, &parent.root) != registration {
+                    return Err(GitFailure::Stale);
+                }
                 for dir in protected {
                     if nested.contains(&managed::resolved(&dir).map_err(|_| GitFailure::Busy)?) {
                         return Err(GitFailure::Busy);
@@ -132,9 +156,9 @@ impl RepoLocks {
                 }
                 return write();
             }
-            GitWrite::Setup(dir) => (dir, dir),
+            GitWrite::Setup(dir) => (dir, dir, None),
             GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => {
-                (layout.common.as_path(), layout.private.as_path())
+                (layout.common.as_path(), layout.private.as_path(), Some(layout.root.as_path()))
             }
         };
         let common = self.common.for_key(identity(shared_dir).map_err(|_| GitFailure::Unavailable)?);
@@ -146,19 +170,25 @@ impl RepoLocks {
             GitWrite::Setup(_) | GitWrite::Shared(_, _) | GitWrite::Submodule { .. } => (None, Some(common.try_write().map_err(lock_failure)?)),
         };
         let _index = private.try_lock().map_err(lock_failure)?;
-        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::BeginRootWrite {
-            ask,
-            workspace: target.workspace.clone(),
-            team: target.team.as_ref().map(|team| team.id.clone()),
-            generation,
-            claim: match kind {
+        let found = || root.and_then(|root| registered(shared_dir, root));
+        let registration = found();
+        let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| {
+            let (project, folder_id) = (target.project.clone(), target.folder_id.clone());
+            let claim = match kind {
                 GitWrite::Shared(_, claim) => claim,
                 GitWrite::Setup(_) => keepdeck_lifecycle_api::BranchClaim {
                     changes_attachment: true,
                     ..Default::default()
                 },
                 _ => Default::default(),
-            },
+            };
+            match linked {
+                Some(dir) => Event::BeginLinkedWrite { ask, project, folder_id, generation, dir, target: WriteTarget::Root(claim) },
+                None => Event::BeginRootWrite {
+                    ask, project, team: target.team.as_ref().map(|team| team.id.clone()), folder_id, generation,
+                    registration: registration.clone(), claim,
+                },
+            }
         }));
         let permit = match reply {
             Response::Replied(Answer::Leased { permit }) => permit,
@@ -168,8 +198,34 @@ impl RepoLocks {
             _ => return Err(GitFailure::Unavailable),
         };
         let _writing = Writing { machine, permit };
+        // Our locks do not stop another Git from making it again meanwhile.
+        if found() != registration {
+            return Err(GitFailure::Stale);
+        }
         write()
     }
+}
+
+/// What names the linked checkout that stands at `root` now. None for a main
+/// checkout, and for a link that cannot be proved.
+pub(crate) fn registered(common: &Path, root: &Path) -> Option<LinkedKey> {
+    let linked = operation::worktree::Linked::read(common, root).ok()?;
+    Some(project::linked_identity(linked.stamps()).key())
+}
+
+/// The directory the lifecycle holds must be the checkout being written.
+fn linked_dir(picked: &str, kind: &GitWrite<'_>) -> Result<Dir, GitFailure> {
+    let root = match kind {
+        GitWrite::Index(layout) | GitWrite::Resolution(layout) | GitWrite::Shared(layout, _) => &layout.root,
+        GitWrite::Submodule { parent, .. } => &parent.root,
+        GitWrite::Setup(_) => return Err(GitFailure::Revoked),
+    };
+    let dir = Dir::new(picked);
+    if root != Path::new(picked) {
+        return Err(GitFailure::Stale);
+    }
+    // Dir trims. Holding a neighbour would leave this checkout unprotected.
+    (dir.as_str() == picked).then_some(dir).ok_or(GitFailure::WorktreeUnsupported)
 }
 
 fn lock_failure<T>(error: TryLockError<T>) -> GitFailure {
@@ -194,7 +250,7 @@ pub struct RepoInfo {
 
 /// What the UI learns about a candidate worktree PATH typed in the "+ Agent"
 /// dialog, to drive its live location hint ([F2], the per-agent worktree/main
-/// choice). Mirrors [`RepoInfo`]'s role for the workspace working directory.
+/// choice). Mirrors [`RepoInfo`]'s role for the project working directory.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathProbe {
@@ -271,10 +327,14 @@ fn base_branch_options(path: &Path) -> Result<Vec<String>, String> {
     Ok(branch::pin_first(list, pin.as_deref()))
 }
 
-/// One of a repository's checkouts, as the Workspaces window lists them.
+/// One of a repository's checkouts, as the Projects window lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListedWorktree {
+    /// A confirmation can refer only to this observed checkout.
+    pub selection: Option<String>,
+    /// The linked registration this row shows. None when it cannot be proved.
+    pub registration: Option<LinkedKey>,
     pub path: String,
     pub branch: Option<String>,
     pub head: Option<String>,
@@ -287,61 +347,66 @@ pub struct ListedWorktree {
     pub changed: Option<usize>,
 }
 
-/// Every checkout of `repo`, from `git worktree list`, with how much
-/// uncommitted work each holds. `(async)`: it shells out to git per row.
+/// Checkouts of `repo` with their uncommitted changes. By default this includes
+/// the main checkout. A reachable directory outside Git has no rows.
+/// `(async)`: it shells out to git per row.
 #[tauri::command(async)]
-pub fn worktree_list(repo: String) -> Result<Vec<ListedWorktree>, String> {
-    let path = Path::new(&repo);
-    if !repo::is_git_repo(path) {
-        return Err(format!("not a git repository: {repo}"));
-    }
-    list_worktrees(path)
+pub fn worktree_list(
+    repo: String,
+    linked_only: Option<bool>,
+    locks: tauri::State<'_, RepoLocks>,
+    lifecycle: tauri::State<'_, crate::lifecycle::Lifecycle>,
+) -> Result<Vec<ListedWorktree>, String> {
+    list_worktrees(Path::new(&repo), linked_only, &locks, || {
+        let states = lifecycle.requester().machine().state();
+        let protected = keepdeck_lifecycle::domain::machine::queries::unheld_protection(
+            &states.borrow().value, &keepdeck_lifecycle::domain::dir::Dir::new(&repo),
+        );
+        protected
+    })
 }
 
 /// [`worktree_list`] body.
-fn list_worktrees(repo: &Path) -> Result<Vec<ListedWorktree>, String> {
-    let rows = worktree::list(repo).map_err(|e| e.to_string())?;
+fn list_worktrees(
+    repo: &Path,
+    linked_only: Option<bool>,
+    locks: &RepoLocks,
+    protection: impl FnOnce() -> Option<Protection>,
+) -> Result<Vec<ListedWorktree>, String> {
+    let Some(checkout) = checkout::open_if_present(repo).map_err(|error| format!("{error:?}"))? else {
+        return Ok(Vec::new());
+    };
+    let lock = locks.for_common_dir(&checkout.layout().common)?;
+    // Keeps refs and registrations still while reading. A removal checks the
+    // selection again under the exclusive lock.
+    let _guard = lock.read().expect("repository lock poisoned");
+    let protected = protection();
+    let rows = operation::worktree::listed(&checkout).map_err(|error| format!("{error:?}"))?;
+    let listing = protected.as_ref().and_then(|holds| unheld::Listing::read(checkout, holds));
+    let linked_only = linked_only.unwrap_or_default();
     Ok(rows
         .into_iter()
-        .filter(|row| !row.bare)
-        .map(|row| {
+        .filter(|Listed { row, .. }| !row.bare && (!linked_only || !row.main))
+        .map(|Listed { row, linked }| {
             let changed = if row.prunable || !row.path.exists() {
                 None
             } else {
                 worktree::changed_entries(&row.path).ok()
             };
+            let selection = listing.as_ref().and_then(|list| list.selection(&row, changed?));
             ListedWorktree {
+                selection,
+                registration: linked.map(|stamps| project::linked_identity(stamps).key()),
                 path: row.path.to_string_lossy().into_owned(),
+                detached: row.branch.is_none(),
                 branch: row.branch,
                 head: row.head,
-                detached: row.detached,
                 locked: row.locked,
                 prunable: row.prunable,
                 changed,
             }
         })
         .collect())
-}
-
-/// Keep the commit a checkout stands on as `refs/tags/<name>` — asked before
-/// a detached checkout is removed, so the commits only it holds are not left
-/// for git to collect. Refuses a name already taken rather than moving it.
-fn save_head(repo: &Path, path: &Path, name: &str) -> Result<String, String> {
-    let rows = worktree::list(repo).map_err(|e| e.to_string())?;
-    let head = rows
-        .into_iter()
-        .find(|row| worktree::paths_match(&row.path, path))
-        .and_then(|row| row.head)
-        .ok_or_else(|| format!("{} is not a checkout of this repository with a commit", path.display()))?;
-    let reference = format!("refs/tags/{name}");
-    // A name in use is refused, never moved.
-    keepdeck_git::repo::create_ref(repo, &reference, &head).map_err(|e| {
-        format!(
-            "could not keep {} as tag {name}: {e}",
-            &head[..head.len().min(7)]
-        )
-    })?;
-    Ok(reference)
 }
 
 /// Inspect a working directory: is it a git repo, and if so its `HEAD`/branch.
@@ -407,80 +472,6 @@ pub(crate) fn place_taken(repo: &Path, path: &Path, branch: &str) -> bool {
     folder || repo::branch_exists(repo, branch).unwrap_or(true)
 }
 
-/// Create a ticket's worktree: on the branch the ticket names — never
-/// another — from its base, pinned. A checkout already at the ticket's path
-/// on that branch is this ticket's (an add that finished before its result
-/// was recorded) and is picked up; anything else there is refused.
-pub(crate) fn create_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<(), String> {
-    if !repo::is_git_repo(repo_path) {
-        return Err(format!("not a git repository: {}", repo_path.display()));
-    }
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    match at_ticket(repo_path, path, branch)? {
-        AtTicket::Its => return Ok(()),
-        AtTicket::Another(other) => return Err(format!("{} is a checkout of {other} already, not of {branch}", path.display())),
-        AtTicket::Nothing => {}
-    }
-    let (base, base_branch_ref) = resolve_base(repo_path, base, None)?;
-    worktree_base::check_checkout(repo_path, &base).map_err(|error| match error {
-        worktree_base::CheckoutError::Replaced => "git_base_replaced",
-        worktree_base::CheckoutError::Unavailable => "git_base_unavailable",
-    })?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|e| format!("create worktree parent dir: {e}"))?;
-    }
-    add_worktree_with_base(repo_path, path, branch, &base, base_branch_ref.as_deref())
-}
-
-/// Whether a ticket's checkout stands — git's word, nothing made: a
-/// checkout of the repository at the ticket's path, on its branch, is what
-/// a close may delete as this ticket's (`true`). Nothing there, or another
-/// branch's checkout, is `false`. A repository git cannot read says
-/// nothing: an error, never `false`.
-pub(crate) fn find_by_ticket(locks: &RepoLocks, repo_path: &Path, path: &Path, branch: &str) -> Result<bool, String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    Ok(matches!(at_ticket(repo_path, path, branch)?, AtTicket::Its))
-}
-
-/// What git's list of the repository's checkouts has at a ticket's path.
-enum AtTicket {
-    Nothing,
-    /// A checkout on the ticket's branch: an add that finished, its result
-    /// recorded or not.
-    Its,
-    /// A checkout of something else: this branch, or a detached HEAD.
-    Another(String),
-}
-
-/// An error only when git could not read the repository's checkouts.
-fn at_ticket(repo_path: &Path, path: &Path, branch: &str) -> Result<AtTicket, String> {
-    let here = worktree::list(repo_path)
-        .map_err(|e| e.to_string())?
-        .into_iter()
-        .find(|row| worktree::paths_match(&row.path, path));
-    Ok(match here.map(|row| row.branch) {
-        None => AtTicket::Nothing,
-        Some(Some(found)) if found == branch => AtTicket::Its,
-        Some(other) => AtTicket::Another(other.unwrap_or_else(|| "a detached HEAD".into())),
-    })
-}
-
-/// Whether `git worktree remove` can take each of `paths`: a linked worktree of
-/// `repo_path`, whose listing leads with the main one. Outside a repository
-/// there is none. A listing git could not give settles nothing: the removal
-/// itself then says why it failed.
-pub(crate) fn removable<'a>(repo_path: &Path, paths: impl Iterator<Item = &'a Path>) -> Vec<bool> {
-    let listed = repo::is_git_repo(repo_path).then(|| worktree::list(repo_path));
-    let linked = |path| match &listed {
-        None => false,
-        Some(Err(_)) => true,
-        Some(Ok(rows)) => rows.iter().skip(1).any(|row| worktree::paths_match(&row.path, path)),
-    };
-    paths.map(linked).collect()
-}
-
 /// The branches born in a checkout, read from its reflog — before it is
 /// removed, which erases that evidence. A checkout that is not there is an
 /// error: the plan then records it absent.
@@ -493,180 +484,19 @@ pub(crate) fn born_branches(locks: &RepoLocks, repo_path: &Path, path: &Path) ->
     provenance::created_branch_observations(repo_path, path).map_err(|e| e.to_string())
 }
 
-/// Remove a checkout by its plan. `discard`: its uncommitted work may go —
-/// a close's consent, or a checkout KeepDeck made and takes back. Without
-/// it, a checkout found dirty is refused and stays, and git itself is asked
-/// without force, so work written after the look is kept too. A checkout
-/// already gone is removed; a leftover git could not finish is a step not
-/// done.
-pub(crate) fn remove_planned_checkout(locks: &RepoLocks, repo_path: &Path, path: &Path, discard: bool) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    if !discard && path.exists() && worktree::is_dirty(path).map_err(|e| e.to_string())? {
-        return Err(format!("'{}' holds uncommitted changes: it was not removed", path.display()));
-    }
-    match remove_checkout(repo_path, path, discard)? {
-        None => Ok(()),
-        Some(leftover) => Err(leftover),
-    }
-}
-
-pub(crate) fn remove_observed_branch(locks: &RepoLocks, repo_path: &Path, name: &str, observation: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    let checkout = keepdeck_git::checkout::Checkout::open(repo_path).map_err(|e| e.to_string())?;
-    let deleted = keepdeck_git::operation::branch::delete_observed(&checkout, name, observation).map_err(|e| format!("{e:?}"))?;
-    if !deleted {
-        log::warn!("worktree: skipped conditional removal of {name:?}");
-    }
-    Ok(())
-}
-
-/// Roll back a branch created by a ticket, under git's own ref lock. A branch
-/// checked out elsewhere is somebody's and is kept; one already gone is done.
-pub(crate) fn remove_planned_branch(locks: &RepoLocks, repo_path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    if worktree::branch_checked_out(repo_path, name).map_err(|e| e.to_string())? {
-        log::warn!("worktree: branch '{name}' is checked out in another worktree of {}; keeping it", repo_path.display());
-        return Ok(());
-    }
-    delete_branch_if_present(repo_path, name)
-}
-
-/// Keep a checkout's HEAD as a tag before it goes; a name in use is refused.
-pub(crate) fn tag_head(locks: &RepoLocks, repo_path: &Path, path: &Path, name: &str) -> Result<(), String> {
-    let lock = locks.for_repo(repo_path)?;
-    let _guard = lock.write().expect("repository lock poisoned");
-    save_head(repo_path, path, name).map(drop)
-}
-
-/// Undo a worktree this function just created: remove it, drop the
-/// administrative record, delete its branch.
-///
-/// Its own step, rather than three calls at the rollback site, because that site
-/// was a SECOND hand-assembled removal — it skipped the prune that
-/// [`remove_worktree`] does, so a rollback git abandoned midway left a
-/// registration behind that nothing else would ever clear (the frontend treats a
-/// failed create as "nothing landed" and never asks to remove this path again).
-fn discard_worktree(repo_path: &Path, path: &Path, branch: &str) -> Result<(), String> {
-    worktree::remove(repo_path, path, true)
-        .map_err(|e| format!("remove worktree during rollback: {e}"))?;
-    // Best-effort, like the prune in `remove_worktree`: the record is stale
-    // whether or not git managed to drop it here.
-    if let Err(e) = worktree::prune(repo_path) {
-        log::warn!(
-            "worktree: prune after rollback failed in {}: {e}",
-            repo_path.display()
-        );
-    }
-    repo::delete_branch(repo_path, branch, true)
-        .map_err(|e| format!("delete branch during rollback: {e}"))
-}
-
-/// Provision one worktree and attach its Git-native base metadata as one
-/// application-level operation. If metadata cannot be recorded, remove the
-/// just-created worktree and branch so callers never receive a partially
-/// provisioned agent.
+/// Once Git has started, even an error can leave user changes in the
+/// checkout. Preserve the registration and branch for reconciliation.
 fn add_worktree_with_base(
     repo_path: &Path,
     path: &Path,
     branch: &str,
     base_commit: &str,
     base_branch_ref: Option<&str>,
-) -> Result<(), String> {
-    worktree::add(repo_path, path, branch, base_commit).map_err(|e| e.to_string())?;
-
-    let managed_branch_ref = format!("refs/heads/{branch}");
-    if let Err(metadata_error) = worktree_base::record(
-        path,
-        base_commit,
-        base_branch_ref,
-        &managed_branch_ref,
-    ) {
-        let cleanup_error = discard_worktree(repo_path, path, branch).err();
-        let cleanup = cleanup_error
-            .map(|e| format!("; rollback also failed: {e}"))
-            .unwrap_or_default();
-        return Err(format!(
-            "could not record worktree base metadata: {metadata_error}{cleanup}"
-        ));
-    }
-
-    Ok(())
-}
-
-/// Remove the checkout at `path` and its registration, its uncommitted work
-/// included — the consent covers it. The caller holds the repository's lock.
-/// `Ok(Some(why))`: git deregistered the checkout but a leftover directory
-/// would not go; `Err`: git refused before touching anything, and the
-/// checkout is intact.
-///
-/// A checkout already gone must never abort: there is no work left to lose,
-/// and bailing out would leak the `.git` registration forever, so a failed
-/// `git worktree remove` on a gone directory falls through to `prune`. A
-/// removal git ABANDONED MIDWAY is finished the same way ([`husk_verdict`]):
-/// the registration is gone either way, so the leftover directory goes too.
-/// Only a git that refused before touching anything stops it.
-fn remove_checkout(repo_path: &Path, path: &Path, force: bool) -> Result<Option<String>, String> {
-    // Read BEFORE the removal: half the evidence [`husk_verdict`] needs to tell
-    // a git that refused from a git that gave up midway.
-    let registered = is_registered_worktree(repo_path, path);
-
-    let mut leftover = None;
-    match worktree::remove(repo_path, path, force) {
-        Ok(()) => {}
-        // Git refuses to `remove` a worktree whose dir is already gone; only a
-        // failure with the dir still present is a real error.
-        Err(_) if !path.exists() => {}
-        Err(e) if husk_verdict(registered, is_registered_worktree(repo_path, path)) => {
-            // Git deregistered the directory, so no later `git worktree remove`
-            // can address it and the prune below must run either way. Git can
-            // abandon having unlinked nothing at all — a subdirectory it cannot
-            // enter aborts its recursion where it stands — and git had already
-            // agreed to remove every file the leftover still holds.
-            leftover = clear_husk(path).err().map(|why| format!("{e}; {why}"));
-        }
-        // Git refused before touching anything, or could not tell us it did:
-        // the worktree is intact and must stay that way — its branch included.
-        //
-        // There is deliberately NO arm for "a husk an earlier attempt could not
-        // finish". One existed and was removed: it recognised a leftover by a
-        // `.git` pointer whose target was missing, which is ALSO what a healthy
-        // submodule and any worktree under `worktree.useRelativePaths` look like
-        // (git writes those pointers relative to the `.git` file, and `exists()`
-        // resolved them against the process cwd) — so a forced removal git had
-        // refused deleted live trees. It could not have worked anyway: the
-        // evidence it read is a file `clear_husk` may itself unlink before it
-        // fails. A directory left by a failed `clear_husk` is now removed by
-        // hand; recovering it in-app would have to ask git, not the filesystem.
-        Err(e) => return Err(e.to_string()),
-    }
-    // Drop the administrative record (best-effort) — after the remove above,
-    // or INSTEAD of it when the dir vanished externally.
-    if let Err(e) = worktree::prune(repo_path) {
-        log::warn!("worktree: prune after remove failed in {}: {e}", repo_path.display());
-    }
-    Ok(leftover)
-}
-
-/// Did git abandon the removal PAST its own point of no return?
-///
-/// `git worktree remove` deletes the administrative record even when deleting
-/// the working directory fails — "there's no going back from here", in its own
-/// source's words. So a registration that provably vanished across the call
-/// means the worktree no longer exists as far as git is concerned: no later
-/// `git worktree remove` can address the leftover, and abandoning the prune and
-/// the branch reap there is what strands a `kd/…` branch with no worktree.
-///
-/// Pure, and three-valued on purpose. "Registered", "not registered" and "could
-/// not tell" are three different answers, and only the middle one may follow a
-/// "registered": anything else means git refused (a locked worktree,
-/// submodules, a tree dirtier than our own check saw) or that we simply do not
-/// know — and this verdict is what authorizes deleting a directory, so an
-/// unknown must never read as a vanished one.
-fn husk_verdict(before: Option<bool>, after: Option<bool>) -> bool {
-    matches!((before, after), (Some(true), Some(false)))
+) -> Result<(), CreateError> {
+    worktree::add(repo_path, path, branch, base_commit)
+        .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Add, reason: error.to_string() })?;
+    worktree_base::record(path, base_commit, base_branch_ref, &format!("refs/heads/{branch}"))
+        .map_err(|error| CreateError::Uncertain { issue: CreationIssue::Metadata, reason: error.to_string() })
 }
 
 /// Whether `path` is currently one of `repo_path`'s registered worktrees, or
@@ -693,53 +523,23 @@ fn is_registered_worktree(repo_path: &Path, path: &Path) -> Option<bool> {
     }
 }
 
-/// Delete what git left behind at `path`.
-///
-/// Called only where [`husk_verdict`] holds AND the caller asked for a forced
-/// removal. Both halves matter: the verdict says git deregistered the directory
-/// so nothing else can clear it, and the force flag is the consent — git may
-/// have abandoned the recursion before unlinking anything, so what is left can
-/// be the user's whole tree, ignored files included. Reported, not thrown, so
-/// the registration and branch cleanup still run.
-fn clear_husk(path: &Path) -> Result<(), String> {
-    match std::fs::remove_dir_all(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(format!(
-            "leftover directory '{}' could not be removed: {e}",
-            path.display()
-        )),
-    }
-}
-
-/// Delete `branch`, its unmerged commits included — the consent covers them —
-/// unless it's already gone: someone beating us to it means already-cleaned,
-/// not failed. `Err` carries the words for what resisted.
-fn delete_branch_if_present(repo_path: &Path, branch: &str) -> Result<(), String> {
-    match repo::branch_exists(repo_path, branch) {
-        Ok(true) => repo::delete_branch(repo_path, branch, true).map_err(|e| {
-            format!(
-                "Couldn’t delete branch '{branch}' after removing the worktree. \
-                 You may need to delete it manually. Reason: {e}"
-            )
-        }),
-        Ok(false) => {
-            log::warn!(
-                "worktree: branch '{branch}' was already gone in {}; skipping branch delete",
-                repo_path.display()
-            );
-            Ok(())
-        }
-        Err(e) => Err(format!(
-            "Couldn’t check whether branch '{branch}' exists: {e}"
-        )),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    use keepdeck_lifecycle::domain::{dir::Dir, doors::Protection, journal::Ticket};
+
+    pub(super) fn plan(repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<Ticket, CreateError> {
+        let repo = Dir::new(repo.to_str().unwrap());
+        let path = Dir::new(path.to_str().unwrap());
+        let plan = creation::probe(&repo, &path, branch, base).map_err(|e| CreateError::Refused(format!("{e:?}")))?;
+        Ok(Ticket { repo, path, branch: branch.into(), base: base.map(str::to_owned), plan: Some(plan), birth: None, issue: None })
+    }
+
+    fn create_by_ticket(locks: &RepoLocks, repo: &Path, path: &Path, branch: &str, base: Option<&str>) -> keepdeck_lifecycle::domain::doors::Created {
+        creation::create(locks, &plan(repo, path, branch, base)?, &Protection::default())
+    }
 
     #[test]
     fn probe_flags_a_missing_path_as_new() {
@@ -781,7 +581,7 @@ mod tests {
     }
 
     /// Run a git command in `dir`, asserting it succeeds (test setup helper).
-    fn git(dir: &Path, args: &[&str]) {
+    pub(super) fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -918,6 +718,19 @@ mod tests {
         assert!(!linked.exists());
         assert_eq!(execute_worktree(&locks, &ticket, false, &[]), Ok(Status::Completed));
         assert_eq!(execute_worktree(&locks, &ticket, true, &[]), Ok(Status::Completed));
+        // From a linked checkout the ticket holds the registration a listing
+        // shows for it, and runs only while that one stands there.
+        let own = Checkout::open(&linked).unwrap();
+        let row = operation::worktree::listed(&checkout).unwrap().into_iter().find(|r| r.row.path == linked).unwrap();
+        let plan = preview(&own, &Action::Detach { path: root.join("second"), commit: row.row.head.unwrap() }).unwrap();
+        let second = managed::ticket(&plan).unwrap();
+        assert_eq!(second.repo_link, row.linked.map(|stamps| project::linked_identity(stamps).key()));
+        assert!(second.repo_link.is_some());
+        let replaced = keepdeck_lifecycle_api::worktree::Ticket {
+            repo_link: Some(LinkedKey { admin: "0:0".into(), ..second.repo_link.clone().unwrap() }), ..second.clone()
+        };
+        assert_eq!(execute_worktree(&locks, &replaced, false, &[]), Err(Failure::Stale));
+        assert_eq!(execute_worktree(&locks, &second, false, &[]), Ok(Status::Completed));
         let id = list(&checkout).unwrap().into_iter().find(|r| r.path == linked).unwrap().id;
         let dest = root.join("moved");
         let moving = preview(&checkout, &Action::Move { id, path: dest.clone() }).unwrap();
@@ -938,49 +751,75 @@ mod tests {
         assert_eq!(std::fs::read(linked.join("untracked")).unwrap(), b"keep");
     }
 
+    /// The answer to a new project on `folder`. None once the machine commands
+    /// the page to add it: the answer then waits for a page to save it.
+    async fn create_project(machine: &Requester, folder: &Path) -> Option<Response<Answer>> {
+        use keepdeck_lifecycle::domain::{command::Cmd, ids::ProjectId, machine::snapshot::snapshot, model::Intent};
+        let project = ProjectId("late".into());
+        let intent = Intent::CreateProject {
+            project: project.clone(), name: "late".into(),
+            folders: vec![folder.to_str().unwrap().into()], worktree_base: None,
+        };
+        let mut states = machine.machine().state();
+        tokio::select! {
+            reply = machine.request(|ask| Event::Intent { ask, intent }) => Some(reply),
+            commanded = states.wait_for(|at| snapshot(&at.value).commands.iter().any(|due| {
+                matches!(&due.cmd, Cmd::AddProject { project: added, .. } if *added == project)
+            })) => {
+                commanded.unwrap();
+                None
+            }
+        }
+    }
+
     #[tokio::test]
     async fn index_writes_exclude_aliases_and_shared_refs_but_not_a_linked_index() {
-        use crate::lifecycle::{testing::{claimed, deck, FakeDoors}, Lifecycle};
+        use crate::lifecycle::{testing::{attached, claimed, deck, NoStores}, AppDoors, Lifecycle};
+        use crate::session_machine::SessionMachine;
         use keepdeck_git::layout::discover;
+        use keepdeck_pty_sessions::domain::sessions::STOP_GRACE;
         use keepdeck_lifecycle::domain::{
-            command::Revision, dir::Dir, machine::{start::{StartFacts, StartWorkspace}, Load},
+            command::Revision, dir::Dir, machine::{start::{StartFacts, StartProject}, Load},
         };
 
         let home = tempfile::tempdir().unwrap();
         let (repo, linked, _) = repo_with_worktree("index-locks");
         let alias = home.path().join("alias");
         std::os::unix::fs::symlink(&repo, &alias).unwrap();
-        let lifecycle = Lifecycle::start(Arc::new(FakeDoors), claimed(home.path()));
+        let locks = RepoLocks::default();
+        // A new project is inspected under the locks the writes hold.
+        let doors = AppDoors::new(SessionMachine::start(STOP_GRACE), locks.clone(), Arc::new(NoStores));
+        let lifecycle = Lifecycle::start(Arc::new(doors), claimed(home.path()));
         let machine = lifecycle.requester();
         let mut deck = deck();
         let mut roots = std::collections::BTreeMap::new();
-        let template = deck.workspaces.pop().unwrap();
+        let template = deck.projects.pop().unwrap();
         for path in [&repo, &linked] {
             let mut row = template.clone();
             row.id.0 = path.file_name().unwrap().to_string_lossy().into_owned();
             let assigned = if path == &repo { &alias } else { path };
-            row.cwd = Dir::new(assigned.to_str().unwrap());
+            row.folders[0].path = Dir::new(assigned.to_str().unwrap());
             row.teams.clear();
             row.panes.clear();
-            roots.insert(row.id.clone(), StartWorkspace {
-                instance: "test".into(), cwd: row.cwd.as_str().into(), assigned_at: Revision(0), teams: Default::default(),
+            roots.insert(row.id.clone(), StartProject {
+                archived: None, instance: "test".into(), assigned_at: Revision(0),
+                folders: attached(row.folders[0].path.as_str(), 0), teams: Default::default(),
             });
-            deck.workspaces.push(row);
+            deck.projects.push(row);
         }
         let starts = StartFacts {
             seq: 1, deck_rev: Revision(0), active: None, catalog_ready: true, context_ready: true,
-            workspaces: roots, panes: Default::default(),
+            projects: roots, panes: Default::default(),
         };
         let target = |index: usize| GitTarget {
-            workspace: deck.workspaces[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None,
+            project: deck.projects[index].id.clone(), instance: "test".into(), assigned_at: 0, team: None, folder_id: Some("root".into()), linked: None,
         };
         let (main, other) = (target(0), target(1));
         let reply = machine.request(|ask| Event::Handshake { ask, deck, load: Load::Loaded, starts: Some(starts) }).await;
         assert!(matches!(reply, Response::Replied(Answer::Booted { .. })));
         let states = machine.machine().state();
-        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.workspace].directory.generation;
+        let generation = |target: &GitTarget| states.borrow().value.live_roots().0[&target.project].folders["root"].generation;
         let (first, second) = (generation(&main), generation(&other));
-        let locks = RepoLocks::default();
         let (started, ready) = tokio::sync::oneshot::channel();
         let (finish, wait) = std::sync::mpsc::channel();
         let worker = {
@@ -1033,37 +872,45 @@ mod tests {
         let mut states = states;
         states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
         let lib = repo.join("lib");
-        std::fs::create_dir(&lib).unwrap();
+        let vendor = lib.join("vendor");
+        std::fs::create_dir_all(&vendor).unwrap();
         git(&lib, &["init", "-q"]);
+        // Its own repository: the write of `lib` takes no lock of it, so only
+        // the hold on `lib` covers it.
+        git(&vendor, &["init", "-q"]);
         let parent = discover(&repo).unwrap();
         let child = discover(&lib).unwrap();
-        let late_alias = home.path().join("late-alias");
-        tokio::task::spawn_blocking(move || {
-            let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
-            locks.with_write(&machine, &nested_target, first, kind, || {
-                // The original workspace uses one alias. A different one
-                // appears after the protected set was handed to this writer.
-                std::os::unix::fs::symlink(&child.root, &late_alias).unwrap();
-                let cwd = Dir::new(late_alias.to_str().unwrap());
-                let resolved = Some(managed::resolved(&cwd).unwrap());
-                let intent = keepdeck_lifecycle::domain::model::Intent::Describe {
-                    workspace: nested_target.workspace.clone(), name: "late".into(), cwd,
-                    worktree_base: None, repo: None,
-                };
-                let reply = tokio::runtime::Handle::current().block_on(machine.request(|ask| Event::Assigning {
-                    ask, intent, candidates: Vec::new(), numbers: Vec::new(), resolved,
-                }));
-                assert!(matches!(reply, Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld })));
-                for layout in [&parent, &child] {
-                    let common = locks.for_repo(&layout.root).unwrap();
-                    let private = locks.private.for_key(identity(&layout.private).unwrap());
-                    assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
-                    assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
-                }
-                Ok(())
+        let late_lib = home.path().join("late-lib");
+        let late_vendor = home.path().join("late-vendor");
+        let write = {
+            let (machine, late_vendor) = (machine.clone(), late_vendor.clone());
+            tokio::task::spawn_blocking(move || {
+                let kind = GitWrite::Submodule { parent: &parent, relative: "lib", child: Some(&child) };
+                locks.with_write(&machine, &nested_target, first, kind, || {
+                    // The original project uses one alias. Others appear after
+                    // the protected set was handed to this writer.
+                    std::os::unix::fs::symlink(&child.root, &late_lib).unwrap();
+                    std::os::unix::fs::symlink(child.root.join("vendor"), &late_vendor).unwrap();
+                    let runtime = tokio::runtime::Handle::current();
+                    // `lib` itself cannot even be read under this write's lock.
+                    let read = runtime.block_on(create_project(&machine, &late_lib));
+                    assert!(matches!(read, Some(Response::Replied(Answer::Refused { refusal: Refusal::Busy }))), "{read:?}");
+                    let held = runtime.block_on(create_project(&machine, &late_vendor));
+                    assert!(matches!(held, Some(Response::Replied(Answer::Refused { refusal: Refusal::LocationHeld }))), "{held:?}");
+                    for layout in [&parent, &child] {
+                        let common = locks.for_repo(&layout.root).unwrap();
+                        let private = locks.private.for_key(identity(&layout.private).unwrap());
+                        assert!(matches!(common.try_read(), Err(TryLockError::WouldBlock)));
+                        assert!(matches!(private.try_lock(), Err(TryLockError::WouldBlock)));
+                    }
+                    Ok(())
+                })
             })
-        }).await.unwrap().unwrap();
+        };
+        write.await.unwrap().unwrap();
         states.wait_for(|at| at.value.writers.is_empty()).await.unwrap();
+        // Released, the same directory is taken.
+        assert!(create_project(&machine, &late_vendor).await.is_none());
         std::fs::remove_dir_all(linked).unwrap();
         std::fs::remove_dir_all(repo).unwrap();
     }
@@ -1074,7 +921,7 @@ mod tests {
     /// elsewhere" out of the same second as "checked out here": unpinned,
     /// this whole setup runs inside one second and manufactures the exact
     /// collision the attribution declines to resolve.
-    fn git_at(dir: &Path, ts: u64, args: &[&str]) {
+    pub(super) fn git_at(dir: &Path, ts: u64, args: &[&str]) {
         let status = std::process::Command::new("git")
             .env("GIT_COMMITTER_DATE", format!("{ts} +0000"))
             .arg("-C")
@@ -1096,15 +943,65 @@ mod tests {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// A removal as the lifecycle plans it: the born branches read first, then
-    /// the checkout, then each branch — the order the machine's steps run in.
-    fn planned_removal(repo: &Path, wt: &Path, branches: &[&str]) -> Result<(), String> {
-        let locks = RepoLocks::default();
-        remove_planned_checkout(&locks, repo, wt, true)?;
-        for branch in branches {
-            remove_planned_branch(&locks, repo, branch)?;
+    use keepdeck_lifecycle::domain::doors::UnheldTarget;
+    use unheld::Action::{Remove, Tag};
+
+    fn selected(repo: &Path, path: &Path, discard: bool) -> UnheldTarget {
+        let path = path.canonicalize().unwrap();
+        let selection = list_worktrees(repo, None, &RepoLocks::default(), || Some(Protection::default())).unwrap().into_iter()
+            .find(|row| Path::new(&row.path) == path).and_then(|row| row.selection).unwrap_or_default();
+        UnheldTarget {
+            repo: Dir::new(repo.to_str().unwrap()), common: Some(Dir::new(repo.canonicalize().unwrap().join(".git").to_str().unwrap())),
+            path: Dir::new(path.to_str().unwrap()), selection, tag: None, discard, protected: Protection::default(),
         }
-        Ok(())
+    }
+
+    fn remove_planned_checkout(locks: &RepoLocks, repo: &Path, path: &Path, discard: bool) -> Result<(), String> {
+        unheld::apply(locks, &selected(repo, path, discard), Remove)
+    }
+
+    #[test]
+    fn unheld_consent_does_not_follow_a_recreated_checkout_or_new_changes() {
+        let locks = RepoLocks::default();
+        let (repo, wt, branch) = repo_with_worktree("unheld-replacement");
+        let before = selected(&repo, &wt, false);
+        assert!(!before.selection.is_empty());
+        let serialized = serde_json::to_vec(&before).unwrap();
+        git(&repo, &["worktree", "remove", wt.to_str().unwrap()]);
+        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap(), &branch]);
+        let replay = serde_json::from_slice(&serialized).unwrap();
+        assert!(unheld::apply(&locks, &replay, Remove).is_err());
+        assert_eq!(std::fs::read(wt.join("README.md")).unwrap(), b"hi");
+
+        let draft = wt.join("draft");
+        std::fs::write(&draft, "early").unwrap();
+        let dirty = selected(&repo, &wt, true);
+        assert!(!dirty.selection.is_empty());
+        std::fs::write(&draft, "later edits").unwrap();
+        assert!(unheld::apply(&locks, &dirty, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        let mut current = selected(&repo, &wt, true);
+        let alias = repo.join("alias");
+        std::os::unix::fs::symlink(&wt, &alias).unwrap();
+        current.protected.paths.push(Dir::new(alias.join("subdir").to_str().unwrap()));
+        assert!(unheld::apply(&locks, &current, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        let list = list_worktrees(&repo, None, &locks, || Some(current.protected.clone())).unwrap();
+        assert!(list.iter().all(|row| row.selection.is_none()));
+        current.protected.paths.clear();
+        let other = init_repo("other-unheld");
+        git(&other, &["branch", &branch]);
+        let mut foreign = current.clone();
+        foreign.repo = Dir::new(other.to_str().unwrap());
+        foreign.common = None;
+        assert!(unheld::apply(&locks, &foreign, Remove).is_err());
+        assert_eq!(std::fs::read(&draft).unwrap(), b"later edits");
+        assert!(branch_listed(&other, &branch));
+        std::fs::remove_dir_all(other).unwrap();
+        unheld::apply(&locks, &current, Remove).unwrap();
+        assert!(!wt.exists());
+        assert!(branch_listed(&repo, &branch));
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     /// Without leave to discard, a checkout holding uncommitted work —
@@ -1124,7 +1021,7 @@ mod tests {
                 std::fs::write(wt.join("new.txt"), "new").unwrap();
             }
             let refused = remove_planned_checkout(&locks, &repo, &wt, false).expect_err("a dirty checkout is refused");
-            assert!(refused.contains("uncommitted"), "{refused}");
+            assert_eq!(refused, creation::changed());
             assert!(wt.exists(), "{name}: the checkout stays");
             assert!(git_out(&repo, &["worktree", "list", "--porcelain"]).contains(wt.to_string_lossy().as_ref()), "{name}: still registered");
             remove_planned_checkout(&locks, &repo, &wt, true).expect("with leave, it goes");
@@ -1138,45 +1035,8 @@ mod tests {
     }
 
     #[test]
-    fn a_planned_removal_reaps_registration_and_branch_when_the_dir_was_deleted_externally() {
-        // The dir vanished behind KeepDeck's back (manual rm, cleanup tool).
-        // `git worktree remove` refuses a gone dir — the removal must fall
-        // through to prune instead of aborting, or the .git registration and
-        // the kd/ branch leak forever.
-        let (repo, wt, branch) = repo_with_worktree("reap-forced");
-        std::fs::remove_dir_all(&wt).unwrap();
-
-        planned_removal(&repo, &wt, &[&branch]).expect("a gone dir must not abort the removal");
-
-        let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-        let branches = git_out(&repo, &["branch", "--list", &branch]);
-        assert!(branches.trim().is_empty(), "branch leaked: {branches}");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_removal_succeeds_when_the_branch_is_already_gone() {
-        // If the user switched to another branch and deleted ours, the worktree
-        // folder is still removed and the cleanup is considered successful.
-        let (repo, wt, branch) = repo_with_worktree("branch-gone");
-        git(&wt, &["checkout", "-b", "tmp"]); // move the worktree off our branch
-        git(&repo, &["branch", "-D", &branch]); // now the branch can be deleted
-
-        planned_removal(&repo, &wt, &[&branch]).expect("removal must succeed when the branch is already gone");
-
-        assert!(!wt.exists(), "worktree dir must be removed");
-        let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_removal_takes_the_branches_born_in_the_worktree_and_leaves_a_visitor() {
-        // The agent made a side branch during its session; the close's consent
-        // covers it along with the tracked branch, while a branch that merely
-        // VISITED the worktree stays.
-        let (repo, wt, branch) = repo_with_worktree("reap-created");
+    fn branch_discovery_excludes_a_visitor() {
+        let (repo, wt, _) = repo_with_worktree("reap-created");
         // The visitor carries a TRUSTED source (explicit HEAD) and sits on the
         // same commit as everything else — so the timestamp separation below
         // is the ONE guard this test isolates.
@@ -1186,16 +1046,7 @@ mod tests {
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read");
         assert!(born.iter().any(|(b, _)| b == "kd/side-branch") && !born.iter().any(|(b, _)| b == "visitor"), "{born:?}");
-        let mut plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
-        if !plan.contains(&branch.as_str()) {
-            plan.push(&branch);
-        }
-        planned_removal(&repo, &wt, &plan).expect("removed by plan");
-
-        for gone in [branch.as_str(), "kd/side-branch"] {
-            let out = git_out(&repo, &["branch", "--list", gone]);
-            assert!(out.trim().is_empty(), "branch leaked: {gone}");
-        }
+        remove_planned_checkout(&RepoLocks::default(), &repo, &wt, false).unwrap();
         let visitor = git_out(&repo, &["branch", "--list", "visitor"]);
         assert!(!visitor.trim().is_empty(), "the visiting branch was reaped");
         let _ = std::fs::remove_dir_all(&repo);
@@ -1310,78 +1161,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&repo);
     }
 
-    #[test]
-    fn metadata_failure_rolls_back_the_new_worktree_and_branch() {
-        let repo = init_repo("metadata-rollback");
-        let base = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
-        let target = repo.with_file_name(format!(
-            "{}-rollback-wt",
-            repo.file_name().unwrap().to_string_lossy()
-        ));
-        let branch = "kd/rollback/1";
-        let _ = std::fs::remove_dir_all(&target);
+    pub(super) fn install_post_checkout(repo: &Path, script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hooks = repo.join(".git/test-hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        let hook = hooks.join("post-checkout");
+        std::fs::write(&hook, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(repo, &["config", "core.hooksPath", hooks.to_str().unwrap()]);
+    }
 
-        let error = add_worktree_with_base(
-            &repo,
-            &target,
-            branch,
-            &base,
-            Some("refs/heads/invalid branch"),
-        )
-        .expect_err("invalid symbolic base must fail");
-
-        assert!(
-            error.contains("could not record worktree base metadata"),
-            "unexpected error: {error}"
-        );
-        assert!(!target.exists(), "partially-created worktree leaked");
-        assert!(
-            !keepdeck_git::repo::branch_exists(&repo, branch).unwrap(),
-            "partially-created branch leaked"
-        );
-        let registrations = git_out(&repo, &["worktree", "list", "--porcelain"]);
-        assert!(
-            !registrations.contains("-rollback-wt"),
-            "worktree registration leaked:\n{registrations}"
-        );
-
-        let _ = std::fs::remove_dir_all(&repo);
+    fn assert_checkout_kept(repo: &Path, target: &Path, tip: &str) {
+        assert_eq!(std::fs::read(target.join("unsaved")).unwrap(), b"keep\n");
+        assert_eq!(repo::resolve_commit(repo, "refs/heads/kd/new").unwrap(), tip);
+        let rows = worktree::list(repo).unwrap();
+        assert!(rows.iter().any(|row| worktree::paths_match(&row.path, target) && row.branch.as_deref() == Some("kd/new")));
     }
 
     #[test]
-    fn metadata_failure_rolls_back_a_sha256_worktree_and_branch() {
-        let Some(repo) = init_sha256_repo("metadata-rollback-sha256") else {
-            return;
-        };
-        let base = keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap();
-        assert_eq!(base.len(), 64, "fixture must use SHA-256 object ids");
-        let target = repo.with_file_name(format!(
-            "{}-rollback-wt",
-            repo.file_name().unwrap().to_string_lossy()
-        ));
-        let branch = "kd/rollback-sha256/1";
-        let _ = std::fs::remove_dir_all(&target);
+    fn a_failed_post_checkout_leaves_the_ticket_uncertain_and_the_checkout_intact() {
+        let repo = init_repo("failed-post-checkout");
+        let base = repo::resolve_commit(&repo, "HEAD").unwrap();
+        install_post_checkout(&repo, "echo keep > unsaved\nexit 1");
+        let output = tempfile::tempdir().unwrap();
+        let target = output.path().join("checkout");
+        let result = create_by_ticket(&RepoLocks::default(), &repo, &target, "kd/new", None);
+        assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Add, .. })), "{result:?}");
+        assert_checkout_kept(&repo, &target, &base);
+        std::fs::remove_dir_all(repo).unwrap();
+    }
 
-        let error = add_worktree_with_base(
-            &repo,
-            &target,
-            branch,
-            &base,
-            Some("refs/heads/invalid branch"),
-        )
-        .expect_err("invalid symbolic base must fail");
+    #[test]
+    fn metadata_failure_keeps_the_checkout_and_a_branch_changed_during_add() {
+        let repo = init_repo("metadata-failure");
+        check_metadata_failure(&repo);
+    }
 
-        assert!(
-            error.contains("could not record worktree base metadata"),
-            "unexpected error: {error}"
-        );
-        assert!(!target.exists(), "partially-created worktree leaked");
-        assert!(
-            !keepdeck_git::repo::branch_exists(&repo, branch).unwrap(),
-            "partially-created branch leaked"
-        );
+    #[test]
+    fn metadata_failure_preserves_a_sha256_checkout() {
+        let Some(repo) = init_sha256_repo("metadata-failure-sha256") else { return };
+        assert_eq!(keepdeck_git::repo::resolve_commit(&repo, "HEAD").unwrap().len(), 64);
+        check_metadata_failure(&repo);
+    }
 
-        let _ = std::fs::remove_dir_all(&repo);
+    fn check_metadata_failure(repo: &Path) {
+        // A successful add can run a hook before metadata is written. Its
+        // changes and a replacement branch tip must survive a later error.
+        let original = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
+        git(repo, &["commit", "--allow-empty", "-qm", "base"]);
+        let base = keepdeck_git::repo::resolve_commit(repo, "HEAD").unwrap();
+        install_post_checkout(repo, "echo keep > unsaved\ngit update-ref refs/heads/kd/new HEAD~1");
+        let output = tempfile::tempdir().unwrap();
+        let target = output.path().join("checkout");
+        let result = add_worktree_with_base(repo, &target, "kd/new", &base, Some("refs/heads/invalid branch"));
+        assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Metadata, .. })));
+        assert_checkout_kept(repo, &target, &original);
+        std::fs::remove_dir_all(repo).unwrap();
     }
 
     #[test]
@@ -1400,12 +1235,6 @@ mod tests {
 
         let born = born_branches(&RepoLocks::default(), &repo, &wt).expect("read from the admin record");
         assert!(born.iter().any(|(b, _)| b == "kd/side-branch"), "{born:?}");
-        let plan: Vec<&str> = born.iter().map(|(b, _)| b.as_str()).collect();
-        planned_removal(&repo, &wt, &plan).expect("a gone dir must not abort the removal");
-        for gone in [branch.as_str(), "kd/side-branch"] {
-            let out = git_out(&repo, &["branch", "--list", gone]);
-            assert!(out.trim().is_empty(), "branch leaked: {gone}");
-        }
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -1415,9 +1244,14 @@ mod tests {
         std::fs::write(wt.join("wip.txt"), "uncommitted").unwrap();
         std::fs::create_dir_all(wt.join("new/dir")).unwrap();
         std::fs::write(wt.join("new/dir/a.txt"), "a").unwrap();
+        // A plain status would record the new time of an unchanged file.
+        let touched = std::fs::File::options().write(true).open(repo.join("README.md")).unwrap();
+        touched.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1)).unwrap();
+        let index = std::fs::read(repo.join(".git/index")).unwrap();
 
-        let rows = list_worktrees(&repo).expect("listed");
+        let rows = list_worktrees(&repo, None, &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
+        assert!(std::fs::read(repo.join(".git/index")).unwrap() == index, "a listing leaves the index alone");
         assert_eq!(rows.len(), 2, "the main checkout and the linked one");
         let linked = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the linked row");
         // A file and an untracked directory: two entries, as git counts them.
@@ -1434,12 +1268,110 @@ mod tests {
         let (repo, wt, branch) = repo_with_worktree("list-gone");
         std::fs::remove_dir_all(&wt).unwrap();
 
-        let rows = list_worktrees(&repo).expect("listed");
+        let rows = list_worktrees(&repo, Some(true), &RepoLocks::default(), || Some(Protection::default())).expect("listed");
 
         let gone = rows.iter().find(|row| row.branch.as_deref() == Some(branch.as_str())).expect("the gone row");
         assert!(gone.prunable);
         assert_eq!(gone.changed, None, "unknown, never a silent 0");
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    #[test]
+    fn worktree_list_distinguishes_plain_folders_from_unavailable_sources() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().canonicalize().unwrap();
+        let primary = project_repo(&folder, "primary");
+        let secondary = project_repo(&folder, "secondary");
+        let linked = folder.join("linked");
+        let other_linked = folder.join("other-linked");
+        let detached = folder.join("detached");
+        git(&primary, &["branch", "-m", "trunk"]);
+        git(&primary, &["worktree", "add", "-qb", "review", linked.to_str().unwrap()]);
+        git(&secondary, &["worktree", "add", "-qb", "review", other_linked.to_str().unwrap()]);
+        git(&primary, &["worktree", "add", "-q", "--detach", detached.to_str().unwrap(), "HEAD"]);
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&linked, &alias).unwrap();
+
+        let notes = folder.join("notes");
+        std::fs::create_dir(&notes).unwrap();
+        std::fs::write(notes.join("notes.txt"), "some notes").unwrap();
+        let damaged = folder.join("damaged");
+        std::fs::create_dir(&damaged).unwrap();
+        std::fs::write(damaged.join(".git"), "gitdir: missing").unwrap();
+
+        let locks = RepoLocks::default();
+        let list = |path: &Path, linked_only| list_worktrees(path, linked_only, &locks, || Some(Protection::default()));
+        for mode in [None, Some(true)] {
+            assert!(list(&notes, mode).expect("plain folder").is_empty());
+            assert!(list(&folder.join("missing"), mode).is_err());
+            assert!(list(&damaged, mode).is_err());
+        }
+
+        let full = list(&primary, None).expect("full primary listing");
+        assert_eq!(full.len(), 3);
+        assert!(full.iter().any(|row| Path::new(&row.path) == primary && row.branch.as_deref() == Some("trunk")));
+        assert_eq!(full, list(&primary, Some(false)).unwrap());
+        let linked_rows = list(&primary, Some(true)).expect("linked primary listing");
+        assert_eq!(linked_rows.len(), 2);
+        for row in &linked_rows {
+            assert!(full.contains(row), "preserve all data, including selection");
+        }
+        assert!(linked_rows.iter().any(|row| Path::new(&row.path) == linked && row.branch.as_deref() == Some("review")));
+        assert!(linked_rows.iter().any(|row| Path::new(&row.path) == detached && row.detached));
+        for source in [&linked, &alias] {
+            let rows = list(source, Some(true)).expect("list from a linked source");
+            assert_eq!(
+                rows.iter().map(|row| &row.path).collect::<Vec<_>>(),
+                linked_rows.iter().map(|row| &row.path).collect::<Vec<_>>()
+            );
+        }
+
+        let other = list(&secondary, Some(true)).expect("linked secondary listing");
+        let [row] = other.as_slice() else {
+            panic!("expected one linked checkout: {other:?}");
+        };
+        assert_eq!(Path::new(&row.path), other_linked);
+        assert_eq!(row.branch.as_deref(), Some("review"));
+        assert!(row.selection.is_some());
+        // Another worktree at the same path, on the same branch and commit.
+        // Open directories keep their inodes from being given to it.
+        let admin = secondary.join(".git/worktrees/other-linked");
+        let _kept = [&other_linked, &admin].map(|dir| std::fs::File::open(dir).unwrap());
+        git(&secondary, &["worktree", "remove", other_linked.to_str().unwrap()]);
+        git(&secondary, &["worktree", "add", "-q", other_linked.to_str().unwrap(), "review"]);
+        let again = list(&secondary, Some(true)).unwrap();
+        assert_eq!((&again[0].path, &again[0].branch, &again[0].head), (&row.path, &row.branch, &row.head));
+        assert!(row.registration.is_some() && again[0].registration.is_some());
+        assert_ne!(again[0].registration, row.registration);
+        let without_protection = list_worktrees(&primary, Some(true), &locks, || None).unwrap();
+        assert_eq!(without_protection.len(), 2);
+        assert!(without_protection.iter().any(|row| row.detached && row.selection.is_none()));
+        // A folder deleted by hand takes only its own worktree out of use.
+        std::fs::remove_dir_all(&detached).unwrap();
+        let rows = list(&primary, Some(true)).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.registration.is_some() != row.prunable));
+    }
+
+    #[test]
+    fn worktree_list_keeps_both_linked_checkouts_of_a_bare_repository() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().canonicalize().unwrap();
+        let primary = project_repo(&folder, "primary");
+        let bare = folder.join("bare.git");
+        git(&primary, &["clone", "-q", "--bare", ".", bare.to_str().unwrap()]);
+        let first = folder.join("first");
+        let second = folder.join("second");
+        git(&bare, &["worktree", "add", "-qb", "first", first.to_str().unwrap(), "HEAD"]);
+        git(&bare, &["worktree", "add", "-qb", "second", second.to_str().unwrap(), "HEAD"]);
+
+        let locks = RepoLocks::default();
+        let list = |mode| list_worktrees(&second, mode, &locks, || Some(Protection::default())).unwrap();
+        let full = list(None);
+        assert_eq!(full.len(), 2);
+        assert!(full.iter().any(|row| Path::new(&row.path) == first));
+        assert!(full.iter().any(|row| Path::new(&row.path) == second));
+        assert_eq!(list(Some(true)), full);
     }
 
     #[test]
@@ -1451,53 +1383,28 @@ mod tests {
         git(&wt, &["checkout", "-q", "--detach"]);
         let tip = git_out(&wt, &["rev-parse", "HEAD"]).trim().to_string();
 
-        let saved = save_head(&repo, &wt, "archive/test/save-head").expect("saved");
-        assert_eq!(saved, "refs/tags/archive/test/save-head");
+        let locks = RepoLocks::default();
+        let mut target = selected(&repo, &wt, false);
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        target.tag = Some("archive/test/save-head".into());
+        unheld::apply(&locks, &target, Tag).expect("saved");
         assert_eq!(git_out(&repo, &["rev-parse", "archive/test/save-head"]).trim(), tip);
 
         // Taken: refused, and the tag stays where it was.
         git(&wt, &["commit", "-q", "--allow-empty", "-m", "moved on"]);
-        assert!(save_head(&repo, &wt, "archive/test/save-head").is_err());
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        target.selection = selected(&repo, &wt, false).selection;
+        assert!(unheld::apply(&locks, &target, Tag).is_err());
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
         assert_eq!(git_out(&repo, &["rev-parse", "archive/test/save-head"]).trim(), tip);
-        let _ = std::fs::remove_dir_all(&wt);
+        target.tag = Some("archive/test/second".into());
+        unheld::apply(&locks, &target, Tag).unwrap();
+        git(&repo, &["tag", "-d", "archive/test/second"]);
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
+        unheld::apply(&locks, &target, Tag).unwrap();
+        unheld::apply(&locks, &target, Remove).unwrap();
+        assert!(!wt.exists());
         let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn clear_husk_deletes_the_leftovers_and_tolerates_a_gone_path() {
-        let husk = std::env::temp_dir().join(format!("keepdeck-husk-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&husk);
-        // The shape a half-finished removal leaves: our own arming symlink, a
-        // nested directory, and git's `.git` pointer file.
-        std::fs::create_dir_all(husk.join(".agents")).unwrap();
-        std::os::unix::fs::symlink("/tmp", husk.join(".agents").join("skills")).unwrap();
-        std::fs::write(husk.join(".git"), "gitdir: /nowhere").unwrap();
-
-        clear_husk(&husk).expect("a leftover we can delete must be deleted");
-        assert!(!husk.exists());
-        clear_husk(&husk).expect("already gone is not a failure");
-    }
-
-    #[test]
-    fn husk_verdict_fires_only_on_a_registration_that_provably_vanished() {
-        // The verdict authorizes deleting a directory, so only ONE of the nine
-        // combinations may say yes. "Could not tell" is the dangerous input:
-        // read as "deregistered", it would finish a delete on a worktree git
-        // left whole.
-        assert!(husk_verdict(Some(true), Some(false)));
-        for pair in [
-            (Some(true), None),
-            (Some(true), Some(true)),
-            (None, Some(false)),
-            (None, None),
-            (None, Some(true)),
-            (Some(false), Some(false)),
-            (Some(false), None),
-            (Some(false), Some(true)),
-        ] {
-            assert!(!husk_verdict(pair.0, pair.1), "{pair:?} must not delete");
-        }
     }
 
     /// A worktree whose subdirectory git cannot unlink: the removal fails for
@@ -1579,11 +1486,10 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_husk_git_abandoned_is_a_step_still_owed_and_its_branch_can_still_go() {
+    fn a_partial_git_removal_leaves_the_residual_folder_and_branch_alone() {
         // Git deletes the administrative record even when the directory delete
-        // fails. The leftover stays owed — the step reports it — while the
-        // registration is gone and the branch, no longer checked out anywhere,
-        // goes on its own step. An unwritable subdirectory makes git's
+        // fails. The failure reaches lifecycle while the
+        // registration is gone and the branch stays. An unwritable subdirectory makes git's
         // recursive delete fail for real, without depending on the timing that
         // produced it in the wild (staged-skills arming re-creating `.agents`
         // mid-delete).
@@ -1593,14 +1499,11 @@ mod tests {
         }
         let locks = RepoLocks::default();
 
-        let message = remove_planned_checkout(&locks, &repo, &wt.wt, true).expect_err("an unremovable leftover is still owed");
-        assert!(message.contains("leftover directory"), "leftover not reported: {message}");
+        remove_planned_checkout(&locks, &repo, &wt.wt, true).expect_err("the partial removal is reported");
+        assert!(wt.wt.join("locked/f").exists());
         let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
         assert!(!list.contains("-wt"), "registration leaked:\n{list}");
-
-        remove_planned_branch(&locks, &repo, &branch).expect("the branch is free to go");
-        assert!(!branch_listed(&repo, &branch), "branch leaked");
-
+        assert!(branch_listed(&repo, &branch));
         let _ = std::fs::remove_dir_all(&repo);
     }
 
@@ -1675,15 +1578,6 @@ mod tests {
         std::fs::create_dir_all(&stray).unwrap();
         std::fs::write(stray.join("work.txt"), "mine").unwrap();
 
-        // So a close does not offer it, nor the main checkout; a worktree it does.
-        let wt = repo.with_file_name("keepdeck-not-a-husk-wt");
-        let _ = std::fs::remove_dir_all(&wt);
-        git(&repo, &["commit", "-q", "--allow-empty", "-m", "init"]);
-        git(&repo, &["worktree", "add", "-q", wt.to_str().unwrap()]);
-        assert_eq!(removable(&repo, [&wt, &stray, &repo].into_iter().map(|path| path.as_path())), [true, false, false]);
-        assert_eq!(removable(&stray, [wt.as_path()].into_iter()), [false], "outside a repository there is no worktree");
-        let _ = std::fs::remove_dir_all(&wt);
-
         let result = remove_planned_checkout(&RepoLocks::default(), &repo, &stray, true);
 
         assert!(result.is_err(), "a stray directory must not be removed");
@@ -1704,8 +1598,6 @@ mod tests {
         let locks = RepoLocks::default();
 
         let result = remove_planned_checkout(&locks, &repo, &wt, true);
-        remove_planned_branch(&locks, &repo, &branch).expect("a branch in use is kept, not failed");
-
         assert!(result.is_err(), "a refused removal must surface");
         assert!(wt.join(".git").exists(), "the worktree was destroyed");
         let list = git_out(&repo, &["worktree", "list", "--porcelain"]);
@@ -1762,7 +1654,7 @@ mod tests {
         let branch = "kd/base/1";
         let create = |rev| create_by_ticket(&locks, repo, &destination, branch, Some(rev));
         let refused = |rev| {
-            assert_eq!(create(rev).unwrap_err(), "git_base_replaced");
+            assert_eq!(create(rev).unwrap_err(), CreateError::Refused("git_base_replaced".into()));
             assert!(!destination.parent().unwrap().exists());
             assert!(!repo::branch_exists(repo, branch).unwrap());
         };
@@ -1793,7 +1685,7 @@ mod tests {
             b"tip"
         );
         git(repo, &["tag", "-d", "pinned"]);
-        create("refs/tags/pinned").expect("recover the completed ticket without its old tag");
+        assert!(matches!(create("refs/tags/pinned"), Err(CreateError::Refused(_))));
     }
 
     #[test]
@@ -1823,7 +1715,7 @@ mod tests {
         let path = target.path().join("new/checkout");
         let branch = "kd/missing/1";
         let result = create_by_ticket(&RepoLocks::default(), &repo, &path, branch, None);
-        assert_eq!(result.unwrap_err(), "git_base_unavailable");
+        assert_eq!(result.unwrap_err(), CreateError::Refused("git_base_unavailable".into()));
         assert_eq!(missing(), before);
         assert!(!path.parent().unwrap().exists());
         assert!(!repo::branch_exists(&repo, branch).unwrap());
@@ -1831,48 +1723,236 @@ mod tests {
     }
 
     #[test]
-    fn a_ticket_makes_its_own_branch_or_nothing_and_its_finished_checkout_is_picked_up() {
+    fn ticket_reservations_follow_aliases_and_registered_checkout_roots_in_both_directions() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        git(folder, &["init", "-q", "repo"]);
+        let repo = folder.join("repo");
+        configure_repo(&repo);
+        let real = folder.join("base");
+        std::fs::create_dir(&real).unwrap();
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&real, &alias).unwrap();
+        let locks = RepoLocks::default();
+        let at = alias.join("wt");
+        let ticket = plan(&repo, &at, "review", None).unwrap();
+        let path = |p: &Path| Dir::new(p.to_str().unwrap());
+        for held in [real.clone(), real.join("wt"), real.join("wt/session")] {
+            let protected = Protection { paths: vec![path(&held)], ..Default::default() };
+            assert!(matches!(creation::create(&locks, &ticket, &protected), Err(CreateError::Refused(_))), "{held:?}");
+        }
+        let base = Protection { bases: vec![path(&real.join("wt/base"))], ..Default::default() };
+        assert!(matches!(creation::create(&locks, &ticket, &base), Err(CreateError::Refused(_))));
+        assert!(!at.exists());
+        git(folder, &["init", "-q", "other"]);
+        let other = folder.join("other");
+        configure_repo(&other);
+        git(&other, &["worktree", "add", "-qb", "review", real.to_str().unwrap()]);
+        let lock = other.join(".git/worktrees/base/index.lock");
+        std::fs::write(&lock, "busy").unwrap();
+        let projects = Protection { repositories: vec![path(&other)], ..Default::default() };
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        assert!(!at.exists());
+        assert!(!repo::branch_exists(&repo, "review").unwrap());
+
+        let outside = folder.join("outside");
+        let same_name = plan(&repo, &outside, "review", None).unwrap();
+        let base = repo::resolve_commit(&repo, "HEAD").unwrap();
+        git(&repo, &["commit", "--allow-empty", "-qm", "move source"]);
+        let birth = creation::create(&locks, &same_name, &projects).unwrap();
+        assert_eq!(repo::resolve_commit(&outside, "HEAD").unwrap(), base);
+        assert!(birth.made_directory);
+        assert_eq!(std::fs::read(lock).unwrap(), b"busy");
+        assert!(repo::branch_exists(&other, "review").unwrap());
+        assert!(matches!(plan(&outside, &folder.join("second"), "review", None), Err(CreateError::Refused(_))));
+    }
+
+    pub(super) fn project_repo(folder: &Path, name: &str) -> PathBuf {
+        git(folder, &["-c", "init.defaultRefFormat=files", "init", "-qb", "main", name]);
+        let repo = folder.join(name);
+        configure_repo(&repo);
+        repo
+    }
+
+    fn bisect_history(repo: &Path, link: &Path) {
+        git(repo, &["worktree", "add", "-qb", "neighbor", link.to_str().unwrap()]);
+        for message in ["second", "third"] {
+            git(link, &["commit", "--allow-empty", "-qm", message]);
+        }
+    }
+
+    #[test]
+    fn ticket_creates_outside_a_bisect_but_requires_a_complete_inventory() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        let other = project_repo(folder, "other");
+        let parent = folder.join("parent");
+        std::fs::create_dir(&parent).unwrap();
+        let alias = folder.join("alias");
+        std::os::unix::fs::symlink(&parent, &alias).unwrap();
+        let enclosing = plan(&repo, &alias, "independent", None).unwrap();
+        let link = parent.join("link");
+        bisect_history(&other, &link);
+        git(&link, &["bisect", "start", "HEAD", "HEAD~2"]);
+        let head = repo::resolve_commit(&link, "HEAD").unwrap();
+        let listing = git_out(&other, &["worktree", "list", "--porcelain"]);
+        let marker = other.join(".git/worktrees/link/BISECT_START");
+        let state = std::fs::read(&marker).unwrap();
+        std::fs::write(link.join("unsaved"), "keep").unwrap();
+        let locks = RepoLocks::default();
+        let projects = Protection {
+            repositories: vec![Dir::new(other.to_str().unwrap())],
+            ..Default::default()
+        };
+        let at = folder.join("outside");
+        let ticket = plan(&repo, &at, "independent", None).unwrap();
+        let broken = other.join(".git/worktrees/broken");
+        std::fs::create_dir(&broken).unwrap();
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        std::fs::remove_dir(&broken).unwrap();
+        let moved = folder.join("moved");
+        std::fs::rename(&link, &moved).unwrap();
+        assert!(matches!(creation::create(&locks, &ticket, &projects), Err(CreateError::Refused(_))));
+        std::fs::rename(&moved, &link).unwrap();
+        assert!(!at.exists() && !repo::branch_exists(&repo, "independent").unwrap());
+        assert!(matches!(creation::create(&locks, &enclosing, &projects), Err(CreateError::Refused(_))));
+        let inside = plan(&repo, &alias.join("link/inside"), "independent", None).unwrap();
+        assert!(matches!(creation::create(&locks, &inside, &projects), Err(CreateError::Refused(_))));
+        assert!(!link.join("inside").exists());
+        creation::create(&locks, &ticket, &projects).unwrap();
+        assert_eq!(repo::current_branch(&at).unwrap().as_deref(), Some("independent"));
+        assert_eq!(repo::resolve_commit(&at, "HEAD").unwrap(), repo::resolve_commit(&repo, "HEAD").unwrap());
+        assert_eq!(repo::resolve_commit(&link, "HEAD").unwrap(), head);
+        assert_eq!(git_out(&other, &["worktree", "list", "--porcelain"]), listing);
+        assert_eq!(std::fs::read(marker).unwrap(), state);
+        assert_eq!(std::fs::read(link.join("unsaved")).unwrap(), b"keep");
+        let busy = plan(&link, &folder.join("from-bisect"), "from-bisect", None).unwrap();
+        assert!(matches!(creation::create(&locks, &busy, &projects), Err(CreateError::Refused(_))));
+        assert!(!repo::branch_exists(&other, "from-bisect").unwrap());
+    }
+
+    #[test]
+    fn ticket_accepts_a_checkout_from_a_bare_repository_but_never_the_bare_root() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        git(folder, &["clone", "-q", "--bare", "repo", "bare.git"]);
+        let bare = folder.join("bare.git");
+        let primary = folder.join("primary");
+        git(&bare, &["worktree", "add", "-q", primary.to_str().unwrap(), "main"]);
+        let locks = RepoLocks::default();
+        let projects = Protection {
+            repositories: vec![Dir::new(primary.to_str().unwrap())],
+            ..Default::default()
+        };
+        assert!(plan(&bare, &folder.join("bad"), "unused", None).is_err());
+        for (root, name) in [(&primary, "linked"), (&repo, "independent")] {
+            let path = folder.join(name);
+            let ticket = plan(root, &path, "review", None).unwrap();
+            creation::create(&locks, &ticket, &projects).unwrap();
+            assert_eq!(repo::current_branch(&path).unwrap().as_deref(), Some("review"));
+        }
+    }
+
+    #[test]
+    fn ticket_confirms_the_new_checkout_when_a_sibling_starts_a_bisect_during_add() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path();
+        let repo = project_repo(folder, "repo");
+        let link = folder.join("link");
+        bisect_history(&repo, &link);
+        install_post_checkout(&repo, r#"unset $(git rev-parse --local-env-vars)
+git -C ../link -c core.hooksPath=/dev/null bisect start HEAD HEAD~2"#);
+        let path = folder.join("new");
+        create_by_ticket(&RepoLocks::default(), &repo, &path, "review", None).unwrap();
+        assert!(repo.join(".git/worktrees/link/BISECT_START").is_file());
+        assert_eq!(repo::current_branch(&path).unwrap().as_deref(), Some("review"));
+    }
+
+    #[test]
+    fn ticket_rechecks_target_and_other_registrations_after_add() {
+        for hook in [
+            r#"unset $(git rev-parse --local-env-vars)
+git -C ../other worktree add -qb neighbor "$PWD/nested""#,
+            "mkdir -p ../other/.git/worktrees/missing",
+            r#"touch "$(git rev-parse --git-path index.lock)""#,
+            "git update-ref --no-deref HEAD HEAD",
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let folder = home.path();
+            let repo = project_repo(folder, "repo");
+            let other = project_repo(folder, "other");
+            install_post_checkout(&repo, hook);
+            let path = folder.join("new");
+            let ticket = plan(&repo, &path, "review", None).unwrap();
+            let projects = Protection {
+                repositories: vec![Dir::new(other.to_str().unwrap())],
+                ..Default::default()
+            };
+            let result = creation::create(&RepoLocks::default(), &ticket, &projects);
+            assert!(matches!(result, Err(CreateError::Uncertain { issue: CreationIssue::Verification, .. })), "{hook}: {result:?}");
+            assert!(path.join(".git").is_file() && repo::branch_exists(&repo, "review").unwrap());
+        }
+    }
+
+    #[test]
+    fn ticket_refuses_a_replaced_repository_even_with_the_same_base_commit() {
+        let home = tempfile::tempdir().unwrap();
+        let repo = home.path().join("repo");
+        git(home.path(), &["init", "-q", "repo"]);
+        configure_repo(&repo);
+        let path = home.path().join("wt");
+        let ticket = plan(&repo, &path, "review", None).unwrap();
+        std::fs::rename(&repo, home.path().join("old")).unwrap();
+        git(home.path(), &["clone", "-q", "old", "repo"]);
+        assert!(matches!(creation::create(&RepoLocks::default(), &ticket, &Protection::default()), Err(CreateError::Refused(_))));
+        assert!(!path.exists() && !repo::branch_exists(&repo, "review").unwrap());
+    }
+
+    #[test]
+    fn a_ticket_creates_once_and_never_adopts_an_existing_checkout() {
         let repo = init_repo("door-ticket");
         let locks = RepoLocks::default();
         let wt = repo.with_file_name(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&wt);
 
-        create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None).expect("created");
+        let first = plan(&repo, &wt, "kd/ticket/1", None).unwrap();
+        let pending = serde_json::to_vec(&first).unwrap();
+        creation::create(&locks, &first, &Protection::default()).expect("created");
         assert_eq!(git_out(&wt, &["branch", "--show-current"]).trim(), "kd/ticket/1");
-        // A repeat after a lost result: the checkout is this ticket's.
-        create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None).expect("picked up");
+        // Retry cannot tell a lost result from another checkout at the same
+        // path, even on the same branch and base.
+        std::fs::write(wt.join("unsaved"), b"keep").unwrap();
+        let tip = git_out(&wt, &["rev-parse", "HEAD"]);
+        let restored: Ticket = serde_json::from_slice(&pending).unwrap();
+        assert!(matches!(creation::create(&RepoLocks::default(), &restored, &Protection::default()), Err(CreateError::Refused(_))));
+        assert!(matches!(create_by_ticket(&locks, &repo, &wt, "kd/ticket/1", None), Err(CreateError::Refused(_))));
+        assert_eq!(std::fs::read(wt.join("unsaved")).unwrap(), b"keep");
+        assert_eq!(git_out(&repo, &["rev-parse", "refs/heads/kd/ticket/1"]), tip);
         // The same place for another branch is someone else's checkout.
         assert!(create_by_ticket(&locks, &repo, &wt, "kd/ticket/2", None).is_err());
 
         // A taken branch is never stepped over: the ticket names THE branch.
         let other = wt.with_file_name(format!("{}-other", wt.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&other);
+        let raced = plan(&repo, &other, "kd/ticket/3", None).unwrap();
         git(&repo, &["branch", "kd/ticket/3"]);
+        assert!(matches!(creation::create(&locks, &raced, &Protection::default()), Err(CreateError::Refused(_))));
         assert!(create_by_ticket(&locks, &repo, &other, "kd/ticket/3", None).is_err());
         assert!(!other.join(".git").exists(), "nothing was made");
         assert!(!branch_listed(&repo, "kd/ticket/3-2"), "no stepped name");
-        let _ = std::fs::remove_dir_all(&wt);
-        let _ = std::fs::remove_dir_all(&repo);
-    }
 
-    /// Finding a ticket's checkout makes nothing: it stands at the ticket's
-    /// path on the ticket's branch, or it does not — and a repository git
-    /// cannot read says neither.
-    #[test]
-    fn a_tickets_checkout_is_found_only_where_it_stands_on_its_branch_and_never_made() {
-        let repo = init_repo("door-find");
-        let locks = RepoLocks::default();
-        let wt = repo.with_file_name(format!("{}-wt", repo.file_name().unwrap().to_string_lossy()));
-        let _ = std::fs::remove_dir_all(&wt);
-
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/1"), Ok(false), "none stands");
-        assert!(!wt.exists(), "nothing was made");
-        assert!(!branch_listed(&repo, "kd/find/1"));
-        create_by_ticket(&locks, &repo, &wt, "kd/find/1", None).expect("created");
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/1"), Ok(true), "this ticket's");
-        assert_eq!(find_by_ticket(&locks, &repo, &wt, "kd/find/2"), Ok(false), "another branch's checkout");
-        let unreadable = repo.with_file_name(format!("{}-gone", repo.file_name().unwrap().to_string_lossy()));
-        assert!(find_by_ticket(&locks, &unreadable, &wt, "kd/find/1").is_err(), "no repository to read: nothing known");
+        let target = other.join("new");
+        std::fs::write(&other, "blocked").unwrap();
+        let before = plan(&repo, &target, "kd/retry", None).unwrap();
+        assert!(matches!(creation::create(&locks, &before, &Protection::default()), Err(CreateError::Refused(_))));
+        assert!(!repo::branch_exists(&repo, "kd/retry").unwrap());
+        std::fs::remove_file(&other).unwrap();
+        let retry = plan(&repo, &target, "kd/retry", None).unwrap();
+        assert_ne!(before.plan.unwrap().attempt, retry.plan.as_ref().unwrap().attempt);
+        creation::create(&locks, &retry, &Protection::default()).expect("retry on a free place");
+        std::fs::remove_dir_all(&other).unwrap();
         let _ = std::fs::remove_dir_all(&wt);
         let _ = std::fs::remove_dir_all(&repo);
     }
@@ -1896,9 +1976,10 @@ mod tests {
         remove_planned_checkout(&locks, &repo, &wt, true).unwrap();
         git(&repo, &["branch", "-D", &branch]);
         git_at(&repo, 1_700_000_000, &["branch", &branch, &oid]);
-        let resumed = RepoLocks::default();
+        let checkout = keepdeck_git::checkout::Checkout::open(&repo).unwrap();
         for (name, observation) in born {
-            remove_observed_branch(&resumed, &repo, &name, &observation).unwrap();
+            let removed = keepdeck_git::operation::branch::delete_observed(&checkout, &name, &observation).unwrap();
+            assert_eq!(removed, name != branch);
         }
         assert_eq!(git_out(&repo, &["rev-parse", &branch]).trim(), oid);
         assert!(!repo::branch_exists(&repo, "kd/born-side").unwrap());
@@ -1910,33 +1991,15 @@ mod tests {
     }
 
     #[test]
-    fn a_planned_checkout_goes_with_its_uncommitted_work_and_a_gone_one_is_done() {
+    fn a_planned_checkout_goes_once_and_a_gone_one_cannot_be_confirmed_again() {
         let (repo, wt, _branch) = repo_with_worktree("door-checkout");
         std::fs::write(wt.join("wip.txt"), "uncommitted").unwrap();
         let locks = RepoLocks::default();
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("removed under consent");
+        let target = selected(&repo, &wt, true);
+        unheld::apply(&locks, &target, Remove).expect("removed under consent");
         assert!(!wt.exists());
         assert!(is_registered_worktree(&repo, &wt) == Some(false));
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("a repeat finds it gone");
-        let _ = std::fs::remove_dir_all(&repo);
-    }
-
-    #[test]
-    fn a_planned_branch_goes_unmerged_but_one_checked_out_elsewhere_is_kept() {
-        let (repo, wt, branch) = repo_with_worktree("door-branch");
-        std::fs::write(wt.join("feature.txt"), "work").unwrap();
-        git(&wt, &["add", "."]);
-        git(&wt, &["commit", "-q", "-m", "unmerged"]);
-        let locks = RepoLocks::default();
-
-        // Still checked out: somebody's, kept — and that is not a failure.
-        remove_planned_branch(&locks, &repo, &branch).expect("kept");
-        assert!(branch_listed(&repo, &branch));
-
-        remove_planned_checkout(&locks, &repo, &wt, true).expect("checkout gone");
-        remove_planned_branch(&locks, &repo, &branch).expect("deleted, unmerged commits and all");
-        assert!(!branch_listed(&repo, &branch));
-        remove_planned_branch(&locks, &repo, &branch).expect("a repeat finds it gone");
+        assert!(unheld::apply(&locks, &target, Remove).is_err());
         let _ = std::fs::remove_dir_all(&repo);
     }
 }

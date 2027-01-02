@@ -1,9 +1,5 @@
 // @vitest-environment happy-dom
 import { act, createElement } from "react";
-import { roleChoiceView } from "../../presentation/roleChoiceView";
-import { START_FRESH_WORDS } from "../../presentation/startFreshView";
-import { shipped } from "../../ipc/generated/roles/catalogExamples";
-import { roleById } from "../../domain/mail";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -56,6 +52,7 @@ import {
 import { AppRuntimeProvider } from "../../app/runtimeContext";
 import { createPaneInputFocusController } from "../../presentation/paneInputFocusController";
 import { AgentPane, type AgentPaneProps } from "./AgentPane";
+import { paneStartView } from "../../presentation/sessionStartView";
 import { paneBody, type PaneBody } from "../../domain/deck";
 import { present } from "@keepdeck/plugin-api/testing";
 import { edgeTimes, usageResult, statusEdge } from "../../testing/values.test-support";
@@ -70,8 +67,9 @@ beforeEach(() => {
 });
 
 const baseProps = {
-  paneId: "ws:1",
+  paneId: "project:1",
   title: "Claude 1",
+  start: paneStartView({}, "/repo"),
   reach: { kind: "running" as const },
   visible: true,
   focused: false,
@@ -238,7 +236,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -286,7 +284,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -332,7 +330,7 @@ describe("AgentPane — header badges", () => {
         "claude",
         (payload) => usageResult(payload),
       );
-      usage.report("ws:1", {
+      usage.report("project:1", {
         agent: "claude",
         result: {
           account: null,
@@ -351,7 +349,7 @@ describe("AgentPane — header badges", () => {
       "claude",
       (payload) => usageResult(payload),
     );
-    usage.report("ws:1", {
+    usage.report("project:1", {
       agent: "claude",
       result: {
         account: null,
@@ -369,7 +367,7 @@ describe("AgentPane — header badges", () => {
   it("can receive restored focus without entering the tab order", () => {
     act(() => root.render(createElement(PaneUnderTest,baseProps)));
 
-    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the [data-pane-id='ws:1'] element");
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the [data-pane-id='project:1'] element");
     expect(pane.tabIndex).toBe(-1);
     act(() => pane.focus());
     expect(document.activeElement).toBe(pane);
@@ -399,7 +397,7 @@ describe("AgentPane — activity badge", () => {
   });
 
   const reportEdge = (edge: AgentStatusEvent) =>
-    act(() => statusTracker.report("ws:1", { agent: "claude", edge }));
+    act(() => statusTracker.report("project:1", { agent: "claude", edge }));
 
   it("shows a quiet working dot — no words, no rim; the label rides the tooltip", () => {
     act(() => root.render(createElement(PaneUnderTest, baseProps)));
@@ -567,7 +565,7 @@ describe("AgentPane — activity badge", () => {
     // through the orchestrator's retire, which CLEARS its activity — the
     // view renders whatever is left, deriving no gate of its own.
     reportEdge({ kind: "turn-start", at: 100 });
-    act(() => statusTracker.clear("ws:1"));
+    act(() => statusTracker.clear("project:1"));
     const idle: PaneIdle = { reason: "suspended", at: "2026-08-01T00:00:00Z" };
     act(() =>
       root.render(createElement(PaneUnderTest, { ...baseProps, idle, reach: { kind: "suspended" } })),
@@ -804,7 +802,7 @@ describe("AgentPane — its place on the grid", () => {
   it("stands its tile where its place says, and takes no box without one", () => {
     const place = { left: "6px", top: "0px", width: "362px", height: "464px" };
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place })));
-    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+    const pane = present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the pane");
     expect([pane.style.left, pane.style.top, pane.style.width, pane.style.height]).toEqual(["6px", "0px", "362px", "464px"]);
 
     act(() => root.render(createElement(PaneUnderTest, { ...baseProps, place: null, hidden: true })));
@@ -841,7 +839,7 @@ describe("AgentPane — where the keys go, said by its title", () => {
         createElement(PaneUnderTest, { ...baseProps, selected: true, alone: false, ...overrides }),
       ),
     );
-  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='ws:1']"), "the pane");
+  const pane = () => present(document.querySelector<HTMLElement>("[data-pane-id='project:1']"), "the pane");
   const input = () => present(document.querySelector<HTMLElement>("[aria-label=\"the hole's input\"]"), "the hole's input");
   const bar = () => present(document.querySelector<HTMLElement>(".pane__bar"), "the bar");
   const mark = () => present(document.querySelector(".pane__title"), "the title").className;
@@ -1092,7 +1090,7 @@ describe("AgentPane — what a press on its header does", () => {
 
 /** The machine took the restart: the card keeps its spinner until the
  * remount. A fake that answers nothing would hand the hook `undefined`. */
-const RESTART_ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } };
+const RESTART_ACCEPTED: IntentOutcome = { kind: "accepted", op: 1, minted: { project: null, team: null, panes: [] } };
 
 describe("AgentPane — manual restart after exit", () => {
   let host: HTMLElement;
@@ -1636,11 +1634,9 @@ describe("AgentPane — a refused resume explains itself", () => {
     const actions = Array.from(
       document.querySelectorAll<HTMLButtonElement>(".pane__card-action"),
     );
-    // Order is the point: looking again costs nothing and keeps the session,
-    // while starting fresh throws the binding away with the folder.
     expect(actions.map((b) => b.textContent)).toEqual([
       "Look again",
-      "Start fresh in the workspace folder",
+      "Start fresh in the team’s current folder",
     ]);
 
     act(() => actions[0].click());
@@ -1648,71 +1644,7 @@ describe("AgentPane — a refused resume explains itself", () => {
     expect(onStartFresh).not.toHaveBeenCalled();
 
     act(() => actions[1].click());
-    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith(undefined);
-  });
-
-  it("asks for the role first when the pane's own cannot come along, and says why a move was refused", () => {
-    const onStartFresh = vi.fn();
-    act(() =>
-      root.render(
-        createElement(PaneUnderTest, {
-          ...baseProps,
-          idle: { reason: "suspended", at: new Date().toISOString() } as const,
-          blockedDir: "/gone/worktree",
-          wakeError: '"lead" is taken on that team',
-          // The root's team has its lead already: the catalog offers what
-          // the team is open to.
-          startFreshRoles: { kind: "pick", roles: roleChoiceView([{ role: "impl", address: "impl-1" }], shipped.roles) },
-          onStartFresh,
-        }),
-      ),
-    );
-    expect(present(document.querySelector(".pane__wake-error"), "the .pane__wake-error element").textContent).toContain('"lead" is taken on that team');
-    expect(document.body.textContent).toContain(START_FRESH_WORDS.pickRole);
-    const startFresh = () =>
-      present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find(
-        (b) => b.textContent === START_FRESH_WORDS.action,
-      ), "the matching element");
-    expect(startFresh().disabled).toBe(true);
-
-    act(() => present(document.querySelector<HTMLButtonElement>(".pane__card-role .dropdown__button"), "the .pane__card-role .dropdown__button element").click());
-    const impl = present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
-      (b) => b.textContent === present(roleById("impl"), "the role \"impl\"").label,
-    ), "the matching element");
-    act(() => impl.click());
-    expect(startFresh().disabled).toBe(false);
-    act(() => startFresh().click());
-    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith("impl");
-  });
-
-  it("keeps the pick through the catalog being asked again, and lets it go only when the answer excludes it", () => {
-    const onStartFresh = vi.fn();
-    const open = (roles: { role: string; address: string }[]) =>
-      act(() =>
-        root.render(
-          createElement(PaneUnderTest, {
-            ...baseProps,
-            idle: { reason: "suspended", at: new Date().toISOString() } as const,
-            blockedDir: "/gone/worktree",
-            startFreshRoles: roles.length > 0 ? { kind: "pick", roles: roleChoiceView(roles, shipped.roles) } : { kind: "reading" },
-            onStartFresh,
-          }),
-        ),
-      );
-    const startFresh = () =>
-      present([...document.querySelectorAll<HTMLButtonElement>(".pane__card-action")].find((b) => b.textContent === START_FRESH_WORDS.action), "Start fresh");
-    open([{ role: "impl", address: "impl-1" }]);
-    act(() => present(document.querySelector<HTMLButtonElement>(".pane__card-role .dropdown__button"), "the role picker").click());
-    act(() => present([...document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((b) => b.textContent === "Implementer"), "Implementer").click());
-    // The catalog is asked again — while it reads, Start fresh waits; once
-    // it answers the same, the pick stands without a second one.
-    open([]);
-    expect(startFresh().disabled).toBe(true);
-    open([{ role: "impl", address: "impl-1" }]);
-    expect(startFresh().disabled).toBe(false);
-    // An answer that excludes it is what lets it go.
-    open([{ role: "reviewer", address: "reviewer-1" }]);
-    expect(startFresh().disabled).toBe(true);
+    expect(onStartFresh).toHaveBeenCalledExactlyOnceWith();
   });
 });
 

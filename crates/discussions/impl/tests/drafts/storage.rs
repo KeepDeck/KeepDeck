@@ -82,7 +82,7 @@ pub(super) fn checked(db: &Connection) -> i64 {
     let actual = recount(db);
     for sql in [
         "SELECT used FROM storage_policy",
-        "SELECT coalesce(sum(used),0) FROM workspace_usage",
+        "SELECT coalesce(sum(used),0) FROM project_usage",
     ] {
         assert_eq!(
             db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap(),
@@ -92,20 +92,20 @@ pub(super) fn checked(db: &Connection) -> i64 {
     actual
 }
 
-fn forget(workspace: &str) -> Operation {
-    Operation::ForgetWorkspace {
-        workspace: workspace.into(),
+fn forget(project: &str) -> Operation {
+    Operation::ForgetProject {
+        project: project.into(),
     }
 }
 
 #[test]
-fn old_artifact_history_and_undelivered_links_survive_migration_and_other_workspace_cleanup() {
+fn old_artifact_history_and_undelivered_links_survive_migration_and_other_project_cleanup() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut artifact = target();
-    artifact.resource.workspace = "original".into();
+    artifact.resource.project = "original".into();
     artifact.resource.source = Source::Artifact {
         slug: "plan".into(),
         generation: "g1".into(),
@@ -147,6 +147,8 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
     ));
     drop(store);
     restore_v4(&db);
+    // What the first start moved, the second reads as it is.
+    drop(Store::open(&path, owner.clone()).unwrap());
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert!(checked(&db) > original);
     assert_eq!(
@@ -199,13 +201,62 @@ fn old_artifact_history_and_undelivered_links_survive_migration_and_other_worksp
 }
 
 #[test]
+fn a_store_of_schema_21_keeps_each_projects_texts_links_and_quota_over_two_starts() {
+    use keepdeck_discussions_api::StorageRequest;
+
+    let home = tempdir().unwrap();
+    let path = home.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let mut other = target();
+    other.resource.project = "other".into();
+    let projects = [target(), other];
+    for (n, project) in projects.iter().enumerate() {
+        let mut run = |req| owner.run(&mut store, Subject::User, on(project, req));
+        let shared = draft(run(create(None, &format!("shared-{n}"), &format!("public {n}"))));
+        let uid = &shared.message.review_uid;
+        draft(run(create(Some(uid), &format!("kept-{n}"), "not published")));
+        // One author's publication keys are one space across projects.
+        let mut publish = notices::send(&shared, vec![Author::User]);
+        if let Request::Publish { key, .. } = &mut publish {
+            *key = format!("batch-{n}");
+        }
+        run(publish).unwrap();
+    }
+    let seen = |store: &mut Store<Owner>| {
+        let mut seen = vec![owner.run(store, Subject::User, Operation::Storage(StorageRequest::Read))];
+        for project in &projects {
+            let mut run = |req| owner.run(store, Subject::User, on(project, req));
+            let inbox = run(Request::Inbox).unwrap();
+            let Reply::Deliveries(items) = &inbox else { panic!() };
+            let link = items[0].notice.link.clone();
+            seen.push(run(Request::Open { link }));
+            seen.push(run(Request::List { before: None }));
+            seen.push(Ok(inbox));
+        }
+        seen
+    };
+    let before = seen(&mut store);
+    assert!(before.iter().all(Result::is_ok), "{before:?}");
+    drop(store);
+    let db = Connection::open(&path).unwrap();
+    let used = checked(&db);
+    restore_v21(&db);
+    for _ in 0..2 {
+        let mut store = Store::open(&path, owner.clone()).unwrap();
+        assert_eq!(seen(&mut store), before);
+        assert_eq!(checked(&db), used);
+    }
+}
+
+#[test]
 fn draft_reserve_stops_growth_but_publication_and_receipts_still_fit() {
     let home = tempdir().unwrap();
     let path = home.path().join("db");
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let db = Connection::open(&path).unwrap();
-    db.execute("UPDATE storage_policy SET workspace_mib=1", [])
+    db.execute("UPDATE storage_policy SET project_mib=1", [])
         .unwrap();
     let mut run = |t: &Target, req| owner.run(&mut store, Subject::User, on(t, req));
     let work = target();
@@ -237,7 +288,7 @@ fn draft_reserve_stops_growth_but_publication_and_receipts_still_fit() {
         Ok(Reply::Draft(first))
     );
     let mut other = target();
-    other.resource.workspace = "other".into();
+    other.resource.project = "other".into();
     draft(run(&other, create(None, "new", &body)));
     draft(run(&other, create(None, "more", &body)));
     let publish = notices::send(&latest, vec![Author::User]);
@@ -246,7 +297,7 @@ fn draft_reserve_stops_growth_but_publication_and_receipts_still_fit() {
     assert!(before > 1024 * 1024);
     let used = db
         .query_row(
-            "SELECT used FROM workspace_usage WHERE workspace='workspace'",
+            "SELECT used FROM project_usage WHERE project='workspace'",
             [],
             |row| row.get::<_, i64>(0),
         )
@@ -380,11 +431,11 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
     let owner = Owner::default();
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let read_settings = Operation::Storage(StorageRequest::Read);
-    let set = |version, workspace_mib, profile_mib| {
+    let set = |version, project_mib, profile_mib| {
         Operation::Storage(StorageRequest::Set {
             version,
             limits: StorageLimits {
-                workspace_mib,
+                project_mib,
                 profile_mib,
             },
         })
@@ -404,16 +455,16 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
         panic!()
     };
     assert_eq!(initial.version, 1);
-    assert_eq!(initial.limits.workspace_mib, 128);
+    assert_eq!(initial.limits.project_mib, 128);
     assert_eq!(initial.limits.profile_mib, 512);
     assert_eq!(initial.profile.used, 0);
-    assert!(initial.workspaces.is_empty());
+    assert!(initial.projects.is_empty());
     assert_eq!(initial.warning_percent, 80);
     assert_eq!(initial.reserve_percent, 10);
     let mut t = target();
     for i in 0..15 {
         if i >= 13 {
-            t.resource.workspace = "other".into();
+            t.resource.project = "other".into();
         }
         draft(run(
             Subject::User,
@@ -424,8 +475,8 @@ fn only_a_current_user_can_change_limits_and_lowering_them_never_erases_data() {
         panic!()
     };
     assert_eq!(warn.profile.level, StorageLevel::Reserved);
-    assert_eq!(warn.workspaces[0].budget.level, StorageLevel::Warning);
-    assert_eq!(warn.workspaces[1].budget.level, StorageLevel::Normal);
+    assert_eq!(warn.projects[0].budget.level, StorageLevel::Warning);
+    assert_eq!(warn.projects[1].budget.level, StorageLevel::Normal);
     assert_eq!(run(Subject::User, set(1, 10, 10)), Err(Failure::Conflict));
     assert_eq!(
         run(Subject::User, on(&t, create(None, "next", "body"))),

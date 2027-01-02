@@ -1,10 +1,10 @@
-import { findWorkspace, type Workspace } from "../domain/deck";
+import { findProject, type Project } from "../domain/deck";
 import { createDeckActions } from "./deckActions";
 import type { DeckStore } from "./deckStore";
 import type { createPluginManager } from "./pluginManager";
 
 type Plugins = ReturnType<typeof createPluginManager>;
-type WorkspaceRef = Pick<Workspace, "id" | "instance">;
+type ProjectRef = Pick<Project, "id" | "instance">;
 
 /** The plugin side as the bridge meets it: where deck access
  * is wired, and the deck events plugins hear. */
@@ -17,13 +17,13 @@ export interface PluginDeckBridge {
   dispose(): void;
 }
 
-/** Workspace lifetimes present before and gone now. */
-export function closedWorkspaces(
-  previous: readonly WorkspaceRef[],
-  current: readonly WorkspaceRef[],
-): WorkspaceRef[] {
-  const now = new Set(current.map((workspace) => workspace.instance));
-  return previous.filter((workspace) => !now.has(workspace.instance));
+/** Project lifetimes present before and gone now. */
+export function closedProjects(
+  previous: readonly ProjectRef[],
+  current: readonly ProjectRef[],
+): ProjectRef[] {
+  const now = new Set(current.map((project) => project.instance));
+  return previous.filter((project) => !now.has(project.instance));
 }
 
 /** App-owned bridge between the deck store and plugin storage/UI/events. */
@@ -33,16 +33,17 @@ export function createPluginDeckBridge(
 ): PluginDeckBridge {
   const actions = createDeckActions(deck);
   let disposed = false;
-  let previousWorkspaces: WorkspaceRef[] = [];
-  let previousWorkspaceState: readonly Workspace[] | null = null;
+  let previousProjects: ProjectRef[] = [];
+  let previousProjectState: readonly Project[] | null = null;
   let selectionKey: string | null = null;
 
   plugins.wireDeckAccess({
-    workspaces: () => deck.getSnapshot().workspaces,
-    setPluginSlot: (wsId, workspaceInstance, pluginId, value) =>
-      actions.setWorkspacePluginSlot(
-        wsId,
-        workspaceInstance,
+    projects: () => deck.getSnapshot().projects,
+    roots: () => deck.projectRoots(),
+    setPluginSlot: (projectId, projectInstance, pluginId, value) =>
+      actions.setProjectPluginSlot(
+        projectId,
+        projectInstance,
         pluginId,
         value,
       ),
@@ -51,22 +52,22 @@ export function createPluginDeckBridge(
   const reconcile = () => {
     if (disposed) return;
     const state = deck.getSnapshot();
-    const current = state.workspaces.map(({ id, instance }) => ({
+    const current = state.projects.map(({ id, instance }) => ({
       id,
       instance,
     }));
-    if (previousWorkspaceState !== state.workspaces) {
-      for (const gone of closedWorkspaces(previousWorkspaces, current)) {
-        plugins.pluginDeckEvents.emitWorkspaceClosed({ workspace: gone });
+    if (previousProjectState !== state.projects) {
+      for (const gone of closedProjects(previousProjects, current)) {
+        plugins.pluginDeckEvents.emitProjectClosed({ project: gone });
       }
-      previousWorkspaces = current;
-      previousWorkspaceState = state.workspaces;
+      previousProjects = current;
+      previousProjectState = state.projects;
       plugins.pluginDeckEvents.emitDeckChanged();
     }
 
-    const active = findWorkspace(state.workspaces, state.activeId);
+    const active = findProject(state.projects, state.activeId);
     const selectedPaneId = active
-      ? (state.viewByWs[active.id]?.select ?? null)
+      ? (state.viewByProject[active.id]?.select ?? null)
       : null;
     const nextSelectionKey = active
       ? `${active.instance}\u0000${selectedPaneId ?? ""}`
@@ -75,7 +76,7 @@ export function createPluginDeckBridge(
       selectionKey = nextSelectionKey;
       if (active) {
         plugins.pluginDeckEvents.emitPaneSelected({
-          workspace: { id: active.id, instance: active.instance },
+          project: { id: active.id, instance: active.instance },
           paneId: selectedPaneId,
         });
       }
@@ -91,7 +92,8 @@ export function createPluginDeckBridge(
       disposed = true;
       unsubscribe();
       plugins.wireDeckAccess({
-        workspaces: () => [],
+        projects: () => [],
+        roots: () => new Map(),
         setPluginSlot: () => {},
       });
     },

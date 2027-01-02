@@ -50,12 +50,12 @@ export function routeMcp(entries: McpAccess["entries"], { bridge, managed, joine
     env: [],
   });
   const injected = given.map((item) => {
-    const { spec, env, workspace } = item;
+    const { spec, env, project } = item;
     if (isDeckServer(spec) || !throughDeck(item)) return item;
     if (!deck) {
       throw new Error("A connected KeepDeck socket is required for managed MCP tools.");
     }
-    const identity = { name: spec.name, workspace, shareConnection: spec.shareConnection };
+    const identity = { name: spec.name, project, shareConnection: spec.shareConnection };
     if (spec.transport === "stdio") {
       library.push({ ...identity, transport: "stdio", command: spec.command, args: spec.args, env: Object.fromEntries(env) });
     } else {

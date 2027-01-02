@@ -6,7 +6,7 @@ import { log } from "../ipc/log";
 
 interface Address {
   id: string;
-  workspace: string;
+  project: string;
   registration?: object;
   tab: string;
 }
@@ -54,7 +54,7 @@ function warn(error: unknown) {
 
 /** The main page owns one proxy. WebKit can deliver native events before
  * window.open returns, and the blank document can become usable later still. */
-export function useDockWindow(workspace: string | undefined, preview: boolean, onRefused?: (empty: boolean) => void) {
+export function useDockWindow(project: string | undefined, preview: boolean, onRefused?: (empty: boolean) => void) {
   const opening = useRef<Opening | null>(null);
   const [pending, setPending] = useState<Address | null>(null);
   const [target, setTarget] = useState<Destination | null>(null);
@@ -117,9 +117,9 @@ export function useDockWindow(workspace: string | undefined, preview: boolean, o
       if (current.child.closed) return close();
       const doc = current.child.document;
       if (!doc.body || !doc.head) return;
-      const { id, workspace, registration, tab, label } = current;
+      const { id, project, registration, tab, label } = current;
       current.stopWaiting();
-      current.destination = { ...prepare(doc, tab, label), id, workspace, registration };
+      current.destination = { ...prepare(doc, tab, label), id, project, registration };
       setPending(null);
       setTarget(current.destination);
     } catch (error) {
@@ -163,14 +163,14 @@ export function useDockWindow(workspace: string | undefined, preview: boolean, o
 
   useLayoutEffect(() => {
     const current = opening.current;
-    if (current && current.workspace !== workspace) abandon();
-  }, [workspace, abandon]);
+    if (current && current.project !== project) abandon();
+  }, [project, abandon]);
 
   // A newer command supersedes the queued destination. A stale Panel button
   // has no such power, even while its own document still exists.
   const route = useCallback((instance: string, registration: object, show: () => void) => {
     const current = opening.current;
-    if (!current || current.abandoned || (!current.closing && current.workspace === instance && current.registration === registration)) {
+    if (!current || current.abandoned || (!current.closing && current.project === instance && current.registration === registration)) {
       show();
       return;
     }
@@ -207,9 +207,9 @@ export function useDockWindow(workspace: string | undefined, preview: boolean, o
   }, [preview]);
 
   function open(tab: string, label: string, registration?: object) {
-    if (!workspace || !listening || opening.current) return;
+    if (!project || !listening || opening.current) return;
     const uuid = crypto.randomUUID();
-    const address = { id: `dock-${uuid}`, workspace, registration, tab };
+    const address = { id: `dock-${uuid}`, project, registration, tab };
     const current: Opening = {
       ...address, label, child: null, ready: false, closing: false,
       stopWaiting() {},
@@ -244,8 +244,8 @@ export function useDockWindow(workspace: string | undefined, preview: boolean, o
   }
 
   return {
-    target: target?.workspace === workspace ? target : null,
-    pending: pending?.workspace === workspace ? pending : null,
+    target: target?.project === project ? target : null,
+    pending: pending?.project === project ? pending : null,
     open: listening && !pending && !target && !closing && !retryClose ? open : null,
     retryClose, abandon,
     close, returnToPanel, route, requestPreview,
@@ -255,23 +255,23 @@ export function useDockWindow(workspace: string | undefined, preview: boolean, o
 export type DockWindow = ReturnType<typeof useDockWindow>;
 
 /** Queue only the latest valid destination while a native window closes.
- * Recheck it at confirmation, since the workspace or registration can retire. */
+ * Recheck it at confirmation, since the project or registration can retire. */
 export function useDockRequest(
   plugins: Pick<PluginManager, "canReveal" | "wireDeckUi">,
   { route }: DockWindow,
   active: string | undefined,
-  selectWorkspace: (id: string) => void,
+  selectProject: (id: string) => void,
 ) {
   const [request, setRequest] = useState<{ instance: string; registration: ViewRegistration } | null>(null);
   useLayoutEffect(() => plugins.wireDeckUi({
-    reveal(workspace, registration) {
-      route(workspace.instance, registration, () => {
-        if (!plugins.canReveal(workspace, registration)) return;
-        setRequest({ instance: workspace.instance, registration });
-        if (workspace.instance !== active) selectWorkspace(workspace.id);
+    reveal(project, registration) {
+      route(project.instance, registration, () => {
+        if (!plugins.canReveal(project, registration)) return;
+        setRequest({ instance: project.instance, registration });
+        if (project.instance !== active) selectProject(project.id);
       });
     },
-  }), [plugins, active, selectWorkspace, route]);
+  }), [plugins, active, selectProject, route]);
   useLayoutEffect(() => {
     if (request) setRequest(null);
   }, [request]);

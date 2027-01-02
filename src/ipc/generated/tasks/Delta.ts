@@ -11,7 +11,7 @@ import type { TeamFacts } from "./TeamFacts";
  * What changed in a held view of a board's life from its state `from` to
  * its state `to`.
  */
-export type Delta = { ws: string, life: number, from: number, to: number,
+export type Delta = { project: string, life: number, from: number, to: number,
 /**
  * The board's revision at `to`.
  */

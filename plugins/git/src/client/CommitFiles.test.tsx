@@ -294,7 +294,7 @@ async function inspectView(change: GitCommitChange, local: GitChange[] = [], row
   vi.mocked(git.compareCommit).mockResolvedValue({ ok: false, error: "unavailable" });
   const panel = {
     place: "panel" as const, interactive: true, selectedPaneId: null,
-    workspace: { id: "ws", instance: "one", name: "Project", cwd: "/root", teams: [], panes: [] },
+    project: { id: "ws", instance: "one", name: "Project", cwd: "/root", teams: [], panes: [] },
   };
   const view = gitView(git, { writeText: vi.fn() }).create(panel);
   const unpin = pinListViewport("kdg-commits", 204, 640, 34);

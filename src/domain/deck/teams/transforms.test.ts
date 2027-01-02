@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceInstance } from "../../workspaceInstance";
+import { createProjectInstance } from "../../projectInstance";
 import type { Pane } from "../panes/model";
 import type { Team } from "./model";
-import type { Workspace } from "../workspaces";
+import type { Project } from "../projects";
 import { findTeamByName, teamOfPane } from "./collection";
-import { mapWorkspaceTeams, setMembership } from "./transforms";
+import { mapProjectTeams, setMembership } from "./transforms";
 
-/** Agent `id` on the root team of the workspace `base` builds. */
+/** Agent `id` on the root team of the project `base` builds. */
 const pane = (id: string): Pane => ({ id, agentType: "claude", team: { roleId: null, teamId: "team-r", role: id } });
 
-const workspace = (id: string, panes: Pane[], over: Partial<Workspace> = {}): Workspace => ({
+const makeProject = (id: string, panes: Pane[], over: Partial<Project> = {}): Project => ({
   id,
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: id,
-  cwd: `/${id}`,
+  folders: [{ id: "root", path: `/${id}` }],
   worktreeBaseDir: null,
   panes,
   ...over,
@@ -21,7 +21,7 @@ const workspace = (id: string, panes: Pane[], over: Partial<Workspace> = {}): Wo
 
 describe("setMembership", () => {
   const base = () => [
-    workspace("ws-1", [pane("pane-1"), pane("pane-2")], {
+    makeProject("ws-1", [pane("pane-1"), pane("pane-2")], {
       teams: [
         { id: "team-r", name: "ws-1", location: { kind: "attached", cwd: "/ws-1" } },
         { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } },
@@ -45,7 +45,7 @@ describe("setMembership", () => {
     expect(setMembership(on, "ws-1", "pane-1", { roleId: null, teamId: "team-1", role: "lead" })).toBe(on);
   });
 
-  it("neither finds nor makes a team: an id names whatever the workspace holds, or nothing", () => {
+  it("neither finds nor makes a team: an id names whatever the project holds, or nothing", () => {
     // The one thing the primitive does not do. A name-keyed write used to
     // mint a roster-only team here; whether the id names a team is
     // `joinTeam`'s question, asked before this is reached.
@@ -56,27 +56,27 @@ describe("setMembership", () => {
   });
 });
 
-describe("mapWorkspaceTeams", () => {
-  it("adds and drops, leaving the key off a workspace with no teams", () => {
-    const base = [workspace("ws-1", [])];
+describe("mapProjectTeams", () => {
+  it("adds and drops, leaving the key off a project with no teams", () => {
+    const base = [makeProject("ws-1", [])];
     const team: Team = { id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } };
-    const added = mapWorkspaceTeams(base, "ws-1", (teams) => [...teams, team]);
+    const added = mapProjectTeams(base, "ws-1", (teams) => [...teams, team]);
     expect(added[0].teams).toEqual([team]);
-    // The same teams back is the same workspace back.
-    expect(mapWorkspaceTeams(added, "ws-1", (teams) => teams)[0]).toBe(added[0]);
-    const emptied = mapWorkspaceTeams(added, "ws-1", () => []);
+    // The same teams back is the same project back.
+    expect(mapProjectTeams(added, "ws-1", (teams) => teams)[0]).toBe(added[0]);
+    const emptied = mapProjectTeams(added, "ws-1", () => []);
     expect("teams" in emptied[0]).toBe(false);
   });
 
   it("resolves a pane to its team, and calls a dangling id the broken deck it is", () => {
-    const ws = workspace("ws-1", [{ ...pane("pane-1"), team: { roleId: null, teamId: "team-1", role: "lead" } }], {
+    const project = makeProject("ws-1", [{ ...pane("pane-1"), team: { roleId: null, teamId: "team-1", role: "lead" } }], {
       teams: [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } }],
     });
-    expect(teamOfPane(ws, ws.panes[0])).toEqual({ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } });
-    expect(findTeamByName(ws, "API")?.id).toBe("team-1");
+    expect(teamOfPane(project, project.panes[0])).toEqual({ id: "team-1", name: "api", location: { kind: "attached", cwd: "/wt/api" } });
+    expect(findTeamByName(project, "API")?.id).toBe("team-1");
     // The reader sets such a deck aside and no transition writes one, so a
     // miss is never read as "on no team".
-    const dangling = { ...ws.panes[0], team: { roleId: null, teamId: "team-9", role: "lead" } };
-    expect(() => teamOfPane(ws, dangling)).toThrow("team-9");
+    const dangling = { ...project.panes[0], team: { roleId: null, teamId: "team-9", role: "lead" } };
+    expect(() => teamOfPane(project, dangling)).toThrow("team-9");
   });
 });

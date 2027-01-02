@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use keepdeck_calendar::{Day, Zone};
 
-use super::ask::UsedWorkspace;
+use super::ask::UsedProject;
 use super::index::{candidates, Candidates, Change};
 use super::spans::Date;
 use super::state::Figures;
 use super::sums::Entry;
 use super::teams::Teams;
 use crate::domain::ledger::Session;
-use crate::domain::places::{Identity, Workspace};
+use crate::domain::places::{Identity, Project};
 
 pub struct Known<'a> {
     figures: &'a Figures,
@@ -23,7 +23,7 @@ pub struct Known<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KnownSession<'a> {
     /// Where it was last.
-    pub workspace: &'a Identity,
+    pub project: &'a Identity,
     /// The last name its pane had; none when it never had one. A pane that
     /// was not named later takes no name from it.
     pub pane: Option<&'a str>,
@@ -42,14 +42,14 @@ impl<'a> Known<'a> {
         self.figures.rows.sessions.get(session)
     }
 
-    pub fn workspace(&self, identity: &Identity) -> Option<&'a Workspace> {
-        self.figures.workspaces.known().get(identity)
+    pub fn project(&self, identity: &Identity) -> Option<&'a Project> {
+        self.figures.projects.known().get(identity)
     }
 
     /// None as well when a day is past the years the calendar covers.
-    pub fn used_workspace(&self, identity: &Identity) -> Option<UsedWorkspace> {
-        let known = self.workspace(identity)?;
-        Some(UsedWorkspace {
+    pub fn used_project(&self, identity: &Identity) -> Option<UsedProject> {
+        let known = self.project(identity)?;
+        Some(UsedProject {
             identity: identity.clone(),
             name: known.name.clone(),
             folder: known.folder.clone(),
@@ -87,28 +87,28 @@ impl Sessions {
             (row.session.clone(), (row.at, shared))
         });
         Self {
-            places: candidates(rows.map(|row| (row.session.clone(), (row.at, row.workspace.clone())))),
+            places: candidates(rows.map(|row| (row.session.clone(), (row.at, row.project.clone())))),
             names: candidates(names),
         }
     }
 
     pub(super) fn change(&mut self, change: Change, row: &Entry) {
-        change.apply(&mut self.places, row.session.clone(), (row.at, row.workspace.clone()));
+        change.apply(&mut self.places, row.session.clone(), (row.at, row.project.clone()));
         if !row.pane.name.is_empty() {
             change.apply(&mut self.names, row.session.clone(), (row.at, Arc::from(row.pane.name.as_str())));
         }
     }
 
     fn get(&self, session: &Session) -> Option<KnownSession<'_>> {
-        let ((_, workspace), _) = self.places.get(session)?.last()?;
+        let ((_, project), _) = self.places.get(session)?.last()?;
         let pane = self.names.get(session).and_then(|names| names.last()).map(|((_, name), _)| name.as_ref());
-        Some(KnownSession { workspace, pane })
+        Some(KnownSession { project, pane })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::sums::fixtures::{agent, entry, in_pane, tokens, workspace};
+    use super::super::sums::fixtures::{agent, entry, in_pane, tokens, project};
     use super::super::teams::Team;
     use super::*;
 
@@ -121,16 +121,16 @@ mod tests {
     }
 
     #[test]
-    fn a_session_has_the_last_name_that_is_one_and_the_workspace_it_was_in_last() {
+    fn a_session_has_the_last_name_that_is_one_and_the_project_it_was_in_last() {
         let row = |at, name: &str| in_pane(name, Team::Unknown, entry(at, "s", tokens(1.0, 0.0, 0.0, 0.0)));
         let session = row(0, "").session;
-        let mut rows = [row(1, "First"), row(2, "Last"), workspace("ws-b", row(3, "")), agent("codex", row(9, "Another's"))];
+        let mut rows = [row(1, "First"), row(2, "Last"), project("ws-b", row(3, "")), agent("codex", row(9, "Another's"))];
         for _ in 0..rows.len() {
             rows.rotate_left(1);
             let sessions = sessions(&rows);
             assert_eq!(sessions.places.size(), 2);
             let told = sessions.get(&session).unwrap();
-            assert_eq!(told, KnownSession { workspace: &Identity::Token { id: "ws-b".into() }, pane: Some("Last") });
+            assert_eq!(told, KnownSession { project: &Identity::Token { id: "ws-b".into() }, pane: Some("Last") });
         }
         assert_eq!(sessions(&[row(1, "")]).get(&session).unwrap().pane, None);
     }

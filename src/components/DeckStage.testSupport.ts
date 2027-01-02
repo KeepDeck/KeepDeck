@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
-import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Project, ProjectView } from "../domain/deck";
 import { deckState, teamActsIn } from "../domain/deck/reducer.testSupport";
 import {
   boardsShut,
@@ -44,7 +44,10 @@ export const deckStageCallbacks = () => ({
   onEnterTeam: vi.fn(),
   onOpenTeamBoard: vi.fn(),
   onOpenTask: vi.fn(),
+  onAddTeam: vi.fn(),
+  onOpenProjectSettings: vi.fn(),
   onAddTeamMember: vi.fn(),
+  onChangeTeamDirectory: vi.fn(),
   onRenameTeam: vi.fn(),
   onDisbandTeam: vi.fn(),
   onResumeTeam: vi.fn(),
@@ -59,38 +62,38 @@ export const deckStageCallbacks = () => ({
   onRetryPlanBuild: vi.fn(),
   onAgentExited: vi.fn(),
   onAgentSpawnFailed: vi.fn(),
-  onStartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { workspace: null, team: null, panes: [] } })),
+  onStartAgent: vi.fn(async () => ({ kind: "accepted" as const, op: 1, minted: { project: null, team: null, panes: [] } })),
   onRestartAgent: vi.fn(async () => ({
     kind: "accepted" as const,
     op: 1,
-    minted: { workspace: null, team: null, panes: [] },
+    minted: { project: null, team: null, panes: [] },
   })),
 });
 
 export type DeckStageCallbacks = ReturnType<typeof deckStageCallbacks>;
 
-/** What a case says of the stage: its workspaces — with the view and the
+/** What a case says of the stage: its projects — with the view and the
  * spawn plans over them, which the stage cannot do without — and whatever
  * else it sets, a selection, a catalog. */
 export interface DeckStageCase extends Record<string, unknown> {
-  workspaces: Workspace[];
+  projects: Project[];
 }
 
 /** A suite's own props on top of its fixture: the case's view comes in per
- * workspace, before the suite opens its teams under it. */
+ * project, before the suite opens its teams under it. */
 export interface DeckStageOverrides extends Record<string, unknown> {
-  viewByWs?: Record<string, Record<string, unknown>>;
-  workspaces?: Workspace[];
+  viewByProject?: Record<string, Record<string, unknown>>;
+  projects?: Project[];
 }
 
 /** One browser seam for the suite: the stage hands the same one down on
  * every render, as the app's controller does. */
 const browser = sharedOf();
 
-/** The frame of `ws`'s open team, in at once, as the frames are by the time
+/** The frame of `project`'s open team, in at once, as the frames are by the time
  * the stage shows: its tiles the members the view shows (shownFrame). */
-const frameOf = (ws: Workspace, view: WorkspaceView | undefined): StageFrame | null => {
-  const ask = askOf(ws, view);
+const frameOf = (project: Project, view: ProjectView | undefined): StageFrame | null => {
+  const ask = askOf(project, view);
   return ask === null ? null : { ask, frame: shownFrame(ask) };
 };
 
@@ -98,7 +101,7 @@ const frameOf = (ws: Workspace, view: WorkspaceView | undefined): StageFrame | n
  * The stage's props for one case: ws-1 active, nothing selected, Codex in
  * the catalog and the catalog booted, nothing known of any pane yet, and
  * every open team's frame in. The case's own props win; the acts each team
- * offers follow its workspaces.
+ * offers follow its projects.
  */
 export const deckStageProps = <Case extends DeckStageCase>(
   callbacks: DeckStageCallbacks,
@@ -138,7 +141,7 @@ export const deckStageProps = <Case extends DeckStageCase>(
   failedPanes: {},
   restartEpochs: {},
   frameOf,
-  teamActsOf: teamActsIn(stageCase.workspaces),
+  teamActsOf: teamActsIn(stageCase.projects),
   arrangement: null,
   ...callbacks,
   ...stageCase,
@@ -176,7 +179,7 @@ export const stageElement = (
         paneUsage: createPaneUsage(),
         tasks,
         stageGesture,
-        deckStore: createDeckStore(deckState({ workspaces: props.workspaces, activeId: props.activeId, viewByWs: props.viewByWs })),
+        deckStore: createDeckStore(deckState({ projects: props.projects, activeId: props.activeId, viewByProject: props.viewByProject })),
         paneInputFocus: createPaneInputFocusController(),
       },
     },

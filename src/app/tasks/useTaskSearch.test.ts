@@ -20,12 +20,12 @@ afterEach(() => {
 /** The hook over a door whose answers the test gives: each found task is
  * named by the text it answers. */
 function searching(palette?: { life: number; teams: Record<string, string> }) {
-  const asked: { ws: string; text: string; answer(id: string): void; fail(): void }[] = [];
+  const asked: { project: string; text: string; answer(id: string): void; fail(): void }[] = [];
   const { access, warned } = boardRig({
-    search: (ws, text) =>
+    search: (project, text) =>
       new Promise((resolve, reject) =>
         asked.push({
-          ws,
+          project,
           text,
           answer: (id) => resolve({ life: 1, version: 1, rev: 1, answer: { hits: [{ id, number: false, title: [], snippet: null }], more: false } }),
           fail: () => reject(new Error("no answer")),
@@ -58,7 +58,7 @@ describe("useTaskSearch", () => {
     await pause(1);
     type("li ");
     await pause();
-    expect(asked.map(({ ws, text }) => [ws, text])).toEqual([["ws-1", "li"]]);
+    expect(asked.map(({ project, text }) => [project, text])).toEqual([["ws-1", "li"]]);
   });
 
   it("throws away the answer to an older text, and keeps the last one up until the new one lands", async () => {

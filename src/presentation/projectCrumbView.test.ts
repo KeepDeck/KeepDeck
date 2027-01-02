@@ -1,0 +1,66 @@
+import { describe, expect, it } from "vitest";
+import type { TeamShape } from "../ipc/generated/arrangement/TeamShape";
+import { layoutMark, projectMenuView } from "./projectCrumbView";
+
+const TARGET = { moveUp: null, moveDown: { after: "b" } };
+const summary = (surface: "mark" | "crumb") =>
+  projectMenuView(TARGET, surface).map((item) => `${item.separatorBefore ? "| " : ""}${item.label}`);
+
+describe("projectMenuView", () => {
+  it("offers rename, both moves, settings, archive and close — a move refused past its end", () => {
+    expect(projectMenuView(TARGET, "crumb")).toEqual([
+      { id: "rename", kind: "rename", label: "Rename", disabled: false, separatorBefore: false },
+      { id: "up", kind: "move", label: "Move up", place: null, disabled: true, separatorBefore: false },
+      { id: "down", kind: "move", label: "Move down", place: { after: "b" }, disabled: false, separatorBefore: false },
+      { id: "settings", kind: "settings", label: "Project settings", disabled: false, separatorBefore: true },
+      { id: "archive", kind: "archive", label: "Archive", disabled: false, separatorBefore: false },
+      { id: "close", kind: "close", label: "Close project", disabled: false, separatorBefore: true },
+    ]);
+  });
+
+  it("serves ONE set of lines in two orders: the same lines and refusals, arranged per surface", () => {
+    const sorted = (surface: "mark" | "crumb") =>
+      projectMenuView(TARGET, surface)
+        .map(({ separatorBefore: _group, ...line }) => line)
+        .sort((a, b) => a.id.localeCompare(b.id));
+    expect(sorted("mark")).toEqual(sorted("crumb"));
+    // A mark leads with putting the project away; the crumb with naming
+    // and placing the one in front of the person. Close ends both.
+    expect(summary("mark")).toEqual([
+      "Project settings",
+      "Archive",
+      "| Rename",
+      "Move up",
+      "Move down",
+      "| Close project",
+    ]);
+    expect(summary("crumb")).toEqual([
+      "Rename",
+      "Move up",
+      "Move down",
+      "| Project settings",
+      "Archive",
+      "| Close project",
+    ]);
+  });
+});
+
+describe("layoutMark", () => {
+  const shape = (custom: boolean): TeamShape => ({
+    team: "team-1",
+    custom,
+    places: ["pane-1", "pane-2"],
+    lead: "pane-1",
+    offers: { even: { kind: "open" }, leadOthers: { kind: "open" }, undo: { kind: "refused", refusal: { kind: "nothingToUndo" } } },
+    undo: null,
+  });
+
+  it("marks a team the person laid out themselves, and says so in its tip", () => {
+    expect(layoutMark(shape(true))).toEqual({ glyph: "◧", tip: "Custom layout" });
+  });
+
+  it("marks neither the even grid nor a shape not heard yet", () => {
+    expect(layoutMark(shape(false))).toBeNull();
+    expect(layoutMark(null)).toBeNull();
+  });
+});

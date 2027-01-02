@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { screenPlugin } from "./screenPlugin";
 
 const OURS = "/App/resources/keepdeck-plugin";
-const input = { workspace: { id: "ws-1", instance: "i" } };
+const input = { project: { id: "ws-1", instance: "i" } };
 
 /** The settings laid over a config directory holding `files`, under `vars`.
  * A null text is a file that is there and cannot be read as text. */

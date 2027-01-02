@@ -35,7 +35,7 @@ function noLease(reply: Reply): string {
 export function createCwdArming(deps: CwdArmingDeps): CwdArmAsk {
   return async (agentId, request, stands, command) => {
     if (!command || !stands?.()) return;
-    const reply = await deps.lease({ kind: "arm", workspace: request.workspaceId, dir: request.cwd });
+    const reply = await deps.lease({ kind: "arm", project: request.projectId, dir: request.cwd });
     let refused: { path: string; reason: string }[];
     if (reply.kind === "answered" && reply.answer.kind === "leased") {
       const permit = reply.answer.permit;

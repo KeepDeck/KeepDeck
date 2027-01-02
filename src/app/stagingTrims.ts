@@ -1,30 +1,30 @@
 /**
- * What staging could not hand agents whole, workspace by workspace — a skill
+ * What staging could not hand agents whole, project by project — a skill
  * larger than one may be, a link leading out of one, a SKILL.md nobody should
  * read. The user's to fix, in the skill's own folder.
  *
  * A STANDING CONDITION, not an event: each stage replaces what was said about
- * its workspace before — by any lifetime that held its id — an empty list
+ * its project before — by any lifetime that held its id — an empty list
  * included; a library edit drops everything said, since the next stage says
  * it again if it is still true; and a lifetime that is gone is forgotten with
  * it. Nothing expires on a timer.
  */
 import type { StagingTrim } from "../domain/skills";
 
-/** A stage's verdict on one skill, with the workspace lifetime whose stage
+/** A stage's verdict on one skill, with the project lifetime whose stage
  * said it, named as it was named then. */
-export interface WorkspaceTrim extends StagingTrim {
-  workspaceId: string;
-  workspaceInstance: string;
-  workspaceName: string;
+export interface ProjectTrim extends StagingTrim {
+  projectId: string;
+  projectInstance: string;
+  projectName: string;
 }
 
 export interface StagingTrimStore {
-  get(): readonly WorkspaceTrim[];
+  get(): readonly ProjectTrim[];
   subscribe(listener: () => void): () => void;
-  /** One stage's word on one workspace: replaces what was said under its id
+  /** One stage's word on one project: replaces what was said under its id
    * before, an empty list included. */
-  record(workspace: { id: string; instance: string; name: string }, trims: readonly StagingTrim[]): void;
+  record(project: { id: string; instance: string; name: string }, trims: readonly StagingTrim[]): void;
   /** Lifetimes gone: only what the live ones' stages said stands. */
   keep(liveInstances: readonly string[]): void;
   /** The library moved: nothing said about it stands until a stage says it
@@ -32,10 +32,10 @@ export interface StagingTrimStore {
   clear(): void;
 }
 
-const sameTrim = (a: WorkspaceTrim, b: WorkspaceTrim): boolean =>
-  a.workspaceId === b.workspaceId &&
-  a.workspaceInstance === b.workspaceInstance &&
-  a.workspaceName === b.workspaceName &&
+const sameTrim = (a: ProjectTrim, b: ProjectTrim): boolean =>
+  a.projectId === b.projectId &&
+  a.projectInstance === b.projectInstance &&
+  a.projectName === b.projectName &&
   a.scope === b.scope &&
   a.skill === b.skill &&
   a.kind === b.kind &&
@@ -43,10 +43,10 @@ const sameTrim = (a: WorkspaceTrim, b: WorkspaceTrim): boolean =>
   a.count === b.count;
 
 export function createStagingTrimStore(): StagingTrimStore {
-  let current: readonly WorkspaceTrim[] = [];
+  let current: readonly ProjectTrim[] = [];
   const listeners = new Set<() => void>();
-  function publish(next: readonly WorkspaceTrim[]): void {
-    // Compared by CONTENT: every stage re-records its workspace, and a stage
+  function publish(next: readonly ProjectTrim[]): void {
+    // Compared by CONTENT: every stage re-records its project, and a stage
     // that found the same must not wake every surface reading it.
     if (next.length === current.length && next.every((trim, i) => sameTrim(trim, current[i]))) return;
     current = next;
@@ -58,20 +58,20 @@ export function createStagingTrimStore(): StagingTrimStore {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    record(workspace, trims) {
+    record(project, trims) {
       publish([
-        ...current.filter((trim) => trim.workspaceId !== workspace.id),
+        ...current.filter((trim) => trim.projectId !== project.id),
         ...trims.map((trim) => ({
           ...trim,
-          workspaceId: workspace.id,
-          workspaceInstance: workspace.instance,
-          workspaceName: workspace.name,
+          projectId: project.id,
+          projectInstance: project.instance,
+          projectName: project.name,
         })),
       ]);
     },
     keep(liveInstances) {
       const live = new Set(liveInstances);
-      publish(current.filter((trim) => live.has(trim.workspaceInstance)));
+      publish(current.filter((trim) => live.has(trim.projectInstance)));
     },
     clear() {
       publish([]);

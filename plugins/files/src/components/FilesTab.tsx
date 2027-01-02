@@ -13,7 +13,7 @@ import { TreeView } from "./TreeView";
 
 export function createFilesView(initial: VisibleView, ctx: FilesPorts, onOpenPreview?: () => void): ViewInstance {
   const tree = createFileTree(initial, ctx);
-  const { id, instance } = initial.workspace;
+  const { id, instance } = initial.project;
   const open = (path: string, root: string, onClose: () => void) => {
     const scope = ctx.services.fs.previewScope?.(path, { id, instance });
     if (scope === null || (scope && !scope.current())) return;
@@ -109,7 +109,7 @@ function FilesTab({ model, snapshot, open }: {
         <Dropdown
           className="files__root"
           options={targets}
-          value={target}
+          value={snapshot.target ?? ""}
           onChange={setTarget}
           ariaLabel="File tree root"
         />
@@ -134,7 +134,9 @@ function FilesTab({ model, snapshot, open }: {
       >
         {rows.length === 0 ? (
           <div className="files__empty">
-            {state.nodes[target]?.error ? (
+            {!target ? (
+              <span className="files__empty-sub">{targets.length ? "Choose a folder to see its files." : "Start a team to see the files it works on."}</span>
+            ) : state.nodes[target]?.error ? (
               <span className="files__empty-sub">
                 {state.nodes[target].error}
               </span>

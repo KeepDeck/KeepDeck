@@ -10,9 +10,9 @@ export interface RetainedTerminal {
   forget(): void;
 }
 
-/** One plugin view registration in one workspace instance. A terminal's
+/** One plugin view registration in one project instance. A terminal's
  * process and scrollback belong to its session independently of this owner. */
-export function createTerminalRetention(workspace: string, interactive: boolean) {
+export function createTerminalRetention(project: string, interactive: boolean) {
   const kept = new Map<SessionId, RetainedTerminal>();
   let disposed = false;
 
@@ -25,7 +25,7 @@ export function createTerminalRetention(workspace: string, interactive: boolean)
   }
 
   return {
-    workspace,
+    project,
     retain(session: SessionId, create: () => RetainedTerminal) {
       if (disposed) return null;
       const view = kept.get(session) ?? create();

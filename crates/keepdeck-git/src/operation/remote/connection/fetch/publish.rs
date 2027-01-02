@@ -1,5 +1,5 @@
 //! Publication is a second, local action. The caller has checked the
-//! workspace version, acquired shared write permits and recorded the receipt.
+//! project version, acquired shared write permits and recorded the receipt.
 use super::incremental::Imported;
 use super::{observe, Change, Error, Local, Prepared, Settings};
 use crate::{

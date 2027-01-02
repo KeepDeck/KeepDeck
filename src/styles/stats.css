@@ -1,5 +1,5 @@
-/* Global usage statistics dialog. The ledger spans every workspace, so this
-   is an app-level surface rather than a Settings section or workspace dock. */
+/* Global usage statistics dialog. The ledger spans every project, so this
+   is an app-level surface rather than a Settings section or project dock. */
 .stats-dialog {
   box-sizing: border-box;
   width: min(1120px, calc(100vw - 40px));
@@ -138,7 +138,7 @@
 }
 
 /* The header's lenses on the numbers, side by side: what they count, which
-   workspaces, then which days. */
+   projects, then which days. */
 .stats__filters {
   display: flex;
   flex: none;
@@ -146,8 +146,8 @@
   gap: 8px;
 }
 
-/* The workspace menu and, while one is picked, the way back to every
-   workspace beside it. */
+/* The project menu and, while one is picked, the way back to every
+   project beside it. */
 .stats__scope {
   display: inline-flex;
   align-items: center;
@@ -295,7 +295,7 @@
   white-space: nowrap;
 }
 
-/* A picked workspace the period holds no usage of: said, never "$0". */
+/* A picked project the period holds no usage of: said, never "$0". */
 .stats__scope-quiet {
   grid-column: 2 / -1;
   color: var(--kd-text-3);

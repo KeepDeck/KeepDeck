@@ -16,7 +16,7 @@ describe("the skills plugin directory", () => {
     const writes = new Map<string, string>();
     const calls: string[] = [];
     const dirs = skillsPluginDirs({
-      workspaces: { dir: async (ws) => `/pw/keepdeck.claude/${ws.id}` },
+      projects: { dir: async (project) => `/pw/keepdeck.claude/${project.id}` },
       services: {
         fsWrite: {
           writeFile: async (path, text) => void writes.set(path, text),
@@ -51,7 +51,7 @@ describe("the skills plugin directory", () => {
       "/pw/keepdeck.claude/ws-1/plugin/skills/gone/SKILL.md": "removed from the library",
     });
     const dirs = skillsPluginDirs({
-      workspaces: { dir: async (ws) => `/pw/keepdeck.claude/${ws.id}` },
+      projects: { dir: async (project) => `/pw/keepdeck.claude/${project.id}` },
       services: { fsWrite: tree.fsWrite, fs: tree.fs },
     });
     const dir = await dirs.build({ id: "ws-1", instance: "i-1" }, view);
@@ -74,21 +74,21 @@ describe("the skills plugin directory", () => {
       [`${view}/review/SKILL.md`]: "v1",
     });
     const dirs = skillsPluginDirs({
-      workspaces: { dir: async (ws) => `/pw/keepdeck.claude/${ws.id}` },
+      projects: { dir: async (project) => `/pw/keepdeck.claude/${project.id}` },
       services: { fsWrite: tree.fsWrite, fs: tree.fs },
     });
-    const ws = { id: "ws-1", instance: "i-1" };
-    const dir = await dirs.build(ws, view);
+    const project = { id: "ws-1", instance: "i-1" };
+    const dir = await dirs.build(project, view);
     // Nothing a publish writes: it survives only a build that left the
     // directory as it was.
     await tree.fsWrite.writeFile(`${dir}/mark`, "");
 
-    await dirs.build(ws, view);
+    await dirs.build(project, view);
     expect(tree.files(dir)).toContain("mark");
 
     await tree.fsWrite.writeFile(`${view}/review/SKILL.md`, "v2");
     await tree.fsWrite.writeFile(`${view}/${VIEW_FINGERPRINT_FILE}`, "sha256:2");
-    await dirs.build(ws, view);
+    await dirs.build(project, view);
     expect(tree.files(dir)).not.toContain("mark");
     expect(tree.read(`${dir}/skills/review/SKILL.md`)).toBe("v2");
   });

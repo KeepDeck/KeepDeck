@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { present } from "@keepdeck/plugin-api/testing";
 import type { BoardFeed } from "../../app/tasks/boardFeed";
-import { teamedWorkspaces } from "../../app/testing";
+import { teamedProjects } from "../../app/testing";
 import { TEAM_CARD_WORDS } from "../../presentation/teamCardView";
 import { shownAt } from "../../presentation/tasks/published.test-support";
 import { TeamCards } from "./TeamCards";
@@ -39,7 +39,7 @@ describe("a team card's tasks line", () => {
     act(() =>
       root.render(
         createElement(TeamCards, {
-          workspace: present(teamedWorkspaces()[0], "a workspace"),
+          project: present(teamedProjects()[0], "a project"),
           markOf: () => "idle" as const,
           gitHeads: new Map(),
           actsOf: () => null,
@@ -49,6 +49,7 @@ describe("a team card's tasks line", () => {
           onOpenBoard,
           onAddMember: none,
           onRename: none,
+          onChangeDirectory: none,
           onDisband: none,
           onRetry: none,
           onResume: none,

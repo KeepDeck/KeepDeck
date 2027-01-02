@@ -372,7 +372,7 @@ pub struct Task {
     pub assignee: Option<String>,
     /// Who put it on the board: a role address, or [`USER_NAME`].
     pub author: String,
-    /// Artifact ids of this workspace.
+    /// Artifact ids of this project.
     pub artifacts: Vec<String>,
     /// Free words to sort and find tasks by, kept as the text rules keep them.
     pub labels: Vec<String>,

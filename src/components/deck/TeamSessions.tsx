@@ -1,21 +1,22 @@
 import { useMemo, useState } from "react";
 import type { AgentInfo } from "../../domain/agents";
 import type { JournalRecords, SessionHandle } from "../../domain/journal";
-import { teamJournalLanes, type Workspace } from "../../domain/deck";
+import { teamJournalLanes, type Project } from "../../domain/deck";
 import type { TeamSeat } from "../../domain/mail";
 import type { BrowserSharedSeam } from "../../app/useSessionsBrowser";
 import { NO_ROLE, ROLE_WORDS } from "../../presentation/roleChoiceView";
 import { TEAM_SESSIONS_WORDS, teamSessionsHint } from "../../presentation/stageView";
 import { Dropdown } from "../../ui/Dropdown";
 import { useRoleChoice } from "../../app/useRosterAnswers";
-import { WorkspaceSessionsBrowser } from "../history/SessionsBrowser";
+import { ProjectSessionsBrowser } from "../history/SessionsBrowser";
 
 /** The roster of a team with nobody on it. */
 const NOBODY: readonly TeamSeat[] = [];
 
 interface TeamSessionsProps {
-  ws: Workspace;
-  /** The team's directory: its sessions pin first, and only they resume. */
+  project: Project;
+  teamId: string;
+  /** Sessions in this directory pin first. */
   cwd: string;
   journal: JournalRecords;
   browserShared: BrowserSharedSeam;
@@ -33,7 +34,8 @@ interface TeamSessionsProps {
  * Fork wait for the pick.
  */
 export function TeamSessions({
-  ws,
+  project,
+  teamId,
   cwd,
   journal,
   browserShared,
@@ -55,9 +57,9 @@ export function TeamSessions({
   const ask = roles.askFor(roleId);
   const hint = teamSessionsHint(address, askedWithout);
   // Identity-stable: the browser's engines key on these.
-  const lanes = useMemo(() => teamJournalLanes(journal, ws.id, cwd), [journal, ws.id, cwd]);
+  const lanes = useMemo(() => teamJournalLanes(journal, project.id, cwd), [journal, project.id, cwd]);
   const dirs = useMemo(() => new Set([cwd]), [cwd]);
-  const team = useMemo(() => ({ cwd }), [cwd]);
+  const team = { project, teamId, cwd };
   const continueAs = (mode: "resume" | "fork") => (record: SessionHandle) => {
     if (ask === null) {
       setAskedWithout(true);
@@ -90,7 +92,7 @@ export function TeamSessions({
             <span className="team-sessions__hint team-sessions__hint--error">{hint.text}</span>
           )}
         </div>
-        <WorkspaceSessionsBrowser
+        <ProjectSessionsBrowser
           shared={browserShared}
           dirs={dirs}
           agents={agents}

@@ -1,19 +1,19 @@
 /**
- * The slid-open strip's team lists, decided: which workspaces have their
+ * The slid-open strip's team lists, decided: which projects have their
  * lists open (any number), which are folding, which the strip keeps for
  * its next open and which a drag holds — and where the column must scroll
  * so an opening list is seen. Pure — the strip's hook holds the
  * state and drives the motion; every number it moves to comes from here.
  */
 
-import { STRIP_WORDS, type WorkspaceMark } from "./stripView";
+import { STRIP_WORDS, type ProjectMark } from "./stripView";
 
-/** The chevron beside a workspace in the slid-open strip, decided: none
- * for a workspace without teams; otherwise its words, the count it shows
+/** The chevron beside a project in the slid-open strip, decided: none
+ * for a project without teams; otherwise its words, the count it shows
  * while its list is closed (an open list counts itself), and whether it can
  * be reached — past the shut edge it is out of sight, so out of reach. */
 export function teamsToggleView(
-  mark: Pick<WorkspaceMark, "name" | "teams">,
+  mark: Pick<ProjectMark, "name" | "teams">,
   expanded: boolean,
   stripOpen: boolean,
 ): { label: string; count: string | null; expanded: boolean; reachable: boolean } | null {
@@ -26,12 +26,12 @@ export function teamsToggleView(
   };
 }
 
-/** One workspace's group in the column, decided: whether its row is the
+/** One project's group in the column, decided: whether its row is the
  * empty slot a drag left (its mark rides as the ghost), whether its team
- * list is drawn — only while open or folding, and never for a workspace
+ * list is drawn — only while open or folding, and never for a project
  * left with no teams to list — and its chevron. */
 export function stripGroupView(
-  mark: Pick<WorkspaceMark, "id" | "name" | "teams">,
+  mark: Pick<ProjectMark, "id" | "name" | "teams">,
   lists: { expanded: boolean; drawn: boolean },
   strip: { open: boolean; draggedId: string | null },
 ) {
@@ -42,7 +42,7 @@ export function stripGroupView(
   };
 }
 
-/** Which team lists the strip holds: every workspace listed now, every one
+/** Which team lists the strip holds: every project listed now, every one
  * still folding away (drawn until its fold ends), and the ones the person
  * had open when the strip last shut — they open again with it. Any number
  * of each: the person opens and closes lists freely (user decision). */
@@ -50,7 +50,7 @@ export interface ExpandedTeams {
   expanded: readonly string[];
   leaving: readonly string[];
   kept: readonly string[];
-  /** A workspace being dragged whose list was open: folded out of the way
+  /** A project being dragged whose list was open: folded out of the way
    * for the drag, reopened where it lands. */
   held: string | null;
 }
@@ -59,22 +59,22 @@ export const NOTHING_LISTED: ExpandedTeams = { expanded: [], leaving: [], kept: 
 
 export type ExpandEvent =
   /** The strip slid open: the lists the person kept open, and the active
-   * workspace's — each only if it still has teams to list (`listable`): a
-   * workspace gone, or emptied of teams, has no list to bring back. */
+   * project's — each only if it still has teams to list (`listable`): a
+   * project gone, or emptied of teams, has no list to bring back. */
   | { kind: "open"; activeId: string; listable: readonly string[] }
-  /** A chevron: open that workspace's list, or fold it if it is open. */
-  | { kind: "toggle"; wsId: string }
+  /** A chevron: open that project's list, or fold it if it is open. */
+  | { kind: "toggle"; projectId: string }
   /** The strip shut: the lists fold away with it. */
   | { kind: "close" }
   /** A folding list finished. */
-  | { kind: "settled"; wsId: string }
-  /** A drag took hold of a workspace: its own list folds away, as a
+  | { kind: "settled"; projectId: string }
+  /** A drag took hold of a project: its own list folds away, as a
    * chevron would fold it, so the drag carries a mark, not a mark and a
    * hole the height of its teams. ONE hold at a time: a drag is one
    * pointer, so a second hold cannot arrive before its release — a
    * multi-pointer drag would have to hold a set, or orphan `held`. */
-  | { kind: "hold"; wsId: string }
-  /** The drag let go: the held workspace's list opens again. */
+  | { kind: "hold"; projectId: string }
+  /** The drag let go: the held project's list opens again. */
   | { kind: "release" };
 
 const without = (ids: readonly string[], id: string) => ids.filter((each) => each !== id);
@@ -92,16 +92,16 @@ export function expandTeams(state: ExpandedTeams, event: ExpandEvent): ExpandedT
       };
     }
     case "toggle":
-      return state.expanded.includes(event.wsId)
+      return state.expanded.includes(event.projectId)
         ? {
             ...state,
-            expanded: without(state.expanded, event.wsId),
-            leaving: union(state.leaving, [event.wsId]),
+            expanded: without(state.expanded, event.projectId),
+            leaving: union(state.leaving, [event.projectId]),
           }
         : {
             ...state,
-            expanded: [...state.expanded, event.wsId],
-            leaving: without(state.leaving, event.wsId),
+            expanded: [...state.expanded, event.projectId],
+            leaving: without(state.leaving, event.projectId),
           };
     case "close":
       return {
@@ -111,14 +111,14 @@ export function expandTeams(state: ExpandedTeams, event: ExpandEvent): ExpandedT
         held: null,
       };
     case "settled":
-      return { ...state, leaving: without(state.leaving, event.wsId) };
+      return { ...state, leaving: without(state.leaving, event.projectId) };
     case "hold":
-      return state.expanded.includes(event.wsId)
+      return state.expanded.includes(event.projectId)
         ? {
             ...state,
-            expanded: without(state.expanded, event.wsId),
-            leaving: union(state.leaving, [event.wsId]),
-            held: event.wsId,
+            expanded: without(state.expanded, event.projectId),
+            leaving: union(state.leaving, [event.projectId]),
+            held: event.projectId,
           }
         : state;
     case "release":
@@ -142,7 +142,7 @@ export interface RowInList {
 
 /**
  * The scroll an opening team list needs to be seen: only as far as its
- * bottom overflows, and never so far that its own workspace row leaves the
+ * bottom overflows, and never so far that its own project row leaves the
  * top. Null when it already fits — the list does not move at all.
  *
  * `growthAbove`: how much OTHER lists opening on the same frames will grow
@@ -179,7 +179,7 @@ export function scrollAfterCollapse(
 
 /**
  * The scroll that brings a row into the column's view — the active mark,
- * when the workspace changes while the strip is shut: by the least
+ * when the project changes while the strip is shut: by the least
  * distance, from whichever edge it is past. Null when it is in view.
  */
 export function scrollToShow(scrollTop: number, viewportHeight: number, row: RowInList): number | null {
@@ -198,7 +198,7 @@ export function listChanges(was: ExpandedTeams, now: ExpandedTeams) {
 }
 
 /** An opening list as measured: the height it starts from (what a fold
- * left it, or 0), its full height, and its workspace's row in the column. */
+ * left it, or 0), its full height, and its project's row in the column. */
 export interface OpeningList {
   id: string;
   reached: number;
@@ -230,7 +230,7 @@ export interface ListMotionPlan {
 /**
  * The commit's list motions, decided. ONE of them may carry the scroll: an
  * opening list the person just asked for (a chevron), or the active
- * workspace's when the strip opens with several; failing an opener that
+ * project's when the strip opens with several; failing an opener that
  * scrolls, the first fold carries the clamp the folds' combined loss will
  * cause. An opener's target counts the lists opening ABOVE it on the same
  * frames (deck order), which push its row down by the time it lands.

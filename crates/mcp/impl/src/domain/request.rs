@@ -11,7 +11,7 @@ use std::time::Duration;
 pub struct Grant {
     pub pane: String,
     pub session: u64,
-    pub workspace: String,
+    pub project: String,
     pub instance: String,
     pub team: String,
     pub role: String,
@@ -74,7 +74,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                         && Some(g.session) == session
                         && [
                             pane,
-                            &g.workspace,
+                            &g.project,
                             &g.instance,
                             &g.team,
                             &g.role,

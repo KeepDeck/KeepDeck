@@ -1,7 +1,7 @@
 import { createCommandRegistry } from "../commands/registry";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../../domain/deck";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import type { Project } from "../../domain/deck";
+import { createProjectInstance } from "../../domain/projectInstance";
 import type { CommandSource } from "../../domain/commands";
 import { registerArtifactCommands } from "./artifactCommands";
 
@@ -21,18 +21,18 @@ import {
 import { recordOf, stringOf } from "../../testing/values.test-support";
 
 
-const ws = (panes: Workspace["panes"]): Workspace => ({
+const project = (panes: Project["panes"]): Project => ({
   id: "ws-1",
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: "KeepDeck",
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   teams: [{ id: "team-r", name: "KeepDeck", location: { kind: "attached", cwd: "/repo" } }],
   panes,
 });
 
-/** An agent on the workspace's root team, unless the case seats it. */
-const pane = (over: Partial<Workspace["panes"][number]> = {}) => ({
+/** An agent on the project's root team, unless the case seats it. */
+const pane = (over: Partial<Project["panes"][number]> = {}) => ({
   id: "pane-1",
   agentType: "claude",
   team: { roleId: null, teamId: "team-r", role: "lead" },
@@ -44,16 +44,16 @@ const pane = (over: Partial<Workspace["panes"][number]> = {}) => ({
 const paneSource = (id = "pane-1"): CommandSource => ({
   kind: "external",
   client: "mcp",
-  pane: { id, workspaceId: "ws-1", label: "support 1" },
+  pane: { id, projectId: "ws-1", label: "support 1" },
 });
 
 /** A caller that is no pane's: a plugin the person drives. */
 const noPane: CommandSource = { kind: "plugin", pluginId: "keepdeck.voice" };
 
-function setup(panes: Workspace["panes"], teams?: Workspace["teams"]) {
+function setup(panes: Project["panes"], teams?: Project["teams"]) {
   const registry = createCommandRegistry();
   const dispose = registerArtifactCommands(registry, {
-    deck: () => ({ workspaces: [{ ...ws(panes), ...(teams && { teams }) }] }),
+    deck: () => ({ projects: [{ ...project(panes), ...(teams && { teams }) }] }),
     changed: () => {},
   });
   const run = async (
@@ -117,7 +117,7 @@ describe("registerArtifactCommands", () => {
     expect(artifactPublish).not.toHaveBeenCalled();
   });
 
-  it("rung 3: a resolved pane with a cwd publishes through the IPC with the workspace as host fact", async () => {
+  it("rung 3: a resolved pane with a cwd publishes through the IPC with the project as host fact", async () => {
     const { run } = setup([pane()]);
     const result = await run(
       "artifact.publish",
@@ -126,7 +126,7 @@ describe("registerArtifactCommands", () => {
     );
     expect(artifactPublish).toHaveBeenCalledWith(
       expect.objectContaining({
-        workspaceId: "ws-1",
+        projectId: "ws-1",
         team: "team-r",
         pane: "pane-1",
         cwd: "/repo",
@@ -151,9 +151,9 @@ describe("registerArtifactCommands", () => {
 
   it("rung 2: a provisioning pane with no cwd keeps content and refuses path with the remedy", async () => {
     // paneExecutionCwd answers null ONLY for a provisioning pane without
-    // its own cwd (everything else falls back to ws.cwd) — that is the
+    // its own cwd (everything else runs in the project folder) — that is the
     // rung-2 population.
-    const provisioning: Workspace["panes"][number] = {
+    const provisioning: Project["panes"][number] = {
       ...pane({ id: "pane-bare" }),
       team: { roleId: null, teamId: "team-1", role: "lead" },
     };
@@ -236,7 +236,7 @@ describe("registerArtifactCommands", () => {
   });
 
   it.each([
-    ["artifact-missing", /^Artifact not found in this workspace\./],
+    ["artifact-missing", /^Artifact not found in this project\./],
     ["version-missing", /^This artifact has no such version\./],
     ["version-file-missing", /its stored file is missing\.$/],
     ["constructor", /^Could not read this version/],
@@ -294,7 +294,7 @@ describe("registerArtifactCommands", () => {
   });
 
   it("a remote pane's path arm is refused BY NAME, content passes", async () => {
-    const remotePane: Workspace["panes"][number] = {
+    const remotePane: Project["panes"][number] = {
       ...pane({ id: "pane-remote" }),
       location: { kind: "remote", endpoint: "ssh://host" },
     };
@@ -348,7 +348,7 @@ describe("registerArtifactCommands", () => {
     ).rejects.toThrow(/message must be ≤500 chars/);
   });
 
-  it("delete passes the workspace-scoped slug through", async () => {
+  it("delete passes the project-scoped slug through", async () => {
     vi.mocked(artifactDelete).mockResolvedValue({
       id: "x",
       deleted: true,
@@ -357,16 +357,16 @@ describe("registerArtifactCommands", () => {
     });
     const { run } = setup([pane()]);
     await run("artifact.delete", { id: "x" }, paneSource());
-    // The agent's pane rides beside the workspace, for the store's gate.
+    // The agent's pane rides beside the project, for the store's gate.
     expect(artifactDelete).toHaveBeenCalledWith({
-      workspaceId: "ws-1",
+      projectId: "ws-1",
       team: "team-r",
       pane: "pane-1",
       slug: "x",
     });
   });
 
-  it("list carries the empty-workspace note", async () => {
+  it("list carries the empty-project note", async () => {
     vi.mocked(artifactList).mockResolvedValue([]);
     const { run } = setup([pane()]);
     const result = recordOf(await run("artifact.list", {}, paneSource()), "list result");
@@ -386,7 +386,7 @@ describe("registerArtifactCommands", () => {
     // republish is precisely where they must disagree.
     const announce = vi.fn();
     const changed = vi.fn();
-    const deck = () => ({ workspaces: [ws([pane()])] });
+    const deck = () => ({ projects: [project([pane()])] });
     const registry = createCommandRegistry();
     registerArtifactCommands(registry, {
       deck,
@@ -439,12 +439,12 @@ describe("registerArtifactCommands", () => {
  * The store's door judges a write by who made it (integration row B26):
  * the lifecycle forgets a pane or a team before its cleanup runs, and a
  * write from it is refused under the store's own lock. That holds only if
- * the writer's team and pane reach the door — the workspace id alone lets
+ * the writer's team and pane reach the door — the project id alone lets
  * a forgotten pane's write in.
  */
 describe("an agent's artifact write names its writer at the door", () => {
   const teamed = pane({ team: { roleId: null, teamId: "team-1", role: "lead" } });
-  const teams: Workspace["teams"] = [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }];
+  const teams: Project["teams"] = [{ id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } }];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -454,12 +454,12 @@ describe("an agent's artifact write names its writer at the door", () => {
     vi.mocked(artifactDelete).mockResolvedValue({ id: "auth-flow", deleted: true, versionCount: 1, createdAt: 1 });
   });
 
-  it("publish and delete carry the workspace, the team and the pane", async () => {
+  it("publish and delete carry the project, the team and the pane", async () => {
     const { run } = setup([teamed], teams);
     await run("artifact.publish", { title: "T", format: "html", content: "x" }, paneSource());
     await run("artifact.delete", { id: "auth-flow" }, paneSource());
 
-    const writer = { workspaceId: "ws-1", team: "team-1", pane: "pane-1" };
+    const writer = { projectId: "ws-1", team: "team-1", pane: "pane-1" };
     expect(artifactPublish).toHaveBeenCalledWith(expect.objectContaining(writer));
     expect(artifactDelete).toHaveBeenCalledWith(expect.objectContaining(writer));
   });

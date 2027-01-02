@@ -7,7 +7,7 @@ import type { CommandArgs } from "../../domain/commands";
  * Here rather than private to `index.ts` because the area split has started:
  * the first module extracted from it re-answered "how do you read a string
  * argument" with a bare `String(...)`, so one command set began trimming some
- * arguments and not others — `workspace.switch {workspace: "web "}` worked while
+ * arguments and not others — `project.switch {project: "web "}` worked while
  * `skills.create {name: "review "}` was refused. The remaining areas face the
  * same choice, and this is the module they should all reach for.
  *

@@ -352,7 +352,7 @@ impl History {
             at: *at,
             session,
             model: self.models[&slot.model].key.as_ref(),
-            workspace: &bucket.place.workspace_id,
+            project: &bucket.place.project_id,
             tokens: Tokens::of(&bucket.tokens),
             output: bucket.tokens.output.unwrap_or(0.0),
             calls: bucket.calls,

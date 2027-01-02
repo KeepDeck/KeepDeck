@@ -105,10 +105,10 @@ pub fn mcp_respond(bridge: State<McpBridge>, id: u64, reply: String) {
 #[tauri::command]
 pub async fn mcp_restart(
     bridge: State<'_, McpBridge>,
-    ws_id: Option<String>,
+    project_id: Option<String>,
     name: String,
 ) -> Result<usize, String> {
-    let restarted = bridge.connections.restart(&name, ws_id.as_deref()).await;
+    let restarted = bridge.connections.restart(&name, project_id.as_deref()).await;
     restarted.map_err(|failure| connections::message(failure).into())
 }
 

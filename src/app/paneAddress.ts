@@ -1,22 +1,22 @@
-import type { Pane, Workspace } from "../domain/deck";
+import type { Pane, Project } from "../domain/deck";
 
-type Address = { readonly ws: Workspace; readonly pane: Pane };
+type Address = { readonly project: Project; readonly pane: Pane };
 
-// Deck updates replace the workspaces array. Share only the pane lookup for
+// Deck updates replace the projects array. Share only the pane lookup for
 // that version. A terminal, reporter pin or plan can change independently.
-const panesByDeck = new WeakMap<readonly Workspace[], Map<string, Address>>();
+const panesByDeck = new WeakMap<readonly Project[], Map<string, Address>>();
 
-export function paneAddress(workspaces: readonly Workspace[], paneId: string): Address | undefined {
-  let panes = panesByDeck.get(workspaces);
+export function paneAddress(projects: readonly Project[], paneId: string): Address | undefined {
+  let panes = panesByDeck.get(projects);
   if (!panes) {
     panes = new Map<string, Address>();
-    for (const workspace of workspaces) {
-      for (const pane of workspace.panes) {
+    for (const project of projects) {
+      for (const pane of project.panes) {
         const id = pane.id;
-        if (!panes.has(id)) panes.set(id, { ws: workspace, pane });
+        if (!panes.has(id)) panes.set(id, { project, pane });
       }
     }
-    panesByDeck.set(workspaces, panes);
+    panesByDeck.set(projects, panes);
   }
   return panes.get(paneId);
 }

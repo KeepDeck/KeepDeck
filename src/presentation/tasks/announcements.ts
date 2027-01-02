@@ -35,12 +35,12 @@ const severityOf = (weight: Weight): NotificationSeverity => (weight === "urgent
 /** A plan is put on a board task by task: one banner says it. */
 const CREATED_PAUSE_MS = 60_000;
 
-/** The slot of what is said about task `uid` of workspace `workspaceId`'s
+/** The slot of what is said about task `uid` of project `projectId`'s
  * board: whatever the task is called, apart from every other board's, since
  * the notification center is the app's. History has a slot of its own: a
  * quiet line never takes the place of news not yet read. */
-export function taskSlot(workspaceId: string, uid: string, weight: Weight): string {
-  const slot = `tasks:${workspaceId}:${uid}`;
+export function taskSlot(projectId: string, uid: string, weight: Weight): string {
+  const slot = `tasks:${projectId}:${uid}`;
   return weight === "history" ? `${slot}:history` : slot;
 }
 
@@ -49,13 +49,13 @@ export function taskSlot(workspaceId: string, uid: string, weight: Weight): stri
 export function announcementsOf(landed: Landed, board: HeldBoard | null, teamName: (teamId: string | null) => string): Announcement[] {
   switch (landed.kind) {
     case "delta":
-      return board === null ? [] : landed.delta.news.flatMap((news) => announced(landed.ws, news, board, teamName) ?? []);
+      return board === null ? [] : landed.delta.news.flatMap((news) => announced(landed.project, news, board, teamName) ?? []);
     case "withdrawn":
       return landed.notices.map((notice) => {
         const taskId = notice.tasks[0] ?? null;
         const task = board === null || taskId === null ? undefined : taskByKey(board, taskId);
         return {
-          slot: `tasks:${landed.ws}:withdrawn:${landed.life}:${notice.id}`,
+          slot: `tasks:${landed.project}:withdrawn:${landed.life}:${notice.id}`,
           taskId,
           weight: "urgent",
           severity: severityOf("urgent"),
@@ -68,18 +68,18 @@ export function announcementsOf(landed: Landed, board: HeldBoard | null, teamNam
   }
 }
 
-function announced(ws: string, news: News, board: HeldBoard, teamName: (teamId: string | null) => string): Announcement | null {
+function announced(project: string, news: News, board: HeldBoard, teamName: (teamId: string | null) => string): Announcement | null {
   const { task: uid, what, weight } = news;
   const task = board.tasks[uid];
   if (task === undefined) return null;
   const { head, facts } = task;
   const source = facts.copiedFrom?.kind === "task" ? facts.copiedFrom.id : undefined;
   return {
-    slot: taskSlot(ws, uid, weight),
+    slot: taskSlot(project, uid, weight),
     taskId: head.id,
     weight,
     severity: severityOf(weight),
-    ...(what.kind === "created" && { pause: { key: `tasks:${ws}:created`, ms: CREATED_PAUSE_MS } }),
+    ...(what.kind === "created" && { pause: { key: `tasks:${project}:created`, ms: CREATED_PAUSE_MS } }),
     words: newsWords(head, news, teamName(head.teamId), source, teamName),
   };
 }

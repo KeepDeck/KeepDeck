@@ -15,12 +15,12 @@ describe("dialogState", () => {
   });
 
   describe("the team a board starts on", () => {
-    const target = { workspaceId: "ws-1", teamId: "team-2" };
+    const target = { projectId: "ws-1", teamId: "team-2" };
     const all = ["team-1", "team-2", "team-3", "team-4"];
     const from = { target, stageTeam: "team-3", last: oneTeam("team-4") };
     it.each([
       ["the one its door named", from, "ws-1", all, oneTeam("team-2")],
-      ["the stage's in another workspace than the door's", from, "ws-2", all, oneTeam("team-3")],
+      ["the stage's in another project than the door's", from, "ws-2", all, oneTeam("team-3")],
       ["the stage's with the door's gone", from, "ws-1", ["team-1", "team-3", "team-4"], oneTeam("team-3")],
       ["the one shown last with none on the stage", { ...from, target: null, stageTeam: null }, "ws-1", all, oneTeam("team-4")],
       ["the one shown last with the stage's gone", { ...from, target: null }, "ws-1", ["team-1", "team-4"], oneTeam("team-4")],
@@ -29,19 +29,19 @@ describe("dialogState", () => {
       ["the stage's, all shown last", { target: null, stageTeam: "team-3", last: EVERY_TEAM }, "ws-1", all, oneTeam("team-3")],
       ["the one team left, all shown last", { target: null, stageTeam: null, last: EVERY_TEAM }, "ws-1", ["team-3"], EVERY_TEAM],
       ["the project without a team", from, "ws-1", [], EVERY_TEAM],
-    ])("is %s", (_, door, workspace, teams, expected) => {
-      expect(startingTeam(door, workspace, teams)).toEqual(expected);
+    ])("is %s", (_, door, project, teams, expected) => {
+      expect(startingTeam(door, project, teams)).toEqual(expected);
     });
   });
 
-  it("remembers the workspace a notification took the person from: the first one, and none when nothing was switched", () => {
+  it("remembers the project a notification took the person from: the first one, and none when nothing was switched", () => {
     expect(cameFromAfter(null, "ws-1", "ws-2")).toBe("ws-1");
     expect(cameFromAfter("ws-1", "ws-2", "ws-3")).toBe("ws-1");
     expect(cameFromAfter(null, "ws-2", "ws-2")).toBeNull();
     expect(cameFromAfter(null, null, "ws-2")).toBeNull();
   });
 
-  it("leads back only to a workspace that is there to go to and is not on screen", () => {
+  it("leads back only to a project that is there to go to and is not on screen", () => {
     const site = { id: "ws-1", name: "Site" };
     const deck = [site, { id: "ws-2", name: "KeepDeck" }];
     expect(backTo("ws-1", deck, "ws-2")).toBe(site);
@@ -64,17 +64,17 @@ describe("dialogState", () => {
     expect(selectionAfterClick("task-1", "task-2")).toBe("task-2");
   });
 
-  it("the focus opens its task on its own workspace's board only", () => {
-    const focus = { workspaceId: "ws-1", taskId: "task-7" };
+  it("the focus opens its task on its own project's board only", () => {
+    const focus = { projectId: "ws-1", taskId: "task-7" };
     expect(focusOn(focus, "ws-1")).toBe("task-7");
     expect(focusOn(focus, "ws-2")).toBeNull();
     expect(focusOn(focus, null)).toBeNull();
     expect(focusOn(null, "ws-1")).toBeNull();
   });
 
-  it("a board opens a task under its own workspace, and puts away only its own", () => {
-    const focus = { workspaceId: "ws-1", taskId: "task-7" };
-    expect(focusAfter(focus, "ws-2", "task-7")).toEqual({ workspaceId: "ws-2", taskId: "task-7" });
+  it("a board opens a task under its own project, and puts away only its own", () => {
+    const focus = { projectId: "ws-1", taskId: "task-7" };
+    expect(focusAfter(focus, "ws-2", "task-7")).toEqual({ projectId: "ws-2", taskId: "task-7" });
     expect(focusAfter(focus, "ws-1", null)).toBeNull();
     expect(focusAfter(focus, "ws-2", null)).toBe(focus);
     expect(focusAfter(null, "ws-1", null)).toBeNull();

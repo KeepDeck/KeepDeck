@@ -1,0 +1,759 @@
+/* Projects uses the settings dialog's shell with a list on the left and
+   the picked project's page on the right. */
+.projects {
+  width: min(960px, calc(100vw - 32px));
+}
+
+.projects__body {
+  grid-template-columns: 264px 1fr;
+}
+
+.projects__list {
+  gap: 8px;
+  overflow: visible;
+}
+
+.projects__search {
+  flex-shrink: 0;
+  margin: 0;
+  font-size: var(--kd-font-small);
+}
+
+.projects__groups {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* A group's name in the nav's small caps, and its count beside it as a
+   plain number — a separator set among capitals sits off their line. */
+.projects__group {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 12px 0 4px 6px;
+}
+
+.projects__group-count {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.projects__row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: var(--kd-radius-control);
+  background: none;
+  color: var(--kd-text-2);
+  font: inherit;
+  font-size: var(--kd-font-normal);
+  text-align: left;
+  cursor: pointer;
+}
+
+.projects__row:hover {
+  color: var(--kd-text);
+}
+
+.projects__row--on {
+  background: var(--kd-selected);
+  color: var(--kd-text);
+}
+
+.projects__row-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.projects__row-meta {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
+.projects__none {
+  margin: 8px 6px 0;
+}
+
+.projects__new-project {
+  flex-shrink: 0;
+  align-self: flex-start;
+}
+
+/* A project's letters, as its mark in the strip says them. */
+.projects__tile {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-control);
+  background: var(--kd-tile);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+  font-weight: 600;
+}
+
+.projects__tile--big {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--kd-radius-tile);
+  font-size: var(--kd-font-normal);
+}
+
+/* The page column: its content scrolls (the settings section's own
+   scroll), its acts stay at the foot, beneath it. */
+.projects__page {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.projects__pane {
+  flex: 1;
+  gap: 22px;
+}
+
+.projects__head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.projects__title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.projects__title h3 {
+  margin: 0;
+  color: var(--kd-text);
+  font-size: var(--kd-font-title);
+  font-weight: 600;
+}
+
+.projects__path {
+  overflow: hidden;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.projects__facts {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
+.projects__banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+  background: var(--kd-tile);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.projects__banner-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.projects__banner b {
+  color: var(--kd-text);
+  font-weight: 600;
+}
+
+.projects__owed {
+  color: var(--kd-warn);
+  font-size: var(--kd-font-small);
+}
+
+.projects__sec h4 {
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--kd-seam);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+  font-weight: 600;
+}
+
+.projects__field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-bottom: 14px;
+}
+
+.projects__field .form__input,
+.projects__field .form__dir {
+  margin-bottom: 0;
+}
+
+.projects__field .settings__hint {
+  margin: 6px 0 0;
+}
+
+.projects__letters {
+  width: 6em;
+}
+
+.projects__sec h4 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.projects__count {
+  color: var(--kd-text-3);
+  font-weight: 400;
+}
+
+.projects__sec-act {
+  margin-left: auto;
+}
+
+.projects__directories,
+.projects__folder-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.projects__directories > .projects__sec:last-child {
+  margin-top: 14px;
+}
+
+.projects__folder-toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--kd-seam);
+}
+
+.projects__folder-toolbar h4 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.projects__folder-feedback {
+  grid-column: 1 / -1;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.projects__folder-add[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Room kept for what is not there yet. */
+.projects__held {
+  visibility: hidden;
+}
+
+/* The folder being added, not yet one of the project's. */
+.projects__folder-group--chosen {
+  border-style: dashed;
+}
+
+/* Words in a button's box, and no button. */
+.projects__folder-sessions > .projects__folder-verdict,
+.projects__folder-sessions > .projects__folder-verdict:hover {
+  background: transparent;
+  color: var(--kd-text-3);
+  cursor: default;
+  text-align: left;
+}
+
+.projects__folder-sessions > .projects__folder-verdict--refused,
+.projects__folder-sessions > .projects__folder-verdict--refused:hover {
+  color: var(--kd-warn);
+}
+
+.projects__folder-group {
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.projects__folder-summary {
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.projects__folder-summary::marker {
+  color: var(--kd-text-3);
+}
+
+.projects__folder-header {
+  display: flex;
+  /* The buttons go under a heading they would squeeze to nothing. */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  padding-right: 10px;
+}
+
+/* The heading and, over the end of its path's line, what is said of the folder.
+   Never so narrow beside the buttons that those words do not fit. */
+.projects__folder-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 12em;
+  min-width: 0;
+  position: relative;
+}
+
+.projects__path-line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.projects__path-line > .projects__path {
+  min-width: 0;
+}
+
+.projects__row-room {
+  flex: none;
+  margin-left: auto;
+  visibility: hidden;
+}
+
+.projects__row-room,
+.projects__folder-lead > .projects__row-verdict {
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
+.projects__folder-lead > .projects__row-verdict {
+  position: absolute;
+  right: 0;
+  /* The heading's own padding: the path's line is its last. */
+  bottom: 8px;
+  height: 1lh;
+  color: var(--kd-text-3);
+}
+
+.projects__folder-lead > .projects__row-verdict--refused {
+  color: var(--kd-warn);
+}
+
+.projects__row-verdict:focus-visible {
+  outline: 1px solid var(--kd-focus);
+}
+
+.projects__folder-heading {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  padding: 8px 0 8px 24px;
+}
+
+button.projects__folder-heading {
+  border: 0;
+  border-radius: var(--kd-radius-pop);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.projects__folder-heading > svg {
+  position: absolute;
+  top: 50%;
+  left: 7px;
+  width: 12px;
+  height: 12px;
+  color: var(--kd-text-3);
+  transform: translateY(-50%);
+}
+
+.projects__folder-heading[aria-expanded="false"] > svg {
+  transform: translateY(-50%) rotate(-90deg);
+}
+
+.projects__folder-heading .projects__folder-info {
+  /* To the heading's end, where what is said of the folder stands. */
+  width: 100%;
+  max-width: 100%;
+}
+
+.projects__folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-left: auto;
+  padding-block: 4px;
+  white-space: nowrap;
+}
+
+.projects__folder-dialog {
+  max-width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.projects__folder-dialog .confirm__actions > [aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.projects__folder-dialog h3,
+.projects__folder-dialog-list {
+  font-size: var(--kd-font-normal);
+  color: var(--kd-text-2);
+}
+
+.projects__folder-dialog h3 {
+  margin: 0 0 8px;
+}
+
+.projects__folder-dialog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.projects__folder-dialog-list .kd-btn {
+  margin-left: -4px;
+  padding: 2px 4px;
+  color: var(--kd-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.projects__folder-dialog-path {
+  color: var(--kd-text-3);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: var(--kd-font-small);
+}
+
+.projects__folder-change-paths {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+
+.projects__folder-change-paths dt {
+  margin-bottom: 4px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-normal);
+}
+
+.projects__folder-change-paths dd {
+  margin: 0;
+  padding: 6px 8px;
+  background: var(--kd-tile);
+  border: 1px solid var(--kd-seam);
+  border-radius: var(--kd-radius-pop);
+}
+
+.projects__folder-info {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 3px;
+  max-width: calc(100% - 18px);
+  min-width: 0;
+  vertical-align: middle;
+}
+
+.projects__folder-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.projects__folder-name strong {
+  color: var(--kd-text);
+  overflow-wrap: anywhere;
+}
+
+.projects__folder-name .worktrees__branch {
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+}
+
+/* A heading's names stand in one line, cut where they do not fit: neither their
+   length nor a branch read late changes the row's height. Each is whole in its
+   tip and to a screen reader. */
+.projects__folder-heading .projects__folder-name {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.projects__folder-heading .projects__folder-name > * {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.projects__folder-teams {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.projects__folder-team {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 6px 24px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+.projects__folder-team > .projects__count {
+  flex: none;
+  font-size: var(--kd-font-small);
+}
+
+.projects__folder-team > .projects__folder-info {
+  flex: 1;
+}
+
+.projects__folder-team > .projects__team-directory {
+  flex: none;
+  white-space: nowrap;
+}
+
+.projects__folder-team .projects__folder-info .kd-btn {
+  padding: 2px 4px;
+  margin-left: -4px;
+  color: var(--kd-text);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.projects__folder-sessions {
+  padding: 6px 10px 6px 20px;
+  border-top: 1px solid var(--kd-seam);
+}
+
+/* One line in the heading's own, so a read does not grow it in a narrow
+   window; the words are cut there and still read out whole. */
+.worktrees__reading {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--kd-text-3);
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* The Worktrees table in the page's reading size, a cell to a line but for
+   the repository over a folder's name.
+   Laid out by its content: the state and the act are as wide as their
+   widest chip or button — a width guessed for them cut "4 uncommitted"
+   mid-word — and the folder takes what the other columns leave. */
+.worktrees {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--kd-font-normal);
+}
+
+.worktrees th {
+  padding: 0 10px 8px;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-small);
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  /* A column's name is the least it narrows to — never two lines. */
+  white-space: nowrap;
+}
+
+.worktrees th:nth-child(2) {
+  width: 20%;
+}
+
+.worktrees th:nth-child(3) {
+  width: 18%;
+}
+
+/* The state, and the act (drawn only when a row has one): as narrow as
+   their cells let them be — which is as wide as what those hold. */
+.worktrees th:nth-child(4),
+.worktrees__acts-col {
+  width: 1%;
+}
+
+.worktrees td {
+  overflow: hidden;
+  /* Its text claims no width: in a table laid out by its content, a long
+     name would widen its column rather than be cut. */
+  max-width: 0;
+  height: 24px;
+  padding: 8px 10px;
+  color: var(--kd-text-2);
+  vertical-align: middle;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* A chip or a button is never cut: these cells give their columns the
+   width of what they hold. */
+.worktrees td.worktrees__state,
+.worktrees td.worktrees__act {
+  max-width: none;
+}
+
+/* Lines only BETWEEN rows: the section's own rule already sits above the
+   table, and a second under its column names doubled it. */
+.worktrees tbody tr + tr td {
+  border-top: 1px solid var(--kd-seam);
+}
+
+/* A checkout nobody holds: the row the table is there to point out. */
+.worktrees__row--free td {
+  background: color-mix(in srgb, var(--kd-warn) 5%, transparent);
+}
+
+.worktrees__folder {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Above the folder, not before it: in one line a long repository name cut
+   off the part that tells its worktrees apart. */
+.worktrees__from {
+  display: block;
+  overflow: hidden;
+  color: var(--kd-text-3);
+  font-family: var(--kd-font-ui);
+  font-size: var(--kd-font-small);
+  text-overflow: ellipsis;
+}
+
+.worktrees__branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+}
+
+/* The name in a box of its own: a flex row's bare text cannot end in an
+   ellipsis — it was cut mid-letter, "kd/KeepDeck/12" passing for /1. */
+.worktrees__branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.worktrees__branch svg {
+  flex: none;
+  color: var(--kd-text-3);
+}
+
+.worktrees__branch--detached {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--kd-text-3);
+}
+
+.worktrees__holder--root,
+.worktrees__quiet {
+  color: var(--kd-text-3);
+}
+
+.worktrees__holder--free {
+  color: var(--kd-warn);
+}
+
+.worktrees__act {
+  text-align: right;
+}
+
+.worktrees__act > * {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.projects__foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+}
+
+/* The project's acts on the left, Done on the right. Where both do not fit,
+   Done takes a line of its own, still on the right. */
+.projects__foot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: 10px 24px;
+}
+
+.projects__foot-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-right: auto;
+}
+
+.projects__refusal {
+  margin: 0;
+}
+
+/* The stage when every project is archived. */
+.all-archived {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 420px;
+  text-align: center;
+}
+
+.all-archived__title {
+  margin: 0;
+  color: var(--kd-text);
+  font-size: var(--kd-font-title);
+  font-weight: 600;
+}
+
+.all-archived__body {
+  margin: 0;
+  color: var(--kd-text-3);
+  font-size: var(--kd-font-normal);
+}
+
+.all-archived__acts {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}

@@ -124,14 +124,14 @@ fn domain_relation(stored: StoredRelation) -> TaskRelation {
     TaskRelation { kind: RelationTag::named(&stored.kind), from: stored.from, to: stored.to, at: stored.at, by: stored.by, by_team_id: stored.by_team_id }
 }
 
-/// `write` to the workspace `ws`'s board, as the store's change: the board
+/// `write` to the project `project`'s board, as the store's change: the board
 /// named, its revision the change was computed against, and each task the
 /// change carries with only what the store does not hold of its history.
-pub fn change_set(ws: &str, write: &BoardWrite) -> ChangeSet {
+pub fn change_set(project: &str, write: &BoardWrite) -> ChangeSet {
     let change = &write.change;
     let board = BoardChange {
         board: write.board.clone(),
-        workspace: ws.to_string(),
+        project: project.to_string(),
         expected_rev: write.expected_rev,
         next_id: i64::try_from(change.next_id).unwrap_or(i64::MAX),
         tasks: change.tasks.iter().map(task_write).collect(),

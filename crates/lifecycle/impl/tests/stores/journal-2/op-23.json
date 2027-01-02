@@ -1,0 +1,41 @@
+{
+  "format": 2,
+  "op": 23,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "close",
+    "progress": {
+      "name": null,
+      "attempt": 0,
+      "failures": [],
+      "disarm": [],
+      "keep": false
+    },
+    "target": {
+      "kind": "project"
+    },
+    "teams": [
+      "team-b2"
+    ],
+    "panes": [
+      "pane-3"
+    ],
+    "consent": {
+      "stops": [],
+      "folders": [],
+      "tickets": []
+    },
+    "removals": [
+      {
+        "repo": "/repo",
+        "path": "/wt/a",
+        "branches": [
+          "kd/a"
+        ]
+      }
+    ]
+  },
+  "joined": [],
+  "commands": [],
+  "done": []
+}

@@ -43,8 +43,8 @@ function activate(
   registerClaude({
     agents: { register: (a: AgentContribution) => ((agent = a), { dispose() {} }) },
     log: { info() {}, warn() {}, error() {} },
-    // The plugin's own directory per workspace — a path, nothing on disk.
-    workspaces: { dir: async (workspace) => `/pw/keepdeck.claude/${workspace.id}` },
+    // The plugin's own directory per project — a path, nothing on disk.
+    projects: { dir: async (project) => `/pw/keepdeck.claude/${project.id}` },
     resources: { path: async (name: string) => resources?.[name] ?? null },
     settings: {
       registerSection: (section: SettingsSectionContribution) => (
@@ -101,7 +101,7 @@ const output = (): SpawnPlanOutput => ({
 
 const input = {
   paneId: "pane-1",
-  workspace: { id: "ws-1", instance: "workspace-instance-1" },
+  project: { id: "ws-1", instance: "project-instance-1" },
   cwd: "/repo",
 };
 
@@ -677,7 +677,7 @@ describe("a role for this Claude process", () => {
   });
 
   it("keeps the hook fallback on older or unknown versions and a failed file write", async () => {
-    const agent = activate(STATUS_HOOK, [], {}, async () => { throw new Error("no workspace"); });
+    const agent = activate(STATUS_HOOK, [], {}, async () => { throw new Error("no project"); });
     for (const cliVersion of ["2.1.357", undefined, "2.1.358"]) {
       const out = output();
       await present(agent.hooks["spawn.plan"], "spawn")({ ...input, role: "charter", cliVersion }, out);

@@ -1,15 +1,15 @@
 //! The awards' machine at work, and its files in KeepDeck's home:
 //!
 //! ```text
-//! achievements.json                  {"version":4,"notified":["sessions-1"],"kept":["sessions-1","tokens-1000000"]}
+//! achievements.json                  {"version":5,"notified":["sessions-1"],"kept":["sessions-1","tokens-1000000"]}
 //! achievements.json.last.bak         the same content, written just before it
-//! achievements.json.v3.bak           the file as version 3 left it, before it was first written over
+//! achievements.json.v4.bak           the file as version 4 left it, before it was first written over
 //! achievements.json.unreadable.bak   what was not understood
 //! ```
 //!
 //! Release 0.38.9 reads and writes the first of them, whatever its version
 //! says, and knows of no other. So both builds can follow each other in any
-//! order.
+//! order; one from before the ladder of projects may tell of its awards again.
 
 #[cfg(test)]
 mod tests;

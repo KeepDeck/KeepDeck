@@ -4,7 +4,7 @@ import { checkBuiltinTools, checkLibraryCollisions } from "./check-builtin-tools
 it("reserves the core and every conditional command set without starting Tauri", async () => {
   const reserved = await checkBuiltinTools();
   expect(reserved).toEqual(expect.arrayContaining([
-    "workspace.list", "task.get", "mail.send", "artifact.read",
+    "project.list", "task.get", "mail.send", "artifact.read",
   ]));
 });
 

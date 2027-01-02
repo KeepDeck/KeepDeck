@@ -68,7 +68,7 @@ pub enum Phase {
 /// A write frozen: what it carries, and to which of the board's revisions.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flight {
-    /// The request id the store keeps, made of the run, the workspace, the
+    /// The request id the store keeps, made of the run, the project, the
     /// board's life and the write's number: never used twice.
     pub id: String,
     /// The store's generation it is sent under.
@@ -100,7 +100,7 @@ pub enum NotSaved {
     Io { detail: String },
     /// The write's outcome is not known: it may have landed.
     Unknown,
-    /// The workspace was forgotten: the store takes no write of it.
+    /// The project was forgotten: the store takes no write of it.
     Forgotten,
     /// The board would rewrite history the store holds — a broken invariant.
     Rewritten(HistoryRewritten),
@@ -128,7 +128,7 @@ pub struct Fault {
 impl NotSaved {
     /// Whether the board tries again what was not saved for this: the
     /// store's condition may clear, and a write whose outcome was lost is
-    /// sent again; a forgotten workspace and a broken invariant are not
+    /// sent again; a forgotten project and a broken invariant are not
     /// tried again.
     pub fn retries(&self) -> bool {
         matches!(
@@ -168,7 +168,7 @@ pub enum WriteRefusal {
 
 impl WriteRefusal {
     /// Whether it says nothing of a send before this one: a refusal that
-    /// may pass. One that is final — the workspace forgotten, a malformed
+    /// may pass. One that is final — the project forgotten, a malformed
     /// write — is said of every send of the same bytes.
     fn passing(&self) -> bool {
         !matches!(self, WriteRefusal::Forgotten | WriteRefusal::Invalid { .. })

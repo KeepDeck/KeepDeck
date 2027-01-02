@@ -5,16 +5,16 @@
  * title and body.
  */
 import type { StatusRingProps } from "@keepdeck/ui-kit/StatusRing";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { isTaskNotificationOf, type Notification, type NotificationSeverity } from "../domain/notifications";
 import { formatAge, formatTimestamp } from "./format";
 import { whereAndWho } from "./tasks/notificationWords";
 import { statusMark } from "./tasks/taskRowView";
 import { isStatus } from "./tasks/words";
 
-/** The workspaces a line can be of, and the one on screen. */
+/** The projects a line can be of, and the one on screen. */
 export interface BellPlaces {
-  workspaces: readonly Pick<Workspace, "id" | "instance" | "name">[];
+  projects: readonly Pick<Project, "id" | "instance" | "name">[];
   onScreen: string | null;
 }
 
@@ -44,15 +44,15 @@ export function bellRow(notification: Notification, places: BellPlaces, now: num
   if (task === undefined) {
     return { ...shared, first: { text: title, who: null }, second: body === undefined ? null : { what: null, text: body }, tip: [title, ...(body === undefined ? [] : [body]), ago] };
   }
-  const workspace = places.workspaces.find((candidate) => isTaskNotificationOf(notification, candidate));
-  // The bell is every workspace's: another one's line says whose it is.
-  const elsewhere = workspace !== undefined && workspace.id !== places.onScreen ? workspace.name : null;
+  const project = places.projects.find((candidate) => isTaskNotificationOf(notification, candidate));
+  // The bell is every project's: another one's line says whose it is.
+  const elsewhere = project !== undefined && project.id !== places.onScreen ? project.name : null;
   const place = [elsewhere, task.team].filter((part) => part !== null).join(" · ");
   return {
     ...shared,
     first: { text: place === "" ? "" : `${place}, `, who: task.who },
     second: { what: task.what, text: ` · ${task.title}` },
-    tip: [[...(workspace === undefined ? [] : [workspace.name]), whereAndWho(task)].join(" · "), task.what, task.title, ago],
+    tip: [[...(project === undefined ? [] : [project.name]), whereAndWho(task)].join(" · "), task.what, task.title, ago],
   };
 }
 

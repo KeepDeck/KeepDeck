@@ -2,18 +2,18 @@
 import type { CommandId } from "./CommandId";
 import type { Dir } from "./Dir";
 import type { ModelChoice } from "./ModelChoice";
+import type { ProjectId } from "./ProjectId";
 import type { SessionKey } from "./SessionKey";
 import type { Slot } from "./Slot";
 import type { StartIdle } from "./StartIdle";
 import type { TeamId } from "./TeamId";
-import type { WorkspaceId } from "./WorkspaceId";
 
 /**
  * One pane, as the page has it.
  */
-export type StartPane = { assignmentUuid?: string, workspace: WorkspaceId, 
+export type StartPane = { assignmentUuid?: string, project: ProjectId, 
 /**
- * Which instance of its workspace the page holds: one closed and made
+ * Which instance of its project the page holds: one closed and made
  * again is another.
  */
 instance: string, team: TeamId, agent: string, 

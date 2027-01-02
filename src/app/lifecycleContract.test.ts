@@ -6,6 +6,7 @@ import {
   type DeckFacts,
   type DeckLoad,
   type Forgotten,
+  type LinkedKey,
   type MemberAsker,
   type Minted,
   type NoAnswer,
@@ -22,6 +23,7 @@ import type { TeamGates as WireTeamGates } from "../ipc/generated/lifecycle/Team
 import type { Claim as WireClaim } from "../ipc/generated/lifecycle/Claim";
 import type { Consent as WireConsent } from "../ipc/generated/lifecycle/Consent";
 import type { DeckFacts as WireDeckFacts } from "../ipc/generated/lifecycle/DeckFacts";
+import type { LinkedKey as WireLinkedKey } from "../ipc/generated/lifecycle/LinkedKey";
 import type { Minted as WireMinted } from "../ipc/generated/lifecycle/Minted";
 import type { Site as WireSite } from "../ipc/generated/lifecycle/Site";
 import { forgotten, refusals, replies, verdicts } from "../ipc/generated/lifecycle/examples";
@@ -46,8 +48,9 @@ describe("the lifecycle's wire, as the page takes it", () => {
     expectTypeOf<DeckLoad>().toEqualTypeOf<Load>();
     expectTypeOf<DeckFacts>().toEqualTypeOf<WireDeckFacts>();
     expectTypeOf<Minted>().toEqualTypeOf<WireMinted>();
+    expectTypeOf<LinkedKey>().toEqualTypeOf<WireLinkedKey>();
     expectTypeOf<Consent>().toEqualTypeOf<WireConsent>();
-    expectTypeOf<Site>().toEqualTypeOf<WireSite>();
+    expectTypeOf<Site>().toEqualTypeOf<Exclude<WireSite, { kind: "checked" }>>();
     expectTypeOf<PanePhase>().toEqualTypeOf<WirePanePhase>();
     expectTypeOf<TeamControls>().toEqualTypeOf<Omit<TeamActs, "gates">>();
     expectTypeOf<AgentLifecycle>().toEqualTypeOf<WireAgentLifecycle>();
@@ -60,7 +63,7 @@ describe("the lifecycle's wire, as the page takes it", () => {
 
   it("calls a source forgotten exactly when Rust does", () => {
     for (const { source, forgotten: verdict } of verdicts) {
-      expect(isForgotten(forgotten, { workspace: source.workspaceId, team: source.team, pane: source.pane }), JSON.stringify(source)).toBe(verdict);
+      expect(isForgotten(forgotten, { project: source.projectId, team: source.team, pane: source.pane }), JSON.stringify(source)).toBe(verdict);
     }
   });
 

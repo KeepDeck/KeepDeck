@@ -1,8 +1,8 @@
 // FIRST, before anything that reaches the mocked IPC — see testSupport.
-import { PERSON, resetCoreCommandTestState, setup, workspace } from "./testSupport";
+import { PERSON, resetCoreCommandTestState, setup, project } from "./testSupport";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { CommandSource } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import { shipped } from "../../ipc/generated/roles/catalogExamples";
 import type { Role } from "../../ipc/generated/roles/Role";
 import { configureRoleCatalog } from "../../domain/mail";
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 /** The agent in pane `id` of ws-1, calling from it. */
-const from = (id: string): CommandSource => ({ kind: "external", client: "claude", pane: { id, workspaceId: "ws-1", label: id } });
+const from = (id: string): CommandSource => ({ kind: "external", client: "claude", pane: { id, projectId: "ws-1", label: id } });
 
 const deep: Role = {
   id: "deep-reviewer",
@@ -30,18 +30,18 @@ const deep: Role = {
   stored: true,
 };
 
-/** A lead and a reviewer on one team, and an archived workspace whose one
+/** A lead and a reviewer on one team, and an archived project whose one
  * pane holds a role of the user's own. */
-function deck(): Workspace[] {
+function deck(): Project[] {
   const team = { id: "team-1", name: "api", location: { kind: "attached", cwd: "/repo" } } as const;
-  const working = workspace({
+  const working = project({
     teams: [team],
     panes: [
       { id: "p1", agentType: "claude", team: { teamId: "team-1", role: "lead", roleId: null } },
       { id: "p2", agentType: "claude", team: { teamId: "team-1", role: "reviewer-1", roleId: null } },
     ],
   });
-  const archived = workspace({
+  const archived = project({
     id: "ws-2",
     name: "old",
     archived: { at: "2026-11-30T00:00:00Z", phase: "archived" },
@@ -123,7 +123,7 @@ describe("the doors that take a role", () => {
 });
 
 describe("roles.create", () => {
-  it("asks the catalog as the agent that calls, beside every seat on the deck — an archived workspace's too — its arguments as they came", async () => {
+  it("asks the catalog as the agent that calls, beside every seat on the deck — an archived project's too — its arguments as they came", async () => {
     const { registry, roles } = setup(deck());
     roles.create.mockResolvedValueOnce({ kind: "asked", asked: { kind: "done", id: "deep-reviewer" } });
     const args = { label: " Deep Reviewer ", summary: "reads deeply", core: " You READ.\n\nYou do not ship.", charter: "", implements: "reviewer", grants: "manageBoard" };

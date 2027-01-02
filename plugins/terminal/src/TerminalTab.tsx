@@ -4,7 +4,7 @@ import { Button } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "@keepdeck/ui-kit/Dropdown";
 import { CloseIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import { TerminalAction, TerminalCaption } from "@keepdeck/ui-kit/TerminalCaption";
-import { followRootSelection, initialRootSelection, workspaceRoots } from "@keepdeck/ui-kit/rootSelection";
+import { followRootSelection, initialRootSelection, pickRoot, projectRoots } from "@keepdeck/ui-kit/rootSelection";
 import type { Shell, ShellManager } from "./manager";
 
 interface Panel {
@@ -12,11 +12,11 @@ interface Panel {
   visit: number;
   interaction: number;
   expanded: boolean;
-  targets: ReturnType<typeof workspaceRoots>["targets"];
-  target: string;
+  targets: ReturnType<typeof projectRoots>["targets"];
+  target: string | undefined;
 }
 
-/** Keep folder and layout choices with the workspace. A new visit gets
+/** Keep folder and layout choices with the project. A new visit gets
  * fresh focus and confirmation state, even for a batched hide and show. */
 export function createTerminalView(
   initial: VisibleView,
@@ -24,7 +24,7 @@ export function createTerminalView(
   TerminalView: ComponentType<TerminalViewProps>,
 ): ViewInstance {
   const listeners = new Set<() => void>();
-  let roots = workspaceRoots(initial);
+  let roots = projectRoots(initial);
   let selection = initialRootSelection(roots.input);
   let expanded = false;
   let visit = 0;
@@ -45,7 +45,7 @@ export function createTerminalView(
   }
   function setTarget(target: string) {
     if (!current?.facts.interactive || !roots.input.roots.includes(target)) return;
-    selection = { ...selection, target };
+    selection = pickRoot(selection, target);
     publish(panel(current.facts));
   }
   function setExpanded(value: boolean) {
@@ -67,7 +67,7 @@ export function createTerminalView(
         return;
       }
       if (current?.facts.interactive && !facts.interactive) interaction++;
-      roots = workspaceRoots(facts);
+      roots = projectRoots(facts);
       selection = followRootSelection(selection, roots.input);
       publish(panel(facts));
     },
@@ -96,8 +96,8 @@ function outcome({ status }: Shell) {
 }
 
 function TerminalTab({ manager, facts, interaction, TerminalView, targets, target, setTarget, expanded, setExpanded }: Props) {
-  const { workspace, interactive } = facts;
-  const { shells, selected } = useSyncExternalStore(manager.subscribe, () => manager.read(workspace));
+  const { project, interactive } = facts;
+  const { shells, selected } = useSyncExternalStore(manager.subscribe, () => manager.read(project));
   const shown = shells.find((shell) => shell.id === selected);
   const [confirm, setConfirm] = useState(false);
   const [focus, setFocus] = useState<number>();
@@ -127,24 +127,25 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
   function pick(id: number) {
     setConfirm(false);
     setFocus(id);
-    manager.select(workspace, id);
+    manager.select(project, id);
   }
 
   function start() {
+    const place = targets.find((option) => option.value === target);
+    if (!place) return;
     // WebKit does not focus a clicked button. Give pending focus an owner
     // so leaving the dock can cancel it before a slow shell opens.
     create.current?.focus({ preventScroll: true });
-    const label = targets.find((option) => option.value === target)?.label ?? target;
     setConfirm(false);
-    setFocus(manager.open(workspace, target, label));
+    setFocus(manager.open(project, { cwd: place.cwd, place: place.value }, place.label));
   }
 
   function close() {
     if (!shown) return;
     setConfirm(false);
     setExpanded(false);
-    manager.close(workspace, shown.id);
-    const next = manager.read(workspace).selected;
+    manager.close(project, shown.id);
+    const next = manager.read(project).selected;
     const running = shells.find((shell) => shell.id === next)?.status.kind === "running";
     setFocus(running ? next : undefined);
     restoreFocus.current = !running;
@@ -155,8 +156,8 @@ function TerminalTab({ manager, facts, interaction, TerminalView, targets, targe
       <div className="shells__controls" hidden={expanded && !!shown}>
         <span className="form__label">Start in</span>
         <div className="shells__start">
-          <Dropdown className="shells__target" options={targets} value={target} onChange={setTarget} ariaLabel="Start in" />
-          <Button ref={create} size="sm" variant="primary" onClick={start}><PlusIcon /> New Terminal</Button>
+          <Dropdown className="shells__target" options={targets} value={target ?? ""} onChange={setTarget} ariaLabel="Start in" />
+          <Button ref={create} size="sm" variant="primary" disabled={target === undefined} onClick={start}><PlusIcon /> New Terminal</Button>
         </div>
         {shown && (
           <div className="shells__list" role="group" aria-label="Sessions">

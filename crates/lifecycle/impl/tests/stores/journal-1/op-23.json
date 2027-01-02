@@ -1,0 +1,33 @@
+{
+  "commands": [],
+  "done": [],
+  "format": 1,
+  "joined": [],
+  "op": 23,
+  "work": {
+    "consent": {
+      "folders": [],
+      "tickets": []
+    },
+    "kind": "close",
+    "panes": [
+      "pane-3"
+    ],
+    "removals": [
+      {
+        "branches": [
+          "kd/a"
+        ],
+        "path": "/wt/a",
+        "repo": "/repo"
+      }
+    ],
+    "target": {
+      "kind": "workspace"
+    },
+    "teams": [
+      "team-b2"
+    ]
+  },
+  "workspace": "ws-a1b2c3d4"
+}

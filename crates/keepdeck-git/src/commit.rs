@@ -126,8 +126,12 @@ fn probe(root: &Path, args: &[&str], cancelled: &AtomicBool) -> Result<Option<Ve
 }
 
 pub(crate) fn hook(root: &Path, event: &'static str) -> Result<bool, GitError> {
+    hooks(root, [event])
+}
+
+/// Whether any of these events can run a file or configured hook.
+pub fn hooks<const N: usize>(root: &Path, events: [&'static str; N]) -> Result<bool, GitError> {
     let cancelled = AtomicBool::new(false);
-    let events = [event];
     Ok(file_hooks(root, &cancelled, events)? || configured_hooks(root, &cancelled, events)?)
 }
 

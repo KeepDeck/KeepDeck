@@ -19,7 +19,7 @@ export const artifactFailure = {
 } as const;
 
 const refusalText = new Map<string, string | undefined>(Object.entries({
-  "artifact-missing": "Artifact not found in this workspace. Check the ID in artifact.list.",
+  "artifact-missing": "Artifact not found in this project. Check the ID in artifact.list.",
   "version-missing": "This artifact has no such version. Omit the version to read the latest.",
   "version-file-missing": "The artifact version exists, but its stored file is missing.",
   "source-missing": "Source file not found. Check the path relative to the pane's working directory.",

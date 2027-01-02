@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UsageCall } from "@keepdeck/plugin-api";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { seatOnRoot } from "../domain/deck/teams/testSupport";
 import { draftActions, type AllDeckActions } from "./deckActions";
 import { createDeckStore } from "./deckStore";
@@ -28,12 +28,12 @@ describe("what the usage ledger is told of the panes", () => {
   const setup = () => {
     const store = createDeckStore(undefined, () => [{ id: "codex", label: "Codex", titleGlyphs: ["⠋"] }]);
     deck = draftActions(store);
-    deck.createWorkspace(
+    deck.createProject(
       seatOnRoot({
         id: "ws-1",
-        instance: createWorkspaceInstance(),
+        instance: createProjectInstance(),
         name: "Deck",
-        cwd: "/repo",
+        folders: [{ id: "root", path: "/repo" }],
         worktreeBaseDir: null,
         panes: [
           { id: "pane-1", agentType: "claude", name: "lead", session: { id: "s-1", boundAt: BOUND_AT } },
@@ -77,12 +77,12 @@ describe("what the usage ledger is told of the panes", () => {
           named: null,
           held: "s-1",
           place: {
-            workspaceId: "ws-1",
-            workspaceName: "Deck",
-            workspaceCwd: "/repo",
+            projectId: "ws-1",
+            projectName: "Deck",
+            projectCwd: "/repo",
             paneId: "pane-1",
             paneName: "lead",
-            // On the workspace's root team, recorded like any team.
+            // On the project's root team, recorded like any team.
             team: { kind: "member", id: "root-ws-1", name: "Deck", role: "pane-1" },
           },
           at: 1_000,

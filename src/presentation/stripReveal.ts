@@ -1,7 +1,7 @@
 /**
  * The strip's slide-out, decided: when resting the pointer opens it, when
  * leaving shuts it, and what a press or a drag does to that. A choice made
- * in it (a workspace, a team) does NOT shut it: the pointer leaving does,
+ * in it (a project, a team) does NOT shut it: the pointer leaving does,
  * and a person clicking through teams keeps it open between clicks (user
  * decision 2026-10-03).
  * Pure — `(state, event) → state`. The two timers are not hidden in it:
@@ -15,7 +15,7 @@
 export const STRIP_REVEAL_DWELL_MS = 250;
 
 /** How long the strip stays open after the pointer leaves. Its rows are
- * targets (a workspace, a team): a pointer overshooting the edge on its
+ * targets (a project, a team): a pointer overshooting the edge on its
  * way to one must not lose the column; coming back inside keeps it open. */
 export const STRIP_REVEAL_GRACE_MS = 200;
 

@@ -12,12 +12,12 @@ import {
   type GitPosition,
   type Pane,
   type TeamActs,
-  type Workspace,
-  type WorkspaceView,
+  type Project,
+  type ProjectView,
   paneBody,
   paneProvisioning,
   stagePanes,
-  visibleWorkspaces,
+  visibleProjects,
 } from "../domain/deck";
 import type { MarkOf } from "../presentation/agentMark";
 import { teamNamesIn, teamOf } from "../domain/mail";
@@ -34,7 +34,9 @@ import { TRAY_LABELS, trayChips, trayEntryLabel, trayRuns, type TrayRun } from "
 import { teamShapeOf } from "../presentation/teamMenuView";
 import type { JournalRecords, SessionHandle } from "../domain/journal";
 import type { BrowserSharedSeam } from "../app/useSessionsBrowser";
-import { stageContent } from "../presentation/stageView";
+import { PROJECT_SETUP_WORDS, stageContent } from "../presentation/stageView";
+import { BAR_WORDS } from "../presentation/barView";
+import { paneStartView } from "../presentation/sessionStartView";
 import type { ShapeAsk } from "../presentation/stage/afterShape";
 import { aloneOnGrid, type StageFrame } from "../presentation/stage/frameKey";
 import { dropPreview } from "../presentation/stage/dropZones";
@@ -42,9 +44,6 @@ import { minimizeRefusal } from "../presentation/stage/minimize";
 import { onShownLoan, visiblePanes } from "../presentation/stage/onStage";
 import { boundaryStyle, cornerPlaces, dividerStyle, OFF_GRID, placesOf } from "../presentation/stage/stageCss";
 import { CORNER_WORDS, DIVIDER_WORDS } from "../presentation/arrangementWords";
-import { startFreshAsks, startFreshRolesOf } from "../presentation/startFreshView";
-import { useCarried } from "../app/useRosterAnswers";
-import { useRoleCatalog } from "../app/useRoleCatalog";
 import { useRuntimePart } from "../app/runtimeContext";
 import { useHeldBoard } from "../app/tasks/useHeldBoard";
 import { useWindowFocused } from "../app/useWindowFocused";
@@ -58,10 +57,7 @@ import type { Snapshot } from "../ipc/generated/arrangement/Snapshot";
 import type { RestartTarget } from "../ipc/generated/lifecycle/RestartTarget";
 import type { RunId } from "../ipc/generated/lifecycle/RunId";
 
-/** No catalog yet: no labels to give. */
-const NO_ROLES: readonly { id: string; label: string }[] = [];
-
-/** A pane of a workspace's `panes` by the name its header gives it; one
+/** A pane of a project's `panes` by the name its header gives it; one
  * that is none of them by its id. Titles number by the pane's ORIGINAL
  * position, so minimizing one doesn't renumber the rest ("Claude 3" stays
  * "Claude 3"). */
@@ -73,16 +69,16 @@ const nameIn =
   };
 
 interface DeckStageProps {
-  workspaces: Workspace[];
+  projects: Project[];
   activeId: string;
-  /** Per-workspace view state — read for each workspace's maximized pane and
+  /** Per-project view state — read for each project's maximized pane and
    * its minimized set. */
-  viewByWs: Record<string, WorkspaceView>;
-  /** The frame each workspace's open team is laid in, as its view shows it —
+  viewByProject: Record<string, ProjectView>;
+  /** The frame each project's open team is laid in, as its view shows it —
    * the arrangement's, in before the deck it is for was written; null at the
    * cards level, or while it is not in. */
-  frameOf(ws: Workspace, view: WorkspaceView | undefined): StageFrame | null;
-  /** The active workspace's highlighted pane (pane ids are app-unique). */
+  frameOf(project: Project, view: ProjectView | undefined): StageFrame | null;
+  /** The active project's highlighted pane (pane ids are app-unique). */
   selectedPaneId: string | null;
   /** Whether a terminal may receive keyboard focus above global UI surfaces. */
   keyboardFocusEnabled: boolean;
@@ -107,7 +103,7 @@ interface DeckStageProps {
   /** Continue a recorded session onto an empty team, under the role picked
    * there — resumed, or forked into the team's directory. */
   onContinueSession(
-    wsId: string,
+    projectId: string,
     teamId: string,
     mode: "resume" | "fork",
     record: SessionHandle,
@@ -117,47 +113,51 @@ interface DeckStageProps {
    * transcript dispatch) — one instance app-wide; each browser builds its
    * own folder-scoped engines on top of it. */
   browserShared: BrowserSharedSeam;
-  onSelectPane(wsId: string, paneId: string): void;
-  onToggleFocus(wsId: string, paneId: string): void;
+  onSelectPane(projectId: string, paneId: string): void;
+  onToggleFocus(projectId: string, paneId: string): void;
   /** Minimize a pane out of the grid — its header's control and its menu's
    * line alike; the way back is a show. */
-  onMinimize(wsId: string, paneId: string): void;
+  onMinimize(projectId: string, paneId: string): void;
   /** Keep a pane on loan to its grid's maximize on the stage — its
    * header's offer. */
-  onKeep(wsId: string, paneId: string): void;
+  onKeep(projectId: string, paneId: string): void;
   /** Show a pane to the person — a tray chip's one act, whatever put the
    * pane on the shelf. It is not resumed. */
-  onShowPane(wsId: string, paneId: string): void;
+  onShowPane(projectId: string, paneId: string): void;
   /** Ask to close a pane; `label` is its display title for the confirm. */
-  onCloseAgent(wsId: string, paneId: string, label: string): void;
-  onRenamePane(wsId: string, paneId: string, name: string): void;
+  onCloseAgent(projectId: string, paneId: string, label: string): void;
+  onRenamePane(projectId: string, paneId: string, name: string): void;
   /** Drill into a team from its card — the stage's level moves. */
-  onEnterTeam(wsId: string, teamId: string): void;
+  onEnterTeam(projectId: string, teamId: string): void;
   /** Open a team's board, from its card's line. */
-  onOpenTeamBoard(wsId: string, teamId: string): void;
-  /** Open a task of a workspace, from its agent's pane. */
-  onOpenTask(wsId: string, taskId: string): void;
+  onOpenTeamBoard(projectId: string, teamId: string): void;
+  /** Open a task of a project, from its agent's pane. */
+  onOpenTask(projectId: string, taskId: string): void;
+  /** The bar's New team action for the active project. */
+  onAddTeam: (() => void) | null;
+  onOpenProjectSettings(projectId: string): void;
   /** Put another agent on a team, from its card's menu. */
-  onAddTeamMember(wsId: string, teamId: string): void;
-  onRenameTeam(wsId: string, teamId: string, name: string): void;
+  onAddTeamMember(projectId: string, teamId: string): void;
+  onRenameTeam(projectId: string, teamId: string, name: string): void;
+  onChangeTeamDirectory(projectId: string, teamId: string): void;
   /** Ask to disband a team — the close flow's own question. */
-  onDisbandTeam(wsId: string, teamId: string): void;
+  onDisbandTeam(projectId: string, teamId: string): void;
   /** Whom a team's Suspend and Resume would take right now — the
    * orchestrator's answer, which its menu offers. */
-  teamActsOf(wsId: string, teamId: string): TeamActs | null;
+  teamActsOf(projectId: string, teamId: string): TeamActs | null;
   /** Ask a team's stopped agents back. */
-  onResumeTeam(wsId: string, teamId: string): void;
+  onResumeTeam(projectId: string, teamId: string): void;
   /** Ask to stop a team's running agents — through its confirm. */
-  onSuspendTeam(wsId: string, teamId: string): void;
+  onSuspendTeam(projectId: string, teamId: string): void;
   /** The arrangement's last snapshot — each team's shape, which a card's
    * menu offers the shape's lines by — or null before the first. */
   arrangement: Snapshot | null;
   /** Ask a team's arrangement what a line of its card's shape asks. */
-  onShapeTeam(wsId: string, teamId: string, ask: ShapeAsk): void;
-  /** A rename started on one of the workspace's team cards. */
-  onRenameTeamStart(wsId: string): void;
+  onShapeTeam(projectId: string, teamId: string, ask: ShapeAsk): void;
+  /** A rename started on one of the project's team cards. */
+  onRenameTeamStart(projectId: string): void;
   /** Terminal title changed (OSC) — feeds auto-naming ([F11]). */
-  onPaneTitle(wsId: string, paneId: string, title: string): void;
+  onPaneTitle(projectId: string, paneId: string, title: string): void;
   /** Idle panes blocked from waking: paneId → the missing directory
    * ([F7] restore reconcile). */
   idleBlocked: Record<string, string>;
@@ -175,13 +175,13 @@ interface DeckStageProps {
   >;
   /** Fork the occupied card's live session — the member dialog, the session
    * picked, the role to choose. */
-  onForkOccupied(wsId: string, paneId: string): void;
+  onForkOccupied(projectId: string, paneId: string): void;
   /** Panes waiting on a continuation to paint: paneId → when the wait began
    * and whether it has already outlasted a healthy start. */
   startupPanes: Record<string, { since: number; slow: boolean }>;
   /** Fork the session of a pane whose start has gone quiet — the member
    * dialog, the session picked, nothing killed. */
-  onForkStalled(wsId: string, paneId: string): void;
+  onForkStalled(projectId: string, paneId: string): void;
   /** Stop offering the occupied choice (pane stays visible and bound) — the
    * offer of attempt `run`, the one the card showed. */
   onDismissOccupied(paneId: string, run: RunId): void;
@@ -192,22 +192,20 @@ interface DeckStageProps {
    *  the deck shows them an error tile (with retry) instead of "Waking
    *  up…": paneId → the attempt the retry names. */
   failedPanes: Record<string, FailedPlan>;
-  /** Detach a blocked pane from its gone worktree and start it fresh —
-   * under `role` when its own could not come along. */
-  onStartFresh(wsId: string, paneId: string, role?: string): void;
-  onStopAgent(workspace: Workspace, paneId: string): void;
+  onStartFresh(projectId: string, paneId: string): void;
+  onStopAgent(project: Project, paneId: string): void;
   /** Wake a suspended or parked pane from its idle card. */
-  onResumeAgent(wsId: string, paneId: string): void;
+  onResumeAgent(projectId: string, paneId: string): void;
   /** Re-issue a failed pane's worktree create (the failed card's Retry). */
   /** Re-issue the failed create behind a card — the TEAM's card. */
-  onRetryProvision(wsId: string, teamId: string): void;
+  onRetryProvision(projectId: string, teamId: string): void;
   /** A pane's PTY exited (the resume-failure detector lives upstream). */
-  onAgentExited(wsId: string, paneId: string, code: number | null): void;
+  onAgentExited(projectId: string, paneId: string, code: number | null): void;
   /** A pane's spawn failed — feeds the notification center. */
-  onAgentSpawnFailed(wsId: string, paneId: string, message: string): void;
-  onStartAgent(wsId: string, paneId: string): Promise<IntentOutcome>;
+  onAgentSpawnFailed(projectId: string, paneId: string, message: string): void;
+  onStartAgent(projectId: string, paneId: string): Promise<IntentOutcome>;
   onRestartAgent(
-    wsId: string,
+    projectId: string,
     paneId: string,
     mode: AgentRestartMode,
     target: RestartTarget | null,
@@ -220,9 +218,9 @@ interface DeckStageProps {
 }
 
 /**
- * The stage: every workspace's panes, stacked, only the active one visible.
+ * The stage: every project's panes, stacked, only the active one visible.
  *
- * Every pane stays MOUNTED at all times — across workspace switches,
+ * Every pane stays MOUNTED at all times — across project switches,
  * maximize, and minimize — so a PTY's terminal is never torn down and
  * re-attached (which would flicker and replay its scrollback). What changes is
  * only CSS and props: the tiles take the places of a new frame, a pane is
@@ -250,9 +248,9 @@ interface DeckStageProps {
  * team's sessions, a word — is the stage model's answer ([`stageContent`]).
  */
 export function DeckStage({
-  workspaces,
+  projects,
   activeId,
-  viewByWs,
+  viewByProject,
   frameOf,
   selectedPaneId,
   keyboardFocusEnabled,
@@ -275,8 +273,11 @@ export function DeckStage({
   onEnterTeam,
   onOpenTeamBoard,
   onOpenTask,
+  onAddTeam,
+  onOpenProjectSettings,
   onAddTeamMember,
   onRenameTeam,
+  onChangeTeamDirectory,
   onDisbandTeam,
   teamActsOf,
   onResumeTeam,
@@ -306,87 +307,90 @@ export function DeckStage({
   restartEpochs,
   onRetryPlanBuild,
 }: DeckStageProps) {
-  const shown = visibleWorkspaces(workspaces);
-  // Whether each blocked pane's role comes along to its workspace folder's
-  // team is the role catalog's answer, asked before the card offers the
-  // move.
-  const carried = useCarried(startFreshAsks(shown, idleBlocked));
-  const roles = useRoleCatalog()?.roles ?? NO_ROLES;
+  const shown = visibleProjects(projects);
   // Whether the person is in the window, for every title's keyboard mark.
   const windowFocused = useWindowFocused();
   // A divider's drag, and a corner's, and a tile's move by its header, on
   // the stage in front: its open team as the stage shows it, each member by
   // its header's name.
-  const front = shown.find((ws) => ws.id === activeId);
-  // The board of the workspace on screen, asked once here and handed down by
-  // pane: a pane that asked for its own would open the boards of workspaces
+  const front = shown.find((project) => project.id === activeId);
+  // The board of the project on screen, asked once here and handed down by
+  // pane: a pane that asked for its own would open the boards of projects
   // nobody looks at.
   const frontBoard = useHeldBoard(useRuntimePart("tasks").feed, front?.id ?? null);
   const frontPanes = front?.panes;
   const paneTasks = useMemo(() => paneTasksOf(frontBoard, frontPanes ?? []), [frontBoard, frontPanes]);
-  const frontFrame = front === undefined ? null : frameOf(front, viewByWs[front.id]);
+  const frontFrame = front === undefined ? null : frameOf(front, viewByProject[front.id]);
   const frontName = nameIn(front?.panes ?? [], agents);
   const drag = useDividerDrag(activeId, frontFrame?.ask ?? null, frontName);
   const move = useHeaderMove(activeId, frontFrame, frontName, drag.grid);
   return (
     <>
-      {/* An archived workspace is not on the stage, not even hidden: nothing
+      {/* An archived project is not on the stage, not even hidden: nothing
           in it runs, so there is no terminal to keep mounted. */}
-      {shown.map((ws) => {
-        const isActive = ws.id === activeId;
+      {shown.map((project) => {
+        const isActive = project.id === activeId;
 
-        const view = viewByWs[ws.id];
+        const view = viewByProject[project.id];
         // ── The slice. ────────────────────────────────────────────────────
         // The open team's members are what the stage lays out. Every other
         // team's panes stay MOUNTED — a terminal is never torn down for a
         // change of level — and merely are not on the grid, the shelf, or
         // the empty-grid word: each of those reads the slice, never the
-        // workspace. The live (not minimized) panes tile; the minimized
+        // project. The live (not minimized) panes tile; the minimized
         // ones — and the panes of teams that are not open — are hidden but
         // stay mounted.
-        const panes = stagePanes(ws, view);
+        const panes = stagePanes(project, view);
         const live = visiblePanes(panes, view);
         // What goes over the grid, asked once.
-        const content = stageContent(ws, view, live.length, (teamId) => teamActsOf(ws.id, teamId));
+        const content = stageContent(project, view, live.length, (teamId) => teamActsOf(project.id, teamId));
         // The empty grid's door, when the model offers one.
         const gridResume = content.kind === "word" ? content.resume : null;
 
-        // A workspace with no team: nothing to lay out, and the word for it.
         if (content.kind === "no-teams") {
-          const { word } = content;
           return (
             <div
-              key={ws.id}
-              className={`deck__setup${isActive ? "" : " deck__workspace--hidden"}`}
+              key={project.id}
+              className={`deck__setup${isActive ? "" : " deck__project--hidden"}`}
               aria-hidden={!isActive}
             >
-              <div className="deck__grid-empty" role="status">
-                <span className="deck__grid-empty-title">{word.title}</span>
-                <span className="deck__grid-empty-sub">{word.sub}</span>
+              <div className="deck__grid-empty">
+                <span className="deck__grid-empty-title">{PROJECT_SETUP_WORDS.title}</span>
+                <span className="deck__grid-empty-sub" role="status">{content.folders}</span>
+                {isActive && (
+                  <div className="deck__setup-actions">
+                    <Button variant="primary" disabled={onAddTeam === null} onClick={() => onAddTeam?.()}>
+                      {BAR_WORDS.addTeam}
+                    </Button>
+                    <Button onClick={() => onOpenProjectSettings(project.id)}>
+                      {PROJECT_SETUP_WORDS.settings}
+                    </Button>
+                  </div>
+                )}
               </div>
             </div>
           );
         }
 
         /** A member by the name its header gives it. */
-        const nameOf = nameIn(ws.panes, agents);
+        const nameOf = nameIn(project.panes, agents);
         const titleOf = (pane: Pane) => nameOf(pane.id);
         const badgeOf = (pane: Pane) => {
-          const cwd = paneExecutionCwd(ws, pane);
+          const cwd = paneExecutionCwd(project, pane);
           return gitBadge(cwd ? gitHeads.get(cwd) : undefined);
         };
 
         // ── Where each pane stands, from the open team's frame. ───────────
         // A pane the frame gives no tile — minimized, asleep in the tray,
         // behind a maximized one, on a team that is not open — is hidden,
-        // still mounted. A workspace whose frame is not in shows no tile:
+        // still mounted. A project whose frame is not in shows no tile:
         // an empty grid, never a hole or another deck's frame.
-        const shown = frameOf(ws, view);
+        const shown = frameOf(project, view);
         const places = placesOf(shown, isActive);
         // The press's picture of a divider's or a corner's gesture, and a
         // tile's move, while one is pinned on this stage.
-        const picture = drag.pinnedOn(ws.id);
-        const moving = move.pinnedOn(ws.id);
+        const picture = drag.pinnedOn(project.id);
+        const moving = move.pinnedOn(project.id);
         const maximized = shown?.ask.view.maximized ?? null;
         // No minimizing the last agent on the grid — that would leave it
         // empty: the rule's answer, which each header shows by.
@@ -410,7 +414,7 @@ export function DeckStage({
         // folder is stuck until the user relocates it, and when it is also
         // minimized the chip is the only thing left to say the agent is dead.
         const stoppedById = new Map(
-          ws.panes.map((pane) => [
+          project.panes.map((pane) => [
             pane.id,
             idleReadsAsStopped(pane.idle, paneIsStuck(pane.id, { blocked: idleBlocked, wakeFailed })),
           ]),
@@ -421,7 +425,7 @@ export function DeckStage({
           onShow: () => void,
         ): MinimizedTrayEntry => {
           const title = titleOf(pane);
-          const team = teamOf(ws, pane);
+          const team = teamOf(project, pane);
           const agent = agents.find((a) => a.id === pane.agentType);
           return {
             id: pane.id,
@@ -437,19 +441,19 @@ export function DeckStage({
             onShow,
           };
         };
-        const paneById = new Map(ws.panes.map((pane) => [pane.id, pane]));
+        const paneById = new Map(project.panes.map((pane) => [pane.id, pane]));
         const runs = trayRuns(chips, nameOf);
         // The shelf was read off these panes, so every chip finds its own.
         const trayEntries = chips.flatMap((chip, at) => {
           const pane = paneById.get(chip.paneId);
-          return pane ? [entryOf(pane, runs[at], () => onShowPane(ws.id, chip.paneId))] : [];
+          return pane ? [entryOf(pane, runs[at], () => onShowPane(project.id, chip.paneId))] : [];
         });
 
         // Asked once for the deck, not once per pane: a role is only an
         // identity while ONE team holds it, and with a second team running
         // every badge needs to say which one it belongs to. The pane itself
         // cannot see that — from where it stands, `lead` looks unique.
-        const teamsHere = teamNamesIn(ws).length;
+        const teamsHere = teamNamesIn(project).length;
 
         // Resolve one pane into a full AgentPane. The catalog / spec / badge
         // resolution lives in ONE place; `place` carries positioning.
@@ -477,12 +481,13 @@ export function DeckStage({
           const offer = occupiedPanes[pane.id] ?? null;
           // One question, one answer — the conjunction used to be spelled
           // out here and again inside the pane.
-          const body = paneBody(ws, pane, {
+          const body = paneBody(project, pane, {
             agentAvailable: !unavailableAgent,
             hasPlan: !!spec,
             planFailed: retry !== undefined,
           });
           const displayTitle = titleOf(pane);
+          const cwd = paneExecutionCwd(project, pane);
           return (
             <AgentPane
               key={`${pane.id}#${restartEpochs[pane.id] ?? 0}`}
@@ -493,15 +498,16 @@ export function DeckStage({
               failureLabels={agentInfo?.failureLabels}
               reach={reachOf(pane.id)}
               unconnected={spec?.unconnected}
-              cwd={paneExecutionCwd(ws, pane)}
+              cwd={cwd}
+              start={paneStartView(pane, cwd)}
               body={body}
               planError={retry?.why}
               onRetryPlan={retry === undefined ? undefined : () => onRetryPlanBuild(pane.id, retry)}
               yolo={paneYoloStart(pane.yolo, spec)}
-              team={teamOf(ws, pane)}
+              team={teamOf(project, pane)}
               showTeamName={teamsHere > 1}
               task={paneTasks.get(pane.id) ?? null}
-              onOpenTask={(taskId) => onOpenTask(ws.id, taskId)}
+              onOpenTask={(taskId) => onOpenTask(project.id, taskId)}
               visible={place.visible}
               focused={place.focused}
               hidden={place.hidden}
@@ -519,48 +525,45 @@ export function DeckStage({
               wakeError={wakeFailed[pane.id] ?? null}
               blockedDir={idleBlocked[pane.id] ?? null}
               occupied={offer}
-              onForkOccupied={() => onForkOccupied(ws.id, pane.id)}
+              onForkOccupied={() => onForkOccupied(project.id, pane.id)}
               onDismissOccupied={offer === null ? undefined : () => onDismissOccupied(pane.id, offer.run)}
               startup={startupPanes[pane.id] ?? null}
-              onForkStalled={() => onForkStalled(ws.id, pane.id)}
-              provisioning={paneProvisioning(ws, pane)}
+              onForkStalled={() => onForkStalled(project.id, pane.id)}
+              provisioning={paneProvisioning(project, pane)}
               unavailableAgent={unavailableAgent}
               place={place.style}
               form={place.form}
-              onSelect={() => onSelectPane(ws.id, pane.id)}
+              onSelect={() => onSelectPane(project.id, pane.id)}
               // A tile is moved only where the move may take it: on the
               // open team's stage in front.
               onGrab={(event) => move.press(event, pane.id)}
-              onToggleFocus={() => onToggleFocus(ws.id, pane.id)}
+              onToggleFocus={() => onToggleFocus(project.id, pane.id)}
               minimize={minimize}
-              onMinimize={() => onMinimize(ws.id, pane.id)}
+              onMinimize={() => onMinimize(project.id, pane.id)}
               keep={onShownLoan(view, maximized, pane.id)}
-              onKeep={() => onKeep(ws.id, pane.id)}
-              onClose={() => onCloseAgent(ws.id, pane.id, displayTitle)}
-              onRename={(name) => onRenamePane(ws.id, pane.id, name)}
-              onTitle={(t) => onPaneTitle(ws.id, pane.id, t)}
-              startFreshRoles={
-                idleBlocked[pane.id] ? startFreshRolesOf(carried.get(pane.id), roles) : null
-              }
-              onStartFresh={(role) => onStartFresh(ws.id, pane.id, role)}
+              onKeep={() => onKeep(project.id, pane.id)}
+              onClose={() => onCloseAgent(project.id, pane.id, displayTitle)}
+              onRename={(name) => onRenamePane(project.id, pane.id, name)}
+              onTitle={(t) => onPaneTitle(project.id, pane.id, t)}
+              onStartFresh={() => onStartFresh(project.id, pane.id)}
               onRestartRunning={restart?.canResume ? () => {
-                void onRestartAgent(ws.id, pane.id, "resume", restart);
+                void onRestartAgent(project.id, pane.id, "resume", restart);
               } : undefined}
-              onStop={actions?.canStop ? () => onStopAgent(ws, pane.id) : undefined}
-              onResume={actions?.canWake ? () => onResumeAgent(ws.id, pane.id) : undefined}
+              onStop={actions?.canStop ? () => onStopAgent(project, pane.id) : undefined}
+              onResume={actions?.canWake ? () => onResumeAgent(project.id, pane.id) : undefined}
               onRetryProvision={() => {
                 // The card, and its Retry, are the team's.
-                onRetryProvision(ws.id, pane.team.teamId);
+                onRetryProvision(project.id, pane.team.teamId);
               }}
-              onExited={(code) => onAgentExited(ws.id, pane.id, code)}
+              onExited={(code) => onAgentExited(project.id, pane.id, code)}
               onSpawnFailed={(message) =>
-                onAgentSpawnFailed(ws.id, pane.id, message)
+                onAgentSpawnFailed(project.id, pane.id, message)
               }
               resumeSessionId={paneResumeSessionId(pane)}
               canStart={actions?.canWake === true}
               onRestart={actions?.canWake || restart ? (mode) => mode === "start"
-                ? onStartAgent(ws.id, pane.id)
-                : onRestartAgent(ws.id, pane.id, "fresh", restart) : undefined}
+                ? onStartAgent(project.id, pane.id)
+                : onRestartAgent(project.id, pane.id, "fresh", restart) : undefined}
               canStartFresh={canStartFresh}
             />
           );
@@ -568,8 +571,8 @@ export function DeckStage({
 
         return (
           <main
-            key={ws.id}
-            className={`deck__workspace${isActive ? "" : " deck__workspace--hidden"}`}
+            key={project.id}
+            className={`deck__project${isActive ? "" : " deck__project--hidden"}`}
             aria-hidden={!isActive}
           >
             <div className="deck__gridwrap">
@@ -578,7 +581,7 @@ export function DeckStage({
                 ref={isActive ? move.grid : undefined}
                 style={shown === null ? undefined : boundaryStyle(shown.frame, picture?.rides)}
               >
-                {ws.panes.map(renderPane)}
+                {project.panes.map(renderPane)}
                 {/* A handle in each gap the open team's frame lays between
                     two parts, on the stage in front; a frame of one tile —
                     a maximize, one on the grid — lays none. */}
@@ -622,7 +625,7 @@ export function DeckStage({
                   <span className="deck__grid-empty-title">{content.word.title}</span>
                   <span className="deck__grid-empty-sub">{content.word.sub}</span>
                   {gridResume && (
-                    <Button className="deck__grid-empty-act" onClick={() => onResumeTeam(ws.id, gridResume.teamId)}>
+                    <Button className="deck__grid-empty-act" onClick={() => onResumeTeam(project.id, gridResume.teamId)}>
                       {gridResume.label}
                     </Button>
                   )}
@@ -633,14 +636,15 @@ export function DeckStage({
                   // One list per team: a role picked on one empty team is
                   // not a pick on the next one opened.
                   key={content.teamId}
-                  ws={ws}
+                  teamId={content.teamId}
+                  project={project}
                   cwd={content.cwd}
                   journal={journal}
                   browserShared={browserShared}
                   agents={agents}
                   agentsReady={agentsReady}
                   onContinue={(mode, record, role) =>
-                    onContinueSession(ws.id, content.teamId, mode, record, role)
+                    onContinueSession(project.id, content.teamId, mode, record, role)
                   }
                 />
               )}
@@ -652,22 +656,23 @@ export function DeckStage({
                   (and their identity) through every change of level. */}
               {content.kind === "cards" && (
                 <TeamCards
-                  workspace={ws}
+                  project={project}
                   markOf={markOf}
                   gitHeads={gitHeads}
-                  actsOf={(teamId) => teamActsOf(ws.id, teamId)}
+                  actsOf={(teamId) => teamActsOf(project.id, teamId)}
                   arrangement={arrangement}
                   keyboardFocusEnabled={keyboardFocusEnabled && isActive}
-                  onEnter={(teamId) => onEnterTeam(ws.id, teamId)}
-                  onOpenBoard={(teamId) => onOpenTeamBoard(ws.id, teamId)}
-                  onAddMember={(teamId) => onAddTeamMember(ws.id, teamId)}
-                  onRename={(teamId, name) => onRenameTeam(ws.id, teamId, name)}
-                  onDisband={(teamId) => onDisbandTeam(ws.id, teamId)}
-                  onRetry={(teamId) => onRetryProvision(ws.id, teamId)}
-                  onResume={(teamId) => onResumeTeam(ws.id, teamId)}
-                  onSuspend={(teamId) => onSuspendTeam(ws.id, teamId)}
-                  onShapeTeam={(teamId, ask) => onShapeTeam(ws.id, teamId, ask)}
-                  onRenameStart={() => onRenameTeamStart(ws.id)}
+                  onEnter={(teamId) => onEnterTeam(project.id, teamId)}
+                  onOpenBoard={(teamId) => onOpenTeamBoard(project.id, teamId)}
+                  onAddMember={(teamId) => onAddTeamMember(project.id, teamId)}
+                  onRename={(teamId, name) => onRenameTeam(project.id, teamId, name)}
+                  onChangeDirectory={(teamId) => onChangeTeamDirectory(project.id, teamId)}
+                  onDisband={(teamId) => onDisbandTeam(project.id, teamId)}
+                  onRetry={(teamId) => onRetryProvision(project.id, teamId)}
+                  onResume={(teamId) => onResumeTeam(project.id, teamId)}
+                  onSuspend={(teamId) => onSuspendTeam(project.id, teamId)}
+                  onShapeTeam={(teamId, ask) => onShapeTeam(project.id, teamId, ask)}
+                  onRenameStart={() => onRenameTeamStart(project.id)}
                 />
               )}
             </div>

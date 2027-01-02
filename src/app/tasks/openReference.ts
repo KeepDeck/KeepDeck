@@ -9,7 +9,7 @@ export type OpenReference = (key: string) => string | null;
 
 /**
  * A task's number pressed in a terminal, any pane's or plugin's: a terminal
- * is pressed only while its workspace is on screen, so that is whose board
+ * is pressed only while its project is on screen, so that is whose board
  * the number is of.
  */
 export function createReferenceOpener(deps: {
@@ -18,11 +18,11 @@ export function createReferenceOpener(deps: {
   application: Pick<ApplicationController, "openTask">;
 }): OpenReference {
   return (key) => {
-    const ws = deps.deck.getSnapshot().activeId;
-    if (ws === null) return null;
-    const press = referencePress(key, deps.feed.view(ws));
+    const project = deps.deck.getSnapshot().activeId;
+    if (project === null) return null;
+    const press = referencePress(key, deps.feed.view(project));
     if (press.kind === "say") return press.words;
-    deps.application.openTask(ws, key);
+    deps.application.openTask(project, key);
     return null;
   };
 }

@@ -14,7 +14,7 @@
 //! treats `data_dir` as agent-writable and answers there.
 //!
 //! The roots are the PLUGIN'S, looked up here by its id in its grant
-//! ([`PluginGrants::write_roots`]: its declared prefixes and the workspace
+//! ([`PluginGrants::write_roots`]: its declared prefixes and the project
 //! directories it was handed) — never taken from the caller. A copy reads
 //! only inside them, except `copyDir`, which may also read the skills views
 //! the host staged: what a plugin builds its CLI's layout from.
@@ -31,7 +31,7 @@ use crate::fs_beneath::{
 };
 use crate::forgotten::{Gate, Source};
 use crate::plugin_permissions::PluginGrants;
-use crate::plugin_workspaces::PluginDirsLock;
+use crate::plugin_projects::PluginDirsLock;
 use crate::skills::SkillsLocks;
 
 #[tauri::command(async)]
@@ -126,10 +126,10 @@ pub(crate) fn remove_as(lock: &PluginDirsLock, grants: &PluginGrants, gate: &Gat
 }
 
 /// One write: the plugin's roots taken, and the write done, under the lock
-/// its workspace directories are made and removed under. A write that took a
+/// its project directories are made and removed under. A write that took a
 /// directory's root before the directory went finishes before it goes and
 /// goes with it; the next one no longer holds that root — nor does one once
-/// the lifecycle has forgotten the workspace, its cleanup still to come.
+/// the lifecycle has forgotten the project, its cleanup still to come.
 fn in_roots<T>(
     lock: &PluginDirsLock,
     grants: &PluginGrants,
@@ -144,10 +144,10 @@ fn in_roots<T>(
 }
 
 /// Where `plugin_id` may write, or a refusal naming the call: its declared
-/// prefixes, and the directories it holds of workspaces not forgotten.
+/// prefixes, and the directories it holds of projects not forgotten.
 fn roots_of(grants: &PluginGrants, gate: &Gate, plugin_id: &str, op: &str, path: &str) -> Result<Roots, String> {
     let prefixes = grants
-        .write_roots(plugin_id, |ws_id| gate.admit(&Source::from(ws_id)).is_ok())
+        .write_roots(plugin_id, |project_id| gate.admit(&Source::from(project_id)).is_ok())
         .map_err(|why| format!("fsWrite.{op}: \"{path}\": {why}"))?;
     Ok(Roots { prefixes, gate: gate.clone() })
 }
@@ -231,10 +231,10 @@ fn remove(path: String, roots: Roots) -> Result<(), String> {
     .map_err(|e| e.to_string())?;
     // `remove_dir` refuses a folder with anything in it, so a parent that
     // something else still uses — another session's files — stays. A level
-    // that holds workspaces' directories is KeepDeck's, empty or not.
+    // that holds projects' directories is KeepDeck's, empty or not.
     let mut parent = target.parent();
     while let Some(level) = parent {
-        let keepdecks = crate::plugin_workspaces::holds_workspace_dirs(level);
+        let keepdecks = crate::plugin_projects::holds_project_dirs(level);
         if level == dir.root || !level.starts_with(&dir.root) || keepdecks || fs::remove_dir(level).is_err() {
             break;
         }
@@ -616,10 +616,10 @@ struct WriteTarget {
 /// Where one call may write: the plugin's roots, and the lifecycle's gate.
 /// Every target an operation changes is resolved here, and the gate judges
 /// that very path — the one the operation then changes, with its own link
-/// semantics. A target in a workspace's plugin directory is that
-/// workspace's, whichever root reached it (a declared prefix over KeepDeck's
+/// semantics. A target in a project's plugin directory is that
+/// project's, whichever root reached it (a declared prefix over KeepDeck's
 /// own folders too): changed only while the lifecycle still admits the
-/// workspace.
+/// project.
 #[derive(Clone)]
 struct Roots {
     prefixes: Vec<String>,
@@ -637,27 +637,27 @@ impl Roots {
 
     /// An entry removed or moved: proven by its parent, and judged as itself
     /// — a link is the link, never its target. Removing or moving it takes
-    /// its whole subtree, so a level holding workspaces' directories — whose
-    /// workspaces no one entry names — is never one: those levels are
+    /// its whole subtree, so a level holding projects' directories — whose
+    /// projects no one entry names — is never one: those levels are
     /// KeepDeck's to make and remove.
     fn entry(&self, path: &str, op: &str) -> Result<WriteTarget, String> {
         let target = resolve_entry(path, &self.prefixes, op)?;
-        if crate::plugin_workspaces::holds_workspace_dirs(&target.path) {
-            return Err(format!("fsWrite.{op}: \"{path}\" holds workspaces' plugin directories, which only KeepDeck makes and removes"));
+        if crate::plugin_projects::holds_project_dirs(&target.path) {
+            return Err(format!("fsWrite.{op}: \"{path}\" holds projects' plugin directories, which only KeepDeck makes and removes"));
         }
         self.admit(&target, op, path)?;
         Ok(target)
     }
 
     /// A source only read: inside the roots. Reading changes nothing a
-    /// workspace's forgetting has to take back.
+    /// project's forgetting has to take back.
     fn readable(&self, path: &str) -> Result<WriteTarget, String> {
         resolve_write(path, &self.prefixes)
     }
 
     fn admit(&self, target: &WriteTarget, op: &str, path: &str) -> Result<(), String> {
-        let Some(ws_id) = crate::plugin_workspaces::workspace_holding(&target.path) else { return Ok(()) };
-        self.gate.admit(&Source::from(ws_id.as_str())).map_err(|refused| format!("fsWrite.{op}: \"{path}\": {refused}"))
+        let Some(project_id) = crate::plugin_projects::project_holding(&target.path) else { return Ok(()) };
+        self.gate.admit(&Source::from(project_id.as_str())).map_err(|refused| format!("fsWrite.{op}: \"{path}\": {refused}"))
     }
 }
 
@@ -694,7 +694,7 @@ mod tests {
         (dir, roots)
     }
 
-    /// `prefixes`, with no workspace forgotten.
+    /// `prefixes`, with no project forgotten.
     fn within(prefixes: Vec<String>) -> Roots {
         Roots { prefixes, gate: crate::forgotten::testing::Forget::default().gate() }
     }
@@ -703,11 +703,11 @@ mod tests {
     fn a_write_that_took_its_roots_before_its_directory_went_finishes_first_and_goes_with_it() {
         use std::sync::{mpsc, Arc};
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("plugin-workspaces");
+        let home = tmp.path().join("plugin-projects");
         let grants = Arc::new(PluginGrants::default());
         let lock = Arc::new(PluginDirsLock::default());
-        let dir = crate::plugin_workspaces::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
-        grants.hand_workspace("keepdeck.claude", "ws-1", dir.to_string_lossy().into_owned());
+        let dir = crate::plugin_projects::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
+        grants.hand_project("keepdeck.claude", "ws-1", dir.to_string_lossy().into_owned());
         let file = dir.join("layout/a.txt").to_string_lossy().into_owned();
 
         let (took_roots, roots_taken) = mpsc::channel();
@@ -726,7 +726,7 @@ mod tests {
         roots_taken.recv().unwrap();
         let forgetting = {
             let (lock, grants, home) = (lock.clone(), grants.clone(), home.clone());
-            std::thread::spawn(move || crate::plugin_workspaces::forget(&lock, &grants, &home, "ws-1"))
+            std::thread::spawn(move || crate::plugin_projects::forget(&lock, &grants, &home, "ws-1"))
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!forgetting.is_finished(), "the removal waits for the write that holds its roots");
@@ -742,17 +742,17 @@ mod tests {
     }
 
     /// Whichever root reaches it — a declared prefix over KeepDeck's own
-    /// folders too — a target in a forgotten workspace's plugin directory is
+    /// folders too — a target in a forgotten project's plugin directory is
     /// refused, and one elsewhere is the roots' to judge.
     #[test]
-    fn a_target_in_a_forgotten_workspaces_plugin_directory_is_refused_by_any_root() {
+    fn a_target_in_a_forgotten_projects_plugin_directory_is_refused_by_any_root() {
         let (home, gone, live, roots) = forgotten_beside_live();
         let at = |dir: &Path| dir.join("notes/a.txt").to_string_lossy().into_owned();
         let refused = write_file(at(&gone), "x".into(), roots.clone()).unwrap_err();
         assert!(refused.starts_with("fsWrite.writeFile:"), "{refused}");
         assert!(!gone.join("notes").exists());
-        write_file(at(&live), "x".into(), roots.clone()).expect("a live workspace's directory");
-        write_file(s(&home.join("elsewhere.txt")), "x".into(), roots).expect("not a workspace's");
+        write_file(at(&live), "x".into(), roots.clone()).expect("a live project's directory");
+        write_file(s(&home.join("elsewhere.txt")), "x".into(), roots).expect("not a project's");
     }
 
     /// The gate judges the path the operation changes, as the operation takes
@@ -781,13 +781,13 @@ mod tests {
         assert_eq!(fs::read_to_string(gone.join("b.txt")).unwrap(), "b");
     }
 
-    /// Removing or moving a level that holds workspaces' directories takes
-    /// every workspace under it, forgotten or not: refused through any root.
-    /// One workspace's own directory is that workspace's to judge.
+    /// Removing or moving a level that holds projects' directories takes
+    /// every project under it, forgotten or not: refused through any root.
+    /// One project's own directory is that project's to judge.
     #[test]
-    fn no_level_holding_workspaces_directories_is_removed_or_moved() {
+    fn no_level_holding_projects_directories_is_removed_or_moved() {
         let (home, gone, live, roots) = forgotten_beside_live();
-        let root = home.join("plugin-workspaces");
+        let root = home.join("plugin-projects");
         let plugin = root.join("keepdeck.claude");
         let aside = home.join("aside");
         fs::create_dir_all(&aside).unwrap();
@@ -798,36 +798,36 @@ mod tests {
             assert!(move_entry(s(&aside), s(level), roots.clone()).is_err(), "swapped over {}", level.display());
         }
         assert!(gone.is_dir() && live.is_dir() && aside.is_dir(), "everything stands");
-        assert!(remove(s(&gone), roots.clone()).is_err(), "a forgotten workspace's");
+        assert!(remove(s(&gone), roots.clone()).is_err(), "a forgotten project's");
         fs::remove_dir(&gone).unwrap();
-        remove(s(&live), roots).expect("a live workspace's own directory");
+        remove(s(&live), roots).expect("a live project's own directory");
         assert!(!live.exists());
         // The plugin's level and the root, now empty, are still KeepDeck's.
         assert!(plugin.is_dir() && root.is_dir(), "no emptied level of KeepDeck's is pruned");
     }
 
-    /// KeepDeck's home as a declared prefix, with a forgotten workspace's
+    /// KeepDeck's home as a declared prefix, with a forgotten project's
     /// plugin directory under it and a live one's.
     fn forgotten_beside_live() -> (PathBuf, PathBuf, PathBuf, Roots) {
         let home = crate::paths::keepdeck_home().unwrap();
-        let root = home.join("plugin-workspaces");
-        let gone = crate::plugin_workspaces::dir_for(&root, "keepdeck.claude", "ws-gone").unwrap();
-        let live = crate::plugin_workspaces::dir_for(&root, "keepdeck.claude", "ws-live").unwrap();
+        let root = home.join("plugin-projects");
+        let gone = crate::plugin_projects::dir_for(&root, "keepdeck.claude", "ws-gone").unwrap();
+        let live = crate::plugin_projects::dir_for(&root, "keepdeck.claude", "ws-live").unwrap();
         let forget = crate::forgotten::testing::Forget::default();
         forget.forget("ws-gone");
         let roots = Roots { prefixes: vec![s(&home)], gate: forget.gate() };
         (home, gone, live, roots)
     }
 
-    /// The window between the lifecycle forgetting a workspace and its
+    /// The window between the lifecycle forgetting a project and its
     /// cleanup taking the directory back: a write in it is refused there.
     #[test]
-    fn a_write_into_a_forgotten_workspaces_directory_is_refused_before_its_cleanup() {
+    fn a_write_into_a_forgotten_projects_directory_is_refused_before_its_cleanup() {
         let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("plugin-workspaces");
+        let home = tmp.path().join("plugin-projects");
         let (grants, lock) = (PluginGrants::default(), PluginDirsLock::default());
-        let dir = crate::plugin_workspaces::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
-        grants.hand_workspace("keepdeck.claude", "ws-1", dir.to_string_lossy().into_owned());
+        let dir = crate::plugin_projects::dir_for(&home, "keepdeck.claude", "ws-1").unwrap();
+        grants.hand_project("keepdeck.claude", "ws-1", dir.to_string_lossy().into_owned());
         let file = dir.join("late.txt").to_string_lossy().into_owned();
         let forget = crate::forgotten::testing::Forget::default();
         forget.forget("ws-1");
@@ -1538,8 +1538,8 @@ mod tests {
         let mine = tempfile::tempdir().unwrap();
         let theirs = tempfile::tempdir().unwrap();
         let grants = PluginGrants::default();
-        grants.hand_workspace("p.mine", "ws-1", s(mine.path()));
-        grants.hand_workspace("p.theirs", "ws-1", s(theirs.path()));
+        grants.hand_project("p.mine", "ws-1", s(mine.path()));
+        grants.hand_project("p.theirs", "ws-1", s(theirs.path()));
 
         let gate = crate::forgotten::testing::Forget::default().gate();
         let roots = roots_of(&grants, &gate, "p.mine", "writeFile", "x").unwrap();

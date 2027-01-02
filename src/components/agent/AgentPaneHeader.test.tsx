@@ -3,6 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneHeaderView } from "../../presentation/paneHeaderView";
+import { paneStartView } from "../../presentation/sessionStartView";
 import {
   AgentPaneHeader,
   type AgentPaneHeaderProps,
@@ -13,6 +14,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 const baseProps: AgentPaneHeaderProps = {
   paneId: "pane-1",
   title: "Claude 1",
+  start: paneStartView({}, "/repo"),
   keyboardFocusEnabled: true,
   focused: false,
   solo: false,
@@ -111,7 +113,7 @@ describe("AgentPaneHeader", () => {
     const identity = [...present(host.querySelector(".pane__identity"), "the .pane__identity element").children].map(
       (el) => el.className.split(" ")[0],
     );
-    expect(identity.slice(-2)).toEqual(["pane__title", "pane__role"]);
+    expect(identity.slice(-3)).toEqual(["pane__title", "pane__role", "pane__start"]);
     const sep = present(host.querySelector(".pane__role > .pane__sep"), "the .pane__role > .pane__sep element");
     expect(sep.getAttribute("aria-hidden")).toBe("true");
     // Context is the session's reading, not its name: in the cluster, just

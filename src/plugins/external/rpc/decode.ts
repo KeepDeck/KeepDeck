@@ -48,7 +48,7 @@ import type {
   SpeechLevel,
   SpeechTranscript,
   SqlAnswer,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import type {
   GuestToHostMessage,
@@ -87,7 +87,7 @@ export const isPairs = (value: unknown): value is [string, string][] =>
   );
 const isBytes = (value: unknown): value is number[] =>
   Array.isArray(value) && value.every((byte) => isNumber(byte) && byte >= 0 && byte <= 255);
-const isWorkspaceRef = (value: unknown): value is WorkspaceRef =>
+const isProjectRef = (value: unknown): value is ProjectRef =>
   isObjectLike(value) && isString(value.id) && isString(value.instance);
 
 /** A named refusal, used wherever a wire value does not match its contract. */
@@ -505,8 +505,8 @@ export function isNullableString(value: unknown): value is string | null {
   return value === null || isString(value);
 }
 
-export function isDeckChannel(value: unknown): value is "workspaceClosed" | "paneSelected" | "deckChanged" {
-  return value === "workspaceClosed" || value === "paneSelected" || value === "deckChanged";
+export function isDeckChannel(value: unknown): value is "projectClosed" | "paneSelected" | "deckChanged" {
+  return value === "projectClosed" || value === "paneSelected" || value === "deckChanged";
 }
 
 export function decodeWith<T>(
@@ -533,7 +533,7 @@ export function isNotifyInput(value: unknown): value is PluginNotifyInput {
   if (!isObjectLike(value) || !isString(value.title)) return false;
   if (value.body !== undefined && !isString(value.body)) return false;
   if (value.severity !== undefined && value.severity !== "info" && value.severity !== "warning" && value.severity !== "error") return false;
-  if (value.workspace !== undefined && !isWorkspaceRef(value.workspace)) return false;
+  if (value.project !== undefined && !isProjectRef(value.project)) return false;
   if (value.viewId !== undefined && !isString(value.viewId)) return false;
   if (value.tag !== undefined && !isString(value.tag)) return false;
   return true;
@@ -622,7 +622,7 @@ function assertSpawnPlanInput(value: unknown, what: string): asserts value is Sp
   const v = record(value, what);
   str(v.paneId, `${what}.paneId`);
   str(v.cwd, `${what}.cwd`);
-  if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
+  if (!isProjectRef(v.project)) throw malformed(`${what}.project`, "expected a project ref");
   optStr(v.branch, `${what}.branch`);
   optStr(v.cliVersion, `${what}.cliVersion`);
   optStr(v.role, `${what}.role`);
@@ -681,10 +681,10 @@ export function decodeForkPlanInput(value: unknown, what: string): ForkPlanInput
 
 export function decodeModelCatalogInput(value: unknown, what: string): ModelCatalogInput {
   const v = record(value, what);
-  if (!isWorkspaceRef(v.workspace)) throw malformed(`${what}.workspace`, "expected a workspace ref");
+  if (!isProjectRef(v.project)) throw malformed(`${what}.project`, "expected a project ref");
   const cliVersion = optStr(v.cliVersion, `${what}.cliVersion`);
   return {
-    workspace: v.workspace,
+    project: v.project,
     cwd: str(v.cwd, `${what}.cwd`),
     ...(cliVersion !== undefined ? { cliVersion } : {}),
   };
@@ -841,11 +841,11 @@ export function isSpeechLevel(value: unknown): value is SpeechLevel {
     isBoolean(value.clipped) && isNumber(value.dcOffset);
 }
 
-export function isWorkspaceEvent(value: unknown): value is { workspace: WorkspaceRef } {
-  return isObjectLike(value) && isWorkspaceRef(value.workspace);
+export function isProjectEvent(value: unknown): value is { project: ProjectRef } {
+  return isObjectLike(value) && isProjectRef(value.project);
 }
 
-export function isPaneEvent(value: unknown): value is { workspace: WorkspaceRef; paneId: string | null } {
-  return isObjectLike(value) && isWorkspaceRef(value.workspace) &&
+export function isPaneEvent(value: unknown): value is { project: ProjectRef; paneId: string | null } {
+  return isObjectLike(value) && isProjectRef(value.project) &&
     (value.paneId === null || isString(value.paneId));
 }

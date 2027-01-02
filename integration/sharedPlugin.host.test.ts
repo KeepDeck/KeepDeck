@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck, type Deck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
+import { flushed } from "../src/testing/host/stage";
 import { alive } from "../src/testing/host/serviceProcess";
 
 // Keep this independent of the three shipped plugins and their native adapters.
@@ -73,7 +74,12 @@ describe("a fourth built-in shared agent", () => {
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
     expect(paneUsesSharedService(direct)).toBe(false);
     async function connect(role: string, team?: string) {
-      const pane = await d.addAgent({ agentType, role, team, asker: "user" });
+      // A Share is refused if anything moves while it is checked: what the
+      // earlier agents left is written, saved and decided on first.
+      await flushed(host(), d);
+      await d.saveHandled();
+      await host().until("the machine has decided on the saved deck", () => d.decided(), 15_000);
+      const pane = await d.addAgent({ agentType, role, team, share: true, asker: "user" });
       await host().until("the authenticated terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
       const pid = Number(/connected to pid (\d+)/.exec(d.output(pane))?.[1]);
       expect(alive(pid)).toBe(true);
@@ -92,7 +98,10 @@ describe("a fourth built-in shared agent", () => {
         ok: false, error: { message: expect.stringContaining("assignee is set by lead") },
       });
       expect(await d.ask(member, "task.create", { title: "My task", assignee: role })).toMatchObject({ ok: true });
+      // The card leaves the deck before the close is over.
+      const closing = host().tape.length;
       await d.closeAgent(member);
+      await host().until("the member's close is over", () => d.over(closing), 15_000);
       expect(alive(pid)).toBe(true);
     }
     const { pane: peer, pid: peerPid } = await connect("peer");
@@ -126,7 +135,7 @@ describe("a fourth built-in shared agent", () => {
     await host().until("the terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
     expect(paneUsesSharedService(pane)).toBe(false);
-    expect(await d.tools(pane)).toContain("workspace_list");
+    expect(await d.tools(pane)).toContain("project_list");
   });
 
   it("refuses clientConfig without a registered native adapter", async () => {

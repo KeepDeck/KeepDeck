@@ -3,14 +3,14 @@ import type { SessionClaimKey } from "../domain/deck";
 import type { UsageGroupKey } from "../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../ipc/generated/usage/UsageGrouping";
 import type { UsageMeasure } from "../ipc/generated/usage/UsageMeasure";
-import type { UsedWorkspace } from "../ipc/generated/usage/UsedWorkspace";
+import type { UsedProject } from "../ipc/generated/usage/UsedProject";
 import { DEFAULT_BREAKDOWN_DIMENSION, DEFAULT_BREAKDOWN_ORDER, type BreakdownOrder } from "../presentation/stats/breakdownView";
 import { DEFAULT_STATS_MEASURE } from "../presentation/stats/statsMeasures";
 import { localDayNamed, localDayNumber } from "../presentation/stats/calendar";
 import { DEFAULT_STATS_PERIOD, pickedDays, type DayDoor, type StatsPeriod, type StatsVisit } from "../presentation/stats/statsPeriods";
 
 /** The Statistics view the reader set up: what the numbers count, the
- * period, the workspace they are narrowed to (null: every one), and how
+ * period, the project they are narrowed to (null: every one), and how
  * Breakdown groups and orders them. */
 export interface StatsView {
   measure: UsageMeasure;
@@ -18,7 +18,7 @@ export interface StatsView {
   /** The day that was opened by a press on it; null once a period is picked
    * in the menu. */
   visit: StatsVisit | null;
-  workspace: UsedWorkspace | null;
+  project: UsedProject | null;
   /** The week Weekly reports, by its Monday's day ordinal; null follows the
    * calendar's current week. */
   week: number | null;
@@ -33,7 +33,7 @@ export interface StatsView {
   openDay(date: string, from: DayDoor): void;
   /** Back from it to the period that was on show. */
   leaveDay(): void;
-  selectWorkspace(workspace: UsedWorkspace | null): void;
+  selectProject(project: UsedProject | null): void;
   selectWeek(week: number | null): void;
   selectDimension(dimension: UsageGrouping): void;
   selectOrder(order: BreakdownOrder): void;
@@ -67,13 +67,13 @@ export function useStatsView(): StatsView {
     setShown((left) => ({ period: opened, visit: { from, day, period: left.visit?.period ?? left.period } }));
   }, []);
   const leaveDay = useCallback(() => setShown((shown) => ({ period: shown.visit?.period ?? shown.period, visit: null })), []);
-  const [workspace, selectWorkspace] = useState<UsedWorkspace | null>(null);
+  const [project, selectProject] = useState<UsedProject | null>(null);
   const [week, selectWeek] = useState<number | null>(null);
   const [dimension, selectDimension] = useState<UsageGrouping>(DEFAULT_BREAKDOWN_DIMENSION);
   const [order, selectOrder] = useState<BreakdownOrder>(DEFAULT_BREAKDOWN_ORDER);
   const [opened, selectOpened] = useState<UsageGroupKey | null>(null);
   return {
-    measure, period, visit, workspace, week, dimension, order, opened,
-    selectMeasure, selectPeriod, openDay, leaveDay, selectWorkspace, selectWeek, selectDimension, selectOrder, selectOpened,
+    measure, period, visit, project, week, dimension, order, opened,
+    selectMeasure, selectPeriod, openDay, leaveDay, selectProject, selectWeek, selectDimension, selectOrder, selectOpened,
   };
 }

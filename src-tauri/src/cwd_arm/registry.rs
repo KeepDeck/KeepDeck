@@ -1,5 +1,5 @@
-//! What KeepDeck manages in pane directories: one manifest per workspace
-//! (`cwd-arms/<ws>.json`), listing the PLACES it planted — never, on its own,
+//! What KeepDeck manages in pane directories: one manifest per project
+//! (`cwd-arms/<project>.json`), listing the PLACES it planted — never, on its own,
 //! the proof that what stands there now is still ours. Proof is read from the
 //! disk each time ([`super::proof`]); a place says where to look, and for a
 //! file, what exactly was put there. Beside its plantings a record holds what
@@ -18,7 +18,7 @@ use keepdeck_fs::write_atomic;
 use crate::worktree_arm::ExcludeLine;
 
 /// One place KeepDeck manages: a path relative to a pane directory, for one
-/// plugin, of one workspace.
+/// plugin, of one project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Place {
@@ -133,7 +133,7 @@ pub(super) enum Hidden {
     Exact,
 }
 
-/// A place, with the workspace whose record holds it.
+/// A place, with the project whose record holds it.
 pub(super) type Held = (String, Place);
 
 impl Place {
@@ -195,7 +195,7 @@ pub(super) fn canonical(dir: &str) -> String {
     fs::canonicalize(dir).map_or_else(|_| dir.to_string(), |real| real.to_string_lossy().into_owned())
 }
 
-/// Every workspace's places, by workspace id, and the workspaces whose
+/// Every project's places, by project id, and the projects whose
 /// manifest will not read — whose claims nobody can know.
 pub(super) struct Ledger {
     pub root: PathBuf,
@@ -214,12 +214,12 @@ impl Ledger {
         let mut names: Vec<String> = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         for name in names {
-            let Some(ws) = name.strip_suffix(".json") else { continue };
-            match read(root, ws) {
-                Ok(places) => ledger.places.push((ws.to_string(), places)),
+            let Some(project) = name.strip_suffix(".json") else { continue };
+            match read(root, project) {
+                Ok(places) => ledger.places.push((project.to_string(), places)),
                 Err(e) => {
-                    log::warn!("cwd arming: the record of {ws} is unreadable: {e}");
-                    ledger.unreadable.push(ws.to_string());
+                    log::warn!("cwd arming: the record of {project} is unreadable: {e}");
+                    ledger.unreadable.push(project.to_string());
                 }
             }
         }
@@ -232,42 +232,42 @@ impl Ledger {
         self.unreadable.is_empty()
     }
 
-    pub fn of(&self, ws: &str) -> Vec<Place> {
-        self.places.iter().find(|(id, _)| id == ws).map(|(_, places)| places.clone()).unwrap_or_default()
+    pub fn of(&self, project: &str) -> Vec<Place> {
+        self.places.iter().find(|(id, _)| id == project).map(|(_, places)| places.clone()).unwrap_or_default()
     }
 
     pub fn all(&self) -> impl Iterator<Item = (&str, &Place)> {
-        self.places.iter().flat_map(|(ws, places)| places.iter().map(move |p| (ws.as_str(), p)))
+        self.places.iter().flat_map(|(project, places)| places.iter().map(move |p| (project.as_str(), p)))
     }
 
-    /// Record `places` as the workspace's whole manifest, unless that is
+    /// Record `places` as the project's whole manifest, unless that is
     /// what it already says. Answers whether it was written.
-    pub fn write(&mut self, ws: &str, places: Vec<Place>) -> io::Result<bool> {
-        let current = self.of(ws);
+    pub fn write(&mut self, project: &str, places: Vec<Place>) -> io::Result<bool> {
+        let current = self.of(project);
         if current.len() == places.len() && current.iter().all(|p| places.contains(p)) {
             return Ok(false);
         }
-        write(&self.root, ws, &places)?;
-        match self.places.iter_mut().find(|(id, _)| id == ws) {
+        write(&self.root, project, &places)?;
+        match self.places.iter_mut().find(|(id, _)| id == project) {
             Some((_, slot)) => *slot = places,
-            None => self.places.push((ws.to_string(), places)),
+            None => self.places.push((project.to_string(), places)),
         }
         Ok(true)
     }
 
-    /// Set a dead workspace's unreadable manifest aside, never deleting it:
+    /// Set a dead project's unreadable manifest aside, never deleting it:
     /// its plantings stay where they are, unclaimed.
-    pub fn set_aside(&self, ws: &str) -> io::Result<()> {
-        fs::rename(manifest(&self.root, ws), self.root.join(format!("{ws}.json.unreadable")))
+    pub fn set_aside(&self, project: &str) -> io::Result<()> {
+        fs::rename(manifest(&self.root, project), self.root.join(format!("{project}.json.unreadable")))
     }
 }
 
-pub(super) fn manifest(root: &Path, ws: &str) -> PathBuf {
-    root.join(format!("{ws}.json"))
+pub(super) fn manifest(root: &Path, project: &str) -> PathBuf {
+    root.join(format!("{project}.json"))
 }
 
-fn read(root: &Path, ws: &str) -> io::Result<Vec<Place>> {
-    let mut places: Vec<Place> = match fs::read(manifest(root, ws)) {
+fn read(root: &Path, project: &str) -> io::Result<Vec<Place>> {
+    let mut places: Vec<Place> = match fs::read(manifest(root, project)) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
         Err(e) if e.kind() == ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(e),
@@ -278,8 +278,8 @@ fn read(root: &Path, ws: &str) -> io::Result<Vec<Place>> {
     Ok(places)
 }
 
-fn write(root: &Path, ws: &str, places: &[Place]) -> io::Result<()> {
-    let path = manifest(root, ws);
+fn write(root: &Path, project: &str, places: &[Place]) -> io::Result<()> {
+    let path = manifest(root, project);
     if places.is_empty() {
         return match fs::remove_file(&path) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),

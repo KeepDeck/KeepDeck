@@ -1,8 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeckState, Workspace } from "../domain/deck";
-import { deckState, team, teamedWorkspace } from "../domain/deck/reducer.testSupport";
+import type { DeckState, Project } from "../domain/deck";
+import { deckState, team, teamedProject } from "../domain/deck/reducer.testSupport";
 import type { arrangementSubscribe, FeedAnswer } from "../ipc/arrangement";
 import type { Chrome } from "../ipc/generated/arrangement/Chrome";
 import type { Feed } from "../ipc/generated/arrangement/Feed";
@@ -53,12 +53,12 @@ const FORK = { team: "team-1", pane: "pane-4", after: "pane-1" };
 
 /** `ws-1` with two teams: team-1 holds pane-1, its lead, and pane-2; team-2
  *  holds pane-3. */
-const TWO_TEAMS = (): Workspace => {
-  const ws = teamedWorkspace("ws-1", ["pane-1", "pane-2", "pane-3"]);
+const TWO_TEAMS = (): Project => {
+  const project = teamedProject("ws-1", ["pane-1", "pane-2", "pane-3"]);
   return {
-    ...ws,
+    ...project,
     teams: [team("team-1"), team("team-2")],
-    panes: ws.panes.map((pane) => {
+    panes: project.panes.map((pane) => {
       if (pane.id === "pane-1") return { ...pane, team: { teamId: "team-1", role: "lead", roleId: null } };
       if (pane.id === "pane-3") return { ...pane, team: { teamId: "team-2", role: "lead", roleId: null } };
       return pane;
@@ -78,8 +78,8 @@ const TWO_ROSTERS = [
   { team: "team-2", members: [{ pane: "pane-3", seat: { address: "lead", roleId: null } }] },
 ];
 
-/** The deck as it stands with `ws` in place of its one workspace. */
-const withWorkspace = (store: DeckStore, ws: Workspace): DeckState => ({ ...store.getSnapshot(), workspaces: [ws] });
+/** The deck as it stands with `project` in place of its one project. */
+const withProject = (store: DeckStore, project: Project): DeckState => ({ ...store.getSnapshot(), projects: [project] });
 
 /** The feed's doors, each call of the feed door held until the test answers
  *  it, and the snapshot channel it opened. */
@@ -168,10 +168,10 @@ describe("createArrangementFeed", () => {
     vi.useRealTimers();
   });
 
-  /** The feed over the real deck store holding `ws`, its doors held. */
-  function rig(ws: Workspace = TWO_TEAMS()) {
+  /** The feed over the real deck store holding `project`, its doors held. */
+  function rig(project: Project = TWO_TEAMS()) {
     const machine = doors();
-    const store = createDeckStore(deckState({ workspaces: [ws], activeId: ws.id }));
+    const store = createDeckStore(deckState({ projects: [project], activeId: project.id }));
     const feed = createArrangementFeed({ ...machine.doors, deck: store });
     feed.start();
     disposals.push(() => feed.dispose());
@@ -179,14 +179,14 @@ describe("createArrangementFeed", () => {
   }
 
   /** TWO_TEAMS with pane-4 joined to team-1. */
-  const joined = (): Workspace => {
-    const ws = TWO_TEAMS();
-    return { ...ws, panes: [...ws.panes, { id: "pane-4", agentType: "claude", team: { teamId: "team-1", role: "impl-1", roleId: null } }] };
+  const joined = (): Project => {
+    const project = TWO_TEAMS();
+    return { ...project, panes: [...project.panes, { id: "pane-4", agentType: "claude", team: { teamId: "team-1", role: "impl-1", roleId: null } }] };
   };
 
   /** A rig whose deck's members the door numbered 2, past the chrome's 1. */
-  async function membered(ws: Workspace = TWO_TEAMS()) {
-    const deck = rig(ws);
+  async function membered(project: Project = TWO_TEAMS()) {
+    const deck = rig(project);
     deck.feed.chrome(CHROME);
     deck.feed.members("loaded");
     await flush();
@@ -229,7 +229,7 @@ describe("createArrangementFeed", () => {
     it("tell a team again only when its members part from those told: not on a change that leaves them, nor before the deck's members are", async () => {
       const { machine, feed, store } = rig();
       // Before the deck's members: the deck is told as it stands then.
-      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      store.dispatch({ type: "hydrate", state: withProject(store, joined()) });
       await flush();
       expect(machine.sent()).toEqual([]);
       feed.members("loaded");
@@ -240,22 +240,22 @@ describe("createArrangementFeed", () => {
       await flush();
 
       // A change that leaves every team's members: nothing.
-      store.dispatch({ type: "renamePane", wsId: "ws-1", paneId: "pane-2", name: "Build" });
+      store.dispatch({ type: "renamePane", projectId: "ws-1", paneId: "pane-2", name: "Build" });
       await flush();
       expect(machine.kinds()).toEqual(["deck"]);
 
       // pane-4 leaves team-1: team-1 again, and only it.
-      store.dispatch({ type: "hydrate", state: withWorkspace(store, TWO_TEAMS()) });
+      store.dispatch({ type: "hydrate", state: withProject(store, TWO_TEAMS()) });
       await flush();
       expect(machine.sent()[1]).toEqual({ kind: "roster", ...TWO_ROSTERS[0] });
       machine.answer(numbered(2));
       await flush();
 
       // team-2 goes: told with no members.
-      const ws = TWO_TEAMS();
+      const project = TWO_TEAMS();
       store.dispatch({
         type: "hydrate",
-        state: withWorkspace(store, { ...ws, teams: [team("team-1")], panes: ws.panes.filter(({ id }) => id !== "pane-3") }),
+        state: withProject(store, { ...project, teams: [team("team-1")], panes: project.panes.filter(({ id }) => id !== "pane-3") }),
       });
       await flush();
       expect(machine.sent()[2]).toEqual({ kind: "roster", team: "team-2", members: [] });
@@ -266,10 +266,10 @@ describe("createArrangementFeed", () => {
       const { machine, store } = await membered();
       store.dispatchAll([
         {
-          type: "settleRoster", wsId: "ws-1", teamId: "team-2", name: "team-2",
+          type: "settleRoster", projectId: "ws-1", teamId: "team-2", name: "team-2",
           members: [{ paneId: "pane-3", role: "lead", roleId: "chief" }],
         },
-        { type: "selectPane", wsId: "ws-1", paneId: "pane-3" },
+        { type: "selectPane", projectId: "ws-1", paneId: "pane-3" },
       ]);
       expect(machine.sent().slice(2)).toEqual([
         { kind: "roster", team: "team-2", members: [{ pane: "pane-3", seat: { address: "lead", roleId: "chief" } }] },
@@ -335,7 +335,7 @@ describe("createArrangementFeed", () => {
 
       await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
       expect(machine.kinds()).toEqual(["chrome", "deck", "arrived"]);
-      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      store.dispatch({ type: "hydrate", state: withProject(store, joined()) });
       await flush();
       expect(machine.kinds()).toEqual(["chrome", "deck", "arrived", "roster"]);
     });
@@ -407,7 +407,7 @@ describe("createArrangementFeed", () => {
     it("waits for everything sent as of its call: a team told after it does not hold it, one told before does", async () => {
       const { machine, feed, store } = await membered();
       const before = settled(feed.taken());
-      store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+      store.dispatch({ type: "hydrate", state: withProject(store, joined()) });
       const after = settled(feed.taken());
       await flush();
       expect(machine.kinds()).toEqual(["chrome", "deck", "roster"]);
@@ -489,7 +489,7 @@ describe("createArrangementFeed", () => {
     await flush();
     expect(arrived()).toEqual({ done: true, value: UNANSWERED });
     machine.answer(UNREACHABLE);
-    store.dispatch({ type: "hydrate", state: withWorkspace(store, joined()) });
+    store.dispatch({ type: "hydrate", state: withProject(store, joined()) });
     await vi.advanceTimersByTimeAsync(FEED_RETRY_MS * 3);
     expect(machine.kinds()).toEqual(["chrome"]);
     expect(await feed.arrived(FORK)).toEqual(UNANSWERED);

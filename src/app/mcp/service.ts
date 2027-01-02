@@ -94,7 +94,7 @@ export interface McpService {
 
 /** Everything the service touches beyond its own parts. */
 export interface McpServiceDeps {
-  /** The user's library of servers, resolved per workspace — see
+  /** The user's library of servers, resolved per project — see
    * [`McpServerSource`]. Required even when empty, so "no library" is a
    * statement the composition root makes, never a default it fell into. */
   library: McpServerSource;

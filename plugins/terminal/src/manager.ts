@@ -1,6 +1,6 @@
 import {
   errorMessage, openPluginTerminal,
-  type PluginLogger, type PluginSessions, type PluginTerminalHandle, type WorkspaceRef,
+  type PluginLogger, type PluginSessions, type PluginTerminalHandle, type ProjectRef,
 } from "@keepdeck/plugin-api";
 
 type Status =
@@ -24,7 +24,7 @@ interface State {
 
 const empty: State = { shells: [] };
 
-/** A workspace instance is never reused. Keep the sessions and selection
+/** A project instance is never reused. Keep the sessions and selection
  * for its lifetime, independently of whether a dock component is mounted. */
 export function createShellManager(spawn: NonNullable<PluginSessions["spawnTerminal"]>, log: PluginLogger) {
   const groups = new Map<string, { state: State; serial: number; handles: Map<number, PluginTerminalHandle> }>();
@@ -34,8 +34,8 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
     void handle.close().catch((error) => log.warn(errorMessage(error)));
   };
 
-  function open(workspace: WorkspaceRef, cwd: string, label: string) {
-    const { instance } = workspace;
+  function open(project: ProjectRef, { cwd, place }: { cwd: string; place: string }, label: string) {
+    const { instance } = project;
     const group = groups.get(instance) ?? { state: empty, serial: 0, handles: new Map<number, PluginTerminalHandle>() };
     groups.set(instance, group);
     const id = ++group.serial;
@@ -52,7 +52,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
     }
 
     // Omitting command and args asks the host for the user's interactive shell.
-    void openPluginTerminal(spawn, workspace, { cwd, cols: 120, rows: 30 }, {
+    void openPluginTerminal(spawn, project, { cwd, place, cols: 120, rows: 30 }, {
       current: () => groups.get(instance) === group && group.state.shells.some((item) => item.id === id),
       retired: release,
       opened(handle) {
@@ -69,7 +69,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
     return id;
   }
 
-  function closeWorkspace({ instance }: WorkspaceRef) {
+  function closeProject({ instance }: ProjectRef) {
     const group = groups.get(instance);
     if (!group) return;
     groups.delete(instance);
@@ -79,13 +79,13 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
 
   return {
     open,
-    select({ instance }: WorkspaceRef, selected: number) {
+    select({ instance }: ProjectRef, selected: number) {
       const group = groups.get(instance);
       if (!group || !group.state.shells.some((item) => item.id === selected)) return;
       group.state = { ...group.state, selected };
       notify();
     },
-    close({ instance }: WorkspaceRef, id: number) {
+    close({ instance }: ProjectRef, id: number) {
       const group = groups.get(instance);
       if (!group) return;
       const shells = group.state.shells.filter((item) => item.id !== id);
@@ -96,7 +96,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
       group.handles.delete(id);
       if (handle) release(handle);
     },
-    closeWorkspace,
+    closeProject,
     dispose() {
       const all = [...groups.values()];
       groups.clear();
@@ -104,7 +104,7 @@ export function createShellManager(spawn: NonNullable<PluginSessions["spawnTermi
       listeners.clear();
       for (const group of all) group.handles.forEach(release);
     },
-    read: ({ instance }: WorkspaceRef) => groups.get(instance)?.state ?? empty,
+    read: ({ instance }: ProjectRef) => groups.get(instance)?.state ?? empty,
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

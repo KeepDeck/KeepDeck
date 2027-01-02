@@ -284,8 +284,8 @@ export function createHistory(git: GitOperations, session: Session, pages: First
   }
 
   function sync() {
-    const { facts, teamId, snapshot, scope, loading, failure, switching, rechecking } = session.getSnapshot();
-    const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId);
+    const { facts, teamId, worktree, snapshot, scope, loading, failure, switching, rechecking } = session.getSnapshot();
+    const target = facts.place === "hidden" ? undefined : targetOf(facts, teamId, worktree);
     if (target && scope?.extent === "checkout" && checkouts.get(target) !== scope.checkoutId) {
       if (pages.get(key)?.target === target) pages.delete(key);
       if (position?.target === target) position = undefined;

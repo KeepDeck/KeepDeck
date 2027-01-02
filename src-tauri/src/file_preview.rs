@@ -1,6 +1,7 @@
-//! Trusted page adapter. The caller supplies no roots or filesystem grant.
+//! Trusted page adapter for preview requests and legacy project reads.
 use crate::window_frame::MAIN;
 use keepdeck_file_preview::{
+    domain::project_access::{ProjectAccess, ProjectAccessEntry},
     domain::{PreviewFailure, PreviewMode, PreviewOpen, PreviewRender, PreviewTarget},
     infrastructure::Previews,
 };
@@ -22,6 +23,30 @@ impl FilePreviews {
             },
         )))
     }
+}
+
+#[tauri::command(async)]
+pub fn project_access<R: Runtime>(
+    webview: Webview<R>,
+    lifecycle: State<'_, crate::lifecycle::Lifecycle>,
+    path: String,
+    document: bool,
+    projects: Vec<ProjectAccessEntry>,
+    original: Option<ProjectAccess>,
+) -> Result<ProjectAccess, PreviewFailure> {
+    main_page(&webview)?;
+    let states = lifecycle.requester().machine().state();
+    keepdeck_file_preview::infrastructure::project_access(
+        &projects,
+        original.as_ref(),
+        || {
+            if states.has_changed().is_err() {
+                return Default::default();
+            }
+            states.borrow().value.plugin_roots().clone()
+        },
+        |roots| crate::containment::project_roots(&path, roots, document),
+    )
 }
 
 fn main_page<R: Runtime>(webview: &Webview<R>) -> Result<(), PreviewFailure> {

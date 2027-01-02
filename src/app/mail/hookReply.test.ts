@@ -7,7 +7,7 @@ import { createHookReplies } from "./hookReply";
 import { createMailManager, type MailManager } from "./mailManager";
 import { maybeRecord } from "../../testing/values.test-support";
 
-const A: MailSender = { paneId: "pane-1", workspaceId: "ws-1", label: "Agent 1", role: "lead", team: { id: "team-1" } };
+const A: MailSender = { paneId: "pane-1", projectId: "ws-1", label: "Agent 1", role: "lead", team: { id: "team-1" } };
 const WORKING: PaneActivity = { state: "working", since: 1 };
 
 /**

@@ -6,7 +6,7 @@ import { useLimitsPeaks } from "../../app/useLimitsPeaks";
 import type { UsageReply } from "../../ipc/generated/usage/UsageReply";
 import { cursorStop, inChord } from "../../presentation/stats/cursorStep";
 import { peaksView, squareStep, weeklyView, type BarsView, type SquareView, type WeeklyView, type WeekShown } from "../../presentation/stats/weeklyView";
-import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import type { DeckProject } from "../../presentation/stats/projectNames";
 import { NextBadges } from "./NextBadges";
 
 /** Where the keyboard lands on the way back from a day. */
@@ -29,7 +29,7 @@ export function Weekly({
   onLanded,
 }: {
   reply: UsageReply;
-  deck: readonly DeckWorkspace[];
+  deck: readonly DeckProject[];
   /** Another week, by its Monday's day ordinal; null follows the current
    * one. */
   onSelectWeek(week: number | null): void;

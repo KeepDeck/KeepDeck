@@ -9,7 +9,7 @@ use super::start::StartProjection;
 use super::{capture, Forgotten, Kind, Op, State, TearPhase};
 use crate::domain::command::{Cmd, Owner};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::ids::{CommandId, OpId, PaneId, TeamId, ProjectId};
 use crate::domain::model::{Refusal, Teardown};
 use crate::domain::world::TeamAt;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ use ts_rs::TS;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
-pub enum WorkspacePhase {
+pub enum ProjectPhase {
     Live,
     Closing,
     Archiving,
@@ -43,15 +43,13 @@ pub enum TeamPhase {
 }
 
 impl TeamPhase {
-    /// Where a team stands by its folder alone, no Close counted: still
-    /// being made, failed to be, or standing. Unplaced reads as standing,
-    /// though no door meets it: boot keeps the barrier up until it has said
-    /// what became of every such team.
+    /// Where a team stands by its folder alone, before journal holds.
     pub fn of_folder(at: &TeamAt) -> TeamPhase {
         match at {
             TeamAt::Creating { .. } => TeamPhase::Creating,
             TeamAt::Failed { .. } => TeamPhase::Failed,
-            TeamAt::Attached { .. } | TeamAt::Unplaced => TeamPhase::Live,
+            TeamAt::Attached { .. } => TeamPhase::Live,
+            TeamAt::Unplaced { .. } => TeamPhase::Owed,
         }
     }
 }
@@ -80,6 +78,18 @@ pub struct TeamGates {
     pub retry: Option<Refusal>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct CloseFailure {
+    pub project: ProjectId,
+    pub name: Option<String>,
+    pub op: OpId,
+    pub attempt: u32,
+    pub can_resolve: bool,
+    pub failures: Vec<crate::domain::journal::CloseGitFailure>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -90,9 +100,19 @@ pub struct Snapshot {
     pub page: u64,
     /// The barrier is down.
     pub open: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub migration: Option<super::migration::DeckMigration>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub missing_bindings: Option<Vec<super::migration::MissingBinding>>,
+    /// These operations outlive the project rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub close_failures: Option<Vec<CloseFailure>>,
     pub sessions_down: bool,
     pub forgotten: Forgotten,
-    pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
+    pub projects: BTreeMap<ProjectId, ProjectPhase>,
     pub teams: BTreeMap<TeamId, TeamPhase>,
     pub gates: BTreeMap<TeamId, TeamGates>,
     pub panes: BTreeMap<PaneId, PanePhase>,
@@ -170,12 +190,12 @@ struct ScopedOp<'a> {
 }
 
 // Index the first closing operation in the same order as the live scan.
-// A workspace close and a team close can both cover the same team.
+// A project close and a team close can both cover the same team.
 #[derive(Default)]
 struct Batch<'a> {
     rows: Vec<ScopedOp<'a>>,
-    folders: BTreeSet<Dir>,
-    workspace: BTreeMap<WorkspaceId, usize>,
+    leaving: BTreeSet<Dir>,
+    project: BTreeMap<ProjectId, usize>,
     team: BTreeMap<TeamId, usize>,
 }
 
@@ -185,14 +205,14 @@ struct Batch<'a> {
 pub(super) struct Reading<'a> {
     pub state: &'a State,
     scopes: Option<Box<Batch<'a>>>,
-    workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
+    projects: BTreeMap<ProjectId, ProjectPhase>,
     teams: BTreeMap<TeamId, TeamPhase>,
     panes: BTreeMap<PaneId, PanePhase>,
 }
 
 impl<'a> Reading<'a> {
     pub fn live(state: &'a State) -> Self {
-        Self { state, scopes: None, workspaces: BTreeMap::new(), teams: BTreeMap::new(), panes: BTreeMap::new() }
+        Self { state, scopes: None, projects: BTreeMap::new(), teams: BTreeMap::new(), panes: BTreeMap::new() }
     }
 
     pub fn batch(state: &'a State) -> Self {
@@ -204,14 +224,14 @@ impl<'a> Reading<'a> {
             let scope = op.scope();
             let index = batch.rows.len();
             if op.closing() {
-                if let Some(workspace) = &scope.workspace {
-                    batch.workspace.entry(workspace.clone()).or_insert(index);
+                if let Some(project) = &scope.project {
+                    batch.project.entry(project.clone()).or_insert(index);
                 }
                 for team in &scope.teams {
                     batch.team.entry(team.clone()).or_insert(index);
                 }
             }
-            batch.folders.extend(scope.folders.iter().cloned());
+            batch.leaving.extend(scope.leaving.iter().cloned());
             batch.rows.push(ScopedOp { id, op, scope });
         }
         Self { scopes: Some(batch), ..Self::live(state) }
@@ -224,71 +244,72 @@ impl<'a> Reading<'a> {
         }
     }
 
-    pub fn closing(&self, workspace: &WorkspaceId, team: Option<&TeamId>) -> Option<&Op> {
+    pub fn closing(&self, project: &ProjectId, team: Option<&TeamId>) -> Option<&Op> {
         match &self.scopes {
             Some(batch) => {
-                let whole = batch.workspace.get(workspace);
+                let whole = batch.project.get(project);
                 let one = team.and_then(|id| batch.team.get(id));
                 let first = whole.into_iter().chain(one).min()?;
                 Some(batch.rows[*first].op)
             }
             None => self.state.ops.values().filter(|op| op.closing()).find(|op| {
                 let scope = op.scope();
-                scope.workspace.as_ref() == Some(workspace) || team.is_some_and(|id| scope.teams.contains(id))
+                scope.project.as_ref() == Some(project) || team.is_some_and(|id| scope.teams.contains(id))
             }),
         }
     }
 
     pub fn folder_leaving(&self, dir: &Dir) -> bool {
         match &self.scopes {
-            Some(batch) => batch.folders.contains(dir),
-            None => self.state.ops.values().any(|op| op.scope().folders.contains(dir)),
+            Some(batch) => batch.leaving.contains(dir),
+            None => self.state.ops.values().any(|op| op.scope().leaving.contains(dir)),
         }
     }
 
-    /// Where a workspace stands. The snapshot shows it, and every door that
+    /// Where a project stands. The snapshot shows it, and every door that
     /// makes, lands or launches something reads it: one reading, so what the
     /// page is shown and what it is told cannot disagree.
-    pub(super) fn workspace_phase(&self, id: &WorkspaceId) -> Option<WorkspacePhase> {
-        if let Some(phase) = self.workspaces.get(id) {
+    pub(super) fn project_phase(&self, id: &ProjectId) -> Option<ProjectPhase> {
+        if let Some(phase) = self.projects.get(id) {
             return Some(*phase);
         }
         let state = self.state;
-        let ws = state.world.workspaces.get(id)?;
-        Some(if self.workspace_leaving(id) {
-            WorkspacePhase::Closing
+        let project_record = state.world.projects.get(id)?;
+        Some(if self.project_leaving(id) {
+            ProjectPhase::Closing
         } else if capture::archiving(state, id) {
-            WorkspacePhase::Archiving
-        } else if state.ops.values().any(|op| &op.workspace == id && matches!(op.kind, Kind::Restore)) {
-            WorkspacePhase::Restoring
-        } else if ws.archived {
-            WorkspacePhase::Archived
+            ProjectPhase::Archiving
+        } else if state.ops.values().any(|op| &op.project == id && matches!(op.kind, Kind::Restore)) {
+            ProjectPhase::Restoring
+        } else if project_record.archived {
+            ProjectPhase::Archived
         } else {
-            WorkspacePhase::Live
+            ProjectPhase::Live
         })
     }
 
-    /// Where a team stands: what a Close of it, or of its workspace, is doing;
+    /// Where a team stands: what a Close of it, or of its project, is doing;
     /// forgotten — a fork's team being taken back — it is leaving; else where
-    /// its folder is. Read as [`Self::workspace_phase`] is.
+    /// its folder is. Read as [`Self::project_phase`] is.
     pub(super) fn team_phase(&self, id: &TeamId) -> Option<TeamPhase> {
         if let Some(phase) = self.teams.get(id) {
             return Some(*phase);
         }
         let state = self.state;
         let team = state.world.teams.get(id)?;
-        let closing = self.closing(&team.workspace, Some(id));
+        let closing = self.closing(&team.project, Some(id));
         Some(match closing.and_then(|op| op.teardown().map(|t| (op.owed, t.phase))) {
             Some((true, _)) => TeamPhase::Owed,
             Some((false, TearPhase::Reading | TearPhase::Cleaning)) => TeamPhase::TearingDown,
             Some(_) => TeamPhase::Leaving,
             None if state.forgotten.teams.contains(id) => TeamPhase::Leaving,
+            None if state.ops.values().any(|op| super::create::team_made_by(op).is_some_and(|create| &create.team == id && (op.owed || create.uncertain()))) => TeamPhase::Owed,
             None => TeamPhase::of_folder(&team.at),
         })
     }
 
     /// Where a pane stands: forgotten, it is leaving; else what a teardown is
-    /// doing to it, or its rest. Read as [`Self::workspace_phase`] is.
+    /// doing to it, or its rest. Read as [`Self::project_phase`] is.
     pub(super) fn pane_phase(&self, id: &PaneId) -> Option<PanePhase> {
         if let Some(phase) = self.panes.get(id) {
             return Some(*phase);
@@ -345,7 +366,7 @@ pub fn due_commands(state: &State) -> impl Iterator<Item = (CommandId, &Cmd)> {
 
 pub fn snapshot(state: &State) -> Snapshot {
     let mut read = Reading::batch(state);
-    read.workspaces = state.world.workspaces.keys().filter_map(|id| Some((id.clone(), read.workspace_phase(id)?))).collect();
+    read.projects = state.world.projects.keys().filter_map(|id| Some((id.clone(), read.project_phase(id)?))).collect();
     read.teams = state.world.teams.keys().filter_map(|id| Some((id.clone(), read.team_phase(id)?))).collect();
     read.panes = state.world.panes.keys().filter_map(|&id| Some((id, read.pane_phase(&id)?))).collect();
     let mut gates = BTreeMap::new();
@@ -355,21 +376,25 @@ pub fn snapshot(state: &State) -> Snapshot {
         gates.insert(
             id.clone(),
             TeamGates {
-                add_member: gate(capture::landing_blocked(&read, &team.workspace, id)),
-                close: gate(capture::disband_blocked_in(&read, &team.workspace, id)),
-                retry: gate(capture::retry_blocked(&read, &team.workspace, id)),
+                add_member: gate(capture::landing_blocked(&read, &team.project, id)),
+                close: gate(capture::disband_blocked_in(&read, &team.project, id)),
+                retry: gate(capture::retry_blocked(&read, &team.project, id)),
             },
         );
     }
     let starts = super::start::projection(&read);
-    let Reading { workspaces, teams, panes, .. } = read;
+    let Reading { projects, teams, panes, .. } = read;
     let commands = due_commands(state).map(|(id, cmd)| Due { id, owner: cmd.owner(), cmd: cmd.clone() }).collect();
+    let failures: Vec<_> = state.ops.iter().filter_map(|(&id, op)| super::teardown::close_failure(state, id, op)).collect();
     Snapshot {
         page: state.page,
+        close_failures: (!failures.is_empty()).then_some(failures),
         open: state.open(),
+        migration: state.migration.as_ref().map(|pending| pending.plan.clone()),
+        missing_bindings: (state.open() && !state.usage.missing_bindings.is_empty()).then(|| state.usage.missing_bindings.clone()),
         sessions_down: state.sessions_down,
         forgotten: state.forgotten.clone(),
-        workspaces,
+        projects,
         teams,
         gates,
         panes,

@@ -1,5 +1,5 @@
 /**
- * The registry's two reads — what a workspace has published, and one
+ * The registry's two reads — what a project has published, and one
  * artifact's history — as a PORT the surface is handed, never a transport it
  * chooses for itself.
  *
@@ -25,11 +25,11 @@ import type { ArtifactVersionRow } from "../../domain/artifacts/model";
 export type { ArtifactMetaRow, ArtifactVersionRow };
 
 export interface ArtifactsRegistryReadPort {
-  /** Every artifact the workspace holds, newest first as the store sorts. */
-  list(args: { workspaceId: string }): Promise<readonly ArtifactMetaRow[]>;
+  /** Every artifact the project holds, newest first as the store sorts. */
+  list(args: { projectId: string }): Promise<readonly ArtifactMetaRow[]>;
   /** One artifact's versions, oldest first as the store keeps them. */
   versions(args: {
-    workspaceId: string;
+    projectId: string;
     slug: string;
   }): Promise<readonly ArtifactVersionRow[]>;
 }

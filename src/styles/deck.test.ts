@@ -190,10 +190,10 @@ describe("the bar's height", () => {
 });
 
 describe("the breadcrumb", () => {
-  it("draws the workspace's name in one box, link or not, so a team opening moves nothing", () => {
+  it("draws the project's name in one box, link or not, so a team opening moves nothing", () => {
     // The name is a span at the cards and a button inside a team; a button
     // with padding the span lacked shifted every crumb after it.
-    const base = ruleBody(deck, ".deck__ws-name");
+    const base = ruleBody(deck, ".deck__project-crumb-name");
     expect(base).toMatchObject({
       "box-sizing": "border-box",
       display: "inline-block",
@@ -204,14 +204,14 @@ describe("the breadcrumb", () => {
       "line-height": "18px",
     });
     expect(base.height).toBeUndefined();
-    const up = ruleBody(deck, "button.deck__ws-name--up");
+    const up = ruleBody(deck, "button.deck__project-crumb-name--up");
     for (const prop of ["padding", "margin", "border", "line-height", "font-size", "height"]) {
       expect(up[prop], prop).toBeUndefined();
     }
   });
 });
 
-describe("the workspace strip's open column", () => {
+describe("the project strip's open column", () => {
   const strip = readStyles("strip.css");
 
   it("keeps one numeric layer open and shut, so closing animates", () => {
@@ -282,7 +282,7 @@ describe("the workspace strip's open column", () => {
     expect(readStyles("base.css")).toMatch(/prefers-reduced-motion: reduce\)\s*\{[^}]*\.kd-chevron[^}]*transition: none/);
   });
 
-  it("leaves a workspace's group unpositioned, so the reorder measures through the list", () => {
+  it("leaves a project's group unpositioned, so the reorder measures through the list", () => {
     // collectMarkRects reads each group's offsetTop, which counts from its
     // offsetParent. A positioned group would silently become that parent
     // for its children — and a positioned wrapper ANYWHERE between the list

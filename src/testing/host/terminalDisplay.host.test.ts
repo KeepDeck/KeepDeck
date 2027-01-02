@@ -52,7 +52,7 @@ describe("the window's terminal display, through the core's doors", () => {
 
   it("places a layout, shows its view's program, and lets the view go at the release, the page told last", async () => {
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     const facts = await claimTerminals();
     const launch = await d.leaseLaunch();
     // It goes on writing after its release: none of it is shown.

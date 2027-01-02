@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { seatOnRoot } from "../../domain/deck/teams/testSupport";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { handleMcpLine, toolNameOf } from "../../domain/mcp";
 import type { McpRequest, ReviewSeat } from "../../ipc/mcpBridge";
 import { createCommandRegistry } from "../commands/registry";
@@ -10,15 +10,15 @@ import { createMcpRequestPump } from "./pump";
 import { reviewSeats } from "./reviewSeats";
 
 it("admits a native Git request only for a live assignment and returns no page result", async () => {
-  const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "test", cwd: "/repo", worktreeBaseDir: null,
+  const project = seatOnRoot({
+    id: "ws", instance: createProjectInstance(), name: "test", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "cli" }],
   });
-  const pane = workspace.panes[0];
+  const pane = project.panes[0];
   pane.team.assignmentUuid = "11111111-1111-4111-8111-111111111111";
   let token: symbol | undefined = Symbol();
   const access: BuiltinAccess = {
-    workspaces: () => [workspace], liveSession: () => 11, reachOf: () => ({ kind: "running" }),
+    projects: () => [project], liveSession: () => 11, reachOf: () => ({ kind: "running" }),
     shared: () => true, activation: id => id === "keepdeck.git" ? token : undefined,
   };
   const publish = vi.fn(async () => {});
@@ -26,7 +26,7 @@ it("admits a native Git request only for a live assignment and returns no page r
   seats.refresh();
   const registry = createCommandRegistry();
   const bind = (caller: McpRequest | Parameters<typeof bindCommands>[1]) => bindCommands(
-    registry, caller, { id: "p", workspaceId: "ws", label: "P" }, { ...access, epoch: seats.epoch },
+    registry, caller, { id: "p", projectId: "ws", label: "P" }, { ...access, epoch: seats.epoch },
   );
   const caller = { pane: "p", session: 11, viaService: true };
   expect(bind({ ...caller, session: null }).list()).toEqual([]);
@@ -81,16 +81,16 @@ it("admits a native Git request only for a live assignment and returns no page r
 });
 
 function placement() {
-  const workspace = seatOnRoot({
-    id: "ws", instance: createWorkspaceInstance(), name: "test", cwd: "/repo", worktreeBaseDir: null,
+  const project = seatOnRoot({
+    id: "ws", instance: createProjectInstance(), name: "test", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
     panes: [{ id: "p", agentType: "cli" }],
   });
   const activation = Symbol();
-  const pane = workspace.panes[0];
+  const pane = project.panes[0];
   pane.team.assignmentUuid = "11111111-1111-4111-8111-111111111111";
   let live: number | null = null;
   const access: BuiltinAccess = {
-    workspaces: () => [workspace], liveSession: () => live, reachOf: () => ({ kind: "running" }),
+    projects: () => [project], liveSession: () => live, reachOf: () => ({ kind: "running" }),
     shared: () => true, activation: () => activation,
   };
   const publish = vi.fn(async (_page: number, _sequence: number, _seats: ReviewSeat[]) => {});

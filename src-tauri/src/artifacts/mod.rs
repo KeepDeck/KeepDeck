@@ -1,4 +1,4 @@
-//! Fleet artifacts: workspace-scoped persistence + the localhost display
+//! Fleet artifacts: project-scoped persistence + the localhost display
 //! server. The store owns the disk FORMAT and performs every publish and
 //! delete; the slug grammar, minting and collisions live there alone,
 //! with their tests.
@@ -74,10 +74,10 @@ impl ArtifactsState {
         self.root.lock().expect("artifacts root poisoned").is_some()
     }
 
-    /// A closed workspace's whole store goes — the feature on or off.
-    pub(crate) fn drop_workspace(&self, ws_id: &str) -> Result<(), String> {
+    /// A closed project's whole store goes — the feature on or off.
+    pub(crate) fn drop_project(&self, project_id: &str) -> Result<(), String> {
         let root = store_root().ok_or_else(|| format!("{:?}", ArtifactsEnabling::NoRoot))?;
-        self.store.drop_workspace(ws_id, &root).map_err(|e| e.detail)
+        self.store.drop_project(project_id, &root).map_err(|e| e.detail)
     }
 }
 
@@ -219,7 +219,7 @@ pub fn artifacts_disable(state: State<ArtifactsState>) {
 
 // ---- the artifact_* commands over the store ----
 //
-// The WORKSPACE is host fact, resolved TS-side from the command source
+// The PROJECT is host fact, resolved TS-side from the command source
 // and passed in the payload — never an agent-supplied argument (the §6
 // verdict); so are the writer's team and pane, which the store's commit
 // gate asks about. Who published is not recorded at all: a pane's label is
@@ -262,14 +262,14 @@ pub struct PublishResult {
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WorkspacePayload {
-    workspace_id: String,
+pub struct ProjectPayload {
+    project_id: String,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReadPayload {
-    workspace_id: String,
+    project_id: String,
     slug: String,
     version: Option<u64>,
 }
@@ -324,7 +324,7 @@ pub fn artifact_publish(
         .store
         .publish(payload.source.clone(), request, unix_time_ms())
         .map_err(|e| e.code)?;
-    let workspace_id = payload.source.workspace.as_str();
+    let project_id = payload.source.project.as_str();
     // The display tail — everything here runs AFTER the store's data
     // mutex released (publish returned): compose URLs (null when the
     // server is down, honestly — a publish never fails on that), then
@@ -341,7 +341,7 @@ pub fn artifact_publish(
     let url_and_index = {
         let server = state.server.lock().expect("artifacts server poisoned");
         server.as_ref().map(|live| {
-            let (url, index) = live.compose_urls(workspace_id, &out.slug, &out.token);
+            let (url, index) = live.compose_urls(project_id, &out.slug, &out.token);
             (url, index, live.shared_arc())
         })
     };
@@ -349,7 +349,7 @@ pub fn artifact_publish(
     let (url, index_url) = match url_and_index {
         Some((url, index, shared)) => {
             if live {
-                server::broadcast_version_on(&shared, workspace_id, &out.slug, out.version);
+                server::broadcast_version_on(&shared, project_id, &out.slug, out.version);
             }
             if live && out.is_new && payload.auto_open {
                 open_browser(&url);
@@ -385,7 +385,7 @@ pub struct VersionRow {
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactPayload {
-    workspace_id: String,
+    project_id: String,
     slug: String,
 }
 
@@ -396,7 +396,7 @@ pub fn artifact_versions(
 ) -> Result<Vec<VersionRow>, String> {
     let versions = state
         .store
-        .versions(&payload.workspace_id, &payload.slug)
+        .versions(&payload.project_id, &payload.slug)
         .map_err(|e| e.detail)?;
     Ok(versions
         .into_iter()
@@ -412,9 +412,9 @@ pub fn artifact_versions(
 #[tauri::command(async)]
 pub fn artifact_list(
     state: State<ArtifactsState>,
-    payload: WorkspacePayload,
+    payload: ProjectPayload,
 ) -> Result<Vec<ArtifactMeta>, String> {
-    state.store.list(&payload.workspace_id).map_err(|e| e.detail)
+    state.store.list(&payload.project_id).map_err(|e| e.detail)
 }
 
 /// The read result, typed on the wire like every other artifact result
@@ -453,7 +453,7 @@ pub fn artifact_read(
     use store::ReadResult;
     let result = state
         .store
-        .read(&payload.workspace_id, &payload.slug, payload.version)
+        .read(&payload.project_id, &payload.slug, payload.version)
         .map_err(|e| e.code)?;
     Ok(match result {
         ReadResult::Inline {
@@ -497,7 +497,7 @@ pub fn artifact_delete(
     if out.deleted {
         let server = state.server.lock().expect("artifacts server poisoned");
         if let Some(live) = server.as_ref() {
-            live.broadcast_bye(&payload.source.workspace, &payload.slug, "artifact deleted");
+            live.broadcast_bye(&payload.source.project, &payload.slug, "artifact deleted");
         }
     }
     Ok(out)
@@ -509,7 +509,7 @@ pub fn artifact_delete(
 #[tauri::command(async)]
 pub fn artifact_resolve_urls(
     state: State<ArtifactsState>,
-    payload: WorkspacePayload,
+    payload: ProjectPayload,
     slug: String,
 ) -> Result<ResolveUrlsResult, String> {
     let shared = {
@@ -518,11 +518,11 @@ pub fn artifact_resolve_urls(
     };
     match shared {
         Some(shared) => {
-            let artifact = store::manifest_for(&shared.root, &payload.workspace_id, &slug)
+            let artifact = store::manifest_for(&shared.root, &payload.project_id, &slug)
                 .ok()
                 .flatten()
                 .map(|m| server::artifact_url_for(&shared, &m.token, &slug));
-            let index_url = server::index_url_for(&shared, &payload.workspace_id);
+            let index_url = server::index_url_for(&shared, &payload.project_id);
             Ok(ResolveUrlsResult { url: artifact, index_url })
         }
         None => Err("display server off".into()),

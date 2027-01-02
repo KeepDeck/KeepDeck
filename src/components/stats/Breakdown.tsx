@@ -14,7 +14,7 @@ import {
   type ChoicesView,
 } from "../../presentation/stats/breakdownView";
 import { menuOf, openedOf, tableOf, totalsOf } from "../../presentation/stats/usageQuestions";
-import type { DeckWorkspace } from "../../presentation/stats/workspaceNames";
+import type { DeckProject } from "../../presentation/stats/projectNames";
 import { useWallClock } from "../../ui/useWallClock";
 
 /** The Breakdown tab body: one table over any grouping. What it shows is
@@ -35,9 +35,9 @@ export function Breakdown({
   /** What the core answered last. */
   reply: UsageReply;
   /** What the reader picked, and picking anew. */
-  view: Pick<StatsView, "workspace" | "dimension" | "order" | "selectDimension" | "selectOrder" | "selectOpened">;
-  /** The deck's workspaces, for their names now. */
-  deck: readonly DeckWorkspace[];
+  view: Pick<StatsView, "project" | "dimension" | "order" | "selectDimension" | "selectOrder" | "selectOpened">;
+  /** The deck's projects, for their names now. */
+  deck: readonly DeckProject[];
   /** The agents, for what each puts in front of its terminal titles. */
   agents: readonly TitleAgent[];
   /** The dialog's series colours (presentation/usagePalette.ts). */
@@ -46,7 +46,7 @@ export function Breakdown({
   sessions: StatsSessions;
 }) {
   const { dimension, order, selectOpened } = picked;
-  const workspace = picked.workspace?.identity ?? null;
+  const project = picked.project?.identity ?? null;
   // Ages go on by this clock while the answer stands.
   const now = useWallClock();
   // Keyed on the answers one by one: a reply that changes none of them keeps
@@ -55,9 +55,9 @@ export function Breakdown({
   const view = useMemo(
     () =>
       totals && table && menu
-        ? breakdownView({ totals, table, opened, menu }, { dimension, order, workspace, deck, agents, colors, now })
+        ? breakdownView({ totals, table, opened, menu }, { dimension, order, project, deck, agents, colors, now })
         : null,
-    [totals, table, opened, menu, dimension, order, workspace, deck, agents, colors, now],
+    [totals, table, opened, menu, dimension, order, project, deck, agents, colors, now],
   );
   const { held, reveal } = sessions;
   const row = useCallback(

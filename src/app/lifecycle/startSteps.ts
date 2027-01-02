@@ -50,7 +50,7 @@ export interface StartStepPorts {
    * its attempt `run`: fresh, on the model of `choice` when one is asked
    * for, or resuming `resume` — installed only while it `stands`. */
   build(args: {
-    workspace: string;
+    project: string;
     pane: string;
     run: RunId;
     cwd: string;
@@ -67,7 +67,7 @@ export interface StartStepPorts {
    * before has no screen for good. */
   claimed(): Promise<void>;
   /** The first size of the pane's tile as the facts stand now. */
-  measure(workspace: string, pane: string): Promise<TileAnswer>;
+  measure(project: string, pane: string): Promise<TileAnswer>;
   /** Whether the pane's slot holds no process. */
   slotFree(pane: string): boolean;
   /** Open the pane's process with its plan, in `cwd`, at `cols`×`rows`,
@@ -76,7 +76,7 @@ export interface StartStepPorts {
    * messages, as it was opened; none when there was nothing to open. `choice`
    * is the model this open asks for, never the plan's word of it. */
   launch(args: {
-    workspace: string;
+    project: string;
     pane: string;
     cwd: string;
     cols: number;
@@ -130,7 +130,7 @@ function choiceOf(mode: PlanMode): ModelChoice | null {
 export function createStartSteps(ports: StartStepPorts): StartSteps {
   /** Each launch handed over, by pane, until its end is reported: what it
    * is reported under. */
-  const launches = new Map<string, { workspace: string; run: RunId; open: CommandId; postbackMark: number; ended?: ExitReport }>();
+  const launches = new Map<string, { project: string; run: RunId; open: CommandId; postbackMark: number; ended?: ExitReport }>();
 
   /** The step goes on: its command is the machine's, its target the pane's
    * — and, for a step of a size, the pane's size still measured from the
@@ -156,7 +156,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A fork's plan is the fork step's, built before this pane's start.
     if (mode.kind === "fork") return ownerRefused({ kind: "notAsked" });
     const resume = mode.kind === "resume" ? { source: mode.source, origin: mode.origin, retry: mode.retry } : null;
-    const built = await ports.build({ workspace: target.workspace, pane: target.pane, run: target.run, cwd, resume, choice: choiceOf(mode), plan: id, stands: () => held(id, target) === null });
+    const built = await ports.build({ project: target.project, pane: target.pane, run: target.run, cwd, resume, choice: choiceOf(mode), plan: id, stands: () => held(id, target) === null });
     const stale = held(id, target);
     if (stale) return stale;
     if (built === "superseded") return start({ kind: "stale", seq: ports.facts.seq() });
@@ -176,7 +176,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
         : start({ kind: "stale", seq: ports.facts.seq() }));
     let answer: TileAnswer;
     try {
-      answer = await ports.measure(target.workspace, target.pane);
+      answer = await ports.measure(target.project, target.pane);
     } catch {
       return measured({ kind: "fault", code: "ask", epoch });
     }
@@ -219,14 +219,14 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
     // A remote pane's permit names no folder; it runs where its plan was
     // built for.
     const cwd = cmd.dir ?? plan.cwd;
-    const launched = ports.launch({ workspace: target.workspace, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin, choice: choiceOf(cmd.mode) });
+    const launched = ports.launch({ project: target.project, pane, cwd, cols: cmd.cols, rows: cmd.rows, permit: cmd.permit, owner: cmd.owner, open: id, afterTerminal: cmd.afterTerminal, origin, choice: choiceOf(cmd.mode) });
     if (!launched) return stale;
     // A launch whose slot no longer holds it has ended: told or not, no
     // end of it is reported any more.
     for (const [other, launch] of launches) {
       if (!sameCommand(ports.opened(other), launch.open)) launches.delete(other);
     }
-    launches.set(pane, { workspace: target.workspace, run: target.run, open: id, postbackMark: launched.postbackMark });
+    launches.set(pane, { project: target.project, run: target.run, open: id, postbackMark: launched.postbackMark });
     return start({ kind: "handedOff", open: id });
   }
 
@@ -270,7 +270,7 @@ export function createStartSteps(ports: StartStepPorts): StartSteps {
       }
       // Read once, as it ended: told again, the same report, whatever was
       // said or counted since.
-      launch.ended ??= { workspace: launch.workspace, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
+      launch.ended ??= { project: launch.project, pane, run: launch.run, open: launch.open, code, postbackMark: launch.postbackMark, postbacks: ports.postbacks(pane) };
       return launch.ended;
     },
   };

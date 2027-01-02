@@ -222,17 +222,17 @@ enum Taken {
 
 impl Registry {
     /// Keep the original target even if the registry has to try another life.
-    pub async fn intend(&self, ws: &str, intent: Intent) -> Asked {
+    pub async fn intend(&self, project: &str, intent: Intent) -> Asked {
         let make = |ask| intent.clone().asked(ask);
-        Asked::from(self.ask(ws, make).await)
+        Asked::from(self.ask(project, make).await)
     }
 
-    /// What `actor` reads on the board of `ws`,
+    /// What `actor` reads on the board of `project`,
     /// its team's roles now being `roster`: the board as it holds it, taken and not yet saved included.
-    pub async fn agent_read(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
+    pub async fn agent_read(&self, project: &str, closing: bool, actor: &Actor, roster: &[String], ask: &AgentRead) -> Result<Answered<AgentAnswer>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let read = self
-            .read_for(ws, closing, Some(team), |reading| {
+            .read_for(project, closing, Some(team), |reading| {
                 let board = &reading.held.data;
                 let confirmed = &reading.held.confirmed;
                 let answer = match ask {
@@ -264,20 +264,20 @@ impl Registry {
     /// whole board and sees what was saved: it is asked for more than is
     /// kept, and again for more while too few of the hits passed the
     /// filters and the store had more to give.
-    pub async fn search_tasks(&self, ws: &str, closing: bool, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
+    pub async fn search_tasks(&self, project: &str, closing: bool, actor: &Actor, roster: &[String], search: &TaskSearch) -> Result<Answered<Vec<Hit>>, NotRead> {
         let team = team_of(actor, None).map_err(|refusal| NotRead::Read(refusal.into()))?;
         let TaskSearch { query, filters, limit } = search;
         let limit = *limit;
         let mut asked = limit.saturating_mul(OVERFETCH);
         loop {
-            let board = self.read_for(ws, closing, Some(team), |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+            let board = self.read_for(project, closing, Some(team), |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
             // A board the store holds no row of has nothing saved to find.
             let found = match board {
                 Some(board) => self.store_search(query, board, asked).await?,
                 None => Vec::new(),
             };
             let read = self
-                .read_for(ws, closing, Some(team), |reading| {
+                .read_for(project, closing, Some(team), |reading| {
                     read::hits(&reading.held.data, actor, roster, team, filters, &found, limit).map(|hits| Answered::of(&reading, hits))
                 })
                 .await;
@@ -297,24 +297,24 @@ impl Registry {
         Ok(hits.into_iter().map(|hit| Found { uid: hit.uid, comment: hit.comment, snippet: hit.snippet }).collect())
     }
 
-    /// The person's search of the whole board of `ws`: every team's tasks,
+    /// The person's search of the whole board of `project`: every team's tasks,
     /// the closed ones too, out of the best `documents` the store has for
     /// `query`.
-    pub async fn person_search(&self, ws: &str, query: &str, documents: usize) -> Result<Answered<Matches>, NotRead> {
-        let board = self.read(ws, false, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
+    pub async fn person_search(&self, project: &str, query: &str, documents: usize) -> Result<Answered<Matches>, NotRead> {
+        let board = self.read(project, false, |reading| reading.held.confirmed.id.clone()).await.map_err(NotRead::Board)?;
         let mut found = match board {
             Some(board) => self.store_search_marked(query, board, documents.saturating_add(1)).await?,
             None => Vec::new(),
         };
         let more = found.len() > documents;
         found.truncate(documents);
-        self.read(ws, false, |reading| Answered::of(&reading, Matches { hits: matches(&reading.held.data, query, &found), more, next: None })).await.map_err(NotRead::Board)
+        self.read(project, false, |reading| Answered::of(&reading, Matches { hits: matches(&reading.held.data, query, &found), more, next: None })).await.map_err(NotRead::Board)
     }
 
     /// Take only references under the board's lock. The search reads their
     /// texts off the runtime threads and answers at that snapshot's version.
-    pub async fn palette_search(&self, ws: &str, query: String, teams: BTreeMap<String, String>, range: PaletteRange) -> Result<Answered<Matches>, NotRead> {
-        let snapshot = self.read(ws, false, |reading| Answered::of(&reading, reading.held.data.clone())).await.map_err(NotRead::Board)?;
+    pub async fn palette_search(&self, project: &str, query: String, teams: BTreeMap<String, String>, range: PaletteRange) -> Result<Answered<Matches>, NotRead> {
+        let snapshot = self.read(project, false, |reading| Answered::of(&reading, reading.held.data.clone())).await.map_err(NotRead::Board)?;
         let Answered { life, version, rev, answer: board } = snapshot;
         let answer = blocking(move || palette_matches(&board, &query, &teams, &range)).await;
         Ok(Answered { life, version, rev, answer })
@@ -336,11 +336,11 @@ impl Registry {
     }
 
     /// What the page reads of the task `id` a person has open on the board
-    /// of `ws`. Its mentions are looked for with the board let go: it holds
+    /// of `project`. Its mentions are looked for with the board let go: it holds
     /// no change up for the time all its texts take.
-    pub async fn page_read(&self, ws: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
+    pub async fn page_read(&self, project: &str, id: &str, ask: PageRead) -> Result<Answered<PageAnswer>, NotRead> {
         let read = self
-            .read(ws, false, |reading| {
+            .read(project, false, |reading| {
                 let board = &reading.held.data;
                 let task = read::visible(board, id)?;
                 let taken = match ask {
@@ -363,8 +363,8 @@ impl Registry {
 
     /// The keys a task the person makes now under `epic` or none,
     /// could wait on.
-    pub async fn new_blockers(&self, ws: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
-        self.read(ws, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, epic))).await.map_err(NotRead::Board)
+    pub async fn new_blockers(&self, project: &str, epic: Option<&str>) -> Result<Answered<Vec<String>>, NotRead> {
+        self.read(project, false, |reading| Answered::of(&reading, read::new_task_candidates(&reading.held.data, epic))).await.map_err(NotRead::Board)
     }
 }
 
@@ -383,7 +383,7 @@ mod tests {
         assert!(retrying(asked(None)), "saved");
         assert!(retrying(asked(Some(NotSaved::Unknown))), "a lost outcome is sent again");
         assert!(retrying(asked(Some(NotSaved::Busy))));
-        assert!(!retrying(asked(Some(NotSaved::Forgotten))), "nothing more is written for a forgotten workspace");
+        assert!(!retrying(asked(Some(NotSaved::Forgotten))), "nothing more is written for a forgotten project");
         assert!(!retrying(asked(Some(NotSaved::Invalid { detail: "bad".into() }))), "a broken invariant is not tried again");
     }
 }

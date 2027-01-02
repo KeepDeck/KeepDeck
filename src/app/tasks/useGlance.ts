@@ -15,21 +15,21 @@ export interface GlanceSource {
   read(id: string): Promise<TaskDetails | null>;
 }
 
-/** The glances from the card of a task of `teamId`, or from the list for undefined, on the board of `ws`. */
-export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; warn(message: string): void }, ws: string | null, board: HeldBoard | null, teamId: string | null | undefined, teams: GlanceFrom["teams"], now: number): GlanceSource {
+/** The glances from the card of a task of `teamId`, or from the list for undefined, on the board of `project`. */
+export function useGlances({ doors, warn }: { doors: Pick<BoardDoors, "task">; warn(message: string): void }, project: string | null, board: HeldBoard | null, teamId: string | null | undefined, teams: GlanceFrom["teams"], now: number): GlanceSource {
   const door = doors.task;
   const read = useCallback(
     async (id: string) => {
-      if (ws === null) return null;
+      if (project === null) return null;
       try {
-        const { answer } = await door(ws, id, { kind: "details" });
+        const { answer } = await door(project, id, { kind: "details" });
         return answer.kind === "details" ? answer.task : null;
       } catch (error) {
-        if (!isNotRead(error)) warn(`tasks: ${id} on ${ws} was not read for a glance — ${errorMessage(error)}`);
+        if (!isNotRead(error)) warn(`tasks: ${id} on ${project} was not read for a glance — ${errorMessage(error)}`);
         return null;
       }
     },
-    [door, warn, ws],
+    [door, warn, project],
   );
   return useMemo(
     () => ({ read, viewOf: (id, details) => (board === null ? null : glanceViewOf(id, board, details, { open: teamId === undefined ? null : { teamId }, teams, now })) }),

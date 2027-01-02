@@ -1,5 +1,5 @@
 /**
- * What a search of the workspace's tasks says on the page: where a task was
+ * What a search of the project's tasks says on the page: where a task was
  * found, a task found by its number on another team's board, and what the
  * answer leaves out. The matching itself is the board's (`tasks_search`).
  */

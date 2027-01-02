@@ -5,11 +5,10 @@
 //! them into its own types (`board::wire`) and refuses what it cannot read.
 //! A value a newer build wrote is carried, never refused by this store.
 //!
-//! A change is serialized only to be digested: the digest of its JSON tells
-//! a request sent again from another one under the same id (`digest_of` in
-//! `board.rs`), and is kept with the request — so its JSON form stays as it
-//! is, and a test there holds it. Omit new fields at their migration
-//! defaults so an earlier request still has the same digest.
+//! The store keeps the digest of a change's JSON with its request id.
+//! Retries within a run must serialize identically. The machine includes
+//! the run in the id and keeps pending writes in memory, so a later run
+//! never retries an old request with a new field name.
 
 use std::ops::Range;
 
@@ -19,10 +18,10 @@ use serde::Serialize;
 /// end is on it, its counter and the number of its latest change.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredBoard {
-    /// The board's own id — never a workspace id, which is reused.
+    /// The board's own id — never a project id, which is reused.
     pub board: String,
-    /// The workspace this board belongs to; none for an unattached board.
-    pub workspace: Option<String>,
+    /// The project this board belongs to; none for an unattached board.
+    pub project: Option<String>,
     pub next_id: i64,
     /// The number of the board's latest change; 0 for a board never written.
     pub rev: i64,
@@ -139,8 +138,8 @@ pub struct RelationKey {
 /// none of it does. `request_id` makes it safe to send again — a change
 /// already applied answers so, and is not applied twice.
 ///
-/// The board is one: a board is a workspace's, and nothing moves a task
-/// between workspaces.
+/// The board is one: a board is a project's, and nothing moves a task
+/// between projects.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeSet {
@@ -152,9 +151,9 @@ pub struct ChangeSet {
 #[serde(rename_all = "camelCase")]
 pub struct BoardChange {
     pub board: String,
-    /// The workspace the board belongs to: a board being created takes it,
+    /// The project the board belongs to: a board being created takes it,
     /// an existing one must have it.
-    pub workspace: String,
+    pub project: String,
     /// The board's rev the change was computed against; 0 for a new board.
     pub expected_rev: i64,
     /// Never less than the stored counter.

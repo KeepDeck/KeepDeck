@@ -19,11 +19,11 @@ import {
   rosterChanges,
   rosterOf,
   type Roster,
-  type Workspace,
+  type Project,
 } from "../../domain/deck";
 
 export interface MembershipWatchDeps {
-  workspaces(): readonly Workspace[];
+  projects(): readonly Project[];
   subscribe(listener: () => void): () => void;
   /** Whether the deck is still being read back from disk — see above. */
   restoring(): boolean;
@@ -39,9 +39,9 @@ export interface MembershipWatch {
 
 export function createMembershipWatch(deps: MembershipWatchDeps): MembershipWatch {
   const listeners = new Set<(paneIds: readonly string[]) => void>();
-  let baseline: Roster = rosterOf(deps.workspaces());
+  let baseline: Roster = rosterOf(deps.projects());
   const unsubscribe = deps.subscribe(() => {
-    const next = rosterOf(deps.workspaces());
+    const next = rosterOf(deps.projects());
     if (deps.restoring()) {
       baseline = next;
       return;

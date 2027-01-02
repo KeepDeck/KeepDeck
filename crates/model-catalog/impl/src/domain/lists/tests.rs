@@ -7,7 +7,7 @@ const NOW: i64 = 1_797_206_400_000;
 const MIN: i64 = 60_000;
 
 fn place(agent: &str, cwd: &str) -> Place {
-    Place { agent: agent.into(), workspace: WorkspaceRef { id: "ws".into(), instance: "ws-1".into() }, cwd: cwd.into() }
+    Place { agent: agent.into(), project: ProjectRef { id: "ws".into(), instance: "ws-1".into() }, cwd: cwd.into() }
 }
 
 fn alpha() -> Place {

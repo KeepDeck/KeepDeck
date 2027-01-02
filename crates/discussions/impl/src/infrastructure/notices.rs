@@ -150,7 +150,7 @@ fn queue_status(presence: Presence) -> (&'static str, DeliveryStatus) {
 
 pub(super) fn notify_request(
     tx: &Transaction<'_>,
-    workspace: &str,
+    project: &str,
     source: &str,
     sender: &str,
     current: &ReviewRound,
@@ -159,7 +159,7 @@ pub(super) fn notify_request(
 ) -> Result<Facts> {
     let saved = tx
         .query_row(
-            "SELECT b.id, b.message, b.review=?3 AND b.round=?4 AND r.workspace=?5 AND r.source=?6
+            "SELECT b.id, b.message, b.review=?3 AND b.round=?4 AND r.project=?5 AND r.source=?6
                     AND b.thread IS ?7
            FROM notice_batches b JOIN reviews r ON r.uid=b.review
           WHERE b.author=?1 AND b.request_key=?2",
@@ -168,7 +168,7 @@ pub(super) fn notify_request(
                 key,
                 current.review_uid,
                 current.number,
-                workspace,
+                project,
                 source,
                 thread
             ],
@@ -191,12 +191,12 @@ pub(super) fn notify_request(
     let public = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM public_reviews p
            JOIN reviews r ON r.uid=p.review JOIN rounds s ON s.review=r.uid
-          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4
+          WHERE r.project=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4
             AND (?5 IS NULL OR EXISTS(SELECT 1 FROM messages m
                   WHERE m.review=r.uid AND m.thread=?5 AND m.is_reply=0
                     AND m.visible_at IS NOT NULL AND m.round<=s.number)))",
         params![
-            workspace,
+            project,
             source,
             current.review_uid,
             current.number,
@@ -268,16 +268,16 @@ pub(super) fn inspect(
     caller: &str,
     request: &Request,
 ) -> Result<Facts> {
-    let workspace = &target.resource.workspace;
+    let project = &target.resource.project;
     if matches!(request, Request::DeliveredNoticeIds) {
         let mut query = tx.prepare(
             "SELECT n.id FROM notices n INDEXED BY notices_by_recipient
                CROSS JOIN notice_batches b ON b.id=n.publication
                JOIN reviews r ON r.uid=b.review
-              WHERE n.recipient=?3 AND n.status='delivered' AND r.workspace=?1 AND r.source=?2",
+              WHERE n.recipient=?3 AND n.status='delivered' AND r.project=?1 AND r.source=?2",
         )?;
         let ids = query
-            .query_map(params![workspace, source, caller], |row| row.get(0))?
+            .query_map(params![project, source, caller], |row| row.get(0))?
             .collect::<Result<_>>()?;
         return Ok(Facts::DeliveredNoticeIds(ids));
     }
@@ -290,12 +290,12 @@ pub(super) fn inspect(
              JOIN publications p ON n.publication=p.id
              JOIN rounds s ON s.review=p.review AND s.number=p.round
              JOIN reviews r ON r.uid=p.review
-             WHERE n.recipient=?1 AND p.id=?2 AND r.uid=?3 AND r.workspace=?4 AND r.source=?5",
+             WHERE n.recipient=?1 AND p.id=?2 AND r.uid=?3 AND r.project=?4 AND r.source=?5",
                 params![
                     caller,
                     link.publication_id,
                     link.review_uid,
-                    workspace,
+                    project,
                     source
                 ],
                 |row| row.get(0),
@@ -330,7 +330,7 @@ pub(super) fn inspect(
     }
     // Separate the recipient scan from both publication lookups. A single
     // OR across caller, author and publication lets SQLite start at every
-    // review in the workspace, even for an empty inbox.
+    // review in the project, even for an empty inbox.
     let (from, filter, batch) = match request {
         Request::Inbox => (
             "notices n INDEXED BY notices_by_recipient CROSS JOIN notice_batches b",
@@ -347,7 +347,7 @@ pub(super) fn inspect(
                       CROSS JOIN notice_batches batch ON batch.id=old.publication
                       JOIN reviews review ON review.uid=batch.review
                      WHERE old.recipient=?3 AND old.status='delivered'
-                       AND review.workspace=?1 AND review.source=?2
+                       AND review.project=?1 AND review.source=?2
                      ORDER BY old.rowid DESC LIMIT ?4
                 )
             )",
@@ -403,18 +403,18 @@ pub(super) fn inspect(
          JOIN public_reviews a ON a.review=b.review
          JOIN reviews r ON r.uid=b.review
          JOIN rounds s ON s.review=b.review AND s.number=b.round
-         WHERE r.workspace=?1 AND r.source=?2 AND {filter}
+         WHERE r.project=?1 AND r.source=?2 AND {filter}
          ORDER BY {order}"
     ))?;
     let mut rows = match (batch, retrying.as_deref()) {
         (Some(id), Some(recipient)) => {
-            query.query(params![workspace, source, caller, id, recipient])?
+            query.query(params![project, source, caller, id, recipient])?
         }
-        (Some(id), None) => query.query(params![workspace, source, caller, id])?,
+        (Some(id), None) => query.query(params![project, source, caller, id])?,
         (None, _) if matches!(request, Request::MailInbox) => {
-            query.query(params![workspace, source, caller, RECENT_LINK_LIMIT])?
+            query.query(params![project, source, caller, RECENT_LINK_LIMIT])?
         }
-        (None, _) => query.query(params![workspace, source, caller])?,
+        (None, _) => query.query(params![project, source, caller])?,
     };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
@@ -428,7 +428,7 @@ pub(super) fn inspect(
                 message: row.get(9)?,
                 thread_id: row.get(10)?,
                 link: ReviewLink {
-                    workspace: workspace.clone(),
+                    project: project.clone(),
                     review_uid: row.get(1)?,
                     publication_id: row.get(2)?,
                 },
@@ -448,8 +448,8 @@ pub(super) fn inspect(
         if items.is_empty()
             && !tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM publications p JOIN reviews r ON r.uid=p.review
-                WHERE p.id=?1 AND p.author=?2 AND r.workspace=?3 AND r.source=?4)",
-                params![publication_id, caller, workspace, source],
+                WHERE p.id=?1 AND p.author=?2 AND r.project=?3 AND r.source=?4)",
+                params![publication_id, caller, project, source],
                 |row| row.get::<_, bool>(0),
             )?
         {

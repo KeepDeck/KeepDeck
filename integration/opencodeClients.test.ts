@@ -19,7 +19,7 @@ import { createAgentBins } from "../src/app/plugins/agentBins";
 import { fakePluginContext } from "../src/plugins/pluginContext.testSupport";
 import { hydrateDeck, serializeDeck } from "../src/domain/deck/persist";
 import { emptyJournal } from "../src/domain/journal";
-import { createWorkspaceInstance } from "../src/domain/workspaceInstance";
+import { createProjectInstance } from "../src/domain/projectInstance";
 
 const clients = [
   { module: standard, manifest: standardManifest },
@@ -90,16 +90,16 @@ describe("the two OpenCode clients", () => {
       session: { id: `ses_${i}`, boundAt: "2026-12-19T00:00:00Z" },
     }));
     const saved = serializeDeck({
-      activeId: "ws-1", journal: emptyJournal, viewByWs: {}, recentTeams: [],
-      workspaces: [{
-        id: "ws-1", instance: createWorkspaceInstance(), name: "ws", cwd: "/repo", worktreeBaseDir: null,
+      activeId: "ws-1", journal: emptyJournal, viewByProject: {}, recentTeams: [],
+      projects: [{
+        id: "ws-1", instance: createProjectInstance(), name: "ws", folders: [{ id: "root", path: "/repo" }], worktreeBaseDir: null,
         teams: [{ id: "team-1", name: "team", location: { kind: "attached", cwd: "/repo" } }],
         panes,
       }],
     });
     const restored = hydrateDeck(saved);
     if (restored.kind !== "ok") throw new Error(restored.kind);
-    expect(restored.deck.state.workspaces[0].panes).toMatchObject(panes);
+    expect(restored.deck.state.projects[0].panes).toMatchObject(panes);
   });
 
   it("runs Native 0.x and the 2.x relocating fork commands with the same server recipe", async () => {
@@ -127,13 +127,13 @@ describe("the two OpenCode clients", () => {
         },
       },
       log: { warn: vi.fn() },
-      workspaces: { dir: async () => "/plugin/ws-1" },
+      projects: { dir: async () => "/plugin/ws-1" },
       resources: { path: async (name) => `/resources/${name}` },
     }));
     const agent = present(agents[0], "the native agent");
     const plan = (): SpawnPlanOutput => ({ command: agent.detect.bin, args: [], env: [] });
     const input = {
-      paneId: "pane-1", workspace: { id: "ws-1", instance: "i" }, cwd: "/target",
+      paneId: "pane-1", project: { id: "ws-1", instance: "i" }, cwd: "/target",
       cliVersion: "0.1.0", sessionId, sourceCwd: "/src",
       mcp: { servers: [{
         name: "keepdeck", transport: "stdio" as const, command: "/bin/keepdeck", args: [],

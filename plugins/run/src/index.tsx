@@ -45,11 +45,11 @@ const activate: KeepDeckPlugin["activate"] = (ctx) => {
     ],
   });
 
-  // A workspace closing takes its runs with it — nothing may leak. (The
+  // A project closing takes its runs with it — nothing may leak. (The
   // subscription auto-disposes at deactivation, per the context contract.)
-  ctx.events.onPaneSelected(({ workspace }) => manager.cancelPendingOutside(workspace));
-  ctx.events.onWorkspaceClosed(({ workspace }) =>
-    manager.stopWorkspaceRuns(workspace),
+  ctx.events.onPaneSelected(({ project }) => manager.cancelPendingOutside(project));
+  ctx.events.onProjectClosed(({ project }) =>
+    manager.stopProjectRuns(project),
   );
 };
 

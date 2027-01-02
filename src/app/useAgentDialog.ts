@@ -2,46 +2,41 @@ import { useCallback, useRef, useState } from "react";
 import {
   agentSupportsYolo,
   dialogStartingYolo,
-  type AgentDialogResult,
   type AgentDialogTarget,
   type AgentInfo,
   type AgentType,
-  type DirectoryState,
   type SessionPickRow,
 } from "../domain/agents";
+import type { AgentDialogResult } from "../presentation/agentDialog";
 import { log } from "../ipc/log";
 import {
-  baseName,
   findTeam,
-  findWorkspace,
-  findWorkspaceByRef,
+  findProject,
+  findProjectByRef,
   nextAutoTeamName,
-  normalizePath,
   paneSessionHandle,
   sessionClaimant,
   teamFolder,
-  type DirectoryHolder,
+  type GitPosition,
   type Pane,
   type SessionClaimKey,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import { handleFromHit, type SessionHandle } from "../domain/journal";
-import { directoryStateOf } from "../presentation/agentLocationView";
+import { folderHolders, startOfTeam, teamPlace, type NewTeamAsk, type PlaceStart, type TeamPlace } from "../presentation/newTeamPlace";
 import { presetPick, resumeDropsYolo, sessionYolo, type SessionPreset } from "../presentation/sessionPickView";
 import { seatsOnTeam, type TeamSeat } from "../domain/mail";
 
 import { indexSearch } from "../ipc/history";
 import { claimsOn, locationFor } from "../ipc/lifecycle";
 import type { Page } from "./usePagedSessionSearch";
-import { inspectRepo } from "../ipc/worktree";
-import type { WorkspaceRef } from "../domain/workspaceInstance";
+import { inspectRepo, listBranches, listLinkedWorktrees } from "../ipc/worktree";
+import type { TeamTargetHead } from "../ipc/generated/lifecycle/TeamTargetHead";
+import type { ProjectRef } from "../domain/projectInstance";
+import type { Place } from "../domain/lifecycle";
 import { getSettings } from "./settingsManager";
 import { nextAgentType, nextYolo } from "./newAgentDefaults";
-import type {
-  AgentDoors,
-  DoorName,
-  DoorOutcome,
-} from "./agentDoors";
+import { doorOf, type AgentDoors, type DoorName, type DoorOutcome } from "./agentDoors";
 import type { Deck } from "./useDeck";
 import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
 import type { ModelsAnswer } from "../ipc/generated/model-catalog/ModelsAnswer";
@@ -57,43 +52,53 @@ import type { ModelCatalogs } from "./modelCatalogs";
 export interface AgentDialogNotices {
   onResumeFailed(message: string): void;
   onForkFailed(message: string): void;
-  /** The workspace refused the pane — it filled up, or it is gone. The
+  /** The project refused the pane — it filled up, or it is gone. The
    * dialog has already closed by then, so without this the agent the user
    * asked for simply never appears. */
   onCreateFailed(message: string): void;
-  /** The workspace refused the team — its directory is a team's already,
-   * its name is taken, or it is gone. Same reason: the dialog is closed. */
+  /** The team was refused after its form was closed. While the form stands
+   * the refusal is said there. */
   onTeamFailed(message: string): void;
+  /** The same for a standing team that was to change its place. */
+  onPlaceFailed(message: string): void;
 }
 
 /**
- * The consent a team asks for when its directory is another team's already.
+ * The consent a team asks for when its directory is in use.
  *
  * Teams sharing a directory is a way of working, not a mistake — so the door
  * does not refuse, it names who is there and asks. `confirm` re-issues the
- * SAME create carrying the answer; `cancel` drops it. The "+ Team" dialog is
- * already closed by then, exactly as it is for any other outcome.
+ * SAME request carrying the answer. `cancel` drops it and goes back to the
+ * form, which stands behind the question as it was filled in.
  */
 export interface SharedDirectoryAsk {
-  holder: DirectoryHolder;
+  users: string[];
   /** The directory both teams would work in, as the request spelled it. */
   path: string;
+  /** What is checked out there. */
+  head: TeamTargetHead | null;
   confirm(): void;
   cancel(): void;
 }
 
-/** The deck as the dialog reads it: the workspaces its suggestions and its
+/** The deck as the dialog reads it: the projects its suggestions and its
  * checks are taken against. Everything the dialog CHANGES goes through the
  * doors, so the deck's actions are not its to hold. */
-export type AgentDialogDeck = Pick<Deck, "workspaces"> & {
+export type AgentDialogDeck = Pick<Deck, "projects"> & {
   /** What the picker learns about a found session: how it ran. */
   journal: Pick<Deck["journal"], "records">;
 };
 
-/** What the dialog is opened FOR, as the caller says it: a new team, or a
- * member of the team `teamId`. */
+/** What the dialog is opened FOR, as the caller says it: a new team, a
+ * standing team's next place, or a member of the team `teamId`. */
 export type AgentDialogOpening =
-  | { kind: "new-team" }
+  /** `start`: the folder or the worktree it was asked from. `onMade`: the team
+   * was made while this form stood. */
+  | { kind: "new-team"; start?: PlaceStart; onMade?(): void }
+  /** Where the team `teamId` starts its next sessions. `onDone`: what the form
+   * asked for is over without a refusal. `watched` is false when the form was
+   * closed before that, and the team may then stand where it stood. */
+  | { kind: "team-place"; teamId: string; onDone?(watched: boolean): void }
   /** `session`: a recorded session the dialog opens already picked.
    * `role`: a role picked before it opened, where one was. */
   | { kind: "member"; teamId: string; session?: SessionPreset; role?: string };
@@ -104,14 +109,14 @@ export type AgentDialogOpening =
 /** The seats the dialog's team holds on the deck as it stands now — none
  * for a new team, or for a team gone: what the role catalog is asked which
  * roles the team takes, kept current while the dialog stands. */
-export function dialogHeld(spec: AgentDialogSpec, workspaces: Workspace[]): TeamSeat[] {
+export function dialogHeld(spec: AgentDialogSpec, projects: Project[]): TeamSeat[] {
   if (spec.target.kind !== "member") return [];
-  const ws = findWorkspaceByRef(workspaces, spec.workspace);
-  return ws ? seatsOnTeam(ws, spec.target.teamId) : [];
+  const project = findProjectByRef(projects, spec.project);
+  return project ? seatsOnTeam(project, spec.target.teamId) : [];
 }
 
 export interface AgentDialogSpec {
-  workspace: WorkspaceRef;
+  project: ProjectRef;
   /** What the dialog is for — a new team with a suggested name, or a member
    * of a team that exists, named so the title can say so. */
   target: AgentDialogTarget;
@@ -130,30 +135,45 @@ export interface AgentDialogSpec {
   /** Whether the Experimental “Remote agents” setting is on — gates the
    *  dialog's "Where: Remote" option regardless of an agent's capability. */
   remoteEnabled: boolean;
-  /** The workspace repo when its cwd is a git repo — enables the worktree
-   * location field; null → the agent just runs in the workspace cwd. */
-  repo: { cwd: string; branch: string | null } | null;
-  /** Prefilled worktree path — the machine's next free place, which it has
-   * only when the workspace has a base folder ([F2]: suggest one only then). */
-  suggestedPath: string;
-  /** Prefilled branch for a new worktree — that place's. */
-  suggestedBranch: string;
+  /** The form of a team's place. Null for a member. */
+  newTeam: NewTeamAsk | null;
+  /** What follows once this form is answered without a refusal. */
+  onDone?(watched: boolean): void;
 }
 
-/** Who a dialog's log lines are about: the team a member joins, or the
- * workspace a team is made in — the agent's id is the machine's, after. */
-const dialogTag = (spec: AgentDialogSpec) => (spec.target.kind === "member" ? spec.target.teamId : spec.workspace.id);
+/** The standing team a dialog is for, on the deck as it is now. */
+function dialogTeam(spec: AgentDialogSpec, projects: Project[]) {
+  const project = findProjectByRef(projects, spec.project);
+  const team = project && "teamId" in spec.target ? findTeam(project, spec.target.teamId) : undefined;
+  return project && team ? { project, team } : null;
+}
 
-/** The machine's next free place for a new team's worktree in `wsId`, IPC
- * failures flattened to none. */
-const nextPlace = (wsId: string) => locationFor(wsId, null).then((location) => location.place, () => null);
+/** What the dialog is for, with its team's directory as it is now: it can
+ * change while a member's form stands. */
+export function dialogTarget(spec: AgentDialogSpec, projects: Project[]): AgentDialogTarget {
+  const found = dialogTeam(spec, projects);
+  if (spec.target.kind !== "member" || !found) return spec.target;
+  const { location } = found.team;
+  return { ...spec.target, cwd: location.kind === "attached" ? location.cwd : null };
+}
+
+/** Where the team stands now, for the form that changes it. Null for any
+ * other dialog. */
+export function dialogPlace(spec: AgentDialogSpec, projects: Project[], heads: ReadonlyMap<string, GitPosition>): TeamPlace | null {
+  const found = spec.target.kind === "team-place" ? dialogTeam(spec, projects) : null;
+  return found && teamPlace(found.project, found.team, heads);
+}
+
+/** Who a dialog's log lines are about: the team it is for, or the
+ * project a team is made in — the agent's id is the machine's, after. */
+const dialogTag = (spec: AgentDialogSpec) => ("teamId" in spec.target ? spec.target.teamId : spec.project.id);
 
 /**
- * The agent dialog's presentation: opens it with per-workspace suggestions,
+ * The agent dialog's presentation: opens it with per-project suggestions,
  * hands a confirmed result to the doors (`agentDoors` — what a confirmed
  * dialog DOES lives there, with its landings and its refusal words), and
  * shows the answer — a notice for a refusal, a standing question for a
- * directory another team works in. What this hook holds is UI state and the
+ * directory in use. What this hook holds is UI state and the
  * form's data sources; it decides nothing about teams, roles or landings.
  */
 export function useAgentDialog(
@@ -186,30 +206,35 @@ export function useAgentDialog(
    * question could otherwise mount on top of it. */
   const askRef = useRef<SharedDirectoryAsk | null>(null);
   askRef.current = sharedAsk;
+  /** What a team's form asked for. Closing the form drops it, and with it
+   * every answer meant for that form. */
+  const sent = useRef<object | null>(null);
   const deckRef = useRef(deck);
   deckRef.current = deck;
 
-  /** How sessions run, asked from the workspace `home`, as the deck stands. */
+  /** How sessions run, asked from the project `home`, as the deck stands. */
   const ranYoloIn = (home: string) =>
     sessionYolo(
-      { workspaces: deckRef.current.workspaces, journal: deckRef.current.journal.records },
+      { projects: deckRef.current.projects, journal: deckRef.current.journal.records },
       home,
       storeId,
       runsYolo,
     );
 
-  const openFor = async (ws: Workspace, opening: AgentDialogOpening = { kind: "new-team" }) => {
-    const workspace = { id: ws.id, instance: ws.instance };
-    const defaultType = nextAgentType(agents, ws);
+  const openFor = async (project: Project, opening: AgentDialogOpening = { kind: "new-team" }) => {
+    // Nothing opens over this form: the choice made in it would be lost.
+    if (dialog?.target.kind === "team-place") return;
+    const projectRef = { id: project.id, instance: project.instance };
+    const defaultType = nextAgentType(agents, project);
     if (opening.kind === "member") {
       // A member runs in its team's directory: nothing to inspect, no
       // location to suggest — the dialog asks for the agent and nothing
       // about where. A team gone by the time the door is pressed opens no
       // dialog at all.
-      const team = findTeam(ws, opening.teamId);
+      const team = findTeam(project, opening.teamId);
       if (!team) return;
       const spec: AgentDialogSpec = {
-        workspace,
+        project: projectRef,
         target: {
           kind: "member",
           teamId: team.id,
@@ -221,12 +246,10 @@ export function useAgentDialog(
         defaultAgentType: opening.session?.handle.agent ?? defaultType,
         ...(opening.session && { preset: opening.session }),
         ...(opening.role !== undefined && { role: opening.role }),
-        ...(ws.lastModels && { lastModels: ws.lastModels }),
+        ...(project.lastModels && { lastModels: project.lastModels }),
         defaultYolo: nextYolo(),
         remoteEnabled: getSettings()?.remoteAgents === true,
-        repo: null,
-        suggestedPath: "",
-        suggestedBranch: "",
+        newTeam: null,
       };
       // The first line of the dialog's YOLO trail: where the toggle starts
       // and what put it there. The person's flips and the confirm continue
@@ -244,36 +267,35 @@ export function useAgentDialog(
       setDialog(spec);
       return;
     }
-    // Offer the worktree location only when the workspace cwd is a git repo.
-    const info = await inspectRepo(ws.cwd).catch(() => null);
-    const repo = info?.isRepo ? { cwd: ws.cwd, branch: info.branch } : null;
-    // [F2]: prefill a path ONLY when the workspace has a base folder — the
-    // machine's next free place, so the dialog opens on a usable suggestion
-    // rather than onto an occupied- or blocked-path error. Without one it
-    // opens empty (= main repo).
-    const place = repo && ws.worktreeBaseDir ? await nextPlace(ws.id) : null;
-    // The workspace may have closed while repo/path IPC was in flight: only
-    // the lifetime it was opened for may open this dialog — resolved the one
-    // way a reference is.
-    const live = findWorkspaceByRef(deckRef.current.workspaces, workspace);
-    if (!live) return;
-    // A question about a directory is standing: it was asked for a create
-    // this door would replace, and the person answers it first.
+    // A question about a directory is standing: the person answers it first.
     if (askRef.current) return;
-    setDialog({
-      workspace,
-      // Named the way the deck would name it unasked, so the field opens
-      // filled and a person who does not care presses Create.
-      target: {
-        kind: "new-team",
-        suggestedName: nextAutoTeamName(live),
-      },
-      defaultAgentType: defaultType,
-      defaultYolo: nextYolo(),
-      remoteEnabled: getSettings()?.remoteAgents === true,
-      repo,
-      suggestedPath: place?.path ?? "",
-      suggestedBranch: place?.branch ?? "",
+    const folders = project.folders;
+    const openForm = (target: AgentDialogTarget, from: Pick<NewTeamAsk, "start" | "project">, onDone?: AgentDialogSpec["onDone"]) => {
+      sent.current = null;
+      setDialog({
+        project: projectRef,
+        target,
+        defaultAgentType: defaultType,
+        defaultYolo: nextYolo(),
+        remoteEnabled: getSettings()?.remoteAgents === true,
+        newTeam: { folders, ...from, sending: false, refusal: null, revision: 0 },
+        onDone,
+      });
+    };
+    if (opening.kind === "team-place") {
+      const team = findTeam(project, opening.teamId);
+      // A team still being made has no place to leave.
+      if (team?.location.kind !== "attached") return;
+      openForm({ kind: "team-place", teamId: team.id, teamName: team.name }, { start: startOfTeam(team, folders) }, opening.onDone);
+      return;
+    }
+    const { start, onMade } = opening;
+    // A folder gone from the project by now opens no form on another one.
+    if (start && !folders.some(({ id }) => id === start.folderId)) return;
+    // Named the way the deck would name it unasked, so the field opens
+    // filled and a person who does not care presses Create.
+    openForm({ kind: "new-team", suggestedName: nextAutoTeamName(project) }, start ? { start, project: project.name } : {}, (watched) => {
+      if (watched) onMade?.();
     });
   };
 
@@ -284,6 +306,9 @@ export function useAgentDialog(
     switch (door) {
       case "team":
         notices.onTeamFailed(message);
+        return;
+      case "place":
+        notices.onPlaceFailed(message);
         return;
       case "member":
         notices.onCreateFailed(message);
@@ -301,26 +326,15 @@ export function useAgentDialog(
     }
   };
 
-  /** Show a door's answer: nothing for done, a notice for a refusal, and
-   * the standing question for a directory another team works in — whose
-   * answer issues the owner's own create and shows THAT answer. */
+  /** Show a door's answer: nothing for done, a notice for a refusal. */
   const show = (outcome: DoorOutcome): void => {
     switch (outcome.kind) {
       case "done":
+      // Asked of a team's place alone, whose form answers it (`askTeam`).
+      case "ask-shared":
         return;
       case "refused":
         notice(outcome.door, outcome.message);
-        return;
-      case "ask-shared":
-        setSharedAsk({
-          holder: outcome.holder,
-          path: outcome.path,
-          confirm: () => {
-            setSharedAsk(null);
-            void outcome.anyway().then(show, (error: unknown) => notice("team", errorMessage(error)));
-          },
-          cancel: () => setSharedAsk(null),
-        });
         return;
       default: {
         const unhandled: never = outcome;
@@ -329,9 +343,57 @@ export function useAgentDialog(
     }
   };
 
+  /** Ask for what a team's form holds while it stands: closed once done,
+   * told of a refusal, and behind the question about a directory in use. */
+  const askTeam = (dlg: AgentDialogSpec, result: AgentDialogResult) => {
+    const mine = {};
+    sent.current = mine;
+    const standing = () => sent.current === mine;
+    const form = (change: Partial<NewTeamAsk>) =>
+      setDialog((open) => open?.newTeam ? { ...open, newTeam: { ...open.newTeam, ...change } } : open);
+    const refused = (message: string, unsure = false) => {
+      if (!standing()) return notice(doorOf(dlg.target), message);
+      sent.current = null;
+      setDialog((open) => open?.newTeam
+        ? { ...open, newTeam: { ...open.newTeam, sending: false, refusal: message, unsure, revision: open.newTeam.revision + 1 } }
+        : open);
+    };
+    const answer = (outcome: DoorOutcome): void => {
+      if (outcome.kind === "refused") return refused(outcome.message, outcome.unsure);
+      const watched = standing();
+      if (outcome.kind === "done") {
+        if (watched) {
+          sent.current = null;
+          setDialog(null);
+        }
+        dlg.onDone?.(watched);
+        return;
+      }
+      if (!watched) return;
+      setSharedAsk({
+        users: outcome.users,
+        path: outcome.path,
+        head: outcome.head,
+        confirm: () => {
+          setSharedAsk(null);
+          void outcome.anyway().then(answer, (error: unknown) => refused(errorMessage(error)));
+        },
+        cancel: () => {
+          sent.current = null;
+          setSharedAsk(null);
+          form({ sending: false });
+        },
+      });
+    };
+    form({ sending: true, refusal: null });
+    void agentDoors
+      .confirm({ project: dlg.project, target: dlg.target, result, wanted: standing })
+      .then(answer, (error: unknown) => refused(errorMessage(error)));
+  };
+
   const confirm = (result: AgentDialogResult) => {
     const dlg = dialog;
-    if (!dlg) return;
+    if (!dlg || dlg.newTeam?.sending) return;
     // What the dialog asked for, in the log: the agent, and the YOLO it sent
     // beside whether that agent can take one at all — an agent that started
     // without the YOLO the person meant can then be traced to the toggle or
@@ -348,46 +410,40 @@ export function useAgentDialog(
       ? `, ${result.session.mode} of ${result.session.handle.sessionId}`
       : "";
     log.info("web:agents", `${dialogTag(dlg)}: ${dlg.target.kind} dialog confirmed — ${landed ?? "no agent"}${continued}, YOLO ${yolo}`);
-    // Closed first, whatever the door answers: a refusal is a notice and a
-    // question is its own dialog, and neither stacks on top of this one.
+    if (dlg.newTeam) {
+      askTeam(dlg, result);
+      return;
+    }
+    // Closed first, whatever the door answers: a refusal is a notice, and it
+    // does not stack on top of this dialog.
     setDialog(null);
     void agentDoors
-      .confirm({ workspace: dlg.workspace, target: dlg.target, result })
+      .confirm({ project: dlg.project, target: dlg.target, result })
       .then(show, (error: unknown) =>
         // The owner answers refusals as outcomes; a throw is a defect on its
         // side. Heard rather than swallowed — the dialog is already closed,
         // and an unhandled rejection is silence to the person.
-        notice(dlg.target.kind === "new-team" ? "team" : "member", errorMessage(error)),
+        notice("member", errorMessage(error)),
       );
   };
 
-  /**
-   * The machine's next free place — the dialog's "Use next available"
-   * action for an occupied or blocked path: not held by a team, a create or
-   * a cleanup, nor taken on disk. Null when the machine has none to offer
-   * (no base folder, or the IPC failed).
-   */
-  const nextFree = async () => {
-    const dlg = dialog;
-    if (!dlg || !findWorkspaceByRef(deckRef.current.workspaces, dlg.workspace)) return null;
-    const place = await nextPlace(dlg.workspace.id);
-    return findWorkspaceByRef(deckRef.current.workspaces, dlg.workspace) ? place : null;
-  };
-
-  /**
-   * The branch a worktree path implies — the dialog's live branch suggestion,
-   * so the branch follows the worktree name until the user edits it. The
-   * machine's own branch for the folder it suggested (its naming scheme is
-   * its own, not re-spelled here), else the folder name verbatim (the backend
-   * sanitizes an explicit branch at create time). Null when the path yields
-   * no usable name.
-   */
-  const branchFor = async (path: string): Promise<string | null> => {
-    const dlg = dialog;
-    if (!dlg) return null;
-    const folder = baseName(path);
-    if (!folder) return null;
-    return dlg.suggestedPath && baseName(dlg.suggestedPath) === folder ? dlg.suggestedBranch : folder;
+  /** The standing team whose place is being chosen. */
+  const moving = dialog?.target.kind === "team-place" ? dialog.target.teamId : undefined;
+  /** What a team's form asks of the folder picked in it. */
+  const placeReads = {
+    inspect: inspectRepo,
+    trees: listLinkedWorktrees,
+    branches: listBranches,
+    holders: async (path: string) =>
+      folderHolders(await claimsOn(path), dialog?.project.id ?? "", deckRef.current.projects, moving),
+    place: (folderId: string, candidate: Place | null) => {
+      if (!dialog) return Promise.reject(new Error("the form is closed"));
+      return locationFor(dialog.project.id, candidate, folderId, moving);
+    },
+    directory: (path: string) => {
+      if (!dialog) return Promise.reject(new Error("the form is closed"));
+      return agentDoors.directory(dialog.project, path, moving);
+    },
   };
 
   /**
@@ -398,7 +454,7 @@ export function useAgentDialog(
    * of hits into pick rows and forwards the full match count.
    *
    * The index knows nothing of how a session ran; the pane holding it does,
-   * and the journal for the sessions KeepDeck ran in any workspace, the
+   * and the journal for the sessions KeepDeck ran in any project, the
    * dialog's own asked first. That is what a continuation's YOLO starts from.
    */
   const searchSessions = async (
@@ -408,7 +464,7 @@ export function useAgentDialog(
     offset: number,
   ): Promise<Page<SessionPickRow>> => {
     const page = await indexSearch(query, limit, offset, storeId(agent));
-    const ranYoloOf = dialog ? ranYoloIn(dialog.workspace.id) : null;
+    const ranYoloOf = dialog ? ranYoloIn(dialog.project.id) : null;
     return {
       rows: page.hits.map((hit) => {
         // The index key says where to search. The picker owns which CLI to launch.
@@ -428,7 +484,7 @@ export function useAgentDialog(
   const sessionClaim = useCallback(
     (session: SessionClaimKey): "running" | "stopped" | null =>
       sessionClaimant(
-        deckRef.current.workspaces,
+        deckRef.current.projects,
         session,
         (paneId) => paneId in blockedPanes,
         storeId,
@@ -436,20 +492,12 @@ export function useAgentDialog(
     [blockedPanes, storeId],
   );
 
-  /**
-   * What the lifecycle says holds a candidate directory — the location
-   * field's one question about who is there, owned here beside every other
-   * one (`nextFree`, `branchFor`, `sessionClaim`) rather than assembled in
-   * a view.
-   */
-  const directoryAt = async (path: string): Promise<DirectoryState> => directoryStateOf(await claimsOn(normalizePath(path)));
-
   /** What `agent` offers where the dialog's member would run. */
   const askModels = async (agent: AgentType, want: ModelsWant, choice: ModelChoice | null): Promise<ModelsAnswer> => {
-    const ws = dialog ? findWorkspaceByRef(deckRef.current.workspaces, dialog.workspace) : undefined;
-    const team = ws && dialog?.target.kind === "member" ? findTeam(ws, dialog.target.teamId) : undefined;
-    if (!ws || !team) return { kind: "failed" };
-    const place = { agent, workspace: { id: ws.id, instance: ws.instance }, cwd: teamFolder(ws, team) };
+    const project = dialog ? findProjectByRef(deckRef.current.projects, dialog.project) : undefined;
+    const team = project && dialog?.target.kind === "member" ? findTeam(project, dialog.target.teamId) : undefined;
+    if (!project || !team) return { kind: "failed" };
+    const place = { agent, project: { id: project.id, instance: project.instance }, cwd: teamFolder(team) };
     try {
       return await modelCatalogs.ask(place, want, choice ?? undefined);
     } catch (error) {
@@ -458,7 +506,12 @@ export function useAgentDialog(
     }
   };
 
-  const cancel = () => setDialog(null);
+  /** What was already asked of the lifecycle is still done: its refusal is
+   * then a notice. */
+  const cancel = () => {
+    sent.current = null;
+    setDialog(null);
+  };
 
   /** The person flipped the dialog's YOLO toggle: a step of the trail its
    * opening starts and its confirm ends (task-576). */
@@ -470,13 +523,13 @@ export function useAgentDialog(
   /** A busy or stalled card's Fork: the member dialog for the pane's team,
    * its bound session already picked to fork — the role still the person's
    * to choose. A pane with nothing bound has nothing to open it for. */
-  const forkPaneSession = (wsId: string, paneId: string) => {
-    const ws = findWorkspace(deckRef.current.workspaces, wsId);
-    const pane = ws?.panes.find((candidate) => candidate.id === paneId);
-    if (!ws || !pane) return;
-    const handle = paneSessionHandle(ws, pane);
+  const forkPaneSession = (projectId: string, paneId: string) => {
+    const project = findProject(deckRef.current.projects, projectId);
+    const pane = project?.panes.find((candidate) => candidate.id === paneId);
+    if (!project || !pane) return;
+    const handle = paneSessionHandle(project, pane);
     if (!handle) return;
-    void openFor(ws, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: runsYolo(pane) } });
+    void openFor(project, { kind: "member", teamId: pane.team.teamId, session: { mode: "fork", handle, ranYolo: runsYolo(pane) } });
   };
 
   /** The empty team's sessions list: a recorded session continued onto the
@@ -486,41 +539,44 @@ export function useAgentDialog(
    * ([`resumeDropsYolo`]); any other goes straight to its door, its answer
    * shown the same way. */
   const continueSession = (
-    ws: Workspace,
+    project: Project,
     teamId: string,
     mode: "resume" | "fork",
     handle: SessionHandle,
     role: string,
   ) => {
     if (mode === "fork") {
-      const ranYolo = ranYoloIn(ws.id)(handle);
-      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
+      const ranYolo = ranYoloIn(project.id)(handle);
+      void openFor(project, { kind: "member", teamId, role, session: { mode, handle, ranYolo } });
       return;
     }
     if (
       agentSupportsYolo(agents, handle.agent) &&
-      resumeDropsYolo(handle, deckRef.current.journal.records, ws.id, storeId)
+      resumeDropsYolo(handle, deckRef.current.journal.records, project.id, storeId)
     ) {
-      void openFor(ws, { kind: "member", teamId, role, session: { mode, handle, ranYolo: true } });
+      void openFor(project, { kind: "member", teamId, role, session: { mode, handle, ranYolo: true } });
       return;
     }
     void agentDoors
-      .resumeSession({ workspace: { id: ws.id, instance: ws.instance }, teamId, handle, role })
+      .resumeSession({ project: { id: project.id, instance: project.instance }, teamId, handle, role })
       .then(show, (error: unknown) => notice("resume", errorMessage(error)));
   };
 
+  // A team's form lists the project's folders as they are now.
+  const shown: AgentDialogSpec | null = dialog?.newTeam
+    ? { ...dialog, newTeam: { ...dialog.newTeam, folders: findProjectByRef(deck.projects, dialog.project)?.folders ?? [] } }
+    : dialog;
+
   return {
-    dialog,
+    dialog: shown,
     sharedAsk,
-    directoryAt,
+    placeReads,
     openFor,
     confirm,
     cancel,
     yoloToggled,
     continueSession,
     forkPaneSession,
-    nextFree,
-    branchFor,
     searchSessions,
     sessionClaim,
     askModels,

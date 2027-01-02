@@ -1,0 +1,14 @@
+{
+  "format": 2,
+  "op": 22,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "removeUnheld",
+    "path": "/wt/a",
+    "tag": null,
+    "discard": false
+  },
+  "joined": [],
+  "commands": [],
+  "done": []
+}

@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
-import type { RepoCheckout, Team, Workspace } from "../domain/deck";
+import { present } from "@keepdeck/plugin-api/testing";
+import type { RepoCheckout, Team, Project } from "../domain/deck";
 import type { Claim, IntentOutcome } from "../domain/lifecycle";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import { intentOutcomeText } from "./lifecycleWords";
 import { keptHeadName, unheldRemovalWords, worktreeFolder, worktreeRemovalConfirm, worktreeTableView } from "./worktreeTableView";
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
 const attached = (id: string, name: string, cwd: string): Team => ({ id, name, location: { kind: "attached", cwd } });
-const ws = (id: string, name: string, teams: Team[], over: Partial<Workspace> = {}): Workspace => ({
+const project = (id: string, name: string, teams: Team[], over: Partial<Project> = {}): Project => ({
   id,
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name,
-  cwd: "/repo",
+  folders: [{ id: "root", path: "/repo" }],
   worktreeBaseDir: null,
   panes: [],
   teams,
@@ -19,6 +20,7 @@ const ws = (id: string, name: string, teams: Team[], over: Partial<Workspace> = 
 });
 const row = (path: string, over: Partial<RepoCheckout> = {}): RepoCheckout => ({
   path,
+  selection: "seen",
   branch: `kd/${path.split("/").pop()}`,
   head: "2ce52ed0123456789",
   detached: false,
@@ -28,9 +30,9 @@ const row = (path: string, over: Partial<RepoCheckout> = {}): RepoCheckout => ({
   ...over,
 });
 
-const WEB = ws("ws-1", "Web", [attached("t1", "api", "/wt/api")]);
-const SITE = ws("ws-2", "Site", [attached("t2", "docs", "/wt/docs")]);
-const OLD = ws("ws-3", "Old", [attached("t3", "legacy", "/wt/legacy")], {
+const WEB = project("ws-1", "Web", [attached("t1", "api", "/wt/api")]);
+const SITE = project("ws-2", "Site", [attached("t2", "docs", "/wt/docs")]);
+const OLD = project("ws-3", "Old", [attached("t3", "legacy", "/wt/legacy")], {
   archived: { at: "2026-11-01T00:00:00.000Z", phase: "archived" },
 });
 const DECK = [WEB, SITE, OLD];
@@ -45,38 +47,47 @@ const CLAIMS: Record<string, Claim[]> = {
   "/wt/stale": [{ kind: "team", team: "t-gone" }],
 };
 const claimsOf = (path: string) => CLAIMS[path] ?? [];
+const [SOURCE] = WEB.folders;
+const table = (checkouts: RepoCheckout[], claims: (path: string) => Claim[] | null = claimsOf) =>
+  present(
+    worktreeTableView(checkouts.map((checkout) => ({ source: SOURCE, checkout, claims: claims(checkout.path) })), WEB, DECK),
+    "worktree table",
+  );
 
 describe("worktreeTableView", () => {
-  it("names who holds each checkout — this workspace's team, another's, an archive's — and offers Remove only when nobody does", () => {
-    const { rows } = worktreeTableView(
+  it("names who holds each checkout — this project's team, another's, an archive's — and offers Remove only when nobody does", () => {
+    const { rows } = table(
       [row("/repo", { branch: "main" }), row("/wt/api"), row("/wt/docs/"), row("/wt/legacy"), row("/wt/orphan", { changed: 3 })],
-      claimsOf,
-      WEB,
-      DECK,
     );
     expect(rows.map((r) => [r.holder, r.holderKind, r.removable])).toEqual([
-      ["workspace folder", "root", false],
+      ["project folder", "root", false],
       ["api", "team", false],
       ["docs · Site", "team", false],
       ["legacy · Old (archived)", "team", false],
       ["no team", "free", true],
     ]);
     expect([rows[4].state, rows[4].stateKind]).toEqual(["3 uncommitted", "changed"]);
-    expect(worktreeTableView([row("/repo", { branch: "main" })], claimsOf, WEB, DECK)).toMatchObject({ acts: false, removable: false });
-    expect(worktreeTableView([row("/wt/orphan")], claimsOf, WEB, DECK)).toMatchObject({ acts: true, removable: true });
-    expect(worktreeTableView([row("/wt/api")], claimsOf, WEB, DECK)).toMatchObject({ acts: true, removable: false });
-    // A team can be opened from its row — unless its workspace is archived.
+    expect(table([row("/repo", { branch: "main" })])).toMatchObject({ acts: false, removable: false });
+    const unknown = row("/wt/unknown", { selection: undefined });
+    const alone = table([unknown]);
+    expect(alone).toMatchObject({ acts: false, removable: false, rows: [{ holderKind: "free" }] });
+    const mixed = table([unknown, row("/wt/api"), row("/wt/orphan")]);
+    expect(mixed.rows.map((r) => r.removable)).toEqual([false, false, true]);
+    expect(mixed.rows[1].team?.teamId).toBe("t1");
+    expect(table([row("/wt/orphan")])).toMatchObject({ acts: true, removable: true });
+    expect(table([row("/wt/api")])).toMatchObject({ acts: true, removable: false });
+    // A team can be opened from its row — unless its project is archived.
     expect(rows.map((r) => r.team)).toEqual([
       null,
-      { wsId: "ws-1", teamId: "t1" },
-      { wsId: "ws-2", teamId: "t2" },
+      { projectId: "ws-1", teamId: "t1" },
+      { projectId: "ws-2", teamId: "t2" },
       null,
       null,
     ]);
   });
 
   it("says a worktree is being made or removed — ahead of any team on it — and offers no Remove for either", () => {
-    const { rows } = worktreeTableView([row("/wt/new"), row("/wt/going"), row("/wt/stale")], claimsOf, WEB, DECK);
+    const { rows } = table([row("/wt/new"), row("/wt/going"), row("/wt/stale")]);
     expect(rows.map((r) => [r.holder, r.holderKind, r.removable, r.team])).toEqual([
       ["being created", "busy", false, null],
       ["being removed", "busy", false, null],
@@ -95,7 +106,7 @@ describe("worktreeTableView", () => {
           : path === "/wt/unread"
             ? null
             : [];
-    const { rows } = worktreeTableView([row("/wt/running"), row("/wt/starting"), row("/wt/unread"), row("/wt/orphan")], claims, WEB, DECK);
+    const { rows } = table([row("/wt/running"), row("/wt/starting"), row("/wt/unread"), row("/wt/orphan")], claims);
     expect(rows.map((r) => [r.holder, r.holderKind, r.removable])).toEqual([
       ["in use", "busy", false],
       // A launch admitted there, not yet a session: held all the same.
@@ -106,17 +117,14 @@ describe("worktreeTableView", () => {
   });
 
   it("says what is in a checkout: clean, unknown, a folder that is gone, a lock", () => {
-    const { rows } = worktreeTableView(
+    const { rows } = table(
       [
         row("/a"),
-        row("/b", { changed: null }),
+        row("/b", { changed: null, selection: null }),
         row("/c", { prunable: true, changed: null }),
         row("/d", { locked: true }),
         row("/e", { branch: null, detached: true }),
       ],
-      claimsOf,
-      WEB,
-      DECK,
     );
     expect(rows.map((r) => [r.state, r.stateKind])).toEqual([
       ["clean", "clean"],
@@ -126,45 +134,46 @@ describe("worktreeTableView", () => {
       ["clean", "clean"],
     ]);
     // A folder that is gone, or a locked one, is not offered for removal.
-    expect(rows.map((r) => r.removable)).toEqual([true, true, false, false, true]);
+    expect(rows.map((r) => r.removable)).toEqual([true, false, false, false, true]);
     expect([rows[4].branch, rows[4].detached]).toEqual(["2ce52ed", true]);
   });
 
   it("shows a folder short: the repository by its name, a checkout beside it relative to the folder they share", () => {
-    expect(worktreeFolder("/Users/me/Projects/KeepDeck/Workspace", "/Users/me/Projects/KeepDeck/Workspace/")).toBe("Workspace");
-    expect(worktreeFolder("/Users/me/Projects/KeepDeck/test/kd-1", "/Users/me/Projects/KeepDeck/Workspace")).toBe("test/kd-1");
-    expect(worktreeFolder("/Users/me/Projects/KeepDeck/Workspace/.claude/wt/a", "/Users/me/Projects/KeepDeck/Workspace")).toBe(
-      "Workspace/.claude/wt/a",
+    expect(worktreeFolder("/Users/me/Projects/KeepDeck/Project", "/Users/me/Projects/KeepDeck/Project/")).toBe("Project");
+    expect(worktreeFolder("/Users/me/Projects/KeepDeck/test/kd-1", "/Users/me/Projects/KeepDeck/Project")).toBe("test/kd-1");
+    expect(worktreeFolder("/Users/me/Projects/KeepDeck/Project/.claude/wt/a", "/Users/me/Projects/KeepDeck/Project")).toBe(
+      "Project/.claude/wt/a",
     );
-    expect(worktreeFolder("/elsewhere/wt", "/Users/me/Projects/KeepDeck/Workspace")).toBe("/elsewhere/wt");
+    expect(worktreeFolder("/elsewhere/wt", "/Users/me/Projects/KeepDeck/Project")).toBe("/elsewhere/wt");
   });
 });
 
 describe("worktreeRemovalConfirm", () => {
   it("asks to lose uncommitted work in so many words, and keeps the branch", () => {
-    const confirm = worktreeRemovalConfirm(row("/wt/orphan", { changed: 2 }), WEB, NOW);
+    const confirm = worktreeRemovalConfirm({ source: SOURCE, checkout: row("/wt/orphan", { changed: 2 }) }, WEB, NOW);
     expect(confirm.title).toBe("Remove the worktree “orphan”?");
     expect(confirm.message).toContain("Its 2 changed entries are lost with the folder");
     expect(confirm.message).toContain("Its branch kd/orphan stays");
-    expect(confirm).toMatchObject({ confirmLabel: "Remove and lose the changes", discardDirty: true });
-    expect(confirm.keepHeadAs).toBeUndefined();
+    expect(confirm).toMatchObject({ confirmLabel: "Remove and lose the changes", request: { discardDirty: true } });
+    expect(confirm.request.keepHeadAs).toBeUndefined();
   });
 
-  it("keeps a detached checkout's commit as a tag, named for the workspace and the folder", () => {
-    const confirm = worktreeRemovalConfirm(row("/wt/deck preview", { branch: null, detached: true }), ws("w", "KeepDeck Web", []), NOW);
-    expect(confirm.keepHeadAs).toBe("archive/KeepDeck-Web/deck-preview-2026-11-16");
+  it("keeps a detached checkout's commit as a tag, named for the project and the folder", () => {
+    const checkout = row("/wt/deck preview", { branch: null, detached: true });
+    const confirm = worktreeRemovalConfirm({ source: SOURCE, checkout }, project("w", "KeepDeck Web", []), NOW);
+    expect(confirm.request.keepHeadAs).toBe("archive/KeepDeck-Web/deck-preview-2026-11-16");
     expect(confirm.message).toContain("its commit 2ce52ed is kept as the tag archive/KeepDeck-Web/deck-preview-2026-11-16");
-    expect(confirm).toMatchObject({ confirmLabel: "Remove", discardDirty: false });
+    expect(confirm).toMatchObject({ confirmLabel: "Remove", request: { discardDirty: false } });
   });
 
   it("names a tag git takes, whatever the names hold", () => {
-    expect(keptHeadName(ws("w", "Проект: 1/2", []), "/wt/a b..c.lock", NOW)).toBe("archive/1-2/a-b-c-lock-2026-11-16");
-    expect(keptHeadName(ws("w", "Проект", []), "/wt/x", NOW)).toBe("archive/workspace/x-2026-11-16");
+    expect(keptHeadName(project("w", "Проект: 1/2", []), "/wt/a b..c.lock", NOW)).toBe("archive/1-2/a-b-c-lock-2026-11-16");
+    expect(keptHeadName(project("w", "Проект", []), "/wt/x", NOW)).toBe("archive/project/x-2026-11-16");
   });
 });
 
 describe("unheldRemovalWords", () => {
-  const accepted: IntentOutcome = { kind: "accepted", op: 3, minted: { workspace: null, team: null, panes: [] } };
+  const accepted: IntentOutcome = { kind: "accepted", op: 3, minted: { project: null, team: null, panes: [] } };
 
   it("says the removal is under way, and the tag its commit is kept under", () => {
     expect(unheldRemovalWords(accepted, undefined)).toBe("Removing it.");

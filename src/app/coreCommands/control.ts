@@ -1,6 +1,6 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 import type { CommandSource } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
 import type { Asker } from "../../ipc/generated/shell/Asker";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { controlRefusalWords } from "../../presentation/rosterWords";
@@ -10,8 +10,8 @@ import type { CoreCommandDeps } from ".";
 /** Who asks a command that starts or controls agents: the person, for a
  * plugin, or the agent in the pane the call came from. An outside call no
  * pane on the deck holds manages nothing. */
-export function managerOf(source: CommandSource, workspaces: readonly Workspace[]): Asker {
-  const asker = commandAsker(source, workspaces);
+export function managerOf(source: CommandSource, projects: readonly Project[]): Asker {
+  const asker = commandAsker(source, projects);
   if (asker === null) throw new CommandRefusal(CONTROL_WORDS.notAPane);
   return asker;
 }
@@ -29,12 +29,12 @@ export async function controlled<Target extends { teamId: string }>(
   source: CommandSource,
   find: () => Target,
 ): Promise<Target & { asker: Asker; still: () => Target }> {
-  const asker = managerOf(source, deps.deck().workspaces);
+  const asker = managerOf(source, deps.deck().projects);
   const { teamId } = find();
   const refusal = await deps.judgeControl(asker, teamId);
   if (refusal !== null) throw new CommandRefusal(controlRefusalWords(refusal));
   const still = () => {
-    const now = commandAsker(source, deps.deck().workspaces);
+    const now = commandAsker(source, deps.deck().projects);
     const target = now !== null && sameAsker(now, asker) ? find() : null;
     if (target?.teamId !== teamId) throw new CommandRefusal(CONTROL_WORDS.moved);
     return target;

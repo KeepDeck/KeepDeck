@@ -10,17 +10,18 @@ import { inject, vi } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
 import type { JournalEntry, RawArgs } from "../../domain/commands";
 import { INVALID_PARAMS, toolNameOf } from "../../domain/mcp";
-import type { Pane, Workspace } from "../../domain/deck";
-import type { MemberAsker, Site } from "../../domain/lifecycle";
+import type { Pane, Project } from "../../domain/deck";
+import type { MemberAsker } from "../../domain/lifecycle";
 import type { Notification } from "../../domain/notifications";
 import type { Settings } from "../../domain/settings/types";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import type { Snapshot as Arrangement } from "../../ipc/generated/arrangement/Snapshot";
 import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
 import type { Consent } from "../../ipc/generated/lifecycle/Consent";
 import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Preview } from "../../ipc/generated/lifecycle/Preview";
 import type { SessionId } from "../../ipc/generated/lifecycle/SessionId";
+import type { Site } from "../../ipc/generated/lifecycle/Site";
 import type { CssRect } from "../../ipc/generated/terminal/CssRect";
 import type { Grid } from "../../ipc/generated/terminal/Grid";
 import type { HoleForm } from "../../ipc/generated/terminal/HoleForm";
@@ -34,7 +35,7 @@ import { shownFrame } from "../../app/stageGesture";
 import { layoutOf, sends } from "../../presentation/terminal/surfaceLayout";
 import { BRIDGE_ENV, type SpawnPlan } from "../../app/spawnSpecs/plans";
 import { px, readStyles, ruleBody, styledDocument } from "../../styles/testSupport";
-import { answersTo, callsOf, type Host } from "./host";
+import { answersTo, callsOf, settledCalls, type Host } from "./host";
 import { STUB_AGENT, STUB_PLUGIN_ID, stubPlugin, type StubAgentControl } from "./stubPlugin";
 import { displayed } from "./terminals";
 import { pageUsage, type PageUsage } from "./usage";
@@ -49,17 +50,25 @@ export interface Launch {
 
 /** An agent to add: its role, and the team it joins — or, with none, the
  * site of the new team it is the first of — or the agent server it runs on,
- * for one that runs on another machine — in the deck's first workspace
+ * for one that runs on another machine — in the deck's first project
  * unless another is named. */
+type NewTree = Extract<Site, { kind: "new" }>;
+
+/** Where a scenario puts a team. `root` is its project's first folder, and
+ * a directory the project does not hold yet is added to it as a folder. A
+ * new worktree that names no source is made from the project's only one. */
+export type ScenarioSite = Exclude<Site, NewTree> | (Omit<NewTree, "source"> & Partial<Pick<NewTree, "source">>) | { kind: "root" };
+
 export interface AgentAsk {
   agentType?: string;
   role: string;
   team?: string;
   /** Where a new team runs, for an agent that joins none. Absent: the
-   * workspace root. */
-  site?: Site;
+   * project's first folder. */
+  site?: ScenarioSite;
+  share?: true;
   endpoint?: string;
-  workspace?: WorkspaceRef;
+  project?: ProjectRef;
   /** It runs with its permission prompts off. */
   yolo?: boolean;
   /** Who asked for it. Absent: an agent — it lands quietly, and the view
@@ -234,8 +243,8 @@ export interface Deck {
   /** The operations the app's current launch restored from the journal, as
    * its boot answered — null until it has. */
   restored(): number[] | null;
-  /** The first workspace's phase as the page last heard the machine say it. */
-  workspacePhase(): string | null;
+  /** The first project's phase as the page last heard the machine say it. */
+  projectPhase(): string | null;
   /** The window's phase as the harness last heard the window's machine say
    * it, on a subscription of its own — none before the first. */
   windowPhase(): WindowPhase | null;
@@ -267,20 +276,20 @@ export interface Deck {
   /** The launch plan the page holds for the pane, if it holds one — its
    * secrets with it. */
   plan(paneId: string): SpawnPlan | undefined;
-  /** The deck's first workspace, as the page holds it now. */
-  workspace(): Workspace;
-  /** A pane of any workspace, as the page holds it now. */
+  /** The deck's first project, as the page holds it now. */
+  project(): Project;
+  /** A pane of any project, as the page holds it now. */
   pane(paneId: string): Pane;
-  /** The deck's first workspace, made at the test's work folder, its
+  /** The deck's first project, made at the test's work folder, its
    * worktrees in the test's own, if there is none yet. */
-  workspaceUp(): Promise<WorkspaceRef>;
-  /** Another workspace, made at `cwd` — the deck opens it as it lands. */
-  anotherWorkspace(name: string, cwd: string): Promise<WorkspaceRef>;
+  projectUp(): Promise<ProjectRef>;
+  /** Another project, made at `cwd` — the deck opens it as it lands. */
+  anotherProject(name: string, cwd: string): Promise<ProjectRef>;
   /** A stub agent asked for — accepted, not yet up. */
   addAgent(ask: AgentAsk): Promise<string>;
-  /** A team with nobody on it, made at `site` in the first workspace, or
+  /** A team with nobody on it, made at `site` in the first project, or
    * in the one named. */
-  teamUp(name: string, site: Site, workspace?: WorkspaceRef): Promise<string>;
+  teamUp(name: string, site: ScenarioSite, project?: ProjectRef, options?: { share: true }): Promise<string>;
   /** The intents the page asked of the machine, in order, as they went. */
   intents(): Intent[];
   /** Wait for the pane to be up, its process live and its conversation
@@ -291,9 +300,9 @@ export interface Deck {
   /** Wait until the machine sees a restored pane parked and ask it to
    * resume. The scenario observes how the attempt ends. */
   resumeParked(paneId: string): Promise<void>;
-  /** A workspace at the test's work folder with one stub agent in it, up
+  /** A project at the test's work folder with one stub agent in it, up
    * and bound to its conversation. */
-  agentUp(): Promise<{ ws: WorkspaceRef; paneId: string; session: string }>;
+  agentUp(): Promise<{ project: ProjectRef; paneId: string; session: string }>;
   /** Another stub agent on `teamId`, up and bound. */
   memberUp(teamId: string, role: string): Promise<string>;
   /** What the machine previews of `intent`, as a dialog asks for it. */
@@ -314,6 +323,13 @@ export interface Deck {
   /** Wait until the page has told the machine that the deck as it stands
    * now is on disk. */
   deckSaved(): Promise<void>;
+  /** Wait until the machine has handled the page's word that the deck as it
+   * stands now is on disk, and published what it made of it. `deckSaved`
+   * ends when the page says so, and the app answers that call once the word
+   * is in the machine's mailbox: neither shows it handled. The machine takes
+   * its mail in order and answers a request only after it has published, so
+   * its answer to one sent behind the word does. */
+  saveHandled(): Promise<void>;
   /** Wait until the arrangement's machine has read its shapes' file and
    * taken everything the page fed it, from its deck's members on, as of
    * the call — the page's own gate, opened by the machine's snapshot — and
@@ -324,7 +340,7 @@ export interface Deck {
    * deck's panes. */
   sessionRegistry(): PtyManager;
   /** A launch the machine leases now: one process the stub plugin runs in
-   * the first workspace, held by no pane and in no folder of ours. */
+   * the first project, held by no pane and in no folder of ours. */
   leaseLaunch(): Promise<PaneLaunch>;
   /** The stub program as a plain process, in no folder, its output the
    * page's: it says `stub: ready` at start — or nothing, `silent` — then
@@ -458,9 +474,18 @@ function lastArrangement(host: Host, from: number): Arrangement | null {
 /** The highest deck revision the page told the machine is on disk in the
  * app's current launch, from what it sent on the pipe; -1 for none. */
 function savedRevision(host: Host): number {
-  const revisions = callsOf(host, "lifecycle_deck_saved", host.launchedAt()).map((args: unknown) =>
-    typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null,
-  );
+  return highestRevision(callsOf(host, "lifecycle_deck_saved", host.launchedAt()));
+}
+
+/** The highest of those the app has answered: each is in the machine's
+ * mailbox. */
+function queuedSave(host: Host): number {
+  return highestRevision(settledCalls(host, "lifecycle_deck_saved", host.launchedAt()).flatMap((call) => ("ok" in call ? [call.args] : [])));
+}
+
+/** The highest `revision` among the arguments of calls, -1 for none. */
+function highestRevision(calls: unknown[]): number {
+  const revisions = calls.map((args) => (typeof args === "object" && args !== null ? Reflect.get(args, "revision") : null));
   return Math.max(-1, ...revisions.filter((revision): revision is number => typeof revision === "number"));
 }
 
@@ -561,7 +586,7 @@ export async function quitAfter<T>(
 
 /** How the deck lays out its panes' terminals: `"rects"`, each in a view of
  * its own as large as `VIEW`, every pane with a terminal shown; or
- * `"tiles"`, as the page does — each pane on a tile of the workspace on
+ * `"tiles"`, as the page does — each pane on a tile of the project on
  * screen in its tile's hole, of the form the frame gives it, at the stage's
  * area as measured, and no other shown. Under `"tiles"`, `output` joins no
  * row a line wrapped onto: its views are as wide as their tiles. */
@@ -605,7 +630,7 @@ export async function startDeck(
   const { createAppRuntime } = await import("../../app/runtime");
   const { createCommandRegistry } = await import("../../app/commands/registry");
   const sessions = await import("../../app/ptyManager");
-  const { askLease, previewIntent } = await import("../../ipc/lifecycle");
+  const { askLease, locationFor, previewIntent, sendIntent } = await import("../../ipc/lifecycle");
   const { openSession } = await import("../../ipc/session");
   const { inputTerminal, layoutTerminals } = await import("../../ipc/terminal");
   const { windowSubscribe } = await import("../../ipc/window");
@@ -727,21 +752,21 @@ export async function startDeck(
   const inRects = (): Laid[] =>
     runtime.deckStore
       .getSnapshot()
-      .workspaces.flatMap((ws) => ws.panes)
+      .projects.flatMap((project) => project.panes)
       .flatMap(({ id }) => {
         const session = sessionOf(id);
         return session === null ? [] : [{ view: viewFor(id, session), session, form: null }];
       })
       .map((shown, i) => ({ ...shown, rect: { x: 0, y: i * VIEW.height, ...VIEW } }));
-  /** The terminal of each pane on a tile of the workspace on screen, in its
+  /** The terminal of each pane on a tile of the project on screen, in its
    * tile's hole as the frame its stage shows gives it (`shownFrame`: the
    * press's picture while a divider's gesture is pinned there) — its form,
    * its box at the stage's `area` — one under another; none without an
    * area measured. */
   const onTiles = (area: StageArea | null): Laid[] => {
     const deck = runtime.deckStore.getSnapshot();
-    const ws = deck.workspaces.find((candidate) => candidate.id === deck.activeId);
-    const shown = ws && area ? shownFrame(runtime.stageFrames, runtime.stageGesture, ws, deck.viewByWs[ws.id]) : null;
+    const project = deck.projects.find((candidate) => candidate.id === deck.activeId);
+    const shown = project && area ? shownFrame(runtime.stageFrames, runtime.stageGesture, project, deck.viewByProject[project.id]) : null;
     if (shown === null || area === null) return [];
     return shown.frame.tiles
       .flatMap(({ pane, hole }) => {
@@ -832,15 +857,15 @@ export async function startDeck(
 
   /** The stub agents run outside the deck, ended with it. */
   const outside: ChildProcess[] = [];
-  const workspace = (): Workspace => {
-    const ws = runtime.deckStore.getSnapshot().workspaces[0];
-    if (!ws) throw new Error("no workspace on the deck");
-    return ws;
+  const project = (): Project => {
+    const project = runtime.deckStore.getSnapshot().projects[0];
+    if (!project) throw new Error("no project on the deck");
+    return project;
   };
   const pane = (paneId: string): Pane => {
     const found = runtime.deckStore
       .getSnapshot()
-      .workspaces.flatMap((ws) => ws.panes)
+      .projects.flatMap((project) => project.panes)
       .find((candidate) => candidate.id === paneId);
     if (!found) throw new Error(`no pane ${paneId} on the deck`);
     return found;
@@ -916,22 +941,22 @@ export async function startDeck(
     );
     return pane(paneId).session?.id ?? "";
   }
-  /** A workspace made, on the deck and with nothing of it owed: until the
+  /** A project made, on the deck and with nothing of it owed: until the
    * deck that has it is on disk, what is asked of it is refused as busy. */
-  async function makeWorkspace(name: string, cwd: string, worktreeBaseDir: string | null): Promise<WorkspaceRef> {
-    const made = await runtime.orchestrator.createWorkspace({ name, cwd, worktreeBaseDir });
-    const id = made.kind === "accepted" ? made.minted.workspace : null;
-    if (!id) throw new Error(`no workspace: ${JSON.stringify(made)}`);
-    const onDeck = () => runtime.deckStore.getSnapshot().workspaces.find((ws) => ws.id === id);
+  async function makeProject(name: string, cwd: string, worktreeBaseDir: string | null): Promise<ProjectRef> {
+    const made = await runtime.orchestrator.createProject({ name, folders: [cwd], worktreeBaseDir });
+    const id = made.kind === "accepted" ? made.minted.project : null;
+    if (!id) throw new Error(`no project: ${JSON.stringify(made)}`);
+    const onDeck = () => runtime.deckStore.getSnapshot().projects.find((project) => project.id === id);
     await host.until(`${name} is on the deck, nothing of it owed`, () => onDeck() !== undefined && noneOut(lastSnapshot(host)), 15_000);
-    const ws = onDeck();
-    if (!ws) throw new Error(`${name} left the deck`);
-    return { id, instance: ws.instance };
+    const project = onDeck();
+    if (!project) throw new Error(`${name} left the deck`);
+    return { id, instance: project.instance };
   }
-  async function workspaceUp(): Promise<WorkspaceRef> {
-    if (runtime.deckStore.getSnapshot().workspaces.length === 0) return makeWorkspace("ws", host.work, host.trees);
-    const ws = workspace();
-    return { id: ws.id, instance: ws.instance };
+  async function projectUp(): Promise<ProjectRef> {
+    if (runtime.deckStore.getSnapshot().projects.length === 0) return makeProject("ws", host.work, host.trees);
+    const activeProject = project();
+    return { id: activeProject.id, instance: activeProject.instance };
   }
   /** What a person agrees to for `intent`: what it stops, and — only when
    * they let it delete — its folders and tickets. */
@@ -968,15 +993,49 @@ export async function startDeck(
     if (!isJsonRecord(reply) || reply.id !== call) throw new Error(`${what} answered another call: ${JSON.stringify(reply)}`);
     return reply;
   }
-  async function addAgent({ agentType = STUB_AGENT, endpoint, workspace: into, yolo, role, team, site, asker = "agent" }: AgentAsk): Promise<string> {
+  /** The place as the machine takes it: the folder is named, as the form
+   * names the one a person picked. */
+  async function placement(ref: ProjectRef, site: ScenarioSite, share?: true): Promise<Site> {
+    const row = () => {
+      const project = runtime.deckStore.getSnapshot().projects.find(({ id, instance }) => id === ref.id && instance === ref.instance);
+      if (!project) throw new Error("the project is gone before its team is asked for");
+      return project;
+    };
+    if (site.kind === "checked") return site;
+    if (site.kind === "new") {
+      if (share) throw new Error("a new worktree has nobody to share with");
+      const { place, base } = site;
+      if (site.source) return { kind: "new", place, base, source: site.source };
+      const { folders } = row();
+      if (folders.length !== 1) throw new Error("name the folder the new worktree is made from");
+      const { source } = await locationFor(ref.id, place, folders[0].id);
+      if (!source) throw new Error("the folder has no repository to make a worktree from");
+      return { kind: "new", place, base, source };
+    }
+    const path = site.kind === "root" ? row().folders[0].path : site.cwd;
+    const held = () => row().folders.find((folder) => folder.path === path);
+    if (!held()) {
+      const added = await runtime.orchestrator.addFolder(ref, path);
+      if (added.kind !== "accepted") throw new Error(`no folder: ${JSON.stringify(added)}`);
+      await host.until(`${path} is a folder of the project`, () => held() !== undefined && noneOut(lastSnapshot(host)), 15_000);
+    }
+    const folder = held();
+    if (!folder) throw new Error(`${path} left the project`);
+    if (!share) return { kind: "existing", cwd: folder.path };
+    const project = row();
+    const shown = await runtime.previewTeamTarget(project, folder.id, { kind: "main" });
+    if (shown.kind !== "ready") throw new Error(`cannot share: ${JSON.stringify(shown)}`);
+    return { kind: "checked" as const, checked: shown.checked, users: shown.users, share };
+  }
+  async function addAgent({ agentType = STUB_AGENT, endpoint, project: into, yolo, role, team, site, share, asker = "agent" }: AgentAsk): Promise<string> {
     const draft = { agentType, ...(endpoint !== undefined && { location: { kind: "remote" as const, endpoint } }), yolo };
-    const ref = into ?? (await workspaceUp());
+    const ref = into ?? (await projectUp());
     // As the app does it: onto the team named, or as a new team's first
     // agent, where `team.create` puts one.
     const added =
       team !== undefined
-        ? await runtime.orchestrator.createPane({ workspace: ref, pane: draft, team, role, asker })
-        : await runtime.orchestrator.createTeam({ workspace: ref, name: "", site: site ?? { kind: "root" }, member: { pane: draft, role, asker } });
+        ? await runtime.orchestrator.createPane({ project: ref, pane: draft, team, role, asker })
+        : await runtime.orchestrator.createTeam({ project: ref, name: "", site: await placement(ref, site ?? { kind: "root" }, share), member: { pane: draft, role, asker } });
     if (added.kind !== "accepted") throw new Error(`no agent: ${JSON.stringify(added)}`);
     const paneId = added.minted.panes[0];
     if (!paneId) throw new Error("the machine minted no pane");
@@ -998,11 +1057,11 @@ export async function startDeck(
     factsTaken: () => startsIn(lastSnapshot(host)).seq === newestFacts(),
     decided,
     async decidedAnew() {
-      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.teams?.length);
-      const team = ws?.teams?.[0];
-      if (!ws || !team) throw new Error("no team on the deck to rename");
+      const project = runtime.deckStore.getSnapshot().projects.find((candidate) => candidate.teams?.length);
+      const team = project?.teams?.[0];
+      if (!project || !team) throw new Error("no team on the deck to rename");
       const before = newestFacts();
-      runtime.deckStore.dispatch({ type: "renameTeam", wsId: ws.id, teamId: team.id, name: `${team.name} again` });
+      runtime.deckStore.dispatch({ type: "renameTeam", projectId: project.id, teamId: team.id, name: `${team.name} again` });
       if (newestFacts() === before) throw new Error(`renaming ${team.id} made no new facts`);
       await host.until("the machine decided on the deck moved", decided, 15_000);
     },
@@ -1017,10 +1076,10 @@ export async function startDeck(
       return taken.every((op) => op < below && !open.includes(op));
     },
     restored: () => restoredBy(host),
-    workspacePhase() {
+    projectPhase() {
       const snapshot = lastSnapshot(host);
-      const phases = snapshot ? Reflect.get(snapshot, "workspaces") : null;
-      const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, workspace().id) : null;
+      const phases = snapshot ? Reflect.get(snapshot, "projects") : null;
+      const phase = typeof phases === "object" && phases !== null ? Reflect.get(phases, project().id) : null;
       return typeof phase === "string" ? phase : null;
     },
     windowPhase: () => windowPhase,
@@ -1043,16 +1102,17 @@ export async function startDeck(
     },
     report,
     launches,
-    workspace,
+    project,
     pane,
-    workspaceUp,
-    anotherWorkspace: (name, cwd) => makeWorkspace(name, cwd, null),
+    projectUp,
+    anotherProject: (name, cwd) => makeProject(name, cwd, null),
     addAgent,
-    async teamUp(name, site, into) {
-      const made = await runtime.orchestrator.createTeam({ workspace: into ?? (await workspaceUp()), name, site });
+    async teamUp(name, site, into, options) {
+      const project = into ?? (await projectUp());
+      const made = await runtime.orchestrator.createTeam({ project, name, site: await placement(project, site, options?.share) });
       if (made.kind !== "accepted" || !made.minted.team) throw new Error(`no team: ${JSON.stringify(made)}`);
       const team = made.minted.team;
-      const teams = () => runtime.deckStore.getSnapshot().workspaces.flatMap((ws) => ws.teams ?? []);
+      const teams = () => runtime.deckStore.getSnapshot().projects.flatMap((project) => project.teams ?? []);
       await host.until(`${team} is on the deck`, () => teams().some((candidate) => candidate.id === team));
       return team;
     },
@@ -1072,15 +1132,15 @@ export async function startDeck(
       // Parked can arrive while a recovered worktree still holds the pane.
       await host.until(`${paneId} accepts Resume`, () =>
         decided() && startCause(paneId) === "parked" && runtime.orchestrator.getView().paneActions[paneId]?.canWake === true, 15_000);
-      const ws = runtime.deckStore.getSnapshot().workspaces.find((candidate) => candidate.panes.some((p) => p.id === paneId));
-      if (!ws) throw new Error(`no pane ${paneId} on the deck`);
-      const result = await runtime.orchestrator.resume(ws.id, paneId);
+      const project = runtime.deckStore.getSnapshot().projects.find((candidate) => candidate.panes.some((p) => p.id === paneId));
+      if (!project) throw new Error(`no pane ${paneId} on the deck`);
+      const result = await runtime.orchestrator.resume(project.id, paneId);
       if (result.kind !== "resuming") throw new Error(`cannot resume ${paneId}: ${JSON.stringify(result)}`);
     },
     async agentUp() {
-      const ws = await workspaceUp();
+      const project = await projectUp();
       const paneId = await addAgent({ role: "lead" });
-      return { ws, paneId, session: await upAndBound(paneId) };
+      return { project, paneId, session: await upAndBound(paneId) };
     },
     async memberUp(teamId, role) {
       const paneId = await addAgent({ role, team: teamId });
@@ -1090,18 +1150,18 @@ export async function startDeck(
     preview: (intent) => previewIntent(intent),
     consentFor,
     async closeAgent(paneId) {
-      const holds = (ws: Workspace) => ws.panes.some((candidate) => candidate.id === paneId);
-      const ws = runtime.deckStore.getSnapshot().workspaces.find(holds);
-      if (!ws) throw new Error(`no pane ${paneId} on the deck`);
-      const consent = await consentFor({ kind: "closeAgent", workspace: ws.id, pane: paneId, consent: { stops: [], folders: [], tickets: [] } });
-      const closed = await runtime.orchestrator.close({ kind: "agent", workspace: { id: ws.id, instance: ws.instance }, paneId, consent });
+      const holds = (project: Project) => project.panes.some((candidate) => candidate.id === paneId);
+      const project = runtime.deckStore.getSnapshot().projects.find(holds);
+      if (!project) throw new Error(`no pane ${paneId} on the deck`);
+      const consent = await consentFor({ kind: "closeAgent", project: project.id, pane: paneId, consent: { stops: [], folders: [], tickets: [] } });
+      const closed = await runtime.orchestrator.close({ kind: "agent", project: { id: project.id, instance: project.instance }, paneId, consent });
       if (closed.kind !== "accepted") throw new Error(`${paneId} was not closed: ${JSON.stringify(closed)}`);
-      await host.until(`${paneId} has left the deck`, () => !runtime.deckStore.getSnapshot().workspaces.some(holds), 15_000);
+      await host.until(`${paneId} has left the deck`, () => !runtime.deckStore.getSnapshot().projects.some(holds), 15_000);
     },
     sessionRegistry: () => sessions.createPtyManager(openSession),
     async leaseLaunch() {
       // Asked as the app asks for a plugin's own process, through its port.
-      const ask = pluginLaunch(STUB_PLUGIN_ID, workspace().id, null);
+      const ask = pluginLaunch(STUB_PLUGIN_ID, project().id, null);
       const reply = await askLease(ask);
       if (reply.kind !== "answered" || reply.answer.kind !== "leased") throw new Error(`no launch lease: ${JSON.stringify(reply)}`);
       return { permit: reply.answer.permit, owner: ask.owner };
@@ -1122,6 +1182,16 @@ export async function startDeck(
     async deckSaved() {
       const revision = runtime.deckStore.revision();
       await host.until(`the deck at revision ${revision} is saved`, () => savedRevision(host) >= revision, 15_000);
+    },
+    async saveHandled() {
+      const revision = runtime.deckStore.revision();
+      await host.until(`the save at revision ${revision} is in the machine's mailbox`, () => queuedSave(host) >= revision, 15_000);
+      // A project nobody has: refused before anything is looked at, so the
+      // machine answers and its state stays as the save left it.
+      const reply = await sendIntent({ kind: "archive", project: "ws-nobody-has" });
+      if (reply.kind !== "answered" || reply.answer.kind !== "refused" || reply.answer.refusal.kind !== "notFound") {
+        throw new Error(`the machine did not refuse a project nobody has: ${JSON.stringify(reply)}`);
+      }
     },
     async arrangement() {
       let taken = false;

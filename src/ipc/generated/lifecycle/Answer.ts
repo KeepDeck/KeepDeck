@@ -7,10 +7,11 @@ import type { OpId } from "./OpId";
 import type { PermitId } from "./PermitId";
 import type { Refusal } from "./Refusal";
 import type { Revision } from "./Revision";
+import type { TeamDestination } from "./TeamDestination";
 
 /**
  * The one answer each ask gets, once its work allows: an intent accepted —
  * a journaled one only once its entry is on disk — a launch permit given, a
  * launch admitted, or a refusal.
  */
-export type Answer = { "kind": "pageActivated", page: number, revision: Revision, } | { "kind": "members", decisions: Array<MemberDecision>, } | { "kind": "accepted", op: OpId, minted: Minted, } | { "kind": "leased", permit: PermitId, } | { "kind": "admitted", attempt: AttemptId, } | { "kind": "booted", finishing: Array<OpId>, } | { "kind": "exitObserved", action: ExitAction, } | { "kind": "refused", refusal: Refusal, };
+export type Answer = { "kind": "pageActivated", page: number, revision: Revision, } | { "kind": "members", decisions: Array<MemberDecision>, } | { "kind": "accepted", op: OpId, minted: Minted, } | { "kind": "teamTarget", op: OpId, destination: TeamDestination, } | { "kind": "leased", permit: PermitId, } | { "kind": "admitted", attempt: AttemptId, } | { "kind": "booted", finishing: Array<OpId>, } | { "kind": "exitObserved", action: ExitAction, } | { "kind": "refused", refusal: Refusal, };

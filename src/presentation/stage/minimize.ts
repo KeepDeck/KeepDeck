@@ -6,7 +6,7 @@
  * its loan ending: back on the shelf for the reasons it kept. Bringing one
  * back is not here: it is a "back" (`unhideOn`).
  */
-import { findPane, findWorkspace } from "../../domain/deck";
+import { findPane, findProject } from "../../domain/deck";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { Pressed } from "../../ipc/generated/arrangement/Pressed";
 import { aloneOnGrid, teamAsk } from "./frameKey";
@@ -51,7 +51,7 @@ export function afterSides(pressed: Pressed): readonly (readonly string[])[] {
 /** The steps a minimize takes, over the deck they are taken on: the
  * minimize, and the spotlight a loan ends by. */
 export interface MinimizeSteps extends SpotlightSteps {
-  minimize(workspaceId: string, paneId: string): void;
+  minimize(projectId: string, paneId: string): void;
 }
 
 /** Minimize `paneId`, step by step over `steps`: refused while it is the
@@ -60,16 +60,16 @@ export interface MinimizeSteps extends SpotlightSteps {
  * loan to the maximize (`onLoan`) back on the shelf for the reasons it
  * kept, the maximize ended (`flipSpotlightOn`); else minimized. The
  * refusal, or null. */
-export function minimizeOn(steps: MinimizeSteps, workspaceId: string, paneId: string): MinimizeRefusal | null {
-  const { workspaces, viewByWs } = steps.getSnapshot();
-  const ws = findWorkspace(workspaces, workspaceId);
-  const pane = findPane(workspaces, workspaceId, paneId);
-  if (ws === undefined || pane === undefined) return null;
-  const ask = teamAsk(ws, viewByWs[workspaceId], pane.team.teamId);
+export function minimizeOn(steps: MinimizeSteps, projectId: string, paneId: string): MinimizeRefusal | null {
+  const { projects, viewByProject } = steps.getSnapshot();
+  const project = findProject(projects, projectId);
+  const pane = findPane(projects, projectId, paneId);
+  if (project === undefined || pane === undefined) return null;
+  const ask = teamAsk(project, viewByProject[projectId], pane.team.teamId);
   if (ask.view.hidden.includes(paneId)) return null;
   const refusal = minimizeRefusal(ask);
   if (refusal !== null) return refusal;
-  if (onLoan(viewByWs[workspaceId], paneId)) flipSpotlightOn(steps, workspaceId, paneId);
-  else steps.minimize(workspaceId, paneId);
+  if (onLoan(viewByProject[projectId], paneId)) flipSpotlightOn(steps, projectId, paneId);
+  else steps.minimize(projectId, paneId);
   return null;
 }

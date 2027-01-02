@@ -4,7 +4,7 @@ import type { SharedClientPlan, SpawnPlanOutput } from "@keepdeck/plugin-api";
 import { buildStartPlan, paneSpawnFacts, peekPaneSpawnSpec } from ".";
 import { buildPlan } from "./plan";
 import { planReports } from "./plans";
-import { agentContribution, ctx, installedPlugin, spawnPluginsWith, ws } from "./planTestSupport";
+import { agentContribution, ctx, installedPlugin, spawnPluginsWith, project as makeProject } from "./planTestSupport";
 
 const prepare = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../../ipc/session", () => ({ servicePreparation: prepare }));
@@ -30,9 +30,9 @@ function setup(source: "builtin" | "external" = "builtin", commands = ["cli", "h
   const { plugins, state } = spawnPluginsWith([entry], pluginId);
   state.versions.set(entry.id, "1.2.3");
   state.installed.push(installedPlugin({ id: pluginId, source, capabilities: [{ kind: "exec", commands }] }));
-  const [workspace] = ws([{ id: "pane-1", agentType: entry.id }]);
+  const [project] = makeProject([{ id: "pane-1", agentType: entry.id }]);
   const mcpAccess = vi.fn(async () => ({ entries: [] }));
-  const facts = paneSpawnFacts(workspace, workspace.panes[0], "/repo", { mcpAccess });
+  const facts = paneSpawnFacts(project, project.panes[0], "/repo", { mcpAccess });
   return { plugins, agent: { entry, pluginId }, facts, shared, spawn, mcpAccess };
 }
 

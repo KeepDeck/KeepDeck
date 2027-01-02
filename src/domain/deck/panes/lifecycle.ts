@@ -11,11 +11,11 @@ import type { AgentType } from "../../agents";
 import type { SessionHandle } from "../../journal";
 import { paneBranch, paneExecutionCwd, panePlacement } from "../roots";
 import { createFailed } from "../teams/placement";
-import type { Workspace } from "../workspaces";
+import type { Project } from "../projects";
 
-/** The half of the workspace a placement question reads: its teams, whose
+/** The half of the project a placement question reads: its teams, whose
  * directory a member pane runs in. Sparse on the model, so `{}` fits. */
-type PlacementOwner = Pick<Workspace, "teams">;
+type PlacementOwner = Pick<Project, "teams">;
 import { remoteEndpointOf, type Pane, type PaneIdle } from "./model";
 
 /** Whether this pane is one that HAS a process — the durable half of the
@@ -30,8 +30,8 @@ import { remoteEndpointOf, type Pane, type PaneIdle } from "./model";
  *  the `provisioning` half, so it fired real provider requests for panes the
  *  top bar was deliberately withholding a chip from. One predicate, so the
  *  next reason a pane has no process reaches all five at once. */
-export function paneHasProcess(ws: PlacementOwner, pane: Pane): boolean {
-  return !pane.idle && panePlacement(ws, pane).kind !== "provisioning";
+export function paneHasProcess(project: PlacementOwner, pane: Pane): boolean {
+  return !pane.idle && panePlacement(project, pane).kind === "attached";
 }
 
 export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";
@@ -43,7 +43,7 @@ export type PaneSuspendBlock = "stopped" | "provisioning" | "remote";
 export type SuspendOutcome =
   | "suspended"
   | PaneSuspendRefusal
-  /** The pane (or its workspace) is no longer in the deck. */
+  /** The pane (or its project) is no longer in the deck. */
   | "gone";
 
 /** What asking for a pane back did: it is coming, or why not — a reason
@@ -53,16 +53,16 @@ export type ResumeRequest =
   | "running"
   | "provisioning"
   | "unavailable"
-  /** Its workspace is archived: restoring it comes first. */
+  /** Its project is archived: restoring it comes first. */
   | "archived"
   | "gone";
 
 /** Lifecycle already accepted the pause. A cancelled manual start may
  * still show its parked marker when the command reaches the deck. */
-export function suspensionWriteBlock(ws: PlacementOwner, pane: Pane): PaneSuspendBlock | null {
+export function suspensionWriteBlock(project: PlacementOwner, pane: Pane): PaneSuspendBlock | null {
   if (pane.idle?.reason === "suspended") return "stopped";
   if (remoteEndpointOf(pane) !== null) return "remote";
-  return panePlacement(ws, pane).kind === "provisioning" ? "provisioning" : null;
+  return panePlacement(project, pane).kind === "provisioning" ? "provisioning" : null;
 }
 
 /** The suspension gate in the machine's start view. */
@@ -88,11 +88,11 @@ export type PaneBlock =
   | { kind: "stopped"; by: PaneIdle };
 
 export function paneBlock(
-  ws: PlacementOwner,
+  project: PlacementOwner,
   pane: Pane,
   agentAvailable: boolean,
 ): PaneBlock | null {
-  const placement = panePlacement(ws, pane);
+  const placement = panePlacement(project, pane);
   if (placement.kind === "provisioning") return { kind: "provisioning", failed: createFailed(placement) };
   if (!agentAvailable) {
     return { kind: "agent-unavailable", agent: pane.agentType };
@@ -101,7 +101,7 @@ export function paneBlock(
 }
 
 /**
- * Which pane holds a recorded session — in which workspace, and whether it
+ * Which pane holds a recorded session — in which project, and whether it
  * reads as running or stopped — or null when no pane holds it.
  *
  * A session runs in at most one pane, ever, and four surfaces need to say so
@@ -122,19 +122,19 @@ export function paneBlock(
 export type SessionClaimKey = { agent: string; sessionId: string };
 
 export function sessionClaimant(
-  workspaces: readonly { id: string; panes: Pane[] }[],
+  projects: readonly { id: string; panes: Pane[] }[],
   session: SessionClaimKey,
   blocked: (paneId: string) => boolean,
   storeId: (agent: string) => string = (agent) => agent,
-): { wsId: string; pane: Pane; reads: "running" | "stopped" } | null {
-  for (const ws of workspaces) {
-    for (const pane of ws.panes) {
+): { projectId: string; pane: Pane; reads: "running" | "stopped" } | null {
+  for (const project of projects) {
+    for (const pane of project.panes) {
       if (pane.session?.id !== session.sessionId || storeId(pane.agentType) !== storeId(session.agent)) continue;
       // "Stopped" only for a pane STAYING down: one on its way up will be
       // running in a moment, and sending the user to resume it there points at
       // a card with no button.
       return {
-        wsId: ws.id,
+        projectId: project.id,
         pane,
         reads: idleReadsAsStopped(pane.idle, blocked(pane.id))
           ? "stopped"
@@ -216,11 +216,11 @@ export function paneResumeSessionId(pane: Pane): string | null {
 /** The session a pane is bound to, as the handle a continuation takes — or
  * null while it has none to continue, or no directory yet to have run it in.
  * What the busy and stalled cards hand the member dialog to fork. */
-export function paneSessionHandle(ws: Workspace, pane: Pane): SessionHandle | null {
+export function paneSessionHandle(project: Project, pane: Pane): SessionHandle | null {
   const sessionId = paneResumeSessionId(pane);
-  const cwd = paneExecutionCwd(ws, pane);
+  const cwd = paneExecutionCwd(project, pane);
   if (sessionId === null || cwd === null) return null;
-  const branch = paneBranch(ws, pane);
+  const branch = paneBranch(project, pane);
   return {
     agent: pane.agentType,
     sessionId,

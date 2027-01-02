@@ -1,0 +1,40 @@
+{
+  "format": 1,
+  "op": 3,
+  "workspace": "ws-3",
+  "work": {
+    "kind": "close",
+    "target": {
+      "kind": "agent",
+      "pane": "pane-3"
+    },
+    "teams": [],
+    "panes": [
+      "pane-3"
+    ],
+    "consent": {
+      "stops": [],
+      "folders": [],
+      "tickets": []
+    },
+    "removals": []
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 3,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "removePane",
+          "workspace": "ws-3",
+          "pane": "pane-3"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

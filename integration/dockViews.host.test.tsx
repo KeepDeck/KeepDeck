@@ -12,7 +12,7 @@ import filesManifest from "../plugins/files/manifest.json";
 import files from "../plugins/files/src/index";
 import gitManifest from "../plugins/git/manifest.json";
 import git from "../plugins/git/src/index";
-import { toWorkspaceSnapshot } from "../src/app/pluginSnapshots";
+import { toProjectSnapshot } from "../src/app/pluginSnapshots";
 import { AppRuntimeProvider } from "../src/app/runtimeContext";
 import { DockRegion } from "../src/components/dock/DockRegion";
 import { gitOperations } from "../src/ipc/gitOperations";
@@ -31,11 +31,11 @@ const windowPointer = { pointerInWindow: async () => null, pointerOnWindow: asyn
 
 function Tools({ deck }: { deck: Deck }) {
   const { plugins, paneUsage } = deck.runtime;
-  // A real agent report renders the page again, including its workspace facts.
+  // A real agent report renders the page again, including its project facts.
   useSyncExternalStore(paneUsage.subscribe, paneUsage.getSnapshot);
   const store = deck.runtime.deckStore;
-  const { viewByWs } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const wsId = deck.workspace().id;
+  const { viewByProject } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const projectId = deck.project().id;
   const [pinned, pin] = useState(false);
   return (
     <AppRuntimeProvider runtime={{ ...deck.runtime, windowPointer }}>
@@ -45,11 +45,11 @@ function Tools({ deck }: { deck: Deck }) {
         onDisplay={() => {}}
         tabs={{
           owner: plugins.pluginViews, contributions: plugins.pluginRegistries.views.list(),
-          instance: deck.workspace().instance, snapshot: () => toWorkspaceSnapshot(deck.workspace()),
+          instance: deck.project().instance, snapshot: () => toProjectSnapshot(deck.project()),
           selectedPaneId: null, openTeamId: null, crashes: [], onOpenPreview() {},
         }}
-        activeTab={viewByWs[wsId]?.dockTab ?? "keepdeck.files:files"}
-        onSelectTab={tabId => store.dispatch({ type: "setDockTab", wsId, tabId })}
+        activeTab={viewByProject[projectId]?.dockTab ?? "keepdeck.files:files"}
+        onSelectTab={tabId => store.dispatch({ type: "setDockTab", projectId, tabId })}
       />
     </AppRuntimeProvider>
   );
@@ -125,9 +125,9 @@ describe("Files and Git on the host", () => {
     const d = await startDeck(h, {}, { plugins: [install("git", gitManifest, probe)] });
     try {
       d.gitRepo();
-      const workspace = await d.workspaceUp();
+      const project = await d.projectUp();
       const old = present(activations[0], "first activation");
-      const found = await old.discover(workspace);
+      const found = await old.discover(project);
       if (!found.ok) throw new Error(found.error);
       const { scope } = found.value;
       const held = h.hold({ reply: "git_operations_snapshot" });
@@ -142,7 +142,7 @@ describe("Files and Git on the host", () => {
       }
       const revoked = { ok: false, error: "revoked" };
       expect(await read).toEqual(revoked);
-      expect(await old.discover(workspace)).toEqual(revoked);
+      expect(await old.discover(project)).toEqual(revoked);
       // A replacement bind would itself retire the preceding owner.
       const owners = answersTo(h, "git_operations_bind");
       if (owners.length !== 1 || typeof owners[0] !== "string") throw new Error("Expected just the original binding");
@@ -150,7 +150,7 @@ describe("Files and Git on the host", () => {
       const fresh = present(activations[1], "replacement activation");
       expect(await fresh.snapshot(scope)).toEqual(revoked);
       writeFileSync(join(h.work, "new.txt"), "after restart\n");
-      const current = await fresh.discover(workspace);
+      const current = await fresh.discover(project);
       if (!current.ok) throw new Error(current.error);
       expect(await fresh.snapshot(current.value.scope)).toMatchObject({
         ok: true, value: { changes: expect.arrayContaining([expect.objectContaining({ path: "new.txt" })]) },
@@ -316,18 +316,18 @@ describe("Files and Git on the host", () => {
 
       // Reload the page, keeping the native host, repo and lifecycle alive.
       await act(async () => root.render(null));
-      const first = d.workspace();
+      const first = d.project();
       await d.deckSaved();
       d.dispose();
       const mark = h.tape.length;
       d = await open();
-      await h.until("the workspace is restored", () => d.runtime.deckStore.getSnapshot().activeId === first.id);
-      expect(d.workspace().instance).not.toBe(first.instance);
+      await h.until("the project is restored", () => d.runtime.deckStore.getSnapshot().activeId === first.id);
+      expect(d.project().instance).not.toBe(first.instance);
       await act(async () => root.render(<Tools deck={d} />));
       await hover();
-      await until("Git reopened for the new workspace instance", () => history() && !!trackedRow());
+      await until("Git reopened for the new project instance", () => history() && !!trackedRow());
       expect(callsOf(h, "git_operations_discover", mark)).toContainEqual(expect.objectContaining({
-        target: expect.objectContaining({ workspace: first.id, instance: d.workspace().instance }),
+        target: expect.objectContaining({ project: first.id, instance: d.project().instance }),
       }));
       expect(callsOf(h, "pty_open", mark)).toHaveLength(0);
 

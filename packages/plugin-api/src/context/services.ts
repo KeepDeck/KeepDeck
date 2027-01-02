@@ -4,7 +4,7 @@ import type { WatchHandle } from "./disposable.ts";
 import type { PluginDownloads } from "./downloads.ts";
 import type { GitOperations } from "./gitOperations.ts";
 import type { PluginSessionStore } from "./sessionRead.ts";
-import type { WorkspaceRef } from "./snapshots.ts";
+import type { ProjectRef } from "./snapshots.ts";
 import type { PluginSpeech } from "./speech.ts";
 
 /**
@@ -226,13 +226,17 @@ export interface PluginSessions {
   /** A process in a terminal the host keeps and draws (`ui.TerminalView`).
    * The plugin never sees its bytes, only its exit; the terminal and its
    * history stay after the exit until the handle's `close`, or until the
-   * workspace it was started in closes. Built-in plugins only (absent in an
+   * project it was started in closes. Built-in plugins only (absent in an
    * iframe). Admitted as `spawn` is. */
   spawnTerminal?(
     opts: PluginSpawnOptions & {
-      /** Refuse a launch prepared for a workspace that is no longer on
+      /** Refuse a launch prepared for a project that is no longer on
        * screen. This can only narrow the host's choice, never redirect it. */
-      expectedWorkspace?: WorkspaceRef;
+      expectedProject?: ProjectRef;
+      /** The `ProjectPlace.id` that `cwd` belongs to. With it the process is
+       * the project's: it starts only while that very place is attached, and
+       * is refused otherwise. Without it the process is the plugin's own. */
+      place?: string;
     },
     onExit: (code: number | null) => void,
   ): Promise<PluginTerminalHandle>;
@@ -308,7 +312,7 @@ export type FsPreviewResult =
   | { kind: "image"; src: string; width: number; height: number };
 
 /** Read-only access to the user's PROJECT files, gated by the `fs` capability —
- * its scope (`workspace` / `everywhere`) decides which folders are reachable,
+ * its scope (`project` / `everywhere`) decides which folders are reachable,
  * enforced host-side by path containment the plugin cannot see or bypass.
  *
  * Lazy by design: `readDir` returns ONE directory's immediate children, so a
@@ -324,15 +328,15 @@ export interface PluginFs {
    * `truncated: true` — the plugin decides how to present either. */
   readFile(path: string, opts?: FsReadFileOptions): Promise<FsFile>;
   /** Built-ins with fs only. Resolve a relative image URL against a document
-   * in the same workspace directory or worktree. Returns a raster data URL
+   * in the same project directory or worktree. Returns a raster data URL
    * (PNG, JPEG, GIF, WebP), rejecting links and files above 8 MiB. */
   readImage?(documentPath: string, source: string): Promise<string>;
-  /** Built-ins declaring fs only. Restricted to live workspace directories,
+  /** Built-ins declaring fs only. Restricted to live project directories,
    * even with an everywhere grant. Abort on viewer close or replacement. */
   preview?(path: string, signal?: AbortSignal): Promise<FsPreview>;
   /** Built-in previews capture their owner before asynchronous work. A null
-   * result means the file has no eligible owner in the active workspace. */
-  previewScope?(path: string, source?: WorkspaceRef): {
+   * result means the file has no eligible owner in the active project. */
+  previewScope?(path: string, source?: ProjectRef): {
     current(): boolean;
     subscribe(listener: () => void): () => void;
   } | null;
@@ -347,7 +351,7 @@ export interface PluginFs {
 }
 
 /** Narrow WRITE surface over the manifest's declared `fsWrite` path
- * prefixes and the plugin's own workspace directories (`ctx.workspaces`) —
+ * prefixes and the plugin's own project directories (`ctx.projects`) —
  * the surgery side of session portability (fork/relocate), and the layouts a
  * plugin builds for its CLI. Every call is containment-checked host-side
  * against those roots, on both ends of a copy or a move. */
@@ -487,7 +491,7 @@ export interface FsFile {
 }
 
 /** Read-only git state of the user's PROJECT repositories, gated by the `git`
- * capability — path-scoped exactly like `fs` (`workspace` / `everywhere`),
+ * capability — path-scoped exactly like `fs` (`project` / `everywhere`),
  * enforced host-side. Reads never take git's optional locks, so they can run
  * beside an agent's own git commands without ever stalling them. Read-only:
  * stage/commit/discard would be a separate write capability. */

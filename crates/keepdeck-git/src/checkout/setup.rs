@@ -83,6 +83,10 @@ impl Destination {
         &self.held.path
     }
 
+    pub fn verify(&self) -> Result<(), Error> {
+        self.check(false)
+    }
+
     fn check(&self, empty: bool) -> Result<(), Error> {
         if !self.held.current()
             || !self.requested.symlink_metadata().is_ok_and(|m| m.is_dir())

@@ -1,11 +1,11 @@
 import { Fragment, useId } from "react";
-import { useDiscussionStorage, useDiscussionWorkspaceNames } from "../../app/useDiscussionStorage";
+import { useDiscussionStorage, useDiscussionProjectNames } from "../../app/useDiscussionStorage";
 import type { DiscussionStorage } from "../../domain/settings/discussionStorage";
 import { discussionStorageView, storageWords as words } from "../../presentation/discussionStorageView";
 import type { SettingsSectionProps } from "./sections";
 
 function Usage({ report, refresh }: { report: DiscussionStorage | null; refresh: () => void }) {
-  const names = useDiscussionWorkspaceNames(refresh);
+  const names = useDiscussionProjectNames(refresh);
   if (!report) return null;
   const view = discussionStorageView(report, names);
   return (
@@ -45,10 +45,10 @@ export function DiscussionStorageSection({ active }: SettingsSectionProps) {
       <span className="form__label">{words.title}</span>
       <span className="settings__hint">{words.retention} {words.cleanup}</span>
       <Usage report={report} refresh={model.refresh} />
-      {values && (["workspaceMib", "profileMib"] as const).map(field => (
+      {values && (["projectMib", "profileMib"] as const).map(field => (
         <Fragment key={field}>
           <label className="form__label" htmlFor={id + field}>
-            {field === "workspaceMib" ? words.workspace : words.profile}
+            {field === "projectMib" ? words.project : words.profile}
           </label>
           <input
             id={id + field}

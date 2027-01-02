@@ -17,7 +17,7 @@ import type { UsageStep } from "../../ipc/generated/usage/UsageStep";
 import type { UsageStepLength } from "../../ipc/generated/usage/UsageStepLength";
 import type { UsageSum } from "../../ipc/generated/usage/UsageSum";
 import type { UsageWindow } from "../../ipc/generated/usage/UsageWindow";
-import type { UsedWorkspace } from "../../ipc/generated/usage/UsedWorkspace";
+import type { UsedProject } from "../../ipc/generated/usage/UsedProject";
 import { awardsTold } from "./awards.testSupport";
 import { localDayFromOrdinal, localDayName } from "./calendar";
 import { CALENDAR_WEEKS, tabQuestions, type Answered, type FiguresTab, type Picked } from "./usageQuestions";
@@ -70,14 +70,14 @@ export function replyOf(answers: UsageAnswer[], over: Partial<UsageReply> = {}):
   return { rev: 1, now: Date.UTC(2026, 11, 22, 12), holdsUntil: Date.UTC(2026, 11, 23), ledgerSince: "2026-02-02", heldBack: 0, answers, ...over };
 }
 
-/** A workspace of the ledger by its name, which is its id too. */
-export function workspaceOf(name: string, over: Partial<UsedWorkspace> = {}): UsedWorkspace {
+/** A project of the ledger by its name, which is its id too. */
+export function projectOf(name: string, over: Partial<UsedProject> = {}): UsedProject {
   return { identity: { kind: "token", id: name }, name, folder: `/work/${name}`, first: "2026-12-01", last: "2026-12-22", ...over };
 }
 
-/** The menu of the last seven days: each workspace with what it used, in the
+/** The menu of the last seven days: each project with what it used, in the
  * order given. */
-export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMeasure = "tokens", span: UsagePeriod = { kind: "last", days: 7 }): Answered<"menu"> {
+export function menuAnswer(lines: [UsedProject, UsageSum][], measure: UsageMeasure = "tokens", span: UsagePeriod = { kind: "last", days: 7 }): Answered<"menu"> {
   const amount = (sum: UsageSum) => (measure === "spend" ? sum.all.costUsd : sum.tokens);
   const total = (of: (sum: UsageSum) => number) => lines.reduce((held, [, sum]) => held + of(sum), 0);
   const sum = sumOf(
@@ -85,11 +85,11 @@ export function menuAnswer(lines: [UsedWorkspace, UsageSum][], measure: UsageMea
     { costs: { input: total((sum) => sum.all.costUsd ?? 0) }, unpriced: { input: total((sum) => sum.all.unpriced) } },
   );
   const whole = amount(sum) ?? 0;
-  const workspaces = lines.map(([workspace, sum]) => {
+  const projects = lines.map(([project, sum]) => {
     const part = amount(sum);
-    return { workspace, sum, share: part === null || whole === 0 ? null : part / whole };
+    return { project, sum, share: part === null || whole === 0 ? null : part / whole };
   });
-  const [question, found] = [{ kind: "menu", span, measure }, { kind: "menu", workspaces, sum }] as const;
+  const [question, found] = [{ kind: "menu", span, measure }, { kind: "menu", projects, sum }] as const;
   return { ...answerOf(question, found), question, found };
 }
 
@@ -103,25 +103,25 @@ export function groupsFound(groups: UsageGroup[], over: Partial<Answered<"groups
   return { kind: "groups", groups, rest: null, comparable: true, ...over };
 }
 
-export function workspaceGroup(workspace: UsedWorkspace, sum: UsageSum): UsageGroup {
-  return groupOf({ kind: "workspace", ...workspace }, sum);
+export function projectGroup(project: UsedProject, sum: UsageSum): UsageGroup {
+  return groupOf({ kind: "project", ...project }, sum);
 }
 
 export function agentGroup(agent: string, sum: UsageSum): UsageGroup {
   return groupOf({ kind: "agent", agent }, sum);
 }
 
-/** A recorded team of workspace A by its name, which is its id too. */
+/** A recorded team of project A by its name, which is its id too. */
 export function teamGroup(name: string, sum: UsageSum, over: Partial<Extract<UsageGroupOf, { kind: "team" }>> = {}): UsageGroup {
-  const workspace = workspaceOf("A");
-  const { first, last } = workspace;
-  return groupOf({ kind: "team", workspace, team: { kind: "recorded", id: name }, name, first, last, provenance: "recorded", ...over }, sum);
+  const project = projectOf("A");
+  const { first, last } = project;
+  return groupOf({ kind: "team", project, team: { kind: "recorded", id: name }, name, first, last, provenance: "recorded", ...over }, sum);
 }
 
-/** A session of claude in workspace A, without a name. */
+/** A session of claude in project A, without a name. */
 export function sessionGroup(id: string, sum: UsageSum, over: Partial<Extract<UsageGroupOf, { kind: "session" }>> = {}): UsageGroup {
-  const { identity: workspace, name: workspaceName } = workspaceOf("A");
-  return groupOf({ kind: "session", agent: "claude", id, workspace, workspaceName, name: null, ...over }, sum);
+  const { identity: project, name: projectName } = projectOf("A");
+  return groupOf({ kind: "session", agent: "claude", id, project, projectName, name: null, ...over }, sum);
 }
 
 /** A model by who served it and its id. */
@@ -131,7 +131,7 @@ export function modelGroup([provider, id]: [string | null, string], sum: UsageSu
 
 /** What the reader set, where a case names nothing else. */
 export function pickedOf(over: Partial<Picked> = {}): Picked {
-  return { period: 7, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null, ...over };
+  return { period: 7, project: null, measure: "tokens", dimension: "project", opened: null, week: null, ...over };
 }
 
 interface Told extends Partial<Picked> {
@@ -147,8 +147,8 @@ interface Told extends Partial<Picked> {
   rhythm?: Partial<UsageRhythm>;
   /** The sessions of the opened group. */
   sessions?: UsageGroup[];
-  /** The workspaces of the menu, beside those that are groups. */
-  workspaces?: UsedWorkspace[];
+  /** The projects of the menu, beside those that are groups. */
+  projects?: UsedProject[];
   /** Null while it is not known what was won. */
   awards?: UsageAwards | null;
   answer?: Partial<UsageAnswer>;
@@ -158,8 +158,8 @@ interface Told extends Partial<Picked> {
 /** Everything a tab asks for, answered as given. */
 function replyTo(tab: FiguresTab, told: Told): UsageReply {
   const { sum = sumOf({ input: 1_000 }), comparison = { kind: "nothingBefore" }, comparisonOfAll = comparison, groups = {}, found = {}, rest = {}, steps = [], rhythm = {} } = told;
-  const { sessions = [], workspaces = [], awards = awardsTold(), answer, reply, ...picked } = told;
-  const { period, workspace, measure, dimension, opened, week } = pickedOf(picked);
+  const { sessions = [], projects = [], awards = awardsTold(), answer, reply, ...picked } = told;
+  const { period, project, measure, dimension, opened, week } = pickedOf(picked);
   const answers = (question: UsageQuestion): UsageFound => {
     switch (question.kind) {
       case "totals":
@@ -170,7 +170,7 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
       case "timeline":
         return { kind: "timeline", steps };
       case "menu":
-        return { kind: "menu", workspaces: menuLines([...(groups.workspace ?? []), ...workspaces.map((of) => workspaceGroup(of, sum))]), sum };
+        return { kind: "menu", projects: menuLines([...(groups.project ?? []), ...projects.map((of) => projectGroup(of, sum))]), sum };
       case "rhythm":
         return { kind: "rhythm", weekdays: times(7), hours: times(24), busiest: null, ...rhythm };
       case "awards":
@@ -180,7 +180,7 @@ function replyTo(tab: FiguresTab, told: Told): UsageReply {
         throw new Error(`${tab} asks for no ${question.kind}`);
     }
   };
-  const questions = tabQuestions(tab, { period, workspace, measure, dimension, opened, week });
+  const questions = tabQuestions(tab, { period, project, measure, dimension, opened, week });
   return replyOf(questions.map((question) => answerOf(question, answers(question), answer)), reply);
 }
 
@@ -228,7 +228,7 @@ export function windowAnswer(window: UsageWindow, steps: [from: number, to: numb
 
 const menuLines = (groups: UsageGroup[]) =>
   groups.flatMap(({ of, sum, share }) => {
-    if (of.kind !== "workspace") return [];
-    const { kind: _, ...workspace } = of;
-    return [{ workspace, sum, share }];
+    if (of.kind !== "project") return [];
+    const { kind: _, ...project } = of;
+    return [{ project, sum, share }];
   });

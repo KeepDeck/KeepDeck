@@ -8,11 +8,12 @@ const PRESETS = [
 
 const session = (over: Partial<RunSession>): RunSession => ({
   id: "s1",
-  workspace: { id: "ws-1", instance: "instance-1" },
+  project: { id: "ws-1", instance: "instance-1" },
   name: "Dev",
   presetId: "run-1",
   command: "pnpm dev",
   worktree: "/wt/a",
+  place: "here",
   status: { kind: "running" },
   terminal: null,
   ...over,
@@ -63,6 +64,7 @@ describe("runSpawnOptions", () => {
       runSpawnOptions({
         command: "pnpm dev",
         worktree: "/wt/a",
+        place: "here",
         branch: "kd/a",
         port: 17_040,
       }),

@@ -578,7 +578,7 @@ mod tests {
         let mut grant = keepdeck_mcp_connections::ResourceGrant {
             pane: "caller".into(),
             session: 4,
-            workspace: "workspace".into(),
+            project: "project".into(),
             instance: "instance".into(),
             team: "team".into(),
             role: "member".into(),

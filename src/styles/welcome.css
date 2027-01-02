@@ -1,5 +1,5 @@
 /* The welcome screen (components/welcome): the stage while there is no
-   workspace — the greeting and the one way in on the left, the projects
+   project — the greeting and the one way in on the left, the folders
    agents have worked in on the right. */
 /* Anchored to the top, not centred: a list that grows (Show all…) must
    not move the way in under the pointer. The app's own type scale. */
@@ -21,7 +21,7 @@
   grid-template-columns: minmax(0, 380px) minmax(0, 1fr);
 }
 
-/* A narrow stage: the projects go under the way in, at full width,
+/* A narrow stage: the folders go under the way in, at full width,
    rather than squeezed beside it. */
 @container welcome-stage (max-width: 860px) {
   .welcome--with-recent {
@@ -155,12 +155,12 @@
   background-color: var(--kd-tile);
 }
 
-.welcome__projects {
+.welcome__folders {
   max-height: 420px;
   overflow-y: auto;
 }
 
-.welcome__project {
+.welcome__folder {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 12px;
@@ -175,23 +175,23 @@
   cursor: pointer;
 }
 
-.welcome__project:hover {
+.welcome__folder:hover {
   background-color: var(--kd-hover);
 }
 
-.welcome__project:focus-visible {
+.welcome__folder:focus-visible {
   outline: 1px solid var(--kd-focus);
   outline-offset: -1px;
 }
 
-.welcome__project-name {
+.welcome__folder-name {
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.welcome__project-meta {
+.welcome__folder-meta {
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   white-space: nowrap;
@@ -199,7 +199,7 @@
 
 /* A path is cut at its START: the folder's own name, its end, is what
    tells two apart. */
-.welcome__project-path {
+.welcome__folder-path {
   grid-column: 1 / -1;
   direction: rtl;
   text-align: left;
@@ -211,7 +211,7 @@
   white-space: nowrap;
 }
 
-.welcome__project-path > span {
+.welcome__folder-path > span {
   direction: ltr;
   unicode-bidi: isolate;
 }

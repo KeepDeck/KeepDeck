@@ -2,9 +2,9 @@
   "id": "keepdeck.run",
   "name": "Run",
   "version": "0.1.0",
-  "minApiVersion": 100,
+  "minApiVersion": 114,
   "category": "deck",
-  "description": "Save commands per workspace, run them in a worktree and interact with each process in its terminal.",
+  "description": "Save commands per project, run them in a worktree and interact with each process in its terminal.",
   "capabilities": [
     {
       "kind": "exec",

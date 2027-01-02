@@ -45,7 +45,7 @@
  *   kept while waiting for its answer. On a zone that stays, one with no
  *   room, none at all, or before its zones are in, it is cancelled.
  */
-import type { Workspace, WorkspaceView } from "../domain/deck";
+import type { Project, ProjectView } from "../domain/deck";
 import type { arrangementFrame, arrangementTrack, arrangementZones } from "../ipc/arrangement";
 import type { Between } from "../ipc/generated/arrangement/Between";
 import type { Corner } from "../ipc/generated/arrangement/Corner";
@@ -73,35 +73,35 @@ import { logFrameFault, type StageFrames } from "./stageFrames";
 import type { StageMeasures } from "./stageMeasure";
 import { stageReply } from "./stageReply";
 
-/** A divider of `team`, open on `workspaceId`'s stage, pressed: the team's
+/** A divider of `team`, open on `projectId`'s stage, pressed: the team's
  * frame `ask` as the stage shows it, the members the divider stands
  * `between`, and whether it moves `alone` (⌥) or with the boundaries linked
  * to it. */
 export interface GestureAsk {
-  workspaceId: string;
+  projectId: string;
   team: string;
   ask: FrameAsk;
   between: Between;
   alone: boolean;
 }
 
-/** A corner of `team`'s frame, open on `workspaceId`'s stage, pressed: the
+/** A corner of `team`'s frame, open on `projectId`'s stage, pressed: the
  * team's frame `ask` as the stage shows it, the `corner` as the frame names
  * it, and whether its boundaries move `alone` (⌥) — only the dividers that
  * meet there — or with the boundaries linked to them. */
 export interface CornerGestureAsk {
-  workspaceId: string;
+  projectId: string;
   team: string;
   ask: FrameAsk;
   corner: Corner;
   alone: boolean;
 }
 
-/** The tile of `source`, of `team`'s frame open on `workspaceId`'s stage,
+/** The tile of `source`, of `team`'s frame open on `projectId`'s stage,
  * pressed by its header to be moved: the team's frame `ask` as the stage
  * shows it. */
 export interface MoveGestureAsk {
-  workspaceId: string;
+  projectId: string;
   team: string;
   ask: FrameAsk;
   source: string;
@@ -111,9 +111,9 @@ export interface MoveGestureAsk {
  * shows while the gesture lasts, with the grid's box's properties of the
  * lines riding the gesture's by a share of their way (`rides`) and the
  * dividers the gesture moves (`lines`) — as `riddenFrame` lays them, none
- * for a move — on `workspaceId`'s stage. */
+ * for a move — on `projectId`'s stage. */
 interface PinnedBase extends StageFrame {
-  workspaceId: string;
+  projectId: string;
   rides: readonly LineProperty[];
   lines: readonly GestureLine[];
 }
@@ -211,7 +211,7 @@ export interface StageGestureDeps {
 }
 
 /** What was pressed — a divider, a corner or a tile's header — of the team
- * `ask` frames, on `workspaceId`'s stage. */
+ * `ask` frames, on `projectId`'s stage. */
 type Pressing = GestureAsk | CornerGestureAsk | MoveGestureAsk;
 
 /** What a move asks of the zones door. */
@@ -241,27 +241,27 @@ const cornerAskOf = (ask: CornerGestureAsk, area: StageArea): CornerAsk => ({
 });
 
 /** The press's picture of `pressed` over the team `ask` frames, on
- * `workspaceId`'s stage, of its `frames`: the frame of `ask`, then those of
+ * `projectId`'s stage, of its `frames`: the frame of `ask`, then those of
  * its `afterSides`, in their order — of the kind `pressed` is. */
-function pinnedOf(pressed: Pressed, [shown, ...after]: readonly Frame[], { workspaceId, ask }: Pressing): PinnedGesture {
+function pinnedOf(pressed: Pressed, [shown, ...after]: readonly Frame[], { projectId, ask }: Pressing): PinnedGesture {
   switch (pressed.kind) {
     case "divider":
-      return { kind: "divider", workspaceId, ask, ...riddenFrame(shown, pressed), track: pressed, after: { before: after[0], after: after[1] } };
+      return { kind: "divider", projectId, ask, ...riddenFrame(shown, pressed), track: pressed, after: { before: after[0], after: after[1] } };
     case "corner":
-      return { kind: "corner", workspaceId, ask, ...cornerRidden(shown, pressed), corner: pressed, after };
+      return { kind: "corner", projectId, ask, ...cornerRidden(shown, pressed), corner: pressed, after };
   }
 }
 
-/** The press's picture `pinned` if it is pinned on `workspaceId`'s stage;
+/** The press's picture `pinned` if it is pinned on `projectId`'s stage;
  * null otherwise. */
-export function pinnedOn(pinned: PinnedGesture | null, workspaceId: string): PinnedGesture | null {
-  return pinned !== null && pinned.workspaceId === workspaceId ? pinned : null;
+export function pinnedOn(pinned: PinnedGesture | null, projectId: string): PinnedGesture | null {
+  return pinned !== null && pinned.projectId === projectId ? pinned : null;
 }
 
-/** The frame `ws`'s stage shows: the press's picture of a gesture while
+/** The frame `project`'s stage shows: the press's picture of a gesture while
  * one is pinned there, else its frame as `frames` holds it. */
-export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageGesture, "getSnapshot">, ws: Workspace, view: WorkspaceView | undefined): StageFrame | null {
-  return pinnedOn(gesture.getSnapshot(), ws.id) ?? frames.of(ws, view);
+export function shownFrame(frames: Pick<StageFrames, "of">, gesture: Pick<StageGesture, "getSnapshot">, project: Project, view: ProjectView | undefined): StageFrame | null {
+  return pinnedOn(gesture.getSnapshot(), project.id) ?? frames.of(project, view);
 }
 
 export function createStageGesture({ track, frame, zones, stage, measure }: StageGestureDeps): StageGesture {
@@ -311,7 +311,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
       become(null);
       return;
     }
-    become({ ...gesture, pinned: { kind: "move", workspaceId: ask.workspaceId, ask: ask.ask, frame: laid.zones.frame, rides: [], lines: [], zones: laid.zones } });
+    become({ ...gesture, pinned: { kind: "move", projectId: ask.projectId, ask: ask.ask, frame: laid.zones.frame, rides: [], lines: [], zones: laid.zones } });
   }
 
   /** The press's picture of a divider or a corner, `gesture`, asked for
@@ -366,7 +366,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
     let answered: ShapeResult | null;
     let result: Promise<ShapeResult>;
     try {
-      result = stage.shape(gesture.ask.workspaceId, gesture.ask.team, ask);
+      result = stage.shape(gesture.ask.projectId, gesture.ask.team, ask);
       answered = await stageReply(result);
     } finally {
       if (live === gesture) become(null);
@@ -381,7 +381,7 @@ export function createStageGesture({ track, frame, zones, stage, measure }: Stag
     if (disposed) return;
     const area = areaFor(`a double-click over ${ask.team} asked nothing`);
     if (area === null) return;
-    await stage.shape(ask.workspaceId, ask.team, { intent: intentAt(area), asker: "divider" });
+    await stage.shape(ask.projectId, ask.team, { intent: intentAt(area), asker: "divider" });
   }
 
   return {

@@ -5,7 +5,7 @@ import { createHintChannel, type HintChannel } from "./hintChannel";
 const REFUSED: Hint = { kind: "stageFailed", fault: { kind: "refused", why: { kind: "noChrome" } } };
 const UNREACHABLE: Hint = { kind: "stageFailed", fault: { kind: "unreachable" } };
 /** The plaque: a team's shape changed, with its Undo. */
-const PLAQUE: Hint = { kind: "shaped", workspaceId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
+const PLAQUE: Hint = { kind: "shaped", projectId: "ws-1", team: "team-1", step: { kind: "evenGrid" } };
 
 let channel: HintChannel;
 beforeEach(() => {
@@ -153,7 +153,7 @@ describe("the hint channel", () => {
   it("takes the team's plaque down at once on an end that takes it down, its timer with it — and no other hint", () => {
     const heard = vi.fn();
     channel.subscribe(heard);
-    const down = { kind: "plaqueDown", workspaceId: "ws-1", team: "team-1" } as const;
+    const down = { kind: "plaqueDown", projectId: "ws-1", team: "team-1" } as const;
     // Another team's plaque, and a hint that is no plaque, stay.
     const other: Hint = { ...PLAQUE, team: "team-2" };
     channel.show(other);

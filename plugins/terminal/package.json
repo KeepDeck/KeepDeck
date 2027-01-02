@@ -2,7 +2,7 @@
   "name": "@keepdeck-plugins/terminal",
   "private": true,
   "version": "0.1.0",
-  "description": "Open interactive shells in the workspace folder or an agent worktree. Switch between sessions and keep their output after exit.",
+  "description": "Open interactive shells in the project folder or an agent worktree. Switch between sessions and keep their output after exit.",
   "type": "module",
   "peerDependencies": {
     "react": "^19.1.0"

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../domain/deck";
-import { createWorkspaceInstance, UNMINTED_INSTANCE } from "../domain/workspaceInstance";
+import type { Project } from "../domain/deck";
+import { createProjectInstance, UNMINTED_INSTANCE } from "../domain/projectInstance";
 import {
   initActivityNotifications,
   initUnconnectedLaunchNotifications,
@@ -64,15 +64,15 @@ const agents = [
     path: null,
   },
 ];
-const workspaceInstance = createWorkspaceInstance();
+const projectInstance = createProjectInstance();
 
-function deckWith(paneName?: string): Workspace[] {
+function deckWith(paneName?: string): Project[] {
   return [
     {
       id: "ws-1",
-      instance: workspaceInstance,
+      instance: projectInstance,
       name: "Alpha",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       teams: [{ id: "team-1", name: "Alpha", location: { kind: "attached", cwd: "/repo" } }],
       panes: [
@@ -110,7 +110,7 @@ describe("unconnected launch notices", () => {
 
   it("announces a launch without KeepDeck's setup once, with its cause, tagged by the pane", () => {
     const { port, set } = plansOf();
-    const stop = initUnconnectedLaunchNotifications(port, () => ({ workspaces: deckWith(), agents }));
+    const stop = initUnconnectedLaunchNotifications(port, () => ({ projects: deckWith(), agents }));
     const bare = { unconnected: { cause: "plan-failed", error: "boom" } } as const;
     set("pane-1", bare);
     set("pane-1", bare);
@@ -121,7 +121,7 @@ describe("unconnected launch notices", () => {
       severity: "error",
       source: {
         type: "pane",
-        workspace: { id: "ws-1", instance: workspaceInstance },
+        project: { id: "ws-1", instance: projectInstance },
         paneId: "pane-1",
       },
       tag: "pane:pane-1:unconnected",
@@ -135,7 +135,7 @@ describe("unconnected launch notices", () => {
 
   it("says nothing for a connected launch", () => {
     const { port, set } = plansOf();
-    const stop = initUnconnectedLaunchNotifications(port, () => ({ workspaces: deckWith(), agents }));
+    const stop = initUnconnectedLaunchNotifications(port, () => ({ projects: deckWith(), agents }));
     set("pane-1", {});
     expect(center.notify).not.toHaveBeenCalled();
     stop();
@@ -153,7 +153,7 @@ describe("pane producers", () => {
       severity: "error",
       source: {
         type: "pane",
-        workspace: { id: "ws-1", instance: workspaceInstance },
+        project: { id: "ws-1", instance: projectInstance },
         paneId: "pane-1",
       },
       tag: "pane:pane-1:crash",
@@ -193,24 +193,24 @@ describe("pane producers", () => {
 });
 
 describe("plugin notification source", () => {
-  it("captures the current workspace lifetime", () => {
+  it("captures the current project lifetime", () => {
     expect(
       pluginNotificationSource(
         "git",
-        { id: "ws-1", instance: workspaceInstance },
+        { id: "ws-1", instance: projectInstance },
         "changes",
       ),
     ).toEqual({
       type: "plugin",
       pluginId: "git",
-      workspace: { id: "ws-1", instance: workspaceInstance },
+      project: { id: "ws-1", instance: projectInstance },
       viewId: "changes",
     });
   });
 
   it("carries a lifetime this app never minted as one that names nothing", () => {
     expect(
-      pluginNotificationSource("git", { id: "ws-1", instance: "forged" }).workspace,
+      pluginNotificationSource("git", { id: "ws-1", instance: "forged" }).project,
     ).toEqual({ id: "ws-1", instance: UNMINTED_INSTANCE });
   });
 
@@ -218,12 +218,12 @@ describe("plugin notification source", () => {
     expect(
       pluginNotificationSource("git", {
         id: "ws-1",
-        instance: workspaceInstance,
+        instance: projectInstance,
       }),
     ).toEqual({
       type: "plugin",
       pluginId: "git",
-      workspace: { id: "ws-1", instance: workspaceInstance },
+      project: { id: "ws-1", instance: projectInstance },
     });
   });
 });
@@ -294,7 +294,7 @@ describe("activity notifications", () => {
     tracker = createAgentStatusTracker();
     tracker.registerNormalizer("claude", edgeNormalizer);
     stop = initActivityNotifications(tracker, () => ({
-      workspaces: deckWith(),
+      projects: deckWith(),
       agents,
     }));
   });
@@ -312,7 +312,7 @@ describe("activity notifications", () => {
       severity: "warning",
       source: {
         type: "pane",
-        workspace: { id: "ws-1", instance: workspaceInstance },
+        project: { id: "ws-1", instance: projectInstance },
         paneId: "pane-1",
       },
     });
@@ -421,7 +421,7 @@ describe("activity notifications", () => {
   it("stays silent for a pane the deck no longer names", () => {
     stop();
     stop = initActivityNotifications(tracker, () => ({
-      workspaces: [],
+      projects: [],
       agents,
     }));
     edge({ kind: "waiting", at: 100, reason: "permission" });

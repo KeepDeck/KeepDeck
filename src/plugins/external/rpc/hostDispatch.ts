@@ -9,7 +9,7 @@ import type {
   SpeechCapture,
   SpawnArmOutput,
   SpawnPlanOutput,
-  WorkspaceRef,
+  ProjectRef,
 } from "@keepdeck/plugin-api";
 import {
   actionChannel,
@@ -197,8 +197,8 @@ export function createHostDispatch(
 
   /** Validate the identity object at the realm boundary before it reaches the
    * in-process plugin context. An id alone can refer to a new lifetime. */
-  function workspaceRef(value: unknown, what: string): WorkspaceRef {
-    if (!isObjectLike(value)) throw new Error(`${what} requires a workspace lifetime ref`);
+  function projectRef(value: unknown, what: string): ProjectRef {
+    if (!isObjectLike(value)) throw new Error(`${what} requires a project lifetime ref`);
     const id = str(value.id, `${what} id`);
     const instance = str(value.instance, `${what} instance`);
     if (id === "" || instance === "") {
@@ -207,23 +207,23 @@ export function createHostDispatch(
     return { id, instance };
   }
 
-  function workspaceStorage(value: unknown) {
-    return ctx.storage.workspace(workspaceRef(value, "workspace storage"));
+  function projectStorage(value: unknown) {
+    return ctx.storage.project(projectRef(value, "project storage"));
   }
 
   const handlers: Record<string, (args: unknown[]) => unknown> = {
-    "workspaces.dir": ([workspace]) => ctx.workspaces.dir(workspaceRef(workspace, "workspaces.dir")),
+    "projects.dir": ([project]) => ctx.projects.dir(projectRef(project, "projects.dir")),
     // ---- storage: every operation carries the exact serializable lifetime
     // ref captured by the guest handle, never merely a public id. ----
-    "storage.workspace.get": ([workspace, key]) =>
-      workspaceStorage(workspace).get(
+    "storage.project.get": ([project, key]) =>
+      projectStorage(project).get(
         str(key, "storage key"),
         acceptsAny,
       ),
-    "storage.workspace.set": ([workspace, key, value]) =>
-      workspaceStorage(workspace).set(str(key, "storage key"), value),
-    "storage.workspace.delete": ([workspace, key]) =>
-      workspaceStorage(workspace).delete(str(key, "storage key")),
+    "storage.project.set": ([project, key, value]) =>
+      projectStorage(project).set(str(key, "storage key"), value),
+    "storage.project.delete": ([project, key]) =>
+      projectStorage(project).delete(str(key, "storage key")),
     "storage.global.get": ([key]) =>
       ctx.storage.global.get(str(key, "storage key"), acceptsAny),
     "storage.global.set": ([key, value]) =>

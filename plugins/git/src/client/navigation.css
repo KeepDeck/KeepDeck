@@ -99,6 +99,24 @@
 .kdg-nav-label, .kdg-nav-detail { overflow: hidden; text-overflow: ellipsis; }
 .kdg-nav-detail { margin-left: auto; max-width: 48%; color: var(--kd-text-2); }
 .kdg-nav-empty { margin: 0; padding: 8px; color: var(--kd-text-2); }
+.kdg-project-worktrees {
+  flex: none;
+  min-width: 0;
+  padding: 4px 9px 8px 28px;
+  color: var(--kd-text-2);
+  font-size: var(--kd-font-small);
+}
+.kdg-project-worktrees :is(h3, h4, p, ul) { margin: 0; }
+.kdg-project-worktrees h3 { font: inherit; margin-bottom: 4px; }
+.kdg-project-worktrees h4 { font: inherit; font-weight: 600; color: var(--kd-text); }
+.kdg-project-worktrees h4, .kdg-project-worktrees li > bdi:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kdg-project-worktrees ul { padding: 0 0 4px 8px; list-style: none; }
+.kdg-project-worktrees li { display: grid; padding: 2px 0; }
+.kdg-project-worktrees li > bdi:first-child { color: var(--kd-text); }
 :is(.kdg-nav-item, .kdg-nav-group):hover { background: var(--kd-hover); }
 .kdg-nav-item[aria-pressed="true"] { background: var(--kd-working-tint); box-shadow: inset 2px 0 var(--kd-focus); }
 :is(.kdg-nav-item, .kdg-nav-group):focus-visible { outline: 1px solid var(--kd-focus); outline-offset: -1px; }

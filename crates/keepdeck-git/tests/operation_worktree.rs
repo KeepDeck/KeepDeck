@@ -117,6 +117,9 @@ fn removal_rechecks_dirty_untracked_ignored_and_hidden_index_changes() {
         },
     );
     let removal = Action::Remove { id: id(&c, &path) };
+    let root = c.selected();
+    git(root, &["config", "filter.lfs.required", "true"], b"");
+    git(root, &["config", "filter.lfs.process", "exit 1"], b"");
     let p = preview(&c, &removal).unwrap();
     for file in ["temp", "out/ignored", "file"] {
         let changed = path.join(file);
@@ -132,6 +135,178 @@ fn removal_rechecks_dirty_untracked_ignored_and_hidden_index_changes() {
     git(&path, &["update-index", "--assume-unchanged", "file"], b"");
     fs::write(path.join("file"), "hidden").unwrap();
     assert_eq!(preview(&c, &removal), Err(Error::Dirty));
+}
+
+#[test]
+fn removal_requires_a_safe_comparison_in_both_checkouts() {
+    use std::time::{Duration, SystemTime};
+
+    let tmp = tempfile::tempdir().unwrap();
+    let parent = tmp.path().canonicalize().unwrap();
+    let root = parent.join("repo");
+    fs::create_dir(&root).unwrap();
+    let (c, commit) = init(&root);
+    let path = parent.join("topic");
+    git(&root, &["worktree", "add", "-q", "../topic"], b"");
+    let removal = Action::Remove { id: id(&c, &path) };
+    let attrs = root.join(".git/info/attributes");
+    fs::create_dir_all(attrs.parent().unwrap()).unwrap();
+    fs::write(&attrs, "file filter=Case.trace\n").unwrap();
+    let target = Checkout::open(&path).unwrap();
+    for checkout in [&c, &target] {
+        fs::File::open(checkout.layout().private.join("index"))
+            .unwrap()
+            .set_modified(SystemTime::now() + Duration::from_secs(60))
+            .unwrap();
+    }
+    let plan = preview(&c, &removal).unwrap();
+    git(&root, &["config", "extensions.worktreeConfig", "true"], b"");
+    git(
+        &path,
+        &[
+            "config",
+            "--worktree",
+            "filter.Case.trace.clean",
+            "touch ../ran; cat",
+        ],
+        b"",
+    );
+    assert_eq!(run(&c, &plan), Err(Error::Unsupported));
+    git(
+        &root,
+        &["config", "--unset", "extensions.worktreeConfig"],
+        b"",
+    );
+    git(
+        &root,
+        &["config", "filter.Case.trace.clean", "touch ../ran; cat"],
+        b"",
+    );
+    // Identical raw bytes do not prove a clean tree when Git needs an
+    // optional conversion. Force a rehash without changing the contents.
+    let rehash = |checkout: &Path| {
+        fs::File::open(checkout.join("file"))
+            .unwrap()
+            .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(120))
+            .unwrap();
+    };
+    rehash(&path);
+    assert_eq!(run(&c, &plan), Err(Error::ExternalFilter));
+    assert_eq!(fs::read(path.join("file")).unwrap(), b"first");
+    let local = root.join(".gitattributes");
+    fs::rename(attrs, &local).unwrap();
+    rehash(&root);
+    assert_eq!(preview(&c, &removal), Err(Error::ExternalFilter));
+    fs::remove_file(local).unwrap();
+    assert_eq!(
+        preview(
+            &c,
+            &Action::Create {
+                path: parent.join("new"),
+                branch: "new".into(),
+                commit,
+                new_branch: true,
+            }
+        ),
+        Err(Error::ExternalFilter)
+    );
+    apply(&c, removal);
+    assert!(!path.exists());
+    assert!(!target.layout().private.exists());
+    assert!(!parent.join("ran").exists());
+}
+
+#[test]
+fn removal_keeps_its_configuration_through_gits_final_status() {
+    use std::{env, os::unix::fs::PermissionsExt, process::Command};
+
+    const CHILD: &str = "KEEPDECK_TEST_REMOVE_HOME";
+    if let Some(home) = env::var_os(CHILD) {
+        let home = Path::new(&home);
+        let c = Checkout::open(&home.join("source")).unwrap();
+        let path = home.join("topic");
+        let plan = preview(&c, &Action::Remove { id: id(&c, &path) }).unwrap();
+        assert_eq!(run(&c, &plan), Ok(ResultState::Unknown));
+        return;
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let root = home.join("repo");
+    fs::create_dir(&root).unwrap();
+    let (main, _) = init(&root);
+    for path in ["../source", "../topic"] {
+        git(&root, &["worktree", "add", "-q", path], b"");
+    }
+    let before = list(&main).unwrap();
+    fs::create_dir_all(root.join(".git/info")).unwrap();
+    fs::write(root.join(".git/info/attributes"), "file filter=late\n").unwrap();
+    git(&root, &["config", "include.path", "late"], b"");
+    fs::write(
+        home.join("system"),
+        "[filter \"lfs\"]\nprocess = touch $HOME/ran\nrequired = true\n",
+    )
+    .unwrap();
+    // Install a new driver only after the last check. A live config would
+    // let that driver hide the concurrent edit from worktree remove.
+    let script = home.join("git");
+    fs::write(
+        &script,
+        r#"#!/bin/sh
+set -e
+for arg do
+    if [ "$arg" = remove ]; then
+        printf '%s\n' '[filter "late"]' 'clean = touch $HOME/ran && printf first' > "$HOME/repo/.git/late"
+        printf edits > "$HOME/topic/file"
+        touch -t 200201010000 "$HOME/topic/file"
+    fi
+done
+exec "$REAL_GIT" "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = keepdeck_env::augmented_path();
+    let result = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "removal_keeps_its_configuration_through_gits_final_status",
+        ])
+        .env_clear()
+        .env("HOME", &home)
+        .env("GIT_CONFIG_SYSTEM", home.join("system"))
+        .env("REAL_GIT", keepdeck_env::find_program("git", path).unwrap())
+        .env(
+            "PATH",
+            env::join_paths(std::iter::once(home.clone()).chain(env::split_paths(path))).unwrap(),
+        )
+        .env(CHILD, &home)
+        .status()
+        .unwrap();
+    assert!(result.success());
+    assert!(!home.join("ran").exists());
+    assert_eq!(fs::read(home.join("topic/file")).unwrap(), b"edits");
+    assert_eq!(list(&main).unwrap(), before);
+
+    fs::remove_file(root.join(".git/info/attributes")).unwrap();
+    let topic = home.join("topic");
+    git(&topic, &["restore", "file"], b"");
+    let source = Checkout::open(&home.join("source")).unwrap();
+    apply(
+        &source,
+        Action::Remove {
+            id: id(&main, &topic),
+        },
+    );
+    assert!(!topic.exists());
+    assert_eq!(
+        list(&main).unwrap(),
+        before
+            .into_iter()
+            .filter(|row| row.path != topic)
+            .collect::<Vec<_>>()
+    );
+    source.verify().unwrap();
 }
 
 #[test]

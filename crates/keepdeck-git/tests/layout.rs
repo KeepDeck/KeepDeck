@@ -2,7 +2,9 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use keepdeck_git::{head, layout, repo};
+use keepdeck_git::checkout::{read_facts, FactsError, Kind};
+use keepdeck_git::operation::worktree::worktree_link;
+use keepdeck_git::{head, layout, repo, worktree};
 
 fn git(dir: &Path, args: &[&str]) {
     let output = Command::new("git")
@@ -37,6 +39,13 @@ fn the_checkout_owns_an_index_even_before_its_first_commit() {
     assert_eq!(unborn.private, dir.join(".git"));
     assert_eq!(unborn.common, unborn.private);
     assert!(layout::discover(&unborn.private).is_err());
+    let facts = read_facts(&sub).unwrap().unwrap();
+    assert_eq!(facts.selected, sub);
+    assert_eq!(facts.layout, unborn);
+    assert_eq!(facts.kind, Kind::Main);
+    assert_eq!(facts.registrations.len(), 1);
+    assert_eq!(facts.registrations[0].branch.as_deref(), Some("main"));
+    assert_eq!(facts.registrations[0].head, None);
     git(&dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
     git(
         &dir,
@@ -68,6 +77,7 @@ fn a_bare_repository_is_not_a_checkout() {
     );
     git(&parent, &["clone", "-q", "--bare", "seed", "bare.git"]);
     assert!(layout::discover(&bare).is_err());
+    assert!(matches!(read_facts(&bare), Err(FactsError::Git(_))));
     git(&bare, &["worktree", "add", "-q", "-b", "topic", "topic"]);
     let topic = bare.join("topic");
     let sub = topic.join("src");
@@ -76,11 +86,123 @@ fn a_bare_repository_is_not_a_checkout() {
     assert_eq!(linked.root, topic);
     assert_eq!(linked.common, bare);
     assert_ne!(linked.private, linked.common);
+    let facts = read_facts(&sub).unwrap().unwrap();
+    assert_eq!(facts.kind, Kind::Linked);
+    assert_eq!(facts.registrations.len(), 2);
+    assert!(facts.registrations[0].bare);
+    assert_eq!(facts.registrations[0].private, bare);
     assert!(repo::is_worktree_root(&topic));
     assert_eq!(
         repo::current_branch(&topic).unwrap().as_deref(),
         Some("topic")
     );
+}
+
+#[test]
+fn only_an_available_directory_without_git_evidence_is_plain() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let plain = dir.join("plain");
+    fs::create_dir(&plain).unwrap();
+    assert_eq!(read_facts(&plain).unwrap(), None);
+    assert!(matches!(
+        read_facts(&dir.join("missing")),
+        Err(FactsError::DirectoryUnavailable)
+    ));
+
+    // Git skips this incomplete gitdir, even when it discovers a valid parent.
+    fs::create_dir(plain.join(".git")).unwrap();
+    assert!(matches!(read_facts(&plain), Err(FactsError::Git(_))));
+    git(&dir, &["init", "-q", "-b", "main"]);
+    assert_eq!(layout::discover(&plain).unwrap().root, dir);
+    assert!(matches!(read_facts(&plain), Err(FactsError::Incomplete(_))));
+}
+
+#[test]
+fn facts_require_both_worktree_pointers_after_an_external_move() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    let main = dir.join("main");
+    let linked = dir.join("linked");
+    git(&dir, &["init", "-q", "-b", "main", "main"]);
+    git(&main, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(
+        &main,
+        &["worktree", "add", "-q", "-b", "topic", "../linked"],
+    );
+    let alias = dir.join("link");
+    std::os::unix::fs::symlink(&linked, &alias).unwrap();
+    let facts = read_facts(&alias).unwrap().unwrap();
+    assert_eq!(facts.selected, linked);
+    assert_eq!(facts.kind, Kind::Linked);
+    assert_eq!(facts.layout.common, main.join(".git"));
+    assert_eq!(facts.registrations[1].path, linked);
+    assert_eq!(facts.registrations[1].private, facts.layout.private);
+    assert_eq!(facts.registrations[1].branch.as_deref(), Some("topic"));
+    assert_eq!(
+        facts.registrations[1].head,
+        repo::head_commit(&linked).unwrap()
+    );
+
+    let moved_main = dir.join("moved-main");
+    fs::rename(&main, &moved_main).unwrap();
+    assert!(matches!(
+        read_facts(&moved_main),
+        Err(FactsError::Incomplete(_))
+    ));
+    git(&moved_main, &["worktree", "repair"]);
+    assert_eq!(
+        read_facts(&moved_main).unwrap().unwrap().registrations[1].path,
+        linked
+    );
+
+    let moved_linked = dir.join("moved-linked");
+    fs::rename(&linked, &moved_linked).unwrap();
+    assert!(layout::discover(&moved_linked).is_ok());
+    assert!(matches!(
+        read_facts(&moved_linked),
+        Err(FactsError::Incomplete(_))
+    ));
+    git(&moved_main, &["worktree", "repair", "../moved-linked"]);
+    let repaired = read_facts(&moved_linked).unwrap().unwrap();
+    assert_eq!(repaired.layout.common, moved_main.join(".git"));
+    assert_eq!(repaired.registrations[1].path, moved_linked);
+
+    // The session's directory was renamed and its registration disappeared.
+    // Only the checkout's gitfile still points into the moved repository.
+    let drivers = moved_linked.join("drivers");
+    let start = drivers.join("tcp");
+    fs::create_dir_all(&start).unwrap();
+    fs::rename(&start, drivers.join("tcp-old")).unwrap();
+    fs::rename(&repaired.layout.private, dir.join("held-admin")).unwrap();
+    assert_eq!(
+        worktree_link(&start),
+        Some((moved_linked.as_path(), repaired.layout.common))
+    );
+
+    git(&drivers, &["init", "-q", "-b", "nested"]);
+    assert_eq!(worktree_link(&start), None);
+}
+
+#[test]
+fn facts_reject_an_admin_record_omitted_from_gits_listing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().canonicalize().unwrap();
+    git(&dir, &["init", "-q", "-b", "main"]);
+    git(&dir, &["commit", "-q", "--allow-empty", "-m", "root"]);
+    git(&dir, &["worktree", "add", "-q", "--detach", "linked"]);
+    let linked = dir.join("linked");
+    let private = layout::discover(&linked).unwrap().private;
+    let pointer = fs::read(linked.join(".git")).unwrap();
+    let admin_head = fs::read(private.join("HEAD")).unwrap();
+    fs::rename(private.join("gitdir"), private.join("held-gitdir")).unwrap();
+    assert_eq!(worktree::list(&dir).unwrap().len(), 1);
+
+    assert!(matches!(read_facts(&dir), Err(FactsError::Incomplete(_))));
+    assert_eq!(fs::read(linked.join(".git")).unwrap(), pointer);
+    assert_eq!(fs::read(private.join("HEAD")).unwrap(), admin_head);
+    assert!(private.join("held-gitdir").is_file());
+    assert!(!private.join("gitdir").exists());
 }
 
 #[cfg(unix)]

@@ -19,8 +19,8 @@ type SessionListWindowLane = Pick<LaneApi, "hits" | "hasMore" | "loadMore">;
 export interface SessionListWindowInput {
   listRef: RefObject<HTMLUListElement | null>;
   queue: readonly UnifiedSessionRow[];
-  workspaceRowCount: number;
-  workspace: SessionListWindowLane;
+  projectRowCount: number;
+  project: SessionListWindowLane;
   other: SessionListWindowLane;
 }
 
@@ -32,7 +32,7 @@ export interface SessionListWindow {
 }
 
 /**
- * The sessions browser's window over the ONE flat queue (workspace rows,
+ * The sessions browser's window over the ONE flat queue (project rows,
  * then other rows — the composition's order, untouched). The engine —
  * the virtualizer, the measuring, the anchor-by-key correction that
  * keeps a watched row at its offset when a page lands above it — is the
@@ -51,8 +51,8 @@ export interface SessionListWindow {
 export function useSessionListWindow({
   listRef,
   queue,
-  workspaceRowCount,
-  workspace,
+  projectRowCount,
+  project,
   other,
 }: SessionListWindowInput): SessionListWindow {
   const {
@@ -84,15 +84,15 @@ export function useSessionListWindow({
   // The lane objects are rebuilt with every browser render; the paging
   // decision is about the range and the counts, so read the latest lanes
   // through a ref and re-check on a range change or a landed page.
-  const lanes = useRef({ workspace, other });
-  lanes.current = { workspace, other };
+  const lanes = useRef({ project, other });
+  lanes.current = { project, other };
   const checkPaging = useCallback(() => {
-    const { workspace, other } = lanes.current;
+    const { project, other } = lanes.current;
     if (lastVirtualIndex < 0) return;
-    // The workspace lane's tail asks ONLY its own engine.
-    if (workspace.hasMore && workspaceRowCount > 0) {
-      if (workspaceRowCount - 1 - lastVirtualIndex <= PAGE_AHEAD) {
-        workspace.loadMore();
+    // The project lane's tail asks ONLY its own engine.
+    if (project.hasMore && projectRowCount > 0) {
+      if (projectRowCount - 1 - lastVirtualIndex <= PAGE_AHEAD) {
+        project.loadMore();
       }
     }
     // The list's tail asks ONLY the other engine.
@@ -101,16 +101,16 @@ export function useSessionListWindow({
         other.loadMore();
       }
     }
-  }, [lastVirtualIndex, workspaceRowCount, queue.length]);
-  const landedPages = workspace.hits.length + other.hits.length;
+  }, [lastVirtualIndex, projectRowCount, queue.length]);
+  const landedPages = project.hits.length + other.hits.length;
   // Both a landed page and a lane's `hasMore` are paging triggers: a scan
   // can raise a lane's total, flipping `hasMore` false→true, while the
   // cached hits and the range stay exactly as they were. Without the
   // hasMore values here the new tail waits for a scroll that may never
   // come. With both lanes empty there is nothing to page toward.
   useEffect(() => {
-    if (landedPages > 0 || workspace.hasMore || other.hasMore) checkPaging();
-  }, [checkPaging, landedPages, workspace.hasMore, other.hasMore]);
+    if (landedPages > 0 || project.hasMore || other.hasMore) checkPaging();
+  }, [checkPaging, landedPages, project.hasMore, other.hasMore]);
 
   // A focused row scrolled out keeps the keyboard's place on the list —
   // the app's one handoff, shared with every windowed list (ui-kit).

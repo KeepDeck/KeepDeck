@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { AgentInfo } from "../domain/agents";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { initUnconnectedLaunchNotifications } from "./notificationProducers";
 import { peekPaneSpawnSpec, subscribeSpawnSpecs } from "./spawnSpecs";
 
@@ -11,11 +11,11 @@ import { peekPaneSpawnSpec, subscribeSpawnSpecs } from "./spawnSpecs";
  * announce time, the way [`useActivityNotifications`] reads them.
  */
 export function useUnconnectedLaunchNotifications(
-  workspaces: Workspace[],
+  projects: Project[],
   agents: AgentInfo[],
 ): void {
-  const facts = useRef({ workspaces, agents });
-  facts.current = { workspaces, agents };
+  const facts = useRef({ projects, agents });
+  facts.current = { projects, agents };
   useEffect(
     () =>
       initUnconnectedLaunchNotifications(

@@ -40,7 +40,7 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     const { usageFeed } = d.runtime;
     return {
       feed: usageFeed,
-      look: (period: StatsPeriod) => usageFeed.look("overview", tabQuestions("overview", { period, workspace: null, measure: "tokens", dimension: "workspace", opened: null, week: null })),
+      look: (period: StatsPeriod) => usageFeed.look("overview", tabQuestions("overview", { period, project: null, measure: "tokens", dimension: "project", opened: null, week: null })),
       /** The agent makes a call of `tokens`, now or at `at`. */
       calls: (id: string, tokens: number, at = Date.now()) =>
         d.type(paneId, `record ${JSON.stringify({ type: "calls", calls: [{ id, tokens: { output: tokens } }], timestamp: new Date(at).toISOString() })}`),
@@ -90,7 +90,7 @@ describe("the figures of the open tab, on the host", { timeout: 60_000 }, () => 
     const { calls, feed } = await withAgent();
     await calls("a", 100);
     const look = (opened: UsageGroupKey | null) =>
-      feed.look("breakdown", tabQuestions("breakdown", { period: 7, workspace: null, measure: "tokens", dimension: "team", opened, week: null }));
+      feed.look("breakdown", tabQuestions("breakdown", { period: 7, project: null, measure: "tokens", dimension: "team", opened, week: null }));
     look(null);
     const group = () => tableOf(feed.getSnapshot("breakdown").reply)?.found.groups[0];
     await until("the group is in", () => group()?.sum.tokens === 100);

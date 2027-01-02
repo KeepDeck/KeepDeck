@@ -60,7 +60,7 @@ export function retargetSessionFile(
   return invoke<boolean>("usage_retarget_session_file", { paneId, watches });
 }
 
-/** Stop following a pane's session file (pane closed / workspace gone): once
+/** Stop following a pane's session file (pane closed / project gone): once
  * this answers, nothing more of it reaches the page. */
 export function unwatchSessionFile(paneId: string): Promise<void> {
   return invoke("usage_unwatch_session_file", { paneId });

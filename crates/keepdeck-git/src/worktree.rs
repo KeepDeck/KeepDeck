@@ -14,6 +14,8 @@ pub struct WorktreeInfo {
     pub head: Option<String>,
     /// Short branch name (without `refs/heads/`), if on a branch.
     pub branch: Option<String>,
+    /// Whether this entry is the repository's main worktree.
+    pub main: bool,
     /// Whether this entry is the repository's bare main worktree.
     pub bare: bool,
     /// Whether the worktree is in detached-HEAD state.
@@ -49,6 +51,8 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<WorktreeInfo> {
                     path: PathBuf::from(value.unwrap_or_default()),
                     head: None,
                     branch: None,
+                    // Git lists the main worktree first, even when it is bare.
+                    main: out.is_empty(),
                     bare: false,
                     detached: false,
                     locked: false,
@@ -118,8 +122,9 @@ pub fn add(repo: &Path, path: &Path, branch: &str, base_commit: &str) -> Result<
     // so a non-UTF-8 path isn't corrupted.
     // No clock: the checkout runs smudge filters and the post-checkout hook,
     // and a large tree takes as long as it takes (see `run_git_provisioning`).
-    let there_before = crate::repo::branch_exists(repo, branch)?;
-    let added = run_git_provisioning(
+    // A failed add can leave either object behind. The branch name and
+    // starting commit do not identify its creator, even under a repo lock.
+    run_git_provisioning(
         repo,
         [
             OsStr::new("worktree"),
@@ -131,20 +136,7 @@ pub fn add(repo: &Path, path: &Path, branch: &str, base_commit: &str) -> Result<
             path.as_os_str(),
             OsStr::new(base_commit),
         ],
-    );
-    // git makes the branch before it checks the tree out, and leaves it when
-    // the checkout cannot be made — and then the same add, retried, is
-    // refused for a branch that "already exists". A failed add takes back
-    // the branch it made: only one that was not there before, that no
-    // checkout stands on — a failure after the checkout was made (its
-    // post-checkout hook) leaves a checkout on it, which keeps it — and only
-    // while it still stands where it was made, so nothing anyone wrote goes.
-    // When git cannot say whether a checkout stands on it, one does: a
-    // branch is never taken from under a checkout on a guess.
-    if added.is_err() && !there_before && !branch_checked_out(repo, branch).unwrap_or(true) {
-        let _ = run_git(repo, ["update-ref", "-d", &format!("refs/heads/{branch}"), base_commit]);
-    }
-    added.map(drop)
+    ).map(drop)
 }
 
 /// Whether a checkout of the repository stands on `branch`. What a caller
@@ -288,9 +280,11 @@ pub fn is_dirty(path: &Path) -> Result<bool, GitError> {
 /// How many entries `git status` reports as changed in the worktree at
 /// `path`: modified, staged, deleted and untracked ones (an untracked
 /// directory counts once). Ignored files are not counted — and are lost
-/// with the folder all the same.
+/// with the folder all the same. Never refreshes the index: callers share
+/// the repository with other readers.
 pub fn changed_entries(path: &Path) -> Result<usize, GitError> {
-    let out = run_git(path, ["status", "--porcelain", "--untracked-files=normal"])?;
+    let args = ["--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"];
+    let out = run_git(path, args)?;
     Ok(out.lines().filter(|line| !line.trim().is_empty()).count())
 }
 

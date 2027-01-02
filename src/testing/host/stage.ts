@@ -1,6 +1,6 @@
 /**
  * What a scenario of the stage reads on the app itself: the frame a
- * workspace's stage shows, a gesture's picture once it is pinned, the grid
+ * project's stage shows, a gesture's picture once it is pinned, the grid
  * each tile holds, the boxes the page's styles lay, what each pane's
  * program says of its terminal, and a team's shape as the machine's
  * snapshot says it — each waited for as the program's own word, never as
@@ -8,7 +8,7 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { shownFrame, type PinnedGesture } from "../../app/stageGesture";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { arrangementFrame } from "../../ipc/arrangement";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import type { TeamShape } from "../../ipc/generated/arrangement/TeamShape";
@@ -22,13 +22,13 @@ import type { Host } from "./host";
 /** The stage of a window 1440 × 900: 1382 × 870 px. */
 export const WIDE = { width: 1382, height: 870 };
 
-/** The frame `ws`'s stage shows now (`shownFrame`): the press's picture
+/** The frame `project`'s stage shows now (`shownFrame`): the press's picture
  * while a gesture is pinned there, else the frame of the deck. */
-export function shownNow(d: Deck, ws: WorkspaceRef): StageFrame {
+export function shownNow(d: Deck, project: ProjectRef): StageFrame {
   const state = d.runtime.deckStore.getSnapshot();
-  const at = state.workspaces.find((candidate) => candidate.id === ws.id);
-  const shown = at ? shownFrame(d.runtime.stageFrames, d.runtime.stageGesture, at, state.viewByWs[ws.id]) : null;
-  if (shown === null) throw new Error(`no frame on ${ws.id}'s stage`);
+  const at = state.projects.find((candidate) => candidate.id === project.id);
+  const shown = at ? shownFrame(d.runtime.stageFrames, d.runtime.stageGesture, at, state.viewByProject[project.id]) : null;
+  if (shown === null) throw new Error(`no frame on ${project.id}'s stage`);
   return shown;
 }
 

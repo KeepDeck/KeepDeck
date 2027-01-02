@@ -34,7 +34,7 @@ import { createGitOperations } from "./gitOperations";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-const workspace = { id: "ws", instance: "instance" };
+const project = { id: "ws", instance: "instance" };
 const revoked = { ok: false, error: "revoked" };
 const stale = { ok: false, error: "stale" };
 const conflict = (scope: string): GitConflictFile => ({
@@ -80,6 +80,10 @@ function checkout(scope: string, graphVersion = "refs"): GitSnapshot {
   };
 }
 
+function folderCatalog(folderId: string, folderPath = "/private") {
+  return { unavailable: [], repositories: [{ folderId, folderPath, current: true, worktrees: [] }] };
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (error: unknown) => void;
@@ -108,10 +112,11 @@ function activate<T>(attribute: string, value: string, run: (click: MouseEvent) 
 
 function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
   const root = {
-    instance: workspace.instance, cwd: "/private", assignedAt: 4,
-    teams: { review: { cwd: "/other", assignedAt: 8 } },
+    instance: project.instance, assignedAt: 4,
+    folders: { root: { cwd: "/private", assignedAt: 4 } },
+    teams: { review: { cwd: "/other", assignedAt: 8, source: null } },
   };
-  const roots = new Map([[workspace.id, root]]);
+  const roots = new Map([[project.id, root]]);
   const ipc = {
     setup: vi.fn<typeof gitOperations.setup>(),
     cancelSetup: vi.fn<typeof gitOperations.cancelSetup>().mockResolvedValue(undefined),
@@ -167,6 +172,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     conflict: vi.fn<typeof gitOperations.conflict>(),
     planIntegration: vi.fn<typeof gitOperations.planIntegration>(),
     worktrees: vi.fn<typeof gitOperations.worktrees>(),
+    projectWorktrees: vi.fn<typeof gitOperations.projectWorktrees>().mockResolvedValue(folderCatalog("root")),
     planWorktree: vi.fn<typeof gitOperations.planWorktree>(),
     remotes: vi.fn<typeof gitOperations.remotes>(),
     planRemote: vi.fn<typeof gitOperations.planRemote>(),
@@ -184,7 +190,7 @@ describe("Git activation and scope", () => {
   it("binds a one-use export click to an observed point and sends no destination", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     ipc.discardPoints.mockResolvedValue([{ id: "p", timestamp: 1, count: 1 }]);
     ipc.exportRecovery.mockResolvedValue("KeepDeck-test");
@@ -201,7 +207,7 @@ describe("Git activation and scope", () => {
   it("excludes writes during a recovery export and drops its destination when the checkout closes", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     ipc.discardPoints.mockResolvedValue([{ id: "p", timestamp: 1, count: 1 }]);
     await service.discardPoints("first", "v");
@@ -223,7 +229,7 @@ describe("Git activation and scope", () => {
   it("invalidates an earlier reset approval even when the new mode leaves everything unchanged", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const oid = "a".repeat(40);
     const plan = { kind: "reset", operation: "reset", scope: "first", version: "v",
@@ -244,7 +250,7 @@ describe("Git activation and scope", () => {
   it("exchanges a submodule contact for a separate, one-use application token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const selection = { path: "lib", index: "a".repeat(40), current: null, access: null };
     const endpoint = { scope: "first", version: "v", address: "https://example.invalid/lib.git" };
@@ -267,7 +273,7 @@ describe("Git activation and scope", () => {
   it("rejects a late submodule checkout token even if the first stop request is lost", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const selection = { path: "lib", index: "a".repeat(40), current: null, access: null };
     const endpoint = { scope: "first", version: "v", address: "https://example.invalid/lib.git" };
@@ -292,7 +298,7 @@ describe("Git activation and scope", () => {
   it("does not grant a write for a comparison that would discard remote commits", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const reference = "refs/heads/topic";
     const oid = "a".repeat(40);
@@ -312,7 +318,7 @@ describe("Git activation and scope", () => {
   it("inspects an uncertain push without creating a send grant and dismisses only a matching reminder", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const id = "unconfirmed";
     const purpose = { reconcilePush: { id } };
@@ -335,7 +341,7 @@ describe("Git activation and scope", () => {
   it("only exports a current change list from a matching single-use click", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     ipc.range.mockResolvedValue(changePage("first", "pair"));
     ipc.exportPatch.mockResolvedValue("cancelled");
@@ -357,7 +363,7 @@ describe("Git activation and scope", () => {
   it("checks only the approved destination and discards a late advertisement after cancellation", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const plan = { scope: "first", token: "check", version: "v", name: "origin",
       purpose: "check", direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
@@ -392,7 +398,7 @@ describe("Git activation and scope", () => {
   it.each(["retry", "rediscover", "revoke"] as const)("retires contact consent despite a lost cancel request on %s", async mode => {
     const { ipc, service, first } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     ipc.planContact.mockResolvedValue({ scope: "first", token: "check", version: "v", name: "origin",
       purpose: "check", direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" });
@@ -406,7 +412,7 @@ describe("Git activation and scope", () => {
     const cancel = () => service.cancelContact("first", "check");
     await expect(cancel()).rejects.toThrow("not delivered");
     expect(await inspect()).toEqual(stale);
-    if (mode === "rediscover") await service.discover(workspace);
+    if (mode === "rediscover") await service.discover(project);
     if (mode === "revoke") first.revoke();
     await Promise.all([cancel(), cancel()]);
     await cancel();
@@ -419,7 +425,7 @@ describe("Git activation and scope", () => {
   it("requires a second distinct approval for the local tracking transaction and releases it on cancel", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const plan = { scope: "first", token: "read", version: "v", name: "origin", purpose: "fetch",
       direction: "fetch", access: "anonymous", address: "https://example.invalid/repo" } as const;
@@ -447,7 +453,7 @@ describe("Git activation and scope", () => {
   it("never reuses inspection consent to publish a remote tag or repeat an uncertain push", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const purpose = { publishTag: { name: "v1", oid: "c".repeat(40) } };
     ipc.planContact.mockResolvedValue({ scope: "first", token: "read", version: "v", name: "origin",
@@ -468,7 +474,7 @@ describe("Git activation and scope", () => {
   it("binds an amend to its own single click and cancels only the active publication", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const plan = { scope: "first", token: "amend", version: "v", tree: "tree", fingerprint: null,
       amend: { replaced: "old", parents: [], published: false } };
@@ -492,9 +498,9 @@ describe("Git activation and scope", () => {
 
   it("confines worktree plans to one child of the freshly picked parent and retires old grants", async () => {
     const pickParent = vi.fn().mockResolvedValueOnce("/tmp").mockResolvedValueOnce(null);
-    const { ipc, service } = fixture({ pickParent, workspaces: () => [], selectWorkspace: vi.fn(), createWorkspace: vi.fn() });
+    const { ipc, service } = fixture({ pickParent });
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const action = { kind: "detach", path: "/tmp/test", commit: range.commit } as const;
     const plan = (path: string) => service.planWorktree("first", "v", { ...action, path });
@@ -516,57 +522,225 @@ describe("Git activation and scope", () => {
     expect(ipc.startPlan).not.toHaveBeenCalled();
   });
 
-  it("rechecks the worktree registration and assignment before opening the advertised path", async () => {
-    const open = vi.fn().mockResolvedValue(true);
-    const { root, service, ipc } = fixture({
-      pickParent: vi.fn(), workspaces: () => [], selectWorkspace: vi.fn(), createWorkspace: open,
-    });
-    await service.discover(workspace);
-    const row = { path: "/external", id: "one", branch: null, head: range.commit,
+  it.each([false, true])("opens a registered worktree of the project's folder with catalog loading=%s", async (loading) => {
+    const onReviewScope = vi.fn(() => vi.fn());
+    const { service, ipc } = fixture({ pickParent: vi.fn(), onReviewScope });
+    await service.discover(project);
+    const row = { path: "/external", id: "one", registration: "registered", branch: null, head: range.commit,
       main: false, bare: false, prunable: false, locked: false };
     ipc.worktrees.mockResolvedValue([row]);
     const rows = await service.worktrees("first");
     if (!rows.ok) throw new Error(rows.error);
     rows.value[0].path = "/replaced";
+    rows.value[0].registration = "replacement";
     const run = (event: MouseEvent) => service.openWorktree("first", row.id, event);
     expect(await activate("gitOpen", "other", run)).toEqual(revoked);
-    expect(await activate("gitOpen", row.id, run)).toEqual(stale);
-    ipc.worktrees.mockResolvedValue([{ ...row, path: "/external" }]);
-    ipc.worktrees.mockRejectedValueOnce("stale");
-    expect(await activate("gitOpen", row.id, run)).toEqual(stale);
-    expect(ipc.worktrees).toHaveBeenLastCalledWith("owner", "first", row.id);
-    expect(open).not.toHaveBeenCalled();
-    expect(await activate("gitOpen", row.id, run)).toEqual({ ok: true, value: undefined });
-    const pending = activate("gitOpen", row.id, run);
-    root.assignedAt++;
-    expect(await pending).toEqual(revoked);
-    expect(open).toHaveBeenCalledExactlyOnceWith("/external");
+    expect(ipc.projectWorktrees).not.toHaveBeenCalled();
+    const catalog = folderCatalog("root");
+    const read = deferred<typeof catalog>();
+    ipc.projectWorktrees.mockResolvedValue(catalog);
+    if (loading) ipc.projectWorktrees.mockReturnValueOnce(read.promise);
+    const loadCatalog = service.projectWorktrees;
+    if (!loadCatalog) throw new Error("Missing project catalog operation");
+    const visibleCatalog = loading ? loadCatalog("first") : undefined;
+    const linked = { ...result("linked"), linked: true, checkoutId: "linked" };
+    ipc.discover.mockImplementationOnce((_owner, target) =>
+      target.folderId === "root" ? Promise.resolve(linked) : Promise.reject("revoked"));
+    const opening = activate("gitOpen", row.id, run);
+    if (visibleCatalog) {
+      expect(await loadCatalog("other")).toEqual(revoked);
+      read.resolve(catalog);
+      expect(await visibleCatalog).toEqual({ ok: true, value: catalog });
+    }
+    expect(await opening).toMatchObject({
+      ok: true, selection: { scope: linked, worktree: { path: "/external" } },
+    });
+    expect(ipc.projectWorktrees).toHaveBeenCalledExactlyOnceWith("owner", "first");
+    expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
+      project: project.id, instance: project.instance, assignedAt: 4, team: null, folderId: "root",
+      linked: { path: "/external", registration: "registered" },
+    }, 2);
+    expect(await service.snapshot("first")).toEqual(revoked);
+    ipc.snapshot.mockResolvedValueOnce(checkout("linked"));
+    expect(await service.snapshot("linked")).toEqual({ ok: true, value: checkout("linked") });
+    expect(onReviewScope).toHaveBeenCalledOnce();
+    expect(onReviewScope.mock.results[0].value).toHaveBeenCalledOnce();
   });
 
-  it("requires restoration of an archived worktree unless a live workspace owns the same path", async () => {
-    const cwd = "/linked";
-    const archived = { id: "archive", cwd, archived: { phase: "archived" as const, at: "2026-12-29T00:00:00Z" } };
-    const selectWorkspace = vi.fn();
-    const createWorkspace = vi.fn();
-    const workspaces = vi.fn(() => [archived, { id: "live", cwd }]);
-    const { service, ipc } = fixture({ pickParent: vi.fn(), workspaces, selectWorkspace, createWorkspace });
-    await service.discover(workspace);
-    ipc.worktrees.mockResolvedValue([{ path: cwd, id: "linked", branch: null, head: range.commit,
-      main: false, bare: false, prunable: false, locked: true }]);
+  it("answers for a project only through its single folder, and ends with that folder's stay", async () => {
+    const { service, ipc, root } = fixture();
+    await service.discover(project);
+    root.folders.root = { cwd: "/private", assignedAt: 5 };
+    expect(await service.snapshot("first")).toEqual(revoked);
+    for (const folders of [{}, { ...root.folders, other: { cwd: "/second", assignedAt: 6 } }]) {
+      Object.assign(root, { folders });
+      expect(await service.discover(project)).toEqual(revoked);
+    }
+    expect(ipc.discover).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the active checkout if a local worktree's project source is missing or the click is cancelled", async () => {
+    const { service, ipc } = fixture();
+    await service.discover(project);
+    ipc.worktrees.mockResolvedValue([{ path: "/linked", id: "linked", registration: "registered", branch: null,
+      head: range.commit, main: false, bare: false, prunable: false, locked: false }]);
     await service.worktrees("first");
-    const open = () => activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event));
-    workspaces.mockReturnValueOnce([archived]);
-    expect(await open()).toEqual({ ok: false, error: "worktreeArchived" });
-    expect(selectWorkspace).not.toHaveBeenCalled();
-    expect(await open()).toEqual({ ok: true, value: undefined });
-    expect(selectWorkspace).toHaveBeenCalledExactlyOnceWith("live");
-    expect(createWorkspace).not.toHaveBeenCalled();
+    ipc.projectWorktrees.mockResolvedValueOnce({ unavailable: ["/private"], repositories: [] });
+    const open = (signal?: AbortSignal) =>
+      activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event, signal));
+    expect(await open()).toEqual({ ok: false, error: "unavailable" });
+    const read = deferred<Awaited<ReturnType<typeof ipc.projectWorktrees>>>();
+    ipc.projectWorktrees.mockReturnValueOnce(read.promise);
+    const controller = new AbortController();
+    const opening = open(controller.signal);
+    expect(ipc.projectWorktrees).toHaveBeenCalledTimes(2);
+    controller.abort();
+    read.resolve(folderCatalog("root"));
+    expect(await opening).toEqual(revoked);
+    expect(ipc.discover).toHaveBeenCalledOnce();
+    expect(await service.snapshot("first")).toEqual({ ok: true, value: snapshot("first") });
+  });
+
+  it("restores only the identical checkout under a fresh scope when a linked selection is refused", async () => {
+    const { service, ipc } = fixture();
+    ipc.discover.mockResolvedValueOnce({ ...result("first"), checkoutId: "A" });
+    await service.discover(project);
+    ipc.worktrees.mockResolvedValue([{ path: "/linked", id: "linked", registration: "registered", branch: null,
+      head: range.commit, main: false, bare: false, prunable: false, locked: true }]);
+    await service.worktrees("first");
+    const open = (scope: string) => activate("gitOpen", "linked", event => service.openWorktree(scope, "linked", event));
+    const restored = { ...result("restored"), checkoutId: "A" };
+    ipc.discover.mockRejectedValueOnce("changed").mockResolvedValueOnce(restored);
+    expect(await open("first")).toMatchObject({ ok: false, error: "changed", selection: { scope: restored } });
+    expect(await service.snapshot("first")).toEqual(revoked);
+    ipc.snapshot.mockResolvedValueOnce(checkout("restored"));
+    expect(await service.snapshot("restored")).toEqual({ ok: true, value: checkout("restored") });
+
+    await service.worktrees("restored");
+    ipc.discover.mockRejectedValueOnce("changed").mockResolvedValueOnce({ ...result("replacement"), checkoutId: "new A" });
+    expect(await open("restored")).toEqual({ ok: false, error: "changed", selection: null });
+    expect(await service.snapshot("restored")).toEqual(revoked);
+    expect(await service.snapshot("replacement")).toEqual(revoked);
+  });
+
+  it.each(["catalog", "discovery"] as const)("keeps the newer checkout when a pending %s finishes late", async stage => {
+    const { service, ipc } = fixture();
+    ipc.discover.mockResolvedValueOnce({ ...result("first"), checkoutId: "A" });
+    await service.discover(project);
+    ipc.worktrees.mockResolvedValue([{ path: "/linked", id: "linked", registration: "registered", branch: null,
+      head: range.commit, main: false, bare: false, prunable: false, locked: false }]);
+    await service.worktrees("first");
+    const attempted = deferred<void>();
+    const opening = deferred<GitScope>();
+    const catalog = deferred<Awaited<ReturnType<typeof ipc.projectWorktrees>>>();
+    if (stage === "catalog") {
+      ipc.projectWorktrees.mockImplementationOnce(() => {
+        attempted.resolve();
+        return catalog.promise;
+      });
+    } else {
+      ipc.discover.mockImplementationOnce(() => {
+        attempted.resolve();
+        return opening.promise;
+      });
+    }
+    ipc.discover.mockResolvedValueOnce({ ...result("review"), checkoutId: "C" });
+    const pending = activate("gitOpen", "linked", event => service.openWorktree("first", "linked", event));
+    await attempted.promise;
+    await service.discover(project, "review");
+    if (stage === "catalog") {
+      catalog.resolve(folderCatalog("root"));
+      expect(await pending).toEqual(revoked);
+      expect(ipc.discover).toHaveBeenCalledTimes(2);
+    } else {
+      opening.reject("changed");
+      expect(await pending).toEqual({ ...revoked, selection: null });
+      expect(ipc.discover).toHaveBeenCalledTimes(3);
+    }
+    ipc.snapshot.mockResolvedValueOnce(checkout("review"));
+    expect(await service.snapshot("review")).toEqual({ ok: true, value: checkout("review") });
+  });
+
+  it("uses a vacant project's inventory to open an attached checkout without giving the plain folder Git access", async () => {
+    const { service, ipc, root } = fixture();
+    Object.assign(root, { teams: {}, folders: { root: { cwd: "/private", assignedAt: 4 }, k0: { cwd: "/k0", assignedAt: 5 } } });
+    // Two folders and no team: the project alone opens neither.
+    expect(await service.discover(project)).toEqual(revoked);
+    expect(ipc.discover).not.toHaveBeenCalled();
+    const place = (id: string, assignedAt: number) => JSON.stringify({ instance: project.instance, at: { kind: "folder", id, assignedAt } });
+    expect(service.folder?.(project, place("k0", 4))).toBeNull();
+    ipc.discover.mockRejectedValueOnce("notCheckout");
+    const discovery = await service.folder?.(project, place("root", 4))?.reopen(new AbortController().signal);
+    expect(ipc.discover.mock.lastCall?.slice(1)).toEqual([expect.objectContaining({ folderId: "root" }), 1, "/private"]);
+    const scope = discovery && !discovery.ok && discovery.setup?.projectScope;
+    if (!scope) throw new Error("Missing vacant project catalog");
+    expect(await service.snapshot(scope)).toEqual(revoked);
+    ipc.projectWorktrees.mockResolvedValue({ unavailable: [], repositories: [{
+      folderId: "k0", folderPath: "/k0", current: false, worktrees: [{
+        path: "/k0", head: range.commit, branch: "main", available: true, main: true,
+        locked: false, projectFolder: false, teams: [],
+      }],
+    }] });
+    if (!service.projectWorktrees) throw new Error("Missing project catalog operation");
+    const catalog = await service.projectWorktrees(scope);
+    const openId = catalog.ok && catalog.value.repositories[0].worktrees[0].openId;
+    if (!openId) throw new Error("Missing attached folder choice");
+    expect(ipc.projectWorktrees).toHaveBeenCalledExactlyOnceWith("owner", "", 1);
+    ipc.discover.mockResolvedValueOnce({ ...result("k0"), checkoutId: "k0" });
+    expect(await activate("gitOpen", openId, event => service.openWorktree(scope, openId, event)))
+      .toMatchObject({ ok: true, selection: { scope: { scope: "k0" }, worktree: { path: "/k0" } } });
+    expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
+      project: project.id, instance: project.instance, assignedAt: 4, team: null, folderId: "k0",
+    }, 2, "/k0");
+  });
+
+  it.each([
+    ["the main tree", "main", "/k0", false], ["the linked tree", "debug", "/k0-debug", false],
+    ["the main tree", "main", "/k0", true], ["the linked tree", "debug", "/k0-debug", true],
+  ] as const)("opens both attached trees of one repository listed through %s (%s %s, current %s)", async (_, folderId, folderPath, current) => {
+    const { service, ipc, root } = fixture();
+    const list = service.projectWorktrees;
+    if (!list) throw new Error("Missing project catalog operation");
+    Object.assign(root, { folders: {
+      main: { cwd: "/k0", assignedAt: 5 }, debug: { cwd: "/k0-debug", assignedAt: 6 },
+    } });
+    const main = { path: "/k0", head: range.commit, branch: "main", main: true, locked: false };
+    const linked = { ...main, path: "/k0-debug", branch: "debug", main: false, registration: "registered" };
+    ipc.projectWorktrees.mockImplementation(async () => ({ unavailable: [], repositories: [{
+      folderId, folderPath, current,
+      worktrees: current ? [] : [main, linked].map(row => ({ ...row, available: true, projectFolder: true, teams: [] })),
+    }] }));
+    ipc.worktrees.mockResolvedValue([main, linked].map(row => ({ ...row, id: row.path, bare: false, prunable: false })));
+    async function choose(path: string) {
+      const opened = await service.discover(project, "review");
+      if (!opened.ok) throw new Error(opened.error);
+      const { scope } = opened.value;
+      await service.worktrees(scope);
+      const catalog = await list?.(scope);
+      const id = current ? path : catalog?.ok && catalog.value.repositories[0].worktrees.find(row => row.path === path)?.openId;
+      if (!id) return undefined;
+      return activate("gitOpen", id, event => service.openWorktree(scope, id, event));
+    }
+
+    expect(await choose("/k0-debug")).toMatchObject({ ok: true, selection: { worktree: { path: "/k0-debug" } } });
+    expect(ipc.discover.mock.lastCall?.[1]).toMatchObject({ folderId, linked: { path: "/k0-debug", registration: "registered" } });
+    expect(await choose("/k0")).toMatchObject({ ok: true, selection: { worktree: { path: "/k0" } } });
+    expect(ipc.discover).toHaveBeenLastCalledWith("owner", {
+      project: project.id, instance: project.instance, assignedAt: 4, team: null, folderId: "main",
+    }, expect.any(Number), "/k0");
+
+    // The neighbour shares the repository, not the right to this folder.
+    Object.assign(root, { folders: { debug: { cwd: "/k0-debug", assignedAt: 6 } } });
+    expect(await service.snapshot("first")).toEqual(revoked);
+    ipc.discover.mockClear();
+    expect(await choose("/k0")).toEqual(current ? stale : undefined);
+    expect(ipc.discover).toHaveBeenCalledOnce();
   });
 
   it("supersedes a pending submodule list and retires it on snapshot replacement", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const first = deferred<Awaited<ReturnType<typeof ipc.submodules>>>();
     const latest = deferred<Awaited<ReturnType<typeof ipc.submodules>>>();
@@ -587,7 +761,7 @@ describe("Git activation and scope", () => {
   it("reopens the same tag while its first read is pending and ignores late invalidation", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const first = deferred<Awaited<ReturnType<typeof ipc.tag>>>();
     const tag = { name: "release", commit: "a".repeat(40), oid: "b".repeat(40), message: "notes" };
@@ -603,7 +777,7 @@ describe("Git activation and scope", () => {
   it("reopens Stash while the old list is pending and ignores a late failure", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const first = deferred<Awaited<ReturnType<typeof ipc.stashes>>>();
     const latest = deferred<Awaited<ReturnType<typeof ipc.stashes>>>();
@@ -620,7 +794,7 @@ describe("Git activation and scope", () => {
   it("supersedes HEAD and remounted branch reflog reads without losing the latest reply", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const head = deferred<Awaited<ReturnType<typeof ipc.reflog>>>();
     const branch = deferred<Awaited<ReturnType<typeof ipc.reflog>>>();
@@ -648,7 +822,7 @@ describe("Git activation and scope", () => {
   it("discards remote settings and plans when the checkout assignment changes", async () => {
     const { ipc, service, root } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const rows = deferred<Awaited<ReturnType<typeof ipc.remotes>>>();
     const plan = deferred<Awaited<ReturnType<typeof ipc.planRemote>>>();
@@ -669,7 +843,7 @@ describe("Git activation and scope", () => {
   it("refuses a draft token and grants a reviewed rewrite of a current ancestor only once", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const steps = [{ oid: "a".repeat(40), action: "edit" as const, message: "New message" }];
     const base = { scope: "first", version: "v", kind: "rebase", relation: "current", head: "head", branch: "main",
@@ -697,7 +871,7 @@ describe("Git activation and scope", () => {
   it("passes the exact continuation and consumes its approval once", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     ipc.planIntegration.mockResolvedValueOnce({ scope: "first", version: "v", kind: "rebase", relation: "current",
       head: "head", branch: "main", target: "base", reference: null, commits: [], published: false,
@@ -726,7 +900,7 @@ describe("Git activation and scope", () => {
         rewrite: { steps: [], groups: [], acknowledge: id } });
       await service.planIntegration("first", "v", "rebase", "head", null, { kind: "acknowledge", id });
     };
-    await service.discover(workspace);
+    await service.discover(project);
     const confirm = (token: string) => activate("gitPlan", token, click => service.startPlan("first", token, click));
     await review("old");
     await review("new");
@@ -750,7 +924,7 @@ describe("Git activation and scope", () => {
         repository: { ...repository, operation: { kind: "rewrite", status } } });
       await service.snapshot("first");
     };
-    await service.discover(workspace);
+    await service.discover(project);
     await refresh(false);
     ipc.planIntegration.mockResolvedValue({ scope: "first", version: "v", kind: "rebase", relation: "current",
       head: "original", branch: "main", target: "base", reference: null, commits: [], published: false, token: "old",
@@ -765,7 +939,7 @@ describe("Git activation and scope", () => {
   it("confirms a merge cherry-pick and revert once for the exact mainline through v2", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const parent = "b".repeat(40);
     const target = "a".repeat(40);
@@ -793,7 +967,7 @@ describe("Git activation and scope", () => {
   it("forwards the worktree ID only for a current branch refusal", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const plan = () => service.planBranch("first", "v", { kind: "rename", name: "new" }, "tip", "refs/heads/topic");
     ipc.planBranch.mockRejectedValueOnce({ occupied: "linked" }).mockRejectedValueOnce({ occupied: null })
@@ -807,7 +981,7 @@ describe("Git activation and scope", () => {
   it("shares one confirmation between branch and integration plans and checks the button token", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const common = { scope: "first", version: "v", head: "base", branch: "main", target: "tip", reference: "refs/heads/dev" };
     const action = { kind: "create", name: "review" } as const;
@@ -843,7 +1017,7 @@ describe("Git activation and scope", () => {
 
   it("only accepts the latest conflict for the selected checkout, snapshot and row", async () => {
     const { ipc, service, root } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const read = () => service.conflict("first", "v", 0);
     expect(await read()).toEqual({ ok: false, error: "notCheckout" });
@@ -877,7 +1051,7 @@ describe("Git activation and scope", () => {
     ipc.snapshot.mockResolvedValue(checkout("first"));
     ipc.conflict.mockResolvedValue(conflict("first"));
     ipc.saveResolution.mockRejectedValue(new Error("lost reply"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     await service.conflict("first", "v", 0);
     const button = document.createElement("button");
@@ -910,7 +1084,7 @@ describe("Git activation and scope", () => {
     ipc.snapshot.mockResolvedValue(checkout("first"));
     ipc.conflict.mockResolvedValue(conflict("first"));
     ipc.applyConflict.mockRejectedValue(new Error("lost reply"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     await service.conflict("first", "v", 0);
     const button = document.body.appendChild(document.createElement("button"));
@@ -940,11 +1114,11 @@ describe("Git activation and scope", () => {
   it("isolates a failed commit check and discards its reply after reassignment", async () => {
     const { ipc, root, service } = fixture();
     ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
-    await service.discover(workspace);
+    await service.discover(project);
     expect(await service.commitRequirements("folder")).toEqual({ ok: false, error: "notCheckout" });
     expect(ipc.commitRequirements).not.toHaveBeenCalled();
 
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.commitRequirements.mockRejectedValueOnce(new Error("/private/key"));
     expect(await service.commitRequirements("first")).toEqual({ ok: false, error: "unavailable" });
     const slow = deferred<GitCommitRequirements>();
@@ -960,7 +1134,7 @@ describe("Git activation and scope", () => {
   it("rejects synthetic Git writes even for an active checkout and a current snapshot", async () => {
     const { ipc, service } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const button = document.createElement("button");
     button.dataset.gitIndex = "stage";
@@ -1011,9 +1185,9 @@ describe("Git activation and scope", () => {
     return { ...activation, state, root, ipc, listeners, notify: () => listeners.forEach(fn => fn()) };
   }
 
-  it("waits for the restored page's workspace assignments without chasing later facts", async () => {
+  it("waits for the restored page's project assignments without chasing later facts", async () => {
     const { state, ipc, service, notify, listeners } = restoring();
-    const pending = service.discover(workspace);
+    const pending = service.discover(project);
     await Promise.resolve();
     expect(ipc.bind).not.toHaveBeenCalled();
     // The Rust machine already accepted 80 sets from the previous page.
@@ -1032,11 +1206,11 @@ describe("Git activation and scope", () => {
   it("cancels a hidden or replaced view without waiting for the boot handshake", async () => {
     const { ipc, service, revoke, listeners } = restoring();
     const controller = new AbortController();
-    const first = service.discover(workspace, undefined, controller.signal);
+    const first = service.discover(project, undefined, controller.signal);
     controller.abort();
     expect(await first).toEqual(revoked);
-    const second = service.discover(workspace);
-    const third = service.discover(workspace, "review");
+    const second = service.discover(project);
+    const third = service.discover(project, "review");
     expect(await second).toEqual(revoked);
     expect(listeners.size).toBe(1);
     revoke();
@@ -1045,15 +1219,15 @@ describe("Git activation and scope", () => {
     expect(ipc.bind).not.toHaveBeenCalled();
   });
 
-  it("distinguishes a failed boot from a workspace reassigned before acknowledgement", async () => {
+  it("distinguishes a failed boot from a project reassigned before acknowledgement", async () => {
     const { state, root, service, ipc, notify, listeners } = restoring();
-    const pending = service.discover(workspace);
+    const pending = service.discover(project);
     root.assignedAt++;
     state.taken = state.requested;
     notify();
     expect(await pending).toEqual(revoked);
     state.failed = true;
-    expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+    expect(await service.discover(project)).toEqual({ ok: false, error: "unavailable" });
     expect(listeners.size).toBe(0);
     expect(ipc.bind).not.toHaveBeenCalled();
   });
@@ -1097,7 +1271,7 @@ describe("Git activation and scope", () => {
       .mockResolvedValueOnce({ scope: "b", version: "refs", lines: [], rows: [], nextOffset: null })
       .mockResolvedValueOnce(conflict("b"));
     const { service } = createGitOperations(() => roots)(() => true);
-    const supplied = { ...workspace, cwd: "/forged", owner: "forged", assignedAt: 300 };
+    const supplied = { ...project, cwd: "/forged", owner: "forged", assignedAt: 300 };
     expect(await service.discover(supplied, "review")).toEqual({ ok: true, value: result("a") });
     expect(await service.discover(supplied)).toEqual({ ok: true, value: result("b") });
     expect(await service.snapshot("b")).toEqual({ ok: true, value: checkout("b") });
@@ -1113,11 +1287,11 @@ describe("Git activation and scope", () => {
     expect(await service.file("b", "refs", range.commit, side.path)).toEqual({ ok: true, value: file("b") });
     expect((await service.fileTrace("b", "refs", range.commit, side.path, "blame", 128)).ok).toBe(true);
     expect(await service.conflict("b", "v", 0)).toEqual({ ok: true, value: conflict("b") });
-    const target = { workspace: "ws", instance: "instance", assignedAt: 4 };
+    const target = { project: "ws", instance: "instance", assignedAt: 4 };
     expect(bridge.mock.calls).toEqual([
       ["git_operations_bind"],
       ["git_operations_discover", { owner: "owner", selection: 1, target: { ...target, team: { id: "review", assignedAt: 8 } } }],
-      ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null } }],
+      ["git_operations_discover", { owner: "owner", selection: 2, target: { ...target, team: null, folderId: "root" } }],
       ["git_operations_snapshot", { owner: "owner", scope: "b" }],
       ["git_operations_wait", { owner: "owner", scope: "b" }],
       ["git_operations_commit_requirements", { owner: "owner", scope: "b" }],
@@ -1151,11 +1325,11 @@ describe("Git activation and scope", () => {
     ipc.bind.mockImplementationOnce(() => { entered.resolve(); return bound.promise; });
     ipc.revoke.mockImplementationOnce(() => { releasing.resolve(); return release.promise; });
     const controller = new AbortController();
-    const stale = first.service.discover(workspace, undefined, controller.signal);
+    const stale = first.service.discover(project, undefined, controller.signal);
     await entered.promise;
     if (action === "abort") controller.abort();
     else first.revoke();
-    const second = (action === "abort" ? first : open(() => true)).service.discover(workspace);
+    const second = (action === "abort" ? first : open(() => true)).service.discover(project);
     bound.resolve("late");
     await releasing.promise;
     expect(ipc.revoke).toHaveBeenCalledWith("late");
@@ -1174,12 +1348,12 @@ describe("Git activation and scope", () => {
     ipc.bind.mockResolvedValueOnce("old");
     ipc.discover.mockImplementationOnce(() => { entered.resolve(); return slow.promise; });
     const controller = new AbortController();
-    const pending = service.discover(workspace, undefined, controller.signal);
+    const pending = service.discover(project, undefined, controller.signal);
     await entered.promise;
     roots.clear();
     controller.abort();
-    roots.set(workspace.id, root);
-    expect((await service.discover(workspace)).ok).toBe(true);
+    roots.set(project.id, root);
+    expect((await service.discover(project)).ok).toBe(true);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("old");
     expect(ipc.revoke.mock.invocationCallOrder[0]).toBeLessThan(ipc.bind.mock.invocationCallOrder[1]);
     if (answer === "success") slow.resolve(result("old"));
@@ -1195,12 +1369,12 @@ describe("Git activation and scope", () => {
     ipc.discover.mockImplementationOnce(() => { entered.resolve(); return slow.promise; });
     const priorController = new AbortController();
     const currentController = new AbortController();
-    const prior = service.discover(workspace, "review", priorController.signal);
+    const prior = service.discover(project, "review", priorController.signal);
     await entered.promise;
-    expect((await service.discover(workspace, undefined, currentController.signal)).ok).toBe(true);
+    expect((await service.discover(project, undefined, currentController.signal)).ok).toBe(true);
     priorController.abort();
     currentController.abort();
-    expect(await service.discover(workspace, undefined, currentController.signal)).toEqual(revoked);
+    expect(await service.discover(project, undefined, currentController.signal)).toEqual(revoked);
     slow.resolve(result("late"));
     expect(await prior).toEqual(revoked);
     expect(ipc.discover.mock.calls.map((call) => call[2])).toEqual([1, 2]);
@@ -1212,7 +1386,7 @@ describe("Git activation and scope", () => {
 
   it("keeps a single wait alongside a read and retires both when the scope closes", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     const notice = deferred<"changed">();
     const waiting = deferred<void>();
     ipc.wait.mockImplementationOnce(() => { waiting.resolve(); return notice.promise; });
@@ -1237,7 +1411,7 @@ describe("Git activation and scope", () => {
 
   it.each(["wait", "read"])("preserves the cause of an invalidated read when %s arrives first", async (order) => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     const wait = deferred<never>();
     const read = deferred<never>();
     const waiting = deferred<void>();
@@ -1256,16 +1430,16 @@ describe("Git activation and scope", () => {
     expect(await service.snapshot("first")).toEqual(revoked);
   });
 
-  it("drops a pending snapshot after a new selection even in the same workspace", async () => {
+  it("drops a pending snapshot after a new selection even in the same project", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     const slow = deferred<GitSnapshot>();
     const started = deferred<void>();
     ipc.snapshot.mockImplementationOnce(() => { started.resolve(); return slow.promise; });
     const pending = service.snapshot("first");
     await started.promise;
     ipc.discover.mockResolvedValueOnce(result("next"));
-    await service.discover(workspace, "review");
+    await service.discover(project, "review");
     slow.resolve(snapshot("first"));
     expect(await pending).toEqual(revoked);
     expect(await service.snapshot("first")).toEqual(revoked);
@@ -1274,17 +1448,17 @@ describe("Git activation and scope", () => {
 
   it("forgets the previous selection on a failed discovery and refuses a missing team without fallback", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
-    expect(await service.discover(workspace, "missing")).toEqual(revoked);
+    await service.discover(project);
+    expect(await service.discover(project, "missing")).toEqual(revoked);
     expect(await service.snapshot("first")).toEqual(revoked);
-    expect(await service.discover({ ...workspace, instance: "old" })).toEqual(revoked);
+    expect(await service.discover({ ...project, instance: "old" })).toEqual(revoked);
     expect(ipc.discover).toHaveBeenCalledOnce();
     expect(ipc.snapshot).not.toHaveBeenCalled();
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
     expect(ipc.bind).toHaveBeenCalledOnce();
     ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce(new Error("/private"));
-    expect(await service.discover(workspace)).toMatchObject({ ok: false, error: "notCheckout", setup: expect.any(Object) });
-    expect(await service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+    expect(await service.discover(project)).toMatchObject({ ok: false, error: "notCheckout", setup: expect.any(Object) });
+    expect(await service.discover(project)).toEqual({ ok: false, error: "unavailable" });
   });
 
   it.each(["ready", "pending"])("retires a %s owner on local refusal before a rapid reselection", async (state) => {
@@ -1292,14 +1466,14 @@ describe("Git activation and scope", () => {
     const entered = deferred<void>();
     const bound = deferred<string>();
     ipc.bind.mockImplementationOnce(() => { entered.resolve(); return bound.promise; });
-    const prior = service.discover(workspace);
+    const prior = service.discover(project);
     await entered.promise;
     if (state === "ready") {
       bound.resolve("old");
       expect((await prior).ok).toBe(true);
     }
-    const refused = service.discover(workspace, "missing");
-    const next = service.discover(workspace);
+    const refused = service.discover(project, "missing");
+    const next = service.discover(project);
     bound.resolve("old");
     expect(await refused).toEqual(revoked);
     if (state === "pending") expect(await prior).toEqual(revoked);
@@ -1310,12 +1484,12 @@ describe("Git activation and scope", () => {
     expect(ipc.discover).toHaveBeenCalledTimes(state === "ready" ? 2 : 1);
   });
 
-  it("checks a team's original assignment after binding and the workspace again after snapshot completion", async () => {
+  it("checks a team's original assignment after binding and the project again after snapshot completion", async () => {
     const { ipc, service, root } = fixture();
     ipc.bind.mockImplementationOnce(async () => { root.teams.review.assignedAt++; return "owner"; });
-    expect(await service.discover(workspace, "review")).toEqual(revoked);
+    expect(await service.discover(project, "review")).toEqual(revoked);
     expect(ipc.discover).not.toHaveBeenCalled();
-    await service.discover(workspace);
+    await service.discover(project);
     expect(ipc.revoke).toHaveBeenCalledExactlyOnceWith("owner");
     expect(ipc.bind).toHaveBeenCalledTimes(2);
     ipc.snapshot.mockRejectedValueOnce("busy").mockImplementationOnce(async () => {
@@ -1330,13 +1504,13 @@ describe("Git activation and scope", () => {
 
   it("retries a failed revoke before any new bind", async () => {
     const { first, ipc, open } = fixture();
-    await first.service.discover(workspace);
+    await first.service.discover(project);
     ipc.revoke.mockRejectedValueOnce("unavailable").mockRejectedValueOnce("unavailable");
     first.revoke();
     const second = open(() => true);
-    expect(await second.service.discover(workspace)).toEqual({ ok: false, error: "unavailable" });
+    expect(await second.service.discover(project)).toEqual({ ok: false, error: "unavailable" });
     expect(ipc.bind).toHaveBeenCalledOnce();
-    expect((await second.service.discover(workspace)).ok).toBe(true);
+    expect((await second.service.discover(project)).ok).toBe(true);
     expect(ipc.revoke.mock.calls).toEqual([["owner"], ["owner"], ["owner"]]);
   });
 });
@@ -1345,7 +1519,7 @@ describe("Git local comparisons", () => {
   it("uses the original folder snapshot and supersedes a pending comparison before IPC returns", async () => {
     const { ipc, service } = fixture();
     ipc.discover.mockResolvedValueOnce({ ...result("first"), extent: "folder" });
-    await service.discover(workspace);
+    await service.discover(project);
     const compare = (index: number) => service.compareLocal("first", "v", index, { kind: "working" });
     expect(await compare(0)).toEqual(stale);
     const accepted = await service.snapshot("first");
@@ -1365,9 +1539,9 @@ describe("Git local comparisons", () => {
     expect(ipc.revoke).not.toHaveBeenCalled();
   });
 
-  it("drops a comparison when the local version changes and returns, or the workspace is reassigned", async () => {
+  it("drops a comparison when the local version changes and returns, or the project is reassigned", async () => {
     const { ipc, service, root } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const compare = (version: string) => service.compareLocal("first", version, 1, { kind: "working" });
@@ -1391,7 +1565,7 @@ describe("Git local comparisons", () => {
 describe("Git commit changes and file versions", () => {
   async function selectedCommit() {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const changes = (next?: string) => service.changes("first", "refs", range, next);
@@ -1438,10 +1612,10 @@ describe("Git commit changes and file versions", () => {
     const privateInputs = { kind: "privateInputs" } as const;
     const denied = { ok: false, error: "denied" };
     ipc.discover.mockResolvedValueOnce({ ...result("folder"), extent: "folder" });
-    await service.discover(workspace);
+    await service.discover(project);
     expect(await service.reviewAccess("folder", action)).toEqual(denied);
     expect(await service.reviewInputs?.("folder", privateInputs)).toEqual(denied);
-    await service.discover(workspace, "review");
+    await service.discover(project, "review");
     expect(await service.reviewAccess("other", action)).toEqual(denied);
     expect(ipc.reviewAccess).not.toHaveBeenCalled();
     const waiting = deferred<Awaited<ReturnType<typeof gitOperations.reviewAccess>>>();
@@ -1648,7 +1822,7 @@ describe("Git sync intents", () => {
   async function setup() {
     const { service, ipc } = fixture();
     ipc.snapshot.mockResolvedValue(checkout("first"));
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const read = (choice = preferences) => service.syncOptions("first", "v", choice);
     function start(id: string, buttonId = id, kind = "fetch", access = "anonymous", inert = false) {
@@ -1737,7 +1911,7 @@ describe("Git graph delivery", () => {
   it("keeps a subfolder scoped to its files even when given a graph version", async () => {
     const { ipc, service } = fixture();
     ipc.discover.mockResolvedValueOnce({ ...result("first"), extent: "folder" });
-    await service.discover(workspace);
+    await service.discover(project);
     await service.snapshot("first");
     const refused = { ok: false, error: "notCheckout" };
     ipc.submodules.mockResolvedValue([]);
@@ -1762,7 +1936,7 @@ describe("Git graph delivery", () => {
 
   it("keeps history, search and file comparisons live while replacing a branch summary", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const query: GitSearch = { kind: "text", text: "fix" };
@@ -1794,7 +1968,7 @@ describe("Git graph delivery", () => {
 
   it("drops a late branch summary after a graph version cycle or closing the scope", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const previous = deferred<GitBranchSummary>();
@@ -1815,7 +1989,7 @@ describe("Git graph delivery", () => {
 
   it("clears a pending search continuation without losing history and retires searches on new tips", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const query = { kind: "author", text: "Alice" } as const;
@@ -1841,7 +2015,7 @@ describe("Git graph delivery", () => {
 
   it("keeps history when a byte-named directory replaces a pending tree, but retires both on new tips", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const directory = { commit: root.oid, path: { bytes: [255] } };
@@ -1864,7 +2038,7 @@ describe("Git graph delivery", () => {
 
   it.each(["reply", "failure"])("drops a late %s after restarting at the same tips", async (order) => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     expect(await service.graph("first", "refs")).toEqual(stale);
     expect(ipc.graph).not.toHaveBeenCalled();
     ipc.snapshot.mockResolvedValue(checkout("first"));
@@ -1890,7 +2064,7 @@ describe("Git graph delivery", () => {
 
   it("keeps the working tree and subscription after expiry or a graph transport failure", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const signal = deferred<GitNotice>();
@@ -1909,7 +2083,7 @@ describe("Git graph delivery", () => {
 
   it.each(["snapshot", "graph"])("reports a closed scope when %s fails first", async (order) => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValueOnce(checkout("first"));
     await service.snapshot("first");
     const read = deferred<GitSnapshot>();
@@ -1936,7 +2110,7 @@ describe("Git graph delivery", () => {
 
   it("invalidates a pending page when refs change and return, or when the selection closes", async () => {
     const { ipc, service } = fixture();
-    await service.discover(workspace);
+    await service.discover(project);
     ipc.snapshot.mockResolvedValue(checkout("first"));
     await service.snapshot("first");
     const old = deferred<GitGraphPage>();
@@ -1957,7 +2131,7 @@ describe("Git graph delivery", () => {
 it("only starts setup on the matching trusted click and cancels that selection once", async () => {
   const { ipc, service } = fixture();
   ipc.discover.mockRejectedValueOnce("notCheckout");
-  const { setup } = await service.discover(workspace);
+  const { setup } = await service.discover(project);
   if (!setup) throw new Error("Missing setup");
   const controller = new AbortController();
   const request = { kind: "clone", url: "https://example.invalid/team/project" } as const;
@@ -1979,7 +2153,7 @@ it("only starts setup on the matching trusted click and cancels that selection o
 it.each(["failed cancel", "reselection"])("keeps a partial setup result after %s", async mode => {
   const { ipc, service } = fixture();
   ipc.discover.mockRejectedValueOnce("notCheckout");
-  const { setup } = await service.discover(workspace);
+  const { setup } = await service.discover(project);
   if (!setup) throw new Error("Missing setup");
   const controller = new AbortController();
   const finished = deferred<"partial">();
@@ -1991,7 +2165,7 @@ it.each(["failed cancel", "reselection"])("keeps a partial setup result after %s
     controller.abort();
     await Promise.resolve();
   } else {
-    await service.discover(workspace, "review");
+    await service.discover(project, "review");
   }
   finished.resolve("partial");
   expect(await started).toEqual({ ok: true, value: "partial" });
@@ -2001,9 +2175,9 @@ it.each(["failed cancel", "reselection"])("keeps a partial setup result after %s
 it("drops a setup capability on reselection and never grants one on a read error", async () => {
   const { ipc, service } = fixture();
   ipc.discover.mockRejectedValueOnce("notCheckout").mockRejectedValueOnce("unavailable");
-  const { setup } = await service.discover(workspace);
+  const { setup } = await service.discover(project);
   if (!setup) throw new Error("Missing setup");
-  expect(await service.discover(workspace, "review")).toEqual({ ok: false, error: "unavailable" });
+  expect(await service.discover(project, "review")).toEqual({ ok: false, error: "unavailable" });
   expect(await activate("gitSetup", "init", event =>
     setup.run({ kind: "init" }, event, new AbortController().signal))).toEqual(revoked);
   expect(ipc.setup).not.toHaveBeenCalled();

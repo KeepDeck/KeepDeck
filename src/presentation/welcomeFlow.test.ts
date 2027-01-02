@@ -4,12 +4,14 @@ import { WELCOME_AT_START, welcomeStep, type WelcomeState } from "./welcomeFlow"
 describe("the welcome screen's steps", () => {
   const confirming: WelcomeState = { step: { kind: "confirm", dir: "/repo" }, showAll: true };
 
-  it("goes from the choice to confirming the folder picked or the project clicked", () => {
-    expect(welcomeStep(WELCOME_AT_START, { type: "picked", dir: "/repo" })).toEqual({ step: { kind: "confirm", dir: "/repo" }, showAll: false });
+  it("seeds the draft from a recent folder", () => {
+    expect(welcomeStep(WELCOME_AT_START, { type: "recentFolder", dir: "/repo" })).toEqual({ step: { kind: "confirm", dir: "/repo" }, showAll: false });
   });
 
-  it("stays where it is when the picker closes without a folder", () => {
-    expect(welcomeStep(WELCOME_AT_START, { type: "picked", dir: null })).toBe(WELCOME_AT_START);
+  it("starts a blank draft and preserves it when New project is invoked again", () => {
+    const draft = welcomeStep(WELCOME_AT_START, { type: "newProject" });
+    expect(draft.step).toEqual({ kind: "confirm", dir: null });
+    expect(welcomeStep(draft, { type: "newProject" })).toBe(draft);
   });
 
   it("goes back to the choice, the list as it was", () => {
@@ -17,7 +19,7 @@ describe("the welcome screen's steps", () => {
     expect(welcomeStep(WELCOME_AT_START, { type: "back" })).toBe(WELCOME_AT_START);
   });
 
-  it("shows every recent project once asked, and starts over after a workspace is made", () => {
+  it("shows every recent folder once asked, and starts over after a project is made", () => {
     expect(welcomeStep(WELCOME_AT_START, { type: "showAll" }).showAll).toBe(true);
     expect(welcomeStep(confirming, { type: "reset" })).toBe(WELCOME_AT_START);
   });

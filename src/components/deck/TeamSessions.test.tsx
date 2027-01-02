@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionHandle } from "../../domain/journal";
-import { createWorkspaceInstance } from "../../domain/workspaceInstance";
+import { createProjectInstance } from "../../domain/projectInstance";
 import { roleById } from "../../domain/mail";
 import { ROLE_WORDS } from "../../presentation/roleChoiceView";
 import { TEAM_SESSIONS_WORDS } from "../../presentation/stageView";
@@ -18,7 +18,7 @@ interface BrowserProps {
 }
 const browser = vi.hoisted(() => ({ props: null as null | BrowserProps }));
 vi.mock("../history/SessionsBrowser", () => ({
-  WorkspaceSessionsBrowser: (props: BrowserProps) => {
+  ProjectSessionsBrowser: (props: BrowserProps) => {
     browser.props = props;
     return null;
   },
@@ -44,15 +44,16 @@ describe("TeamSessions — an empty team's sessions list", () => {
     act(() =>
       root.render(
         createElement(TeamSessions, {
-          ws: {
+          project: {
             id: "ws-1",
-            instance: createWorkspaceInstance(),
+            instance: createProjectInstance(),
             name: "ws",
-            cwd: "/repo",
+            folders: [{ id: "root", path: "/repo" }],
             worktreeBaseDir: null,
             panes: [],
           },
           cwd: "/repo/wt",
+          teamId: "team-1",
           journal: {},
           browserShared: sharedOf(),
           agents: [],
@@ -90,7 +91,7 @@ describe("TeamSessions — an empty team's sessions list", () => {
 
   it("scopes the list to the team's directory and asks the rows about THIS team", () => {
     expect([...present(browser.props, "the browser props").dirs]).toEqual(["/repo/wt"]);
-    expect(present(browser.props, "the browser props").team).toEqual({ cwd: "/repo/wt" });
+    expect(present(browser.props, "the browser props").team).toMatchObject({ teamId: "team-1", cwd: "/repo/wt" });
     expect(document.body.textContent).toContain(TEAM_SESSIONS_WORDS.title);
   });
 

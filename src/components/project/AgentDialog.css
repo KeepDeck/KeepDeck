@@ -1,0 +1,38 @@
+/* The picked row says whether its session resumes, in the line it already has.
+ * Its answer is read, so the row is not dimmed. */
+.form__session-meta.agent-dialog__answer--ready {
+  color: var(--kd-ok);
+}
+
+.form__session-meta.agent-dialog__answer--refused {
+  color: var(--kd-err);
+}
+
+.form__session--active.form__session--blocked {
+  opacity: 1;
+}
+
+/* A pick the list does not hold has a line of its own, one place and one height
+ * from the check to its answer. The shared label gives the room; here its words are
+ * read from the left, wrapping over the note's own one line, and only a ready
+ * line's path is cut. */
+.agent-dialog__resume.form__git {
+  white-space: normal;
+}
+
+.agent-dialog__resume--checking.form__git {
+  color: var(--kd-text-3);
+}
+
+.agent-dialog__resume > .kd-btn-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.agent-dialog__resume--ready > .kd-btn-label > span:first-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

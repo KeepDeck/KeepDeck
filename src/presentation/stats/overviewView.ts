@@ -12,7 +12,7 @@ import { NOTHING_USED, nothingToDraw, sumAmount, type ChangeView } from "./stats
 import { groupModelNames, type GroupName } from "./statsNames";
 import { groupsOf, menuOf, shortList, totalsOf, type Answered } from "./usageQuestions";
 import { groupId } from "./usageGroups";
-import { wholeName, workspaceNames, type DeckWorkspace } from "./workspaceNames";
+import { wholeName, projectNames, type DeckProject } from "./projectNames";
 
 /**
  * The Overview tab, settled: how much and of what, how it went over the
@@ -80,15 +80,15 @@ const HEADLINES: Record<UsageMeasure, string> = { spend: "Spent", tokens: "All t
  * since. */
 export function overviewView(
   reply: UsageReply,
-  { deck, colors }: { deck: readonly DeckWorkspace[]; colors: ReadonlyMap<string, string> },
+  { deck, colors }: { deck: readonly DeckProject[]; colors: ReadonlyMap<string, string> },
 ): OverviewView | null {
   const [totals, agents, models] = [totalsOf(reply), groupsOf(reply, "agent"), groupsOf(reply, "model")];
   if (totals === null || agents === null || models === null) return null;
   const { measure, span } = totals.question;
   const { sum } = totals.found;
   const empty = totals.used ? null : noUsageLine(span);
-  const workspaces = groupsOf(reply, "workspace");
-  const names = workspaceNames(menuOf(reply)?.found.workspaces.map((line) => line.workspace) ?? [], deck, totals.last);
+  const projects = groupsOf(reply, "project");
+  const names = projectNames(menuOf(reply)?.found.projects.map((line) => line.project) ?? [], deck, totals.last);
   const list = { empty, measure };
   return {
     label: "Summary",
@@ -100,9 +100,9 @@ export function overviewView(
       .sort((left, right) => (left.agent < right.agent ? -1 : 1))
       .map(({ agent, sum }) => ({ agent, color: seriesColorFor(colors, agent), amount: sumAmount(sum, measure) })),
     lists: [
-      workspaces === null
+      projects === null
         ? topList("Agents", "agent", agents, (group) => ({ name: agentOf(group), source: null }), list)
-        : topList("Workspaces", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
+        : topList("Projects", "project", projects, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
       topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
     chartError: "The chart could not be loaded.",

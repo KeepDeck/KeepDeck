@@ -1,4 +1,4 @@
-import { findTeam, findTeamByName, membersOf, teamsOf, visibleWorkspaces } from "../../domain/deck";
+import { findTeam, findTeamByName, membersOf, teamsOf, visibleProjects } from "../../domain/deck";
 import { anyDestinationMatches, goToView, teamVisible, type GoToRow } from "../goTo/goToView";
 import { matching, type RowSection } from "../rowSearch";
 import { group, option, step, unavailable, type PageView, type PaletteContext, type Row } from "./rows";
@@ -16,10 +16,10 @@ export function goToActions(onlyRunning: boolean, toggle: () => void): Shortcut[
 
 function target(row: GoToRow): Row {
   const place = row.pick;
-  const scope = { wsId: place.wsId, teamId: row.teamId, role: place.kind === "agent" ? row.name : undefined };
+  const scope = { projectId: place.projectId, teamId: row.teamId, role: place.kind === "agent" ? row.name : undefined };
   const more = row.members ? { label: row.members, pick: step({ kind: "members", scope }) }
     : { label: "manage", pick: step({ kind: "manage", scope }) };
-  return { ...row, value: place.kind + ":" + place.wsId + ":" + row.value, pick: { kind: "navigate", place }, more };
+  return { ...row, value: place.kind + ":" + place.projectId + ":" + row.value, pick: { kind: "navigate", place }, more };
 }
 
 /** Put the strongest match first, then offer the other kinds of target
@@ -67,16 +67,16 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
     return { sections: [...sections, actions], placeholder: view.placeholder, crumbs: [view.crumb] };
   }
   if (!query) {
-    const current = facts.openTeamId && ctx.workspace && findTeam(ctx.workspace, facts.openTeamId);
-    if (current && ctx.workspace && teamVisible(facts, current.id)) {
-      const row = manage({ teamId: current.id, wsId: ctx.workspace.id }, current.name);
+    const current = facts.openTeamId && ctx.project && findTeam(ctx.project, facts.openTeamId);
+    if (current && ctx.project && teamVisible(facts, current.id)) {
+      const row = manage({ teamId: current.id, projectId: ctx.project.id }, current.name);
       sections.push(group("Current team", [{ ...row, more: { label: "manage", pick: row.pick } }]));
     }
     return { sections, placeholder: view.placeholder, empty: view.empty };
   }
   const tasks = taskRows(ctx, now);
   const hits = tasks.sections.flatMap((section) => section.items);
-  if (hits.length) sections.push(group("Tasks · " + ctx.workspace?.name, hits));
+  if (hits.length) sections.push(group("Tasks · " + ctx.project?.name, hits));
   const results = ranked(sections, query);
   const hiddenOnly = facts.teamFilter && !sections.length && anyDestinationMatches(navigation, text);
   const label = facts.teamFilter ? "Show all teams" : "Show only running teams";
@@ -86,25 +86,25 @@ export function navigationRows(ctx: PaletteContext, now: number): PageView {
 }
 
 export function teamStep(ctx: PaletteContext): PageView {
-  const { frame: { page, text }, board, workspace } = ctx;
-  if (!("scope" in page) || !workspace) return unavailable();
+  const { frame: { page, text }, board, project } = ctx;
+  if (!("scope" in page) || !project) return unavailable();
   const { scope } = page;
-  const team = page.kind === "create" && scope.teamId === NO_TEAM.id ? NO_TEAM : findTeam(workspace, scope.teamId);
-  const members = membersOf(workspace, scope.teamId);
+  const team = page.kind === "create" && scope.teamId === NO_TEAM.id ? NO_TEAM : findTeam(project, scope.teamId);
+  const members = membersOf(project, scope.teamId);
   const agent = scope.role && members.find((p) => p.team.role === scope.role);
-  if (!team || (scope.role && !agent) || !visibleWorkspaces([workspace]).length) return unavailable();
+  if (!team || (scope.role && !agent) || !visibleProjects([project]).length) return unavailable();
   const name = scope.role ?? team.name;
   const crumbs = [name];
   const q = text.trim();
   if (page.kind === "rename") {
     const row = option(q ? "Rename to “" + q + "”" : "Type a team name", { kind: "rename", scope });
-    const refusal = !q ? "Enter a name" : findTeamByName(workspace, q) ? "Name already in use" : undefined;
+    const refusal = !q ? "Enter a name" : findTeamByName(project, q) ? "Name already in use" : undefined;
     return { placeholder: "New team name…", crumbs, sections: [group("Rename team", [{ ...row, refusal }])] };
   }
   if (page.kind === "create") {
     if (page.life !== ctx.life) return unavailable();
     const item = option(q ? "Create “" + q + "”" : "New task…", { kind: "create", scope }, scope.role);
-    const target = teamNameIn(teamsOf(workspace), assignmentOf(team.id));
+    const target = teamNameIn(teamsOf(project), assignmentOf(team.id));
     return {
       placeholder: "Task title…", crumbs: [scope.role ? target + " · " + scope.role : target],
       sections: [group(team.id === NO_TEAM.id ? target : "Create in " + target, [{ ...item, makes: true, busy: !board || !q }])],
@@ -118,17 +118,17 @@ export function teamStep(ctx: PaletteContext): PageView {
     }));
     return { placeholder: "Find a task to assign…", crumbs, sections: matching([group("Assign to " + name, choices)], text) };
   }
-  const wsId = workspace.id;
+  const projectId = project.id;
   const rows = [
-    agent ? option("Go to agent", { kind: "navigate", place: { kind: "agent", wsId, paneId: agent.id } }, team.name)
-      : option("Go to team", { kind: "navigate", place: { kind: "team", wsId, teamId: team.id } }, team.name),
+    agent ? option("Go to agent", { kind: "navigate", place: { kind: "agent", projectId, paneId: agent.id } }, team.name)
+      : option("Go to team", { kind: "navigate", place: { kind: "team", projectId, teamId: team.id } }, team.name),
     { ...option("New task…", step({ kind: "create", scope, life: ctx.life }), name), busy: !board },
     option("Show tasks", step({ kind: "tasks", scope }), board ? String(own.filter((task) => inScope(task, scope)).length) : undefined),
   ];
   if (agent) rows.push(option("Assign task…", step({ kind: "assign", scope })));
   else {
     if (members.length) rows.push(option("Show agents", step({ kind: "members", scope }), String(members.length)));
-    const acts = ctx.facts.teamActs?.(wsId, team.id);
+    const acts = ctx.facts.teamActs?.(projectId, team.id);
     if (acts) {
       const resume = teamResumeOffer(acts.resume);
       if (resume) rows.push(option(resume, { kind: "controlTeam", scope, action: "resume" }, team.name));

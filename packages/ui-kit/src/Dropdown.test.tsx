@@ -10,7 +10,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 
 const OPTIONS = [
   { value: "/wt/a", label: "kd/a" },
-  { value: "/repo", label: "Workspace folder" },
+  { value: "/repo", label: "Project folder" },
 ];
 
 describe("Dropdown", () => {
@@ -48,7 +48,7 @@ describe("Dropdown", () => {
     mount();
     expect(pickerName(button())).toBe("Pick: kd/a");
     mount("/repo");
-    expect(pickerName(button())).toBe("Pick: Workspace folder");
+    expect(pickerName(button())).toBe("Pick: Project folder");
     const composed = [{ value: "/wt/a", label: createElement("span", null, createElement("i", { "aria-hidden": true }), "kd/a") }];
     act(() => root.render(createElement(Dropdown, { options: composed, value: "/wt/a", onChange, ariaLabel: "Pick" })));
     expect(pickerName(button())).toBe("Pick: kd/a");
@@ -109,7 +109,7 @@ describe("Dropdown", () => {
     );
     expect([...options].map((o) => o.textContent)).toEqual([
       "kd/a",
-      "Workspace folder",
+      "Project folder",
     ]);
 
     // The option lives outside the control's subtree, but is still inside the
@@ -144,7 +144,7 @@ describe("Dropdown", () => {
     expect(box.style.left).toBe("132px");
     expect(doc.activeElement?.textContent).toBe("kd/a");
     press("ArrowDown");
-    expect(doc.activeElement?.textContent).toBe("Workspace folder");
+    expect(doc.activeElement?.textContent).toBe("Project folder");
     press("Escape");
     expect(list()).toBeNull();
     expect(doc.activeElement).toBe(trigger);
@@ -194,7 +194,7 @@ describe("Dropdown", () => {
     root = createRoot(shell.appendChild(document.createElement("div")));
     mount();
     act(() => button().click());
-    const option = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Workspace folder"), "the matching item");
+    const option = present(Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find((o) => o.textContent === "Project folder"), "the matching item");
     act(() => {
       option.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true }));
       shell.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
@@ -267,7 +267,7 @@ describe("Dropdown", () => {
   it("names a rich option by its own closed words, and idles without losing its value", () => {
     const rich = [
       { value: "/wt/a", label: "kd/a · 3 files", current: "kd/a" },
-      { value: "/repo", label: "Workspace folder" },
+      { value: "/repo", label: "Project folder" },
     ];
     const render = (disabled: boolean) =>
       act(() => root.render(createElement(Dropdown, { options: rich, value: "/wt/a", onChange, ariaLabel: "Pick", disabled })));

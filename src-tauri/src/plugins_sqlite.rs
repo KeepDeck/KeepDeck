@@ -24,7 +24,7 @@ use crate::plugin_permissions::PluginGrants;
 /// learn a second word for it here.
 ///
 /// The shape lives HERE rather than in the crate because it is a wire shape,
-/// and the crates in this workspace carry no serialization: [`SqlRead`] is
+/// and the crates in this project carry no serialization: [`SqlRead`] is
 /// its plain twin, and the mapping below is the whole price of that split.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { isJsonRecord } from "@keepdeck/plugin-api";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import type { Frame } from "../../ipc/generated/arrangement/Frame";
 import type { FrameAsk } from "../../ipc/generated/arrangement/FrameAsk";
 import { stageAsks } from "../../presentation/stage/frameKey";
@@ -70,11 +70,11 @@ describe("the stage's frames, on the host", () => {
     return arrangementSince(mark);
   }
 
-  /** The frame `wsId`'s stage shows, as the page holds it now. */
-  function frameOf(d: Deck, wsId: string): Frame | null {
+  /** The frame `projectId`'s stage shows, as the page holds it now. */
+  function frameOf(d: Deck, projectId: string): Frame | null {
     const state = d.runtime.deckStore.getSnapshot();
-    const ws = state.workspaces.find((candidate) => candidate.id === wsId);
-    return ws ? (d.runtime.stageFrames.of(ws, state.viewByWs[wsId])?.frame ?? null) : null;
+    const project = state.projects.find((candidate) => candidate.id === projectId);
+    return project ? (d.runtime.stageFrames.of(project, state.viewByProject[projectId])?.frame ?? null) : null;
   }
 
   /** The panes on `frame`'s tiles, row by row: a row is the tiles that
@@ -100,31 +100,31 @@ describe("the stage's frames, on the host", () => {
 
   const DONE = { kind: "done" };
 
-  /** One workspace's open team: its id and members, in the deck's order. */
+  /** One project's open team: its id and members, in the deck's order. */
   interface OpenTeam {
-    ws: string;
+    project: string;
     team: string;
     panes: string[];
   }
 
-  /** Two workspaces, each with a team of agents up and open on its stage:
+  /** Two projects, each with a team of agents up and open on its stage:
    * three in the first, two in the second — every member shown. */
   async function stageUp(d: Deck): Promise<OpenTeam[]> {
-    const teamOf = async (workspace: WorkspaceRef, more: number): Promise<OpenTeam> => {
-      const lead = await d.addAgent({ role: "lead", workspace });
+    const teamOf = async (project: ProjectRef, more: number): Promise<OpenTeam> => {
+      const lead = await d.addAgent({ role: "lead", project });
       await d.upAndBound(lead);
       const team = d.pane(lead).team.teamId;
-      expect(await d.runtime.stageActions.enterTeam(workspace.id, team)).toEqual(DONE);
+      expect(await d.runtime.stageActions.enterTeam(project.id, team)).toEqual(DONE);
       const panes = [lead];
       for (let n = 1; n <= more; n += 1) {
-        const member = await d.addAgent({ role: `impl-${n}`, team, workspace });
+        const member = await d.addAgent({ role: `impl-${n}`, team, project });
         await d.upAndBound(member);
         panes.push(member);
       }
-      return { ws: workspace.id, team, panes };
+      return { project: project.id, team, panes };
     };
-    const first = await teamOf(await d.workspaceUp(), 2);
-    const second = await teamOf(await d.anotherWorkspace("two", host().trees), 1);
+    const first = await teamOf(await d.projectUp(), 2);
+    const second = await teamOf(await d.anotherProject("two", host().otherWork), 1);
     return [first, second];
   }
 
@@ -133,7 +133,7 @@ describe("the stage's frames, on the host", () => {
   const openOnDisk = (onDisk: string, teams: OpenTeam[]) =>
     teams.every(({ team, panes }) => onDisk.includes(`"teamOpen":"${team}"`) && panes.every((pane) => onDisk.includes(`"id":"${pane}"`)));
 
-  it("feeds the machine the page's chrome and deck as the app starts, and fills the frame of every workspace's open team once it took them — even rows", async () => {
+  it("feeds the machine the page's chrome and deck as the app starts, and fills the frame of every project's open team once it took them — even rows", async () => {
     const teams = await quitAfter(
       host(),
       async (d) => {
@@ -153,7 +153,7 @@ describe("the stage's frames, on the host", () => {
     );
     expect(kinds.slice(0, 2)).toEqual(["chrome", "deck"]);
     await host().until(
-      "the frames of every workspace on the stage are in",
+      "the frames of every project on the stage are in",
       () => stageAsks(d.runtime.deckStore.getSnapshot()).length === teams.length && d.runtime.stageFrames.filled(),
       15_000,
     );
@@ -164,55 +164,55 @@ describe("the stage's frames, on the host", () => {
     expect(filled.frameCalls.length).toBeGreaterThan(0);
     expect(filled.frameCalls[0]).toBeGreaterThan(filled.tookAt ?? Infinity);
     const [[a1, a2, a3], [b1, b2]] = teams.map(({ panes }) => panes);
-    expect(rowsOf(frameOf(d, teams[0].ws))).toEqual([[a1, a2], [a3]]);
-    expect(rowsOf(frameOf(d, teams[1].ws))).toEqual([[b1, b2]]);
+    expect(rowsOf(frameOf(d, teams[0].project))).toEqual([[a1, a2], [a3]]);
+    expect(rowsOf(frameOf(d, teams[1].project))).toEqual([[b1, b2]]);
   });
 
-  it("writes the deck only once the frame of every workspace's open team in it is in: the lifecycle's commands and the stage's actions alike", async () => {
+  it("writes the deck only once the frame of every project's open team in it is in: the lifecycle's commands and the stage's actions alike", async () => {
     const mark = host().tape.length;
     const d = (deck = await startDeck(host()));
     await deckTaken(mark);
     /** Every frame the stage lacked, or held with other tiles than its
      * ask shows, as the deck was written. */
     const holes: string[] = [];
-    /** What the stage showed of the first workspace, change by change. */
+    /** What the stage showed of the first project, change by change. */
     const shown: string[] = [];
     // The store tells its listeners synchronously, as it tells the stage:
     // what is read here is what the stage reads as it renders the change.
     const stop = d.runtime.deckStore.subscribe(() => {
       const state = d.runtime.deckStore.getSnapshot();
       const asks = stageAsks(state);
-      for (const { workspaceId, ask, key } of asks) {
-        const ws = state.workspaces.find((candidate) => candidate.id === workspaceId);
-        const held = ws ? d.runtime.stageFrames.of(ws, state.viewByWs[workspaceId]) : null;
+      for (const { projectId, ask, key } of asks) {
+        const project = state.projects.find((candidate) => candidate.id === projectId);
+        const held = project ? d.runtime.stageFrames.of(project, state.viewByProject[projectId]) : null;
         const tiles = held?.frame.tiles.map(({ pane }) => pane) ?? null;
         const want = shownFrame(ask).tiles.map(({ pane }) => pane);
         if (tiles === null) holes.push(`no frame for ${key}`);
         else if (tiles.join() !== want.join()) holes.push(`${key} held with the tiles ${tiles.join()}`);
       }
-      const first = asks.find(({ workspaceId }) => workspaceId === state.workspaces[0]?.id);
+      const first = asks.find(({ projectId }) => projectId === state.projects[0]?.id);
       const now = first === undefined ? "cards" : onTiles(first.ask);
       if (shown[shown.length - 1] !== now) shown.push(now);
     });
     try {
       // A team of three through the orchestrator's doors, open on the
       // stage, and one of them closed.
-      const ws = await d.workspaceUp();
+      const project = await d.projectUp();
       const lead = await d.addAgent({ role: "lead" });
       await d.upAndBound(lead);
       const team = d.pane(lead).team.teamId;
       const stage = d.runtime.stageActions;
-      expect(await stage.enterTeam(ws.id, team)).toEqual(DONE);
+      expect(await stage.enterTeam(project.id, team)).toEqual(DONE);
       const a = await d.memberUp(team, "impl-1");
       const b = await d.memberUp(team, "impl-2");
       await d.closeAgent(a);
       // The view, through the stage's writer: minimized and shown back,
       // maximized, the team left and entered again.
-      expect(await stage.minimize(ws.id, lead)).toEqual(DONE);
-      expect(await stage.show(ws.id, lead)).toEqual(DONE);
-      expect(await stage.flipMaximized(ws.id, b)).toEqual(DONE);
-      expect(await stage.leaveTeam(ws.id)).toEqual(DONE);
-      expect(await stage.enterTeam(ws.id, team)).toEqual(DONE);
+      expect(await stage.minimize(project.id, lead)).toEqual(DONE);
+      expect(await stage.show(project.id, lead)).toEqual(DONE);
+      expect(await stage.flipMaximized(project.id, b)).toEqual(DONE);
+      expect(await stage.leaveTeam(project.id)).toEqual(DONE);
+      expect(await stage.enterTeam(project.id, team)).toEqual(DONE);
       expect(holes).toEqual([]);
       expect(shown).toEqual([
         "cards",
@@ -236,7 +236,7 @@ describe("the stage's frames, on the host", () => {
     const first = (deck = await startDeck(host()));
     await deckTaken(firstMark);
     const teams = await stageUp(first);
-    const before = teams.map(({ ws }) => frameOf(first, ws));
+    const before = teams.map(({ project }) => frameOf(first, project));
     expect(before).not.toContain(null);
     // The page reloads: its runtime goes, and a new one starts over the
     // deck on disk, the machine holding all the first page fed it.
@@ -263,10 +263,10 @@ describe("the stage's frames, on the host", () => {
     feed.release();
     const heard = await deckTaken(mark);
     expect(heard.fed).toBeGreaterThan(firstFed);
-    await host().until("the frames of every workspace on the stage are in", () => second.runtime.stageFrames.filled(), 15_000);
+    await host().until("the frames of every project on the stage are in", () => second.runtime.stageFrames.filled(), 15_000);
     const filled = arrangementSince(mark);
     expect(filled.frameCalls[0]).toBeGreaterThan(filled.tookAt ?? Infinity);
-    expect(teams.map(({ ws }) => frameOf(second, ws))).toEqual(before);
+    expect(teams.map(({ project }) => frameOf(second, project))).toEqual(before);
   });
 
   it("writes nothing while the frame door does not answer: the stage's action failed and said in the hint channel, the view as it was — written once the door answers again", async () => {
@@ -274,23 +274,23 @@ describe("the stage's frames, on the host", () => {
     const d = (deck = await startDeck(host()));
     await deckTaken(mark);
     // A team of two, open on the stage.
-    const ws = await d.workspaceUp();
+    const project = await d.projectUp();
     const lead = await d.addAgent({ role: "lead" });
     await d.upAndBound(lead);
     const team = d.pane(lead).team.teamId;
     const stage = d.runtime.stageActions;
-    expect(await stage.enterTeam(ws.id, team)).toEqual(DONE);
+    expect(await stage.enterTeam(project.id, team)).toEqual(DONE);
     const member = await d.memberUp(team, "impl-1");
-    const viewOf = () => d.runtime.deckStore.getSnapshot().viewByWs[ws.id];
+    const viewOf = () => d.runtime.deckStore.getSnapshot().viewByProject[project.id];
     const before = viewOf();
     // The IPC under the frame door breaks: the deck minimizing the member
     // makes has no frame in, and none comes.
     const answer = host().fail("arrangement_frame");
-    expect(await stage.minimize(ws.id, member)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
+    expect(await stage.minimize(project.id, member)).toEqual({ kind: "failed", fault: { kind: "unreachable" } });
     expect(d.runtime.hints.current()).toEqual({ kind: "stageFailed", fault: { kind: "unreachable" } });
     expect(viewOf()).toEqual(before);
     answer();
-    expect(await stage.minimize(ws.id, member)).toEqual(DONE);
+    expect(await stage.minimize(project.id, member)).toEqual(DONE);
     expect(viewOf()?.minimized).toEqual([member]);
   });
 });

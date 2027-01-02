@@ -10,15 +10,15 @@ export interface TeamsHandoverPorts {
   /** The session journal's file, once it was read; null when it could not
    * be. */
   journalRead: Promise<StoredJournal | null>;
-  /** The deck's workspaces as they are now. */
-  workspaces(): readonly { id: string; name: string }[];
+  /** The deck's projects as they are now. */
+  projects(): readonly { id: string; name: string }[];
   send(known: KnownTeams): Promise<void>;
   warn(message: string): void;
 }
 
 /**
  * Hand the ledger what this start knows of teams, once: how the deck was
- * read, its workspaces' names, and the session journal as its FILE has it —
+ * read, its projects' names, and the session journal as its FILE has it —
  * a live journal that began empty looks as good as one that was read. What
  * old usage gets from that, and whether it may, the ledger decides.
  */
@@ -27,7 +27,7 @@ export async function handOverTeams(ports: TeamsHandoverPorts): Promise<void> {
   try {
     await ports.send({
       deck,
-      workspaces: Object.fromEntries(ports.workspaces().map(({ id, name }) => [id, name])),
+      projects: Object.fromEntries(ports.projects().map(({ id, name }) => [id, name])),
       journal: journal && { bindings: bindingsOf(journal), foreign: journal.foreign },
     });
   } catch (error) {
@@ -37,13 +37,13 @@ export async function handOverTeams(ports: TeamsHandoverPorts): Promise<void> {
 }
 
 function bindingsOf({ records }: StoredJournal): SessionBinding[] {
-  return Object.entries(records).flatMap(([workspaceId, list]) =>
+  return Object.entries(records).flatMap(([projectId, list]) =>
     list.map((record) => {
       const at = Date.parse(record.boundAt);
       return {
         agent: record.agent,
         session: record.sessionId,
-        workspaceId,
+        projectId,
         branch: record.branch ?? null,
         at: Number.isFinite(at) ? at : null,
         team: record.team ?? null,

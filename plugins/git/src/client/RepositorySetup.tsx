@@ -1,4 +1,4 @@
-import type { WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { ProjectPlace, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { Button, Dropdown, noAutoCorrect } from "@keepdeck/ui-kit";
 import { useState } from "react";
 import type { Session, SessionState } from "./session";
@@ -13,7 +13,7 @@ function feedback(status: SessionState["setupStatus"]) {
     case "cancelling": return "Cancellation requested. Waiting for Git to finish…";
     case "remoteCancelled": return "Cancelled before installation. The folder was left unchanged.";
     case "busy": return "The folder is busy. No files were installed. Reopen it when the other operation finishes.";
-    case "branchReserved": return "A workspace or team has reserved this location. No files were installed.";
+    case "branchReserved": return "A project or team has reserved this location. No files were installed.";
     case "worktreeDestination": return "Existing files were kept. Clone requires an empty folder. Check for an existing .git entry.";
     case "remoteUrl": return "Use a public HTTPS URL without credentials, query parameters or fragments.";
     case "cloneEntryLimit": case "clonePathLimit": case "cloneListingLimit": return remoteRefusals[status];
@@ -26,18 +26,24 @@ function feedback(status: SessionState["setupStatus"]) {
   }
 }
 
-export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
-  workspace: WorkspaceSnapshot;
+export function RepositorySetup({ workspace, folders = [], selectedPath, teamId, cwd, status, session }: {
+  workspace: ProjectSnapshot;
+  folders?: readonly ProjectPlace[];
+  selectedPath?: string;
   teamId?: string;
   cwd: string;
   status: SessionState["setupStatus"];
-  session: Pick<Session, "setup" | "select" | "cancelSetup">;
+  session: Pick<Session, "setup" | "select" | "openFolder" | "cancelSetup">;
 }) {
-  const [picked, setPicked] = useState(teamId ?? "");
+  // A project's only folder is the project itself.
+  const places = folders.filter(folder => folder.cwd !== workspace.cwd);
+  const opened = places.find(folder => folder.cwd === selectedPath)?.id ?? teamId ?? "";
+  const [picked, setPicked] = useState(opened);
   const [url, setUrl] = useState("");
   const [intent, choose] = useState<"init" | "clone">();
-  const selected = picked === (teamId ?? "");
-  const path = picked ? workspace.teams.find(t => t.id === picked)?.cwd : workspace.cwd;
+  const selected = picked === opened;
+  const folder = places.find(({ id }) => id === picked);
+  const path = folder ? folder.cwd : picked ? workspace.teams.find(t => t.id === picked)?.cwd : workspace.cwd;
   const busy = status === "init" || status === "clone" || status === "cancelling";
   return <section className="kdg-setup" aria-label="Repository setup">
     <strong>Open a repository</strong>
@@ -45,8 +51,9 @@ export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
       <Dropdown ariaLabel="Assigned folder" className="kdg-setup-folder" size="sm" disabled={busy}
         value={path ? picked : "Folder unavailable"}
         options={[
-          { value: "", label: workspace.name },
+          ...(workspace.cwd ? [{ value: "", label: workspace.name }] : []),
           ...workspace.teams.filter(team => team.cwd).map(team => ({ value: team.id, label: team.name })),
+          ...places.map(({ id, cwd }) => ({ value: id, label: cwd })),
         ]}
         onChange={id => {
           if (id === picked) return;
@@ -54,10 +61,10 @@ export function RepositorySetup({ workspace, teamId, cwd, status, session }: {
           choose(undefined);
           setUrl("");
         }} />
-      <Button size="sm" disabled={busy || !path} onClick={() => session.select(picked || undefined)}>Open</Button>
+      <Button size="sm" disabled={busy || !path} onClick={() => folder ? session.openFolder(folder.id) : session.select(picked || undefined)}>Open</Button>
     </div>
     <bdi className="kd-selectable">{path ? gitName(path) : "This folder is no longer available."}</bdi>
-    <p>Opening a nested folder only shows changes inside it. Add other folders through Workspaces.</p>
+    <p>Opening a nested folder only shows changes inside it. Add other folders through Projects.</p>
     {status && <p role="status">
       <bdi dir="ltr" className="kd-selectable">{gitName(cwd)}</bdi> · {feedback(status)}
     </p>}

@@ -13,12 +13,13 @@ pub(super) async fn select(host: &Host, dir: &Path) -> (GitOperations, String, S
         live: host.lifecycle.borrow().value.live_roots().clone(),
     };
     let selected = GitTarget {
-        workspace: ws(),
+        project: test_project_id(),
         instance: "ws-a#1".into(),
         assigned_at: 1,
-        team: None,
+        team: None, folder_id: Some("root".into()), linked: None,
     };
     let git = GitOperations::start(
+        |_| None,
         |_, _, _| unreachable!(),
         dir.join("operations"),
         |_, _, _, act| act(),
@@ -252,7 +253,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
         }])
     };
     let (held, _active) = approve(Some(scope().await.unwrap()), notify()).unwrap();
-    // The workspace stays open while the recipient moves to a different
+    // The project stays open while the recipient moves to a different
     // checkout. The UUID and team name stay the same throughout.
     let move_team = |cwd: &Path| {
         host.lifecycle.send_modify(|at| {
@@ -268,8 +269,8 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
             facts.seq += 1;
             facts.deck_rev = Revision(facts.deck_rev.0 + 1);
             let directory = facts
-                .workspaces
-                .get_mut(&ws())
+                .projects
+                .get_mut(&test_project_id())
                 .unwrap()
                 .teams
                 .get_mut(&team)

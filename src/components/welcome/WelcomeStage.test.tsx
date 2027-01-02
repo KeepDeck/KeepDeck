@@ -31,8 +31,8 @@ const index = vi.hoisted(() => {
 });
 vi.mock("../../app/runtimeContext", async () =>
   (await import("../../app/runtimeContext.test-support")).runtimePartsModule({ sessionIndex: index.manager }));
-const projects = vi.hoisted(() => ({ current: [] as { root: string; sessions: number; lastAt: number }[] }));
-vi.mock("../../ipc/history", () => ({ recentProjects: () => Promise.resolve({ home: "/Users/me", projects: projects.current }) }));
+const folders = vi.hoisted(() => ({ current: [] as { root: string; sessions: number; lastAt: number }[] }));
+vi.mock("../../ipc/history", () => ({ recentFolders: () => Promise.resolve({ home: "/Users/me", folders: folders.current }) }));
 
 const agents: AgentInfo[] = [
   { id: "claude", label: "claude", command: "claude", features: [], installed: true, path: "/bin/claude" },
@@ -41,18 +41,16 @@ const agents: AgentInfo[] = [
 describe("WelcomeStage", () => {
   let host: HTMLDivElement;
   let root: Root;
-  let created: unknown[];
-  let picked: string | null;
+  const onCreate = vi.fn<Parameters<typeof WelcomeStage>[0]["onCreate"]>(async () => ({ kind: "unanswered", reply: { kind: "unavailable" } }));
   let unpin: () => void;
   beforeEach(() => {
     installResizeObserver();
-    unpin = pinListViewport("welcome__projects", 400, 600, 52);
+    unpin = pinListViewport("welcome__folders", 400, 600, 52);
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
-    created = [];
-    picked = "/Users/me/fresh";
+    onCreate.mockClear();
     index.needs = 0;
-    projects.current = [];
+    folders.current = [];
   });
   afterEach(() => {
     unpin();
@@ -61,54 +59,53 @@ describe("WelcomeStage", () => {
   });
 
   function Harness() {
-    const flow = useWelcomeFlow(() => Promise.resolve(picked));
-    return createElement(WelcomeStage, {
+    const flow = useWelcomeFlow();
+    const props: Parameters<typeof WelcomeStage>[0] = {
       flow,
       agents,
-      onCreate: (config) => created.push(config),
-      pickFolder: () => Promise.resolve(null),
-      inspectDir: () => Promise.resolve({ isRepo: false, branch: null }),
-    });
+      onCreate,
+      save: {
+        getSnapshot: () => ({ restoring: false, waitingForHost: false, frozen: null, load: "loaded", failedRevision: null }),
+        subscribe: () => () => {},
+        savedRevision: () => null,
+        subscribeSaved: () => () => {},
+        retrySave: () => {},
+      },
+    };
+    return createElement(WelcomeStage, props);
   }
   const mount = () => act(async () => root.render(createElement(Harness)));
-  const names = () => [...host.querySelectorAll(".welcome__project-name")].map((n) => n.textContent);
+  const names = () => [...host.querySelectorAll(".welcome__folder-name")].map((n) => n.textContent);
 
   it("asks the index to be fresh, and fills the list as the index publishes", async () => {
     await mount();
     expect(index.needs).toBe(1);
     expect(names()).toEqual([]);
-    projects.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
+    folders.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
     await act(async () => index.publish());
     expect(names()).toEqual(["KeepDeck"]);
   });
 
-  it("opens a folder, confirms it named after it, and creates it — Back returning to the choice", async () => {
+  it("takes a recent folder straight to confirming it", async () => {
+    folders.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
     await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
-    const name = () => host.querySelector<HTMLInputElement>('input[aria-label="Workspace name"]');
-    expect(name()?.value).toBe("fresh");
-    act(() => present([...host.querySelectorAll("button")].find((b) => b.textContent === "Back"), "the button elements").click());
-    expect(host.querySelector(".welcome")).not.toBeNull();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
-    await act(async () => present(host.querySelector("form"), "the form element").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
-    // The fields as typed — what a blank folder means is the domain's rule.
-    expect(created).toEqual([{ name: "fresh", cwd: "/Users/me/fresh", worktreeBaseDir: "" }]);
-    // The next time there is no workspace, the welcome starts over — not on this confirm.
-    expect(host.querySelector(".welcome")).not.toBeNull();
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__folder"), "the .welcome__folder element").click());
+    expect(host.querySelector<HTMLInputElement>('fieldset > input')?.value).toBe("KeepDeck");
+    // The recent folder names the project and is not attached to it.
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".form__create"), "Create project").click());
+    expect(onCreate).toHaveBeenCalledExactlyOnceWith({ name: "KeepDeck", folders: [] }, expect.anything());
   });
 
-  it("takes a recent project straight to confirming it", async () => {
-    projects.current = [{ root: "/Users/me/KeepDeck", sessions: 3, lastAt: Date.now() }];
+  it("opens a blank first-run draft directly and returns focus to Welcome on cancel", async () => {
     await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__project"), "the .welcome__project element").click());
-    expect(host.querySelector<HTMLInputElement>('input[aria-label="Workspace name"]')?.value).toBe("KeepDeck");
-  });
-
-  it("stays on the choice when the picker closes without a folder", async () => {
-    picked = null;
-    await mount();
-    await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "the .welcome__open element").click());
+    const newProject = () => present(host.querySelector<HTMLButtonElement>(".welcome__open"), "New project");
+    await act(async () => newProject().click());
+    const input = present(host.querySelector<HTMLInputElement>("fieldset > input"), "project name");
+    expect(input.value).toBe("");
+    expect(document.activeElement).toBe(input);
+    const cancel = present([...host.querySelectorAll("button")].find((button) => button.textContent === "Cancel"), "Cancel");
+    await act(async () => cancel.click());
     expect(host.querySelector(".welcome")).not.toBeNull();
-    expect(host.querySelector("form")).toBeNull();
+    expect(document.activeElement).toBe(newProject());
   });
 });

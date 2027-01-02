@@ -56,7 +56,7 @@ describe("an agent's terminal, on the app itself", () => {
     const d = (deck = await startDeck(host()));
     // The terminal's word that its program spoke is held on its way.
     const spoke = host().hold({ heard: '"kind":"launched"' });
-    const { ws, paneId } = await d.agentUp();
+    const { project, paneId } = await d.agentUp();
     expect(d.launches(paneId)).toHaveLength(1);
     const session = d.session(paneId);
     if (session === null) throw new Error("the agent has no session");
@@ -78,7 +78,7 @@ describe("an agent's terminal, on the app itself", () => {
       keyboardFocusEnabled: true,
       onExit: () => {},
       onSpawnError: () => {},
-      onTitle: (title: string) => setPaneAutoTitle(ws.id, paneId, title),
+      onTitle: (title: string) => setPaneAutoTitle(project.id, paneId, title),
     });
     const surface = { hole: () => ({ search() {}, input() {}, form() {}, release() {} }) };
     root = createRoot(document.body.appendChild(document.createElement("div")));

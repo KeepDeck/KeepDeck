@@ -1,26 +1,25 @@
 import { CommandRefusal } from "../../presentation/commandFailure";
 import { agentSupportsNew, agentSupportsYolo } from "../../domain/agents";
 import type { CommandArgs, CommandRegistry, CommandSource } from "../../domain/commands";
-import { findPane, findTeam, findWorkspaceByRef, teamFolder, WORKSPACE_GONE_MESSAGE, type Workspace } from "../../domain/deck";
-import type { AgentDraft, IntentOutcome, Site } from "../../domain/lifecycle";
+import { findPane, findTeam, findProjectByRef, teamFolder, teamNameTaken, PROJECT_GONE_MESSAGE, type Project } from "../../domain/deck";
+import type { AgentDraft, IntentOutcome } from "../../domain/lifecycle";
 import { seatsOnTeam, type TeamSeat } from "../../domain/mail";
-import type { WorkspaceRef } from "../../domain/workspaceInstance";
+import type { ProjectRef } from "../../domain/projectInstance";
 import { CONTROL_WORDS } from "../../presentation/agentControlWords";
 import { MODEL_COMMAND_WORDS, modelAskedFor } from "../../presentation/modelCommandView";
 import { spawnRefusalWords } from "../../presentation/rosterWords";
-import { sharedDirectoryRefusal } from "../sharedDirectoryMessage";
-import { teamBirthBlock } from "../teamBirth";
+import { directoryUsers, sharedDirectoryChanged, sharedDirectoryRefusal, unavailableTarget } from "../../presentation/sharedDirectoryMessage";
 import type { Asker } from "../../ipc/generated/shell/Asker";
+import { checkTeamShare } from "../../ipc/lifecycle";
 import { log } from "../../ipc/log";
-import { inspectRepo } from "../../ipc/worktree";
 import { nextYolo } from "../newAgentDefaults";
-import { requiredStr, str } from "./args";
+import { rawStr, requiredStr, str, text } from "./args";
 import { managerOf } from "./control";
 import { deliverTask } from "./deliverTask";
 import { MODEL_ARGS, modelAsked, requireModel } from "./models";
 import { refusedBy } from "./refused";
 import type { CoreCommandDeps } from ".";
-import { requireUnarchived, targetAgentType, targetTeam, targetWorkspace, worktreeAhead } from "./targets";
+import { requireUnarchived, targetAgentType, targetTeam, targetProject, worktreeAhead } from "./targets";
 
 /**
  * Landing agents and teams: `team.create`, a new team with its first agent,
@@ -51,7 +50,7 @@ const AGENT_TYPE_ARG = {
 
 export function registerSpawnCommands(
   registry: CommandRegistry,
-  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "teamsIn" | "models">,
+  deps: Pick<CoreCommandDeps, "deck" | "agents" | "createPane" | "createTeam" | "judgeSpawn" | "previewMcpTeam" | "models">,
 ): (() => void)[] {
   /**
    * That whoever calls may start an agent under `role` onto team `onto`,
@@ -63,7 +62,7 @@ export function registerSpawnCommands(
    * judged is who asked: the member's draft carries it to its landing.
    */
   async function judged(source: CommandSource, onto: string | null, held: readonly TeamSeat[], role: string): Promise<Asker> {
-    const asker = managerOf(source, deps.deck().workspaces);
+    const asker = managerOf(source, deps.deck().projects);
     const refusal = await deps.judgeSpawn(asker, onto, held, role);
     if (refusal !== null) throw new CommandRefusal(spawnRefusalWords(refusal));
     return asker;
@@ -74,30 +73,24 @@ export function registerSpawnCommands(
    * and its name, the task, the landing and its refusals — so the doors differ only
    * in HOW the pane lands: onto a team, or as a new team's first member.
    * What the person sees of it is not the door's: the step that seats it
-   * lands it by who asked (stage/landing). `land` asks for it against the
-   * LIVE workspace, since a repo inspect is an await the workspace can
-   * close across, and checks it is still live before the machine is asked
-   * anything. `folder` is where the agent's models are asked for, and
-   * `judge` is asked again after that wait: whoever called may be gone by
-   * then, or hold another role.
+   * lands it by who asked (stage/landing). A directory is prepared before
+   * asking for models there. The project and caller must still stand when
+   * the recruit lands.
    */
-  async function recruit(
+  async function recruit<T>(
     args: CommandArgs,
     source: CommandSource,
+    project: Project,
     paneName: string | undefined,
-    folder: (ws: Workspace) => string,
-    judge: (ws: Workspace) => Promise<Asker>,
-    land: (asked: { current: Workspace; workspace: WorkspaceRef; pane: AgentDraft; live: () => Workspace }) => Promise<{ landed: IntentOutcome; joined?: string }>,
+    prepare: (project: Project) => { cwd: string; selection: T } | Promise<{ cwd: string; selection: T }>,
+    judge: (project: Project) => Promise<Asker>,
+    land: (asked: { current: Project; project: ProjectRef; pane: AgentDraft; live: () => Project; selection: T }) => Promise<{ landed: IntentOutcome; joined?: string }>,
   ) {
-    const deck = deps.deck();
     const agents = deps.agents();
-    // Declared required — read as required, so a blank one is refused
-    // instead of quietly meaning "the active workspace".
-    const ws = targetWorkspace(deck, requiredStr(args, "workspace"));
-    const workspace = { id: ws.id, instance: ws.instance };
-    const live = (): Workspace => {
-      const current = findWorkspaceByRef(deps.deck().workspaces, workspace);
-      if (!current) throw new CommandRefusal(WORKSPACE_GONE_MESSAGE);
+    const projectRef = { id: project.id, instance: project.instance };
+    const live = (): Project => {
+      const current = findProjectByRef(deps.deck().projects, projectRef);
+      if (!current) throw new CommandRefusal(PROJECT_GONE_MESSAGE);
       // Archived across the await: refused like at the door.
       return requireUnarchived(current);
     };
@@ -107,9 +100,11 @@ export function registerSpawnCommands(
     if (!agentSupportsNew(agents, agentType)) {
       throw new CommandRefusal(`agent type "${agentType}" does not support new sessions`);
     }
+    const { cwd, selection } = await prepare(live());
+    live();
     // Before anything lands: a refusal leaves no team, seat or folder.
     if (modelChoice) {
-      await requireModel(deps.models, { agent: agentType, workspace, cwd: folder(ws) }, modelChoice);
+      await requireModel(deps.models, { agent: agentType, project: projectRef, cwd }, modelChoice);
       await judge(live());
     }
 
@@ -123,10 +118,10 @@ export function registerSpawnCommands(
     // is kept.
     const pane: AgentDraft = { agentType, name: paneName, yolo, ...(modelChoice && { modelChoice }) };
 
-    // Every refusal — a full team, a gone workspace, a held place, a role
+    // Every refusal — a full team, a gone project, a held place, a role
     // that is taken or unknown — is said in the one spelling every door
     // uses: the machine and the deck decide, this door only tells.
-    const { landed, joined } = await land({ current: live(), workspace, pane, live });
+    const { landed, joined } = await land({ current: live(), project: projectRef, pane, live, selection });
     if (landed.kind !== "accepted") throw refusedBy(landed);
     const id = landed.minted.panes[0];
     if (id === undefined) throw new CommandRefusal("the lifecycle made no agent");
@@ -139,11 +134,11 @@ export function registerSpawnCommands(
     // and — the part that matters for teams — whether anything will
     // open a turn on it. A recruit spawned with no task never has one,
     // so nothing it is told can ride a turn boundary.
-    log.info("web:spawn", `${id}: ${agentType} in ${workspace.id} on ${teamId ?? "?"}, task ${task ? "scheduled" : "none"}`);
+    log.info("web:spawn", `${id}: ${agentType} in ${projectRef.id} on ${teamId ?? "?"}, task ${task ? "scheduled" : "none"}`);
     if (task) void deliverTask(id, task);
     return {
       paneId: id,
-      workspaceId: workspace.id,
+      projectId: projectRef.id,
       teamId,
       agentType,
       ...modelAskedFor(modelChoice),
@@ -154,25 +149,16 @@ export function registerSpawnCommands(
     };
   }
 
-  /** Where a team goes when nobody named a folder: a new worktree at the
-   * machine's next free place in a repo workspace with a base folder, else
-   * the workspace root. Mirrors the agent dialog's defaults. */
-  async function freshSite(ws: Workspace): Promise<Site | null> {
-    if (!ws.worktreeBaseDir) return null;
-    const info = await inspectRepo(ws.cwd).catch(() => null);
-    return info?.isRepo ? { kind: "new", place: null, base: null } : null;
-  }
-
   return [
     registry.register({
       id: "team.create",
       title: `Create a team with its first agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
-          name: "workspace",
+          name: "project",
           type: "string",
           required: true,
-          description: "Workspace name or id",
+          description: "Project name or id",
         },
         {
           name: "name",
@@ -182,14 +168,20 @@ export function registerSpawnCommands(
         {
           name: "directory",
           type: "string",
+          required: true,
           description:
-            "Where the team runs: omitted, a NEW git worktree where the workspace can make one (a repo with a worktree base folder), else the workspace root; \"root\", the workspace folder itself; else an existing directory's path",
+            'Absolute path of a project folder or an existing linked worktree. Required even for one folder. Use a folders[].path from project.list or a worktrees[] path from project.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
         },
         {
           name: "shared",
           type: "boolean",
           description:
-            "Make the team even though another team already works in that directory — both run on the same files and branch. Without it, an occupied directory is refused and names its team",
+            "Confirm sharing the directory and its branch with the teams and sessions shown in the previous refusal. For an occupied directory, also pass shareConfirmation from that refusal",
+        },
+        {
+          name: "shareConfirmation",
+          type: "string",
+          description: "The confirmation value from the team.create refusal for this directory and its listed users. Pass it with shared: true after reviewing the directory and users",
         },
         ROLE_ARG,
         AGENT_TYPE_ARG,
@@ -206,43 +198,43 @@ export function registerSpawnCommands(
        * team lands with it, or not at all. Its other members join it
        * through `team.add`, from the team itself.
        *
-       * A directory a team already works in is refused by DEFAULT, naming
-       * that team: two teams in one directory run on the same files and
-       * branch. Teams may still share one — the "+ Team" door asks the
-       * person and takes "create anyway" — so an agent that means it says
-       * so with `shared`. A name a team here answers to is refused either
-       * way. */
+       * When a directory is in use, the refusal offers that checkout
+       * and its users for explicit confirmation in the next call. */
       run: async (args, source) => {
         const name = str(args, "name");
-        const directory = str(args, "directory");
+        // Preserve the exact path for lifecycle to verify, including whitespace.
+        const directory = text(args, "directory");
         const role = requiredStr(args, "role");
+        const project = targetProject(deps.deck(), requiredStr(args, "project"));
         // A new team holds nobody.
         const judge = () => judged(source, null, [], role);
-        const asker = await judge();
-        const folder = (ws: Workspace) => (directory === undefined || directory === "root" ? ws.cwd : directory);
-        const answer = await recruit(args, source, str(args, "paneName"), folder, judge, async ({ current, workspace, pane, live }) => {
-          // Where a team goes when nobody names a folder is the host's
-          // rule, the dialog's defaults: a new worktree where one can be
-          // made, else the root — where a team already there still refuses
-          // it by name, unless it is meant to share.
-          const site: Site =
-            directory === undefined
-              ? ((await freshSite(current)) ?? { kind: "root" })
-              : directory === "root"
-                ? { kind: "root" }
-                : { kind: "existing", cwd: directory };
-          const block = await teamBirthBlock({ ws: live(), workspaces: deps.deck().workspaces, name: name ?? "", site, teamsIn: deps.teamsIn });
-          if (block?.kind === "taken") throw new CommandRefusal(`a team called “${block.name}” already exists here — name the new team otherwise`);
-          // Whose the directory is, named — which a bare refusal could not.
-          // `shared` is the agent saying what the dialog asks the person:
-          // both teams work in the one directory, deliberately.
-          if (block?.kind === "shared" && args.shared !== true) throw new CommandRefusal(sharedDirectoryRefusal(block.holder));
+        await judge();
+        const prepare = async () => {
+          const shown = await deps.previewMcpTeam(project, directory);
+          if (shown.kind !== "ready") throw new CommandRefusal(unavailableTarget(shown));
+          return { cwd: shown.cwd, selection: shown.site };
+        };
+        const answer = await recruit(args, source, project, str(args, "paneName"), prepare, judge, async ({ current, project, pane, live, selection: site }) => {
+          if (name && teamNameTaken(current, name)) {
+            throw new CommandRefusal(`a team called “${name}” already exists here — name the new team otherwise`);
+          }
+          const selection = await checkTeamShare(site, args.shared === true, rawStr(args, "shareConfirmation"));
+          const asker = await judge();
           live();
-          return { landed: await deps.createTeam({ workspace, name: name ?? "", site, member: { pane, role, asker: asker.kind } }) };
+          switch (selection.kind) {
+            case "targetChanged":
+              throw new CommandRefusal(sharedDirectoryChanged);
+            case "required":
+              throw new CommandRefusal(sharedDirectoryRefusal(
+                selection.checked, directoryUsers(deps.deck().projects, selection.users), selection.confirmation,
+              ));
+            case "allowed":
+              return { landed: await deps.createTeam({ project, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };
+          }
         });
         // Read back rather than echoed: the name may be the auto one.
-        const ws = deps.deck().workspaces.find((candidate) => candidate.id === answer.workspaceId);
-        const team = ws && answer.teamId !== null ? findTeam(ws, answer.teamId) : undefined;
+        const current = findProjectByRef(deps.deck().projects, project);
+        const team = current && answer.teamId !== null ? findTeam(current, answer.teamId) : undefined;
         return { ...answer, name: team?.name ?? name ?? null };
       },
     }),
@@ -251,16 +243,16 @@ export function registerSpawnCommands(
       title: `Add an agent to a team, your own only when you are an agent. ${CONTROL_WORDS.needsToStart}`,
       args: [
         {
-          name: "workspace",
+          name: "project",
           type: "string",
           required: true,
-          description: "Workspace name or id",
+          description: "Project name or id",
         },
         {
           name: "team",
           type: "string",
           required: true,
-          description: "Team id or name (see workspace.list teams) — an agent adds to its own team only",
+          description: "Team id or name (see project.list teams) — an agent adds to its own team only",
         },
         AGENT_TYPE_ARG,
         ...MODEL_ARGS,
@@ -277,15 +269,15 @@ export function registerSpawnCommands(
        * Sixteen on one team is the cap. */
       run: async (args, source) => {
         const role = requiredStr(args, "role");
-        const ws = targetWorkspace(deps.deck(), requiredStr(args, "workspace"));
-        const onto = targetTeam(ws, requiredStr(args, "team"));
+        const project = targetProject(deps.deck(), requiredStr(args, "project"));
+        const onto = targetTeam(project, requiredStr(args, "team"));
         const team = onto.id;
-        const judge = (current: Workspace) => judged(source, team, seatsOnTeam(current, team), role);
-        const asker = await judge(ws);
+        const judge = (current: Project) => judged(source, team, seatsOnTeam(current, team), role);
+        const asker = await judge(project);
         // The team as it is by then: its folder may have come meanwhile.
-        const folder = (current: Workspace) => teamFolder(current, findTeam(current, team) ?? onto);
-        return recruit(args, source, str(args, "name"), folder, judge, async ({ workspace, pane }) => ({
-          landed: await deps.createPane({ workspace, pane, team, role, asker: asker.kind }),
+        const prepare = (current: Project) => ({ cwd: teamFolder(findTeam(current, team) ?? onto), selection: null });
+        return recruit(args, source, project, str(args, "name"), prepare, judge, async ({ project, pane }) => ({
+          landed: await deps.createPane({ project, pane, team, role, asker: asker.kind }),
           joined: team,
         }));
       },

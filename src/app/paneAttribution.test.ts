@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Workspace } from "../domain/deck";
-import { workspace } from "../domain/deck/reducer.testSupport";
+import type { Project } from "../domain/deck";
+import { project } from "../domain/deck/reducer.testSupport";
 import type { SessionBound } from "../ipc/sessions";
 
 const logged = vi.hoisted(() => ({ info: vi.fn() }));
@@ -16,14 +16,14 @@ import { bindingOrigin, createPaneAttribution } from "./paneAttribution";
  * is the mutable half: which generation is pinned to which process, and that
  * the two lifecycle calls open the door again in the right circumstances.
  */
-const workspaces: Workspace[] = [workspace("ws-1", ["pane-1", "pane-2"])];
+const projects: Project[] = [project("ws-1", ["pane-1", "pane-2"])];
 
 /** The words the agents in these cases declare for a continued session. */
 const CONTINUED = ["resume", "clear", "compact", "fork"];
 
 const attribution = () =>
   createPaneAttribution({
-    workspaces: () => workspaces,
+    projects: () => projects,
     reports: () => true,
     swapSources: () => CONTINUED,
   });
@@ -80,7 +80,7 @@ describe("createPaneAttribution", () => {
 
   it("refuses a late binding and mail request from a replaced terminal even with the same reporter", () => {
     const owner = createPaneAttribution({
-      workspaces: () => workspaces,
+      projects: () => projects,
       reports: () => true,
       swapSources: () => CONTINUED,
       slot: () => ({ kind: "live", session: 17 }),
@@ -94,7 +94,7 @@ describe("createPaneAttribution", () => {
 
   it("rejects terminal reports before opening but keeps the exiting terminal's final report", () => {
     const owner = createPaneAttribution({
-      workspaces: () => workspaces,
+      projects: () => projects,
       reports: () => true,
       swapSources: () => CONTINUED,
       slot: (pane) => pane === "pane-1" ? { kind: "none" } : { kind: "exited", code: 0, session: 17 },
@@ -146,7 +146,7 @@ describe("createPaneAttribution", () => {
     // can tell its user's new conversation from a teammate's session.
     const asked: unknown[] = [];
     const owner = createPaneAttribution({
-      workspaces: () => workspaces,
+      projects: () => projects,
       reports: () => true,
       swapSources: () => CONTINUED,
       restartsConversation: (agent, given) => {
@@ -175,7 +175,7 @@ describe("createPaneAttribution", () => {
     // Its contribution is a plugin's code; a throw there costs the binding
     // nothing but the agent's word.
     const owner = createPaneAttribution({
-      workspaces: () => workspaces,
+      projects: () => projects,
       reports: () => true,
       swapSources: () => CONTINUED,
       restartsConversation: () => {
@@ -300,22 +300,22 @@ describe("createPaneAttribution", () => {
   });
 
   it("admits a report only from the pane's own agent, while the pane holds a plan that reports", () => {
-    let current = workspaces;
-    const owner = createPaneAttribution({ workspaces: () => current, reports: () => true, swapSources: () => CONTINUED });
+    let current = projects;
+    const owner = createPaneAttribution({ projects: () => current, reports: () => true, swapSources: () => CONTINUED });
     expect(owner.admitsReport("pane-1", "claude", "4021")).toBe(true);
     expect(owner.admitsReport("pane-1", "kimi", "4021")).toBe(false);
     expect(owner.admitsReport("pane-1", undefined, "4021")).toBe(false);
     // A pane the deck no longer holds has no agent to speak for.
     expect(owner.admitsReport("pane-gone", "claude", "4021")).toBe(false);
     // The same pane id now runs another agent.
-    current = workspaces.map((ws) => ({
-      ...ws, panes: ws.panes.map((pane) => pane.id === "pane-1" ? { ...pane, agentType: "kimi" } : pane),
+    current = projects.map((project) => ({
+      ...project, panes: project.panes.map((pane) => pane.id === "pane-1" ? { ...pane, agentType: "kimi" } : pane),
     }));
     expect(owner.admitsReport("pane-1", "claude", "4021")).toBe(false);
     expect(owner.admitsReport("pane-1", "kimi", "4021")).toBe(true);
     // A teardown retired the plan before stopping the process: the door still
     // takes what that process says, and the pane takes none of it.
-    const retired = createPaneAttribution({ workspaces: () => workspaces, reports: () => false, swapSources: () => CONTINUED });
+    const retired = createPaneAttribution({ projects: () => projects, reports: () => false, swapSources: () => CONTINUED });
     expect(retired.admitsReport("pane-1", "claude", "4021")).toBe(false);
     expect(retired.judge(report())).toEqual({ accepted: false, refusal: "no-plan" });
   });

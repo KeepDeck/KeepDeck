@@ -4,7 +4,7 @@ import { useRunRuntime } from "../runtime";
 
 /**
  * The live run sessions — a React bridge over the activation's run manager.
- * Returns the full stable snapshot; callers filter by workspace in render
+ * Returns the full stable snapshot; callers filter by project in render
  * (filtering here would mint a fresh array per call and break the
  * `useSyncExternalStore` snapshot contract).
  */

@@ -45,16 +45,16 @@ describe("following a pane's file, on the host", () => {
   const naming = (sessionId: string, store: string) => ({ type: "agent.report", payload: { sessionId, usedPct: 1, links: [store] } });
   /** An agent that has said nothing yet, its process running. */
   const silent = async (d: Deck) => {
-    await d.workspaceUp();
+    await d.projectUp();
     const paneId = await d.addAgent({ role: "lead" });
     await until("its process runs", () => d.slot(paneId) === "live");
     return paneId;
   };
   /** Suspend the agent, and wait until the page reads the suspend over — a
    * resume before then hears «busy» — its file let go of. */
-  const suspended = async (d: Deck, ws: { id: string }, paneId: string) => {
+  const suspended = async (d: Deck, project: { id: string }, paneId: string) => {
     const from = mark();
-    expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+    expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
     await until("suspended, its slot empty", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none");
     expect(unwatches(host(), paneId, from)).toBeGreaterThan(0);
   };
@@ -74,30 +74,30 @@ describe("following a pane's file, on the host", () => {
   describe("across a suspend", () => {
     it("lets go of a suspended pane's file, and follows it again on resume", async () => {
       const d = await open();
-      const { ws, paneId } = await followedUp(d);
-      await suspended(d, ws, paneId);
+      const { project, paneId } = await followedUp(d);
+      await suspended(d, project, paneId);
       const resumed = mark();
-      await d.runtime.orchestrator.resume(ws.id, paneId);
+      await d.runtime.orchestrator.resume(project.id, paneId);
       await until("its file is followed again", () => tailsOf(host(), paneId, resumed).length > 0);
     });
 
     it("says a file it could not let go of, rather than leave the failure unhandled", async () => {
       const d = await open();
-      const { ws, paneId } = await followedUp(d);
+      const { project, paneId } = await followedUp(d);
       host().fail("usage_unwatch_session_file");
-      expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+      expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
       await until("the page says it", () =>
         host().tape.some(({ way, line }) => way === "page log" && line.includes(`${paneId}: session file not let go`)));
     });
 
     it("follows a rising pane's file already, and believes what it reads once its process is up", async () => {
       const d = await open();
-      const { ws, paneId } = await followedUp(d);
-      await suspended(d, ws, paneId);
+      const { project, paneId } = await followedUp(d);
+      await suspended(d, project, paneId);
       // The resume's plan stands before its process opens.
       const rising = host().hold({ request: "pty_open" });
       const resumed = mark();
-      const resuming = d.runtime.orchestrator.resume(ws.id, paneId);
+      const resuming = d.runtime.orchestrator.resume(project.id, paneId);
       await rising.caught;
       await until("followed while it rises", () => tailsOf(host(), paneId, resumed).length > 0);
       rising.release();
@@ -111,7 +111,7 @@ describe("following a pane's file, on the host", () => {
   describe("across a restart", () => {
     it("follows the file again for the new launch after a restart, and believes it though the process names no file", async () => {
       const d = await open();
-      const { ws, paneId } = await followedUp(d);
+      const { project, paneId } = await followedUp(d);
       // A record read live names the terminal of the binding behind its tail.
       await d.type(paneId, 'record {"type":"usage","usedPct":44}');
       await until("its record is believed", () => d.runtime.paneUsage.getSnapshot().panes.get(paneId)?.context?.usedPct === 44);
@@ -124,7 +124,7 @@ describe("following a pane's file, on the host", () => {
       await d.restartReady(paneId);
       const opening = host().hold({ request: "pty_open" });
       const restarted = mark();
-      expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
+      expect((await d.runtime.orchestrator.restart(project.id, paneId, "resume")).kind).toBe("accepted");
       await opening.caught;
       // Its new plan stands: the old launch's tail is let go of and the file
       // followed for this one, before the process even opens.
@@ -193,7 +193,7 @@ describe("following a pane's file, on the host", () => {
       await until("its plugin searches", () => d.stub.lookups > 0);
       await until("its process runs", () => d.slot(paneId) === "live");
       await d.restartReady(paneId);
-      expect((await d.runtime.orchestrator.restart(d.workspace().id, paneId, "resume")).kind).toBe("accepted");
+      expect((await d.runtime.orchestrator.restart(d.project().id, paneId, "resume")).kind).toBe("accepted");
       // This launch's second process: the explicit resume, then the restart.
       const opened = () => callsOf(host(), "pty_open", host().launchedAt()).filter((args) => JSON.stringify(field(args, "owner")).includes(`"${paneId}"`)).length;
       await until("its new process runs", () => opened() === 2 && d.slot(paneId) === "live");
@@ -304,14 +304,14 @@ describe("following a pane's file, on the host", () => {
 
     it("reads the file for its turns again after a restart, its new process having said no hello", async () => {
       const d = await open();
-      const { ws, paneId } = await followedUp(d);
+      const { project, paneId } = await followedUp(d);
       expect(await d.report(paneId, hello)).toBe(204);
       await until("it is narrowed", () => narrowings(host(), paneId).length > 0);
       // The companion left with its process; the new one has said nothing.
       await d.restartReady(paneId);
       const rising = host().hold({ request: "pty_open" });
       const restarted = mark();
-      expect((await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).kind).toBe("accepted");
+      expect((await d.runtime.orchestrator.restart(project.id, paneId, "resume")).kind).toBe("accepted");
       await rising.caught;
       await until("the file is followed again", () => tailsOf(host(), paneId, restarted).length > 0);
       const again = tailsOf(host(), paneId, restarted)[0];

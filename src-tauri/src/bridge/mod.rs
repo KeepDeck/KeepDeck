@@ -55,7 +55,7 @@ pub use wire::{Report, AGENT_STATUS_EVENT, AGENT_REPORT_EVENT};
 
 /// An envelope larger than this is refused — reporters send small JSON (a
 /// statusline payload runs a few KB; the cap leaves generous headroom for
-/// bloated workspace lists), anything bigger is not ours.
+/// bloated project lists), anything bigger is not ours.
 const MAX_ENVELOPE_BYTES: u64 = 256 * 1024;
 
 /// This run's live bridge — kept in Tauri managed state so the lock fd and

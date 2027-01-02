@@ -18,14 +18,14 @@ import { useLibraryEditor, type LibraryConfirm } from "../library/useLibraryEdit
 import { bundledMcpRows } from "./bundledTier";
 import { EMPTY_MCP_FORM, draftOfForm, formOfDraft, formOfRow, type McpForm } from "./mcpForm";
 import { mcpFormVerdicts } from "./mcpFormVerdicts";
-import { buildMcpGroups, type GroupWorkspace, type McpNavGroup } from "./mcpGroups";
+import { buildMcpGroups, type GroupProject, type McpNavGroup } from "./mcpGroups";
 import { mcpRowAt, sameMcpEditorScope, type McpEditorScope, type McpRow } from "./mcpRows";
 import { useLoginRequest } from "./useBrowserLogin";
 
 export type McpConfirm = LibraryConfirm<McpScope>;
 
 export interface McpEditorDeps {
-  activeWs: GroupWorkspace | null;
+  activeProject: GroupProject | null;
   onClose(): void;
   canClose: boolean;
 }
@@ -38,7 +38,7 @@ function sameFields<T extends McpForm>(current: T, saved: T): boolean {
   return true;
 }
 
-export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
+export function useMcpEditor({ activeProject, onClose, canClose }: McpEditorDeps) {
   const { servers, ...state } = useMcpLibrary(true);
   const tier = useBundledMcp();
   const bundled = useMemo(() => bundledMcpRows(tier), [tier]);
@@ -76,14 +76,14 @@ export function useMcpEditor({ activeWs, onClose, canClose }: McpEditorDeps) {
     canClose,
   });
 
-  // On the FIELDS, not the object: `activeWs` is a fresh literal per App
+  // On the FIELDS, not the object: `activeProject` is a fresh literal per App
   // render. A narrowed identity carries the two fields the builder reads, so
   // the groups rebuild exactly when one of them changes.
-  const wsId = activeWs?.id;
-  const wsName = activeWs?.name;
-  const activeIdentity = useMemo<GroupWorkspace | null>(
-    () => (wsId !== undefined && wsName !== undefined ? { id: wsId, name: wsName } : null),
-    [wsId, wsName],
+  const projectId = activeProject?.id;
+  const projectName = activeProject?.name;
+  const activeIdentity = useMemo<GroupProject | null>(
+    () => (projectId !== undefined && projectName !== undefined ? { id: projectId, name: projectName } : null),
+    [projectId, projectName],
   );
   const groups = useMemo<McpNavGroup[]>(
     () => buildMcpGroups(servers, activeIdentity, bundled),

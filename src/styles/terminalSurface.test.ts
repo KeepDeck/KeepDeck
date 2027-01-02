@@ -87,7 +87,7 @@ describe("the epoch marker", () => {
 
 /** The deck's boxes by their classes, as App.tsx, DeckStage.tsx and
  *  AgentPane.tsx nest them, with what sits beside the hole: the exit strip
- *  under it, the workspace strip and the bar, a selected pane whose body is
+ *  under it, the project strip and the bar, a selected pane whose body is
  *  no hole, a stopped pane's card, the dock. That the real tree paints nothing from a
  *  pane's body up to the root is DeckStage.test.tsx's, on the tree itself. */
 const DECK = `
@@ -98,7 +98,7 @@ const DECK = `
         <header class="deck__bar"></header>
         <div class="deck__body">
           <div class="deck__stage">
-            <main class="deck__workspace">
+            <main class="deck__project">
               <div class="deck__gridwrap">
                 <div class="deck__grid">
                   <section class="pane" id="holed">

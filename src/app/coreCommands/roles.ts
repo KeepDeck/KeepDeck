@@ -88,8 +88,8 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
         { name: "grants", type: "string", description: words.grants },
       ],
       run: async (args, source) => {
-        const workspaces = deps.deck().workspaces;
-        const asker = commandAsker(source, workspaces);
+        const projects = deps.deck().projects;
+        const asker = commandAsker(source, projects);
         if (asker === null) throw new CommandRefusal(ROLES_NOT_A_PANE);
         // As they came: the catalog reads them, its tidying included.
         const form: CommandForm = {
@@ -102,7 +102,7 @@ export function registerRoleCommands(registry: CommandRegistry, deps: RoleComman
           repeatable: typeof args.repeatable === "boolean" ? args.repeatable : null,
           grants: rawStr(args, "grants") ?? null,
         };
-        const answer = await deps.roles.create(asker, seatsOnDeck(workspaces), form);
+        const answer = await deps.roles.create(asker, seatsOnDeck(projects), form);
         if (answer.kind === "badForm") throw new CommandRefusal(formFaultWords(answer.fault));
         const { asked } = answer;
         if (asked.kind === "done") return { id: asked.id };

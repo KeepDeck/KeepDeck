@@ -68,7 +68,7 @@ fn spawn_spec_deserializes_the_webviews_camel_case_wire() {
             "command": "opencode",
             "args": ["-s", "x"],
             "service": {
-                "plugin": "sample", "workspace": "ws", "team": "one", "key": "v1",
+                "plugin": "sample", "project": "ws", "team": "one", "key": "v1",
                 "command": "server", "args": [], "env": [],
                 "ready": {"kind":"jsonLine","field":"url","passwordEnv":"PASSWORD"},
                 "clientFlag": "--server"

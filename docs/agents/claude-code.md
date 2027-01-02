@@ -19,7 +19,7 @@ Nothing is written to `~/.claude`.
   reporter runs the user's own statusLine at runtime and passes its output
   through. `statusLine` takes no `args`, so it stays a shell string.
 - `--plugin-dir <dir>` loads the shared skills as a local plugin. The plugin
-  builds that directory itself in its own workspace directory
+  builds that directory itself in its own project directory
   (`src/skillsPlugin.ts`: `.claude-plugin/plugin.json` and `skills/`, a copy
   of the host's staged skills view made with `fsWrite.copyDir`, published
   whole). A pane starting with unchanged skills copies nothing: the view's
@@ -122,7 +122,7 @@ with an id of its own.
 
 On local Claude Code 2.1.358 or newer a team launch adds
 `--append-system-prompt-file` and `--system-prompt-snapshot off`. The plugin
-writes the role to a private file in the workspace plugin directory. Its
+writes the role to a private file in the project plugin directory. Its
 content hash keeps simultaneous plans separate. Only the path appears in
 the arguments. The second flag lets a resumed or forked session take the
 instructions for this launch. The role also survives compaction and

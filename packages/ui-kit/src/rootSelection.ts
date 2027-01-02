@@ -7,36 +7,53 @@ import { shortPath } from "./paths";
  * pick by hand holds until the highlight CHANGES — clicking the pane that is
  * already highlighted changes nothing. And a root that is no longer offered
  * (its worktree was removed with its team) snaps back to the highlight's
- * directory, or the workspace folder, instead of staying on a path nobody
- * can read any more.
+ * directory, or the project folder, instead of staying on a path nobody
+ * can read any more. A project without a single folder of its own has
+ * nothing to fall back on: the tab shows no root until one is picked.
  *
  * Pure: the state is a value, the same object comes back when nothing
  * changed, so a render may reconcile it without a loop.
  */
 
 export interface RootSelection {
-  /** The root shown. */
-  readonly target: string;
+  /** The root shown, if there is one. */
+  readonly target: string | undefined;
   /** The highlight this selection last followed — a change of it is what
    * moves the target off a hand pick. */
   readonly seenSelected: string | null;
+  /** Nobody chose the target: it was all the project had. It ends once the
+   * project has more to choose from. */
+  readonly fallen?: true;
 }
 
 export interface RootSelectionInput {
   selectedPaneId: string | null;
-  panes: ReadonlyArray<{ id: string; cwd?: string }>;
-  /** The workspace folder — where the tab lands with no highlight to follow. */
-  fallback: string;
+  /** The root of each pane's directory, where the tab offers it. */
+  panes: ReadonlyArray<{ id: string; root?: string }>;
+  /** The project folder — where the tab lands with no highlight to follow. */
+  fallback?: string;
   /** Every root the tab offers right now. */
   roots: ReadonlyArray<string>;
 }
 
-/** Where the tab starts: the highlight's directory or the workspace folder. */
+/** Where the tab starts: the highlight's directory or the project folder. */
 export function initialRootSelection(input: RootSelectionInput): RootSelection {
+  return landed(input);
+}
+
+/** The highlight's directory, or else what stands for the whole project. */
+function landed(input: RootSelectionInput): RootSelection {
+  const followed = highlighted(input);
   return {
-    target: highlighted(input) ?? input.fallback,
+    target: followed ?? input.fallback,
     seenSelected: input.selectedPaneId,
+    ...(followed === undefined && input.fallback !== undefined && { fallen: true }),
   };
+}
+
+/** A pick by hand. */
+export function pickRoot({ seenSelected }: RootSelection, target: string): RootSelection {
+  return { target, seenSelected };
 }
 
 /** The selection after this render's inputs: follow a changed highlight,
@@ -45,37 +62,39 @@ export function followRootSelection(
   state: RootSelection,
   input: RootSelectionInput,
 ): RootSelection {
-  let target = state.target;
-  let seenSelected = state.seenSelected;
-  if (input.selectedPaneId !== seenSelected) {
-    seenSelected = input.selectedPaneId;
-    target = highlighted(input) ?? target;
+  const { selectedPaneId, roots, fallback } = input;
+  const followed = selectedPaneId === state.seenSelected ? undefined : highlighted(input);
+  if (followed !== undefined) return { target: followed, seenSelected: selectedPaneId };
+  const held = state.target !== undefined && roots.includes(state.target)
+    && (!state.fallen || state.target === fallback);
+  if (!held) {
+    const next = landed(input);
+    return next.target === state.target && next.seenSelected === state.seenSelected ? state : next;
   }
-  if (!input.roots.includes(target)) {
-    target = highlighted(input) ?? input.fallback;
-  }
-  return target === state.target && seenSelected === state.seenSelected
-    ? state
-    : { target, seenSelected };
+  return selectedPaneId === state.seenSelected ? state : { ...state, seenSelected: selectedPaneId };
 }
 
 function highlighted(input: RootSelectionInput): string | undefined {
-  return input.panes.find((pane) => pane.id === input.selectedPaneId)?.cwd;
+  return input.panes.find((pane) => pane.id === input.selectedPaneId)?.root;
 }
 
-/** The folders offered by Files and Run in pane order, each once, with
- * the workspace folder last even when a pane is running there. */
-export function workspaceRoots({ workspace, selectedPaneId }: {
-  workspace: { cwd: string; panes: ReadonlyArray<{ id: string; cwd?: string; branch?: string }> };
+/** The project's places in the host's order, chosen by id: a folder attached
+ * again is another choice. Only a project's single folder is fallen back on. */
+export function projectRoots({ places = [], project, selectedPaneId }: {
+  places?: ReadonlyArray<{ id: string; cwd: string; branch?: string }>;
+  project: { cwd?: string; panes: ReadonlyArray<{ id: string; cwd?: string }> };
   selectedPaneId: string | null;
 }) {
-  const labels = new Map<string, string>();
-  for (const { cwd, branch } of workspace.panes) {
-    if (cwd && cwd !== workspace.cwd) labels.set(cwd, branch ?? shortPath(cwd));
-  }
-  labels.set(workspace.cwd, "Workspace folder");
+  const at = (cwd: string | undefined) => places.find((place) => place.cwd === cwd)?.id;
   return {
-    targets: Array.from(labels, ([value, label]) => ({ value, label })),
-    input: { selectedPaneId, panes: workspace.panes, fallback: workspace.cwd, roots: Array.from(labels.keys()) },
+    targets: places.map(({ id, cwd, branch }) => ({
+      value: id, cwd, branch, label: cwd === project.cwd ? "Project folder" : branch ?? shortPath(cwd),
+    })),
+    input: {
+      selectedPaneId,
+      panes: project.panes.map(({ id, cwd }) => ({ id, root: at(cwd) })),
+      fallback: at(project.cwd),
+      roots: places.map(({ id }) => id),
+    },
   };
 }

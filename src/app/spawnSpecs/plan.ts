@@ -40,13 +40,13 @@ export interface McpAccess {
   /** Each server with what the pane's environment must carry for it — the
    * values its spec only NAMES, kept off argv by design. One entry, so that
    * dropping a server here drops its values with it. */
-  entries: { spec: McpServerSpec; env: [string, string][]; workspace?: string; oauth?: string }[];
+  entries: { spec: McpServerSpec; env: [string, string][]; project?: string; oauth?: string }[];
 }
 
 export interface McpAccessTarget {
   agentType: string;
   cwd: string;
-  workspaceId: string;
+  projectId: string;
   /** The pane's secret, or null for a pane with no bridge. */
   client: string | null;
 }
@@ -64,7 +64,7 @@ export interface StagedSkillsViews {
 export interface PaneSpawnFacts extends SpawnPlanInput {
   /** Assignment used to render the instructions. Kept on the host. */
   roleId?: string | null;
-  /** This workspace's staged shared skills, resolved by whoever owns the
+  /** This project's staged shared skills, resolved by whoever owns the
    * worktrees — asked for here, never computed here. Absent = this build has
    * no skills source and the hook input stays sparse.
    *
@@ -320,7 +320,7 @@ export async function buildPlan(
     ? await facts.mcpAccess({
         agentType: entry.id,
         cwd: facts.cwd,
-        workspaceId: facts.workspace.id,
+        projectId: facts.project.id,
         client: armed.failure ? null : armed.token,
       })
     : null;
@@ -348,7 +348,7 @@ export async function buildPlan(
       ? { kind: "start" as const }
       : { kind: variant.kind, id: variant.sessionId } }),
     paneId,
-    workspace: facts.workspace,
+    project: facts.project,
     cwd: facts.cwd,
     ...(facts.branch ? { branch: facts.branch } : {}),
     ...(facts.yolo ? { yolo: true } : {}),
@@ -377,7 +377,7 @@ export async function buildPlan(
       entry.id,
       {
         pluginId,
-        workspaceId: facts.workspace.id,
+        projectId: facts.project.id,
         cwd,
         arms: arms.cwd,
         skillsDir: skills?.dir ?? null,

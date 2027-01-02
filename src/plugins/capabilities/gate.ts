@@ -39,7 +39,7 @@ import type { ResolvedPermissions } from "./permissions";
 /** The two scopes the `fs` capability may declare, as the backend consumes
  * them: the gate DERIVES this from the manifest and passes it down; the backend
  * resolves it to concrete roots (the deck's folders, or none). */
-export type FsScope = "workspace" | "everywhere";
+export type FsScope = "project" | "folders" | "everywhere";
 
 /** The scope-aware fs backend the gate wraps. Wider than the public `PluginFs`
  * a plugin sees: it carries the scope the gate derived from the manifest, so
@@ -61,7 +61,7 @@ export interface FsBackend {
 /** The write backend the gate wraps: every call names the plugin it is
  * made for, and the native side holds it — both ends of a copy or a move —
  * to that plugin's own roots: its declared `fsWrite` prefixes and the
- * workspace directories it was handed, looked up by its id. Neither the
+ * project directories it was handed, looked up by its id. Neither the
  * plugin nor the gate supplies a root. */
 export interface FsWriteBackend {
   mkdir(pluginId: string, path: string): Promise<void>;
@@ -245,7 +245,10 @@ export function createCapabilityGate(
         capability.kind === kind,
     );
     admit(grant !== undefined, `${kind}.${operation} requires a "${kind}" capability`);
-    return grant.scope === "everywhere" ? "everywhere" : "workspace";
+    if (grant.scope === "everywhere") return "everywhere";
+    // The app's own file browser can show any folder the person picks. To an
+    // external plugin the project is still the one folder it was granted.
+    return opts.builtin === true && kind === "fs" ? "folders" : "project";
   }
 
   function finishDownload(id: string): void {

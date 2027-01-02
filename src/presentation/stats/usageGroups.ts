@@ -1,16 +1,16 @@
 import type { UsageGroupKey } from "../../ipc/generated/usage/UsageGroupKey";
 import type { UsageGrouping } from "../../ipc/generated/usage/UsageGrouping";
 import type { UsageGroupOf } from "../../ipc/generated/usage/UsageGroupOf";
-import { workspaceKey } from "./workspaceNames";
+import { projectKey } from "./projectNames";
 
 /** By what a group is asked for again; none for a session, which holds
  * nothing further. */
 export function groupKey(of: UsageGroupOf): UsageGroupKey | null {
   switch (of.kind) {
-    case "workspace":
-      return { kind: "workspace", identity: of.identity };
+    case "project":
+      return { kind: "project", identity: of.identity };
     case "team":
-      return { kind: "team", workspace: of.workspace.identity, team: of.team };
+      return { kind: "team", project: of.project.identity, team: of.team };
     case "agent":
       return { kind: "agent", agent: of.agent };
     case "model":
@@ -31,10 +31,10 @@ export function groupingOf(key: UsageGroupKey): UsageGrouping {
  * group: a list's key. */
 export function groupKeyId(key: UsageGroupKey): string {
   switch (key.kind) {
-    case "workspace":
-      return workspaceKey(key.identity);
+    case "project":
+      return projectKey(key.identity);
     case "team":
-      return JSON.stringify([workspaceKey(key.workspace), key.team]);
+      return JSON.stringify([projectKey(key.project), key.team]);
     case "agent":
       return key.agent;
     case "model":

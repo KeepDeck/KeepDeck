@@ -1,12 +1,12 @@
 import { useMemo } from "react";
-import type { WorkspaceRef } from "@keepdeck/plugin-api";
+import type { ProjectRef } from "@keepdeck/plugin-api";
 import { isRunPreset, type RunPreset } from "../domain";
-import { useWorkspaceValue } from "./useWorkspaceValue";
+import { useProjectValue } from "./useProjectValue";
 
 export function usePresets(
-  workspace: WorkspaceRef,
+  project: ProjectRef,
 ): [RunPreset[], (next: RunPreset[]) => void, boolean] {
-  const [stored, save, ready] = useWorkspaceValue<unknown[]>(workspace, "presets", Array.isArray);
+  const [stored, save, ready] = useProjectValue<unknown[]>(project, "presets", Array.isArray);
   const presets = useMemo(() => stored?.filter(isRunPreset) ?? [], [stored]);
   return [presets, save, ready];
 }

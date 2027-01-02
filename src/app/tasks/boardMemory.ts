@@ -1,6 +1,6 @@
 /**
  * What the tracker remembers for a person longer than its dialog is open:
- * one keeper for the page's life, by workspace, on no disk — a quit loses
+ * one keeper for the page's life, by project, on no disk — a quit loses
  * it. It holds the comments being written, each by its task's uid: a key
  * may become another task's, and a draft must not go with it; the task being
  * written in the form; the team whose board was shown last; the place left
@@ -26,7 +26,7 @@ export interface CommentDraft {
   subscribe(listener: () => void): () => void;
 }
 
-/** The new task being written in a workspace: one, whatever its team. It is
+/** The new task being written in a project: one, whatever its team. It is
  * sent one at a time, as it is kept: a dialog closed and opened again under
  * a slow answer finds it still on its way. */
 export interface NewTaskDraft extends OneSend {
@@ -37,14 +37,14 @@ export interface NewTaskDraft extends OneSend {
   subscribe(listener: () => void): () => void;
 }
 
-/** Whose tasks a workspace's board showed last. */
+/** Whose tasks a project's board showed last. */
 export interface LastTeam {
   /** Null before any were shown. */
   read(): TeamChoice | null;
   keep(shown: TeamChoice): void;
 }
 
-/** The place a workspace's board was left at for an agent's pane, until the
+/** The place a project's board was left at for an agent's pane, until the
  * board is opened again, whichever way. */
 export interface LeftPlace {
   read(): BoardPlace | null;
@@ -52,21 +52,21 @@ export interface LeftPlace {
   forget(): void;
 }
 
-/** The way through the tasks opened on a workspace's board (`trail.ts`). */
+/** The way through the tasks opened on a project's board (`trail.ts`). */
 export interface KeptTrail {
   /** Null before any was. */
   read(): Trail | null;
   keep(trail: Trail): void;
 }
 
-/** The task a workspace's list by parent starts at (`treeView.ts`). */
+/** The task a project's list by parent starts at (`treeView.ts`). */
 export interface KeptTreeTop {
   /** Null for a list that shows all. */
   read(): TreeTop | null;
   keep(top: TreeTop | null): void;
 }
 
-/** Where each task of a workspace was left, by its uid: its card and its list
+/** Where each task of a project was left, by its uid: its card and its list
  * tell it all the while, each in its own part, so that leaving, whichever
  * way, has nothing to do. */
 export interface TaskPlaces {
@@ -75,13 +75,13 @@ export interface TaskPlaces {
 }
 
 export interface BoardMemory {
-  comment(ws: string, uid: string): CommentDraft;
-  newTask(ws: string): NewTaskDraft;
-  lastTeam(ws: string): LastTeam;
-  leftPlace(ws: string): LeftPlace;
-  trail(ws: string): KeptTrail;
-  treeTop(ws: string): KeptTreeTop;
-  places(ws: string): TaskPlaces;
+  comment(project: string, uid: string): CommentDraft;
+  newTask(project: string): NewTaskDraft;
+  lastTeam(project: string): LastTeam;
+  leftPlace(project: string): LeftPlace;
+  trail(project: string): KeptTrail;
+  treeTop(project: string): KeptTreeTop;
+  places(project: string): TaskPlaces;
 }
 
 /** The keeper over the boards `feed` hears of: a task that left its board
@@ -107,12 +107,12 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
   const places = new Map<string, Map<string, TaskPlace>>();
 
   /** Keeps `state`, or nothing for one with nothing in it. */
-  function put(ws: string, uid: string, state: ComposerState): void {
-    const drafts = comments.get(ws) ?? new Map<string, ComposerState>();
+  function put(project: string, uid: string, state: ComposerState): void {
+    const drafts = comments.get(project) ?? new Map<string, ComposerState>();
     if (state.draft === "" && state.sending === null) drafts.delete(uid);
     else drafts.set(uid, state);
-    if (drafts.size === 0) comments.delete(ws);
-    else comments.set(ws, drafts);
+    if (drafts.size === 0) comments.delete(project);
+    else comments.set(project, drafts);
     tell();
   }
 
@@ -120,62 +120,62 @@ export function createBoardMemory(feed: Pick<BoardFeed, "listen">): BoardMemory 
     if (landed.kind === "delta") return landed.delta.removed;
     const board = landed.kind === "board" ? heldBoard(landed.view) : null;
     if (board === null) return [];
-    const held = new Set([comments, places].flatMap((kept) => [...(kept.get(landed.ws)?.keys() ?? [])]));
+    const held = new Set([comments, places].flatMap((kept) => [...(kept.get(landed.project)?.keys() ?? [])]));
     return [...held].filter((uid) => !(uid in board.tasks));
   }
 
   feed.listen((landed) => {
     for (const uid of goneFrom(landed)) {
-      places.get(landed.ws)?.delete(uid);
-      if (comments.get(landed.ws)?.has(uid)) put(landed.ws, uid, EMPTY_COMPOSER);
+      places.get(landed.project)?.delete(uid);
+      if (comments.get(landed.project)?.has(uid)) put(landed.project, uid, EMPTY_COMPOSER);
     }
   });
 
   return {
-    lastTeam: (ws) => ({
-      read: () => lastTeams.get(ws) ?? null,
-      keep: (shown) => void lastTeams.set(ws, shown),
+    lastTeam: (project) => ({
+      read: () => lastTeams.get(project) ?? null,
+      keep: (shown) => void lastTeams.set(project, shown),
     }),
-    leftPlace: (ws) => ({
-      read: () => leftPlaces.get(ws) ?? null,
-      keep: (place) => void leftPlaces.set(ws, place),
-      forget: () => void leftPlaces.delete(ws),
+    leftPlace: (project) => ({
+      read: () => leftPlaces.get(project) ?? null,
+      keep: (place) => void leftPlaces.set(project, place),
+      forget: () => void leftPlaces.delete(project),
     }),
-    trail: (ws) => ({
-      read: () => trails.get(ws) ?? null,
-      keep: (trail) => void trails.set(ws, trail),
+    trail: (project) => ({
+      read: () => trails.get(project) ?? null,
+      keep: (trail) => void trails.set(project, trail),
     }),
-    treeTop: (ws) => ({
-      read: () => treeTops.get(ws) ?? null,
-      keep: (top) => void treeTops.set(ws, top),
+    treeTop: (project) => ({
+      read: () => treeTops.get(project) ?? null,
+      keep: (top) => void treeTops.set(project, top),
     }),
-    places: (ws) => ({
-      read: (uid) => places.get(ws)?.get(uid) ?? null,
+    places: (project) => ({
+      read: (uid) => places.get(project)?.get(uid) ?? null,
       keep(uid, part) {
-        const of = places.get(ws) ?? new Map<string, TaskPlace>();
+        const of = places.get(project) ?? new Map<string, TaskPlace>();
         of.set(uid, { ...(of.get(uid) ?? { card: null, list: null, mentions: null }), ...part });
-        places.set(ws, of);
+        places.set(project, of);
       },
     }),
-    comment(ws, uid) {
-      const read = () => comments.get(ws)?.get(uid) ?? EMPTY_COMPOSER;
+    comment(project, uid) {
+      const read = () => comments.get(project)?.get(uid) ?? EMPTY_COMPOSER;
       return {
         read,
-        change: (next) => put(ws, uid, next(read())),
+        change: (next) => put(project, uid, next(read())),
         subscribe,
       };
     },
-    newTask(ws) {
-      const read = () => newTasks.get(ws) ?? null;
-      const one = newTaskSends.get(ws) ?? createOneSend(tell);
-      newTaskSends.set(ws, one);
+    newTask(project) {
+      const read = () => newTasks.get(project) ?? null;
+      const one = newTaskSends.get(project) ?? createOneSend(tell);
+      newTaskSends.set(project, one);
       return {
         ...one,
         read,
         change(next) {
           const draft = next(read());
-          if (draft === null) newTasks.delete(ws);
-          else newTasks.set(ws, draft);
+          if (draft === null) newTasks.delete(project);
+          else newTasks.set(project, draft);
           tell();
         },
         subscribe,

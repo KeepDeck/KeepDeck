@@ -1,6 +1,6 @@
 import { createReviewFeed } from "./reviewFeed";
 import type { NotificationSource } from "../domain/notifications";
-import { isWorkspaceInstance } from "../domain/workspaceInstance";
+import { isProjectInstance } from "../domain/projectInstance";
 import type { GitTarget } from "../ipc/generated/gitOperations/GitTarget";
 import { reviewNotices, type NoticeThread, type ReviewChoice, type ReviewTask, type ReviewScope } from "../ipc/reviewNotices";
 import { reviewPublished, reviewTitle } from "../presentation/reviewNoticeWords";
@@ -19,7 +19,7 @@ type ReviewSource = Extract<NotificationSource, { type: "review" }>;
 export interface ReviewDestination {
   /** Local identity only. It can't open a review or authorize a request. */
   selection: symbol;
-  workspace: ReviewSource["workspace"];
+  project: ReviewSource["project"];
   number: number;
   choices: ReviewChoice[];
   current(): boolean;
@@ -54,13 +54,13 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
   const live = (scope: Selection) => feed.active() && selected === scope && scope.current();
 
   async function read(scope: Selection) {
-    const { workspace: id, instance } = scope.target;
-    if (!isWorkspaceInstance(instance) || !getSettings() || !live(scope)) return;
+    const { project: id, instance } = scope.target;
+    if (!isProjectInstance(instance) || !getSettings() || !live(scope)) return;
     for (const item of await port.pending(scope)) {
       if (!live(scope)) return;
       const { review, publication, number } = item;
       const accepted = unconfirmed.has(item.id) || await notify({
-        source: { type: "review", workspace: { id, instance }, review, publication, number },
+        source: { type: "review", project: { id, instance }, review, publication, number },
         title: reviewTitle(number),
         body: reviewPublished,
         tag: "review:" + item.id,
@@ -100,8 +100,8 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
     async open(source: ReviewSource, show: (review: ReviewDestination | null) => void) {
       const scope = selected;
       const turn = ++opening;
-      if (!scope || !live(scope) || scope.target.workspace !== source.workspace.id
-        || scope.target.instance !== source.workspace.instance) {
+      if (!scope || !live(scope) || scope.target.project !== source.project.id
+        || scope.target.instance !== source.project.instance) {
         show(null);
         return;
       }
@@ -110,7 +110,7 @@ export function createReviewNotices(notify: NotificationCenter["notify"], port =
       if (!choices?.length) return show(null);
       show({
         selection,
-        workspace: source.workspace,
+        project: source.project,
         number: source.number,
         choices,
         current: () => live(scope),

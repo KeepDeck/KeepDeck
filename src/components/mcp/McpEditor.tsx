@@ -18,7 +18,7 @@ export interface McpValidation {
 }
 
 interface McpEditorProps {
-  workspace: string | null;
+  project: string | null;
   canSignIn: boolean;
   loginRequest: LoginRequest;
   creating: boolean;
@@ -79,7 +79,7 @@ function HeaderField({ value, onChange }: { value: string; onChange(value: strin
  * the dialog's state machine owns every decision; this only renders it. */
 export function McpEditor({
   creating,
-  workspace,
+  project,
   canSignIn,
   loginRequest,
   savedName,
@@ -102,7 +102,7 @@ export function McpEditor({
   onDiscard,
 }: McpEditorProps) {
   const [environment, showEnvironment] = useState(Boolean(form.env));
-  const login = useBrowserLogin(form, baseline.oauth, workspace, savedName, onField, loginRequest);
+  const login = useBrowserLogin(form, baseline.oauth, project, savedName, onField, loginRequest);
   const [panel, setPanel] = useState<
     | { kind: "headers"; original: string; baseline: McpForm }
     | { kind: "permissions"; selected: string[] | null }

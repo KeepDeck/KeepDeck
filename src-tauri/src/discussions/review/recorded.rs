@@ -197,7 +197,7 @@ impl Job<'_> {
             .map_err(git_failure)?;
         let target = Target {
             resource: Resource {
-                workspace: self.scope.target().workspace.0.clone(),
+                project: self.scope.target().project.0.clone(),
                 instance: self.scope.target().instance.clone(),
                 source: file.source().clone(),
             },

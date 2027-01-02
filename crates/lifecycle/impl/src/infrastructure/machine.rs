@@ -4,7 +4,7 @@
 //! machine on them.
 
 use super::handler::Handler;
-use super::journal::DiskJournal;
+use super::journal::{DiskJournal, Unreadable};
 pub use super::journal::Loaded;
 use super::requester::{PendingReplies, Requester};
 use crate::domain::doors::Doors;
@@ -14,35 +14,31 @@ use keepdeck_fsm_runtime::Runtime;
 use std::path::Path;
 use std::sync::Arc;
 
-/// Read the journal in `root`: every readable entry, and every other file —
-/// removed already — with its content. An error when the folder cannot be
-/// read at all: an unreadable journal is not an empty one, and nothing may
-/// start as if it were. `lock` is the file of the folder's claim, named by
-/// whoever holds the claim: it is no entry. Read once, by whoever holds the
-/// claim, and handed to [`start`]: a second read would find nothing of what
-/// the first one removed.
+/// Read the journal in `root`: every readable entry, and the name of every
+/// file boot goes on without. An error when the folder cannot be read, or an
+/// entry that is not replayed cannot be kept: an unreadable journal is not an
+/// empty one, and nothing may start as if it were. `lock` is the file of the
+/// folder's claim, named by whoever holds the claim: it is no entry. Read
+/// once, by whoever holds the claim, and handed to [`start`]: a second read
+/// would not name what the first one set aside.
 pub fn load_journal(root: &Path, lock: &str) -> std::io::Result<Loaded> {
     DiskJournal::new(root.to_path_buf(), lock).load()
 }
 
 /// Start the machine on `journal`, read from `root` by [`load_journal`]. The
-/// files that read dropped are logged here, where the log is up: their
-/// content is the only record left of them. Call where a tokio runtime is
-/// entered.
+/// files that read dropped are named here, where the log is up. Call where a
+/// tokio runtime is entered.
 pub fn start(root: &Path, lock: &str, journal: Loaded, doors: Arc<dyn Doors>) -> Requester {
     for dropped in &journal.dropped {
-        log::error!(
-            "lifecycle: journal file {} is not replayed ({:?}); removed: {:?}; content: {}",
-            dropped.name,
-            dropped.why,
-            dropped.removed,
-            dropped.raw
-        );
+        let level = if matches!(dropped.why, Unreadable::StrayFile) { log::Level::Warn } else { log::Level::Error };
+        log::log!(level, "lifecycle: journal file {} is not replayed ({:?}); kept: {:?}", dropped.name, dropped.why, dropped.kept);
     }
     let disk = DiskJournal::new(root.to_path_buf(), lock);
     let pending = PendingReplies::default();
     let handler = Handler::new(doors, disk, pending.clone());
-    let machine = Runtime::start(State::start(journal.entries), update, work, handler);
+    let mut state = State::start(journal.entries);
+    state.receipts = journal.receipts;
+    let machine = Runtime::start(state, update, work, handler);
     Requester::new(machine, pending, AskId)
 }
 
@@ -53,13 +49,13 @@ mod tests {
     use super::*;
     use crate::domain::command::{Cmd, Outcome, Owner, Revision};
     use crate::domain::dir::Dir;
-    use crate::domain::ids::{AttemptId, PaneId, TeamId, WorkspaceId};
+    use crate::domain::ids::{AttemptId, PaneId, TeamId, ProjectId};
     use crate::domain::journal::Ticket;
     use crate::domain::machine::snapshot::snapshot;
     use crate::domain::machine::{Clean, Event, LaunchOwner, LeaseAsk, Load, PERMIT_LIFE};
-    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site};
+    use crate::domain::model::{Answer, Consent, Draft, Intent, Place, Refusal, Site, TreeSource};
     use keepdeck_fsm_runtime::request::Response;
-    use crate::domain::world::{DeckFacts, PaneFacts, TeamAtFacts, TeamFacts, WorkspaceFacts};
+    use crate::domain::world::{DeckFacts, PaneFacts, ProjectFolder, TeamAtFacts, TeamFacts, ProjectFacts};
     use keepdeck_lifecycle_api::SessionId;
     use std::sync::Mutex;
     use std::time::Duration;
@@ -76,6 +72,12 @@ mod tests {
     }
 
     impl Doors for FakeDoors {
+        fn inspect_project(&self, _: &crate::domain::doors::FolderCheck) -> crate::domain::doors::Inspection {
+            unreachable!()
+        }
+        fn inspect_team(&self, _: &crate::domain::doors::FolderCheck, _: &[ProjectFolder]) -> crate::domain::doors::Inspection {
+            unreachable!()
+        }
         fn manage_worktree(
             &self,
             _ticket: &keepdeck_lifecycle_api::worktree::Ticket,
@@ -84,25 +86,20 @@ mod tests {
         ) -> keepdeck_lifecycle_api::worktree::StepResult {
             Ok(keepdeck_lifecycle_api::worktree::Status::Completed)
         }
-        fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str) -> bool {
+        fn probe(&self, _repo: &Dir, _path: &Dir, _branch: &str, _: Option<&str>) -> crate::domain::doors::Probe {
             if self.panic_on_probe {
                 panic!("a probe that cannot look");
             }
-            false
+            Err(crate::domain::doors::ProbeFailure::Unavailable)
         }
-        fn create_worktree(&self, _ticket: &Ticket) -> Result<(), String> {
-            Ok(())
+        fn create_worktree(&self, _: &Ticket, _: &crate::domain::doors::Protection) -> crate::domain::doors::Created {
+            unreachable!()
         }
-        fn find_worktree(&self, _ticket: &Ticket) -> Result<bool, String> {
-            Ok(true)
-        }
-        fn removable(&self, _repo: &Dir, paths: &[Dir]) -> Vec<bool> {
-            vec![true; paths.len()]
-        }
+        fn verify_created(&self, _: &Ticket, _: &crate::domain::doors::Protection) -> Result<(), String> { unreachable!() }
         fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
             Ok(Vec::new())
         }
-        fn clean(&self, how: &Clean) -> Result<(), String> {
+        fn clean(&self, how: &Clean) -> Result<(), crate::domain::doors::CleanError> {
             if self.panic_on_clean {
                 panic!("a door that panics");
             }
@@ -115,24 +112,26 @@ mod tests {
         }
     }
 
-    fn ws() -> WorkspaceId {
-        WorkspaceId("ws-a".into())
+    fn test_project_id() -> ProjectId {
+        ProjectId("ws-a".into())
     }
 
     fn deck() -> DeckFacts {
         DeckFacts {
-            workspaces: vec![WorkspaceFacts {
-                id: ws(),
+            projects: vec![ProjectFacts {
+                folders: vec![ProjectFolder {
+                    id: "root".into(), path: Dir::new("/repo"), identity: None, git_identity: None, session_origins: None, common: None,
+                }],
+                mark: None,
+                id: test_project_id(),
                 name: "app".into(),
-                cwd: Dir::new("/repo"),
                 worktree_base: Some(Dir::new("/wt")),
                 archived: false,
                 archiving: false,
-                repo: None,
-                teams: vec![TeamFacts { id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
+                teams: vec![TeamFacts { common: None, id: TeamId("team-r".into()), at: TeamAtFacts::Attached { cwd: Dir::new("/repo"), branch: None } }],
                 panes: vec![
-                    PaneFacts { id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
-                    PaneFacts { id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
+                    PaneFacts { start: None, id: PaneId(1), team: TeamId("team-r".into()), remote: false, suspended: false },
+                    PaneFacts { start: None, id: PaneId(2), team: TeamId("team-r".into()), remote: false, suspended: false },
                 ],
             }],
         }
@@ -174,7 +173,7 @@ mod tests {
     }
 
     fn close_agent(pane: u64) -> Intent {
-        Intent::CloseAgent { workspace: ws(), pane: PaneId(pane), consent: Consent::default() }
+        Intent::CloseAgent { project: test_project_id(), pane: PaneId(pane), consent: Consent::default() }
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -211,7 +210,7 @@ mod tests {
         let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_clean: true, ..FakeDoors::default() })).await;
         // The reconciliation's own cleanup panics: it is said, and done with.
         let consent = Consent { stops: vec![PaneId(1), PaneId(2)], ..Consent::default() };
-        let reply = requester.request(|ask| Event::Intent { ask, intent: Intent::CloseWorkspace { workspace: ws(), consent } }).await;
+        let reply = requester.request(|ask| Event::Intent { ask, intent: Intent::CloseProject { project: test_project_id(), consent } }).await;
         assert!(matches!(reply, Response::Replied(Answer::Accepted { .. })));
         for _ in 0..200 {
             let state = requester.machine().state().borrow().value.clone();
@@ -222,7 +221,7 @@ mod tests {
             }
             for command in snapshot(&state).commands {
                 let outcome = match command.cmd {
-                    Cmd::RemoveWorkspace { .. } => Outcome::Applied { revision: Some(Revision(1)) },
+                    Cmd::RemoveProject { .. } => Outcome::Applied { revision: Some(Revision(1)) },
                     _ => Outcome::Applied { revision: None },
                 };
                 requester.send(Event::Answered { id: command.id, outcome });
@@ -260,8 +259,9 @@ mod tests {
     async fn a_probe_that_cannot_look_says_the_place_is_taken() {
         let dir = tempfile::tempdir().unwrap();
         let requester = booted(dir.path(), Arc::new(FakeDoors { panic_on_probe: true, ..FakeDoors::default() })).await;
-        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None };
-        let intent = Intent::CreateTeam { workspace: ws(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
+        let source = TreeSource { instance: "app#1".into(), folder_id: "root".into(), checkout: "shown".into() };
+        let site = Site::New { place: Some(Place { path: Dir::new("/wt/mine"), branch: "mine".into() }), base: None, source };
+        let intent = Intent::CreateTeam { project: test_project_id(), team: TeamId("team-n".into()), site, draft: Draft::default(), members: vec![] };
         // A place taken as free would wait on its creation, which no owner
         // here carries out: the refusal is the prompt answer.
         let reply = tokio::time::timeout(Duration::from_secs(5), requester.request(|ask| Event::Intent { ask, intent })).await;
@@ -274,7 +274,7 @@ mod tests {
     async fn a_permit_is_taken_back_by_the_clock_once_its_life_is_up() {
         let dir = tempfile::tempdir().unwrap();
         let requester = booted(dir.path(), Arc::new(FakeDoors::default())).await;
-        let lease = LeaseAsk::Launch { workspace: ws(), owner: LaunchOwner::Pane { pane: PaneId(1) }, dir: Some(Dir::new("/repo")) };
+        let lease = LeaseAsk::Launch { project: test_project_id(), owner: LaunchOwner::Pane { pane: PaneId(1) }, dir: Some(Dir::new("/repo")) };
         let reply = requester.request(|ask| Event::Lease { ask, lease }).await;
         let Response::Replied(Answer::Leased { permit }) = reply else { panic!("{reply:?}") };
         let held = || requester.machine().state().borrow().value.permits.contains_key(&permit);
@@ -292,9 +292,8 @@ mod tests {
         assert!(load_journal(&dir.path().join("not-there"), LOCK_FILE).is_err(), "not to be read");
     }
 
-    /// A file the journal cannot replay is removed by the one read, and the
-    /// entries beside it are kept: what the read dropped goes to `start`, to
-    /// be logged.
+    /// A file the journal cannot replay does not stop the start: the one read
+    /// sets it aside, and `start` is told, to log it.
     #[test]
     fn the_read_drops_what_it_cannot_replay_and_keeps_the_rest() {
         let dir = tempfile::tempdir().unwrap();
@@ -302,6 +301,6 @@ mod tests {
         let loaded = load_journal(dir.path(), LOCK_FILE).expect("the journal");
         assert_eq!(loaded.dropped.iter().map(|dropped| dropped.name.as_str()).collect::<Vec<_>>(), ["op-3.json"]);
         assert!(loaded.entries.is_empty());
-        assert!(!dir.path().join("op-3.json").exists(), "removed by the read");
+        assert!(!dir.path().join("op-3.json").exists(), "set aside by the read");
     }
 }

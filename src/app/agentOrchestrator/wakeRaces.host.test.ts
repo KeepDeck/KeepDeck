@@ -10,7 +10,7 @@ import type { StubAgentControl } from "../../testing/host/stubPlugin";
 /**
  * A wake and what overtakes it, end to end on the app itself: a request
  * that lands while the wake's folder is being probed or its plan built,
- * and panes asked for in a workspace that is not open.
+ * and panes asked for in a project that is not open.
  */
 describe("wakes and the requests that overtake them, on the host", () => {
   const host = useHost();
@@ -37,17 +37,17 @@ describe("wakes and the requests that overtake them, on the host", () => {
     await d.decidedAnew();
   };
 
-  /** An agent up, at `site` or the workspace root, its conversation on
+  /** An agent up, at `site` or the project root, its conversation on
    * disk. The next launch restores it stopped. */
   const restored = (site?: Site) =>
     quitAfter(
       host(),
       async (d) => {
-        const ws = await d.workspaceUp();
+        const project = await d.projectUp();
         const team = site ? await d.teamUp("api", site) : undefined;
         const paneId = await d.addAgent({ role: "lead", ...(team !== undefined && { team }) });
         const session = await d.upAndBound(paneId);
-        return { ws, paneId, session, launched: d.launches(paneId).length };
+        return { project, paneId, session, launched: d.launches(paneId).length };
       },
       (onDisk, { session }) => onDisk.includes(session),
     );
@@ -59,14 +59,14 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const d = await open({ rejectResumes: 1, liveRegistry: "none" });
       await d.resumeParked(paneId);
       await probing.caught;
-      expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "resuming" });
+      expect(await d.runtime.orchestrator.resume(d.project().id, paneId)).toEqual({ kind: "resuming" });
       probing.release();
       await host().until("its resume ran, and was rejected", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "exited", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
       // The person's resume: a rejection is tried once more on the same
       // conversation, still as the person's — never quietly started over.
       expect(view(d).specs[paneId]?.resumeOrigin).toBe("manual");
-      expect(await d.runtime.orchestrator.exitObserved(d.workspace().id, paneId, 1)).toBe(true);
+      expect(await d.runtime.orchestrator.exitObserved(d.project().id, paneId, 1)).toBe(true);
       await host().until("resumed again, and up", () => d.launches(paneId).length === launched + 2 && d.slot(paneId) === "live", 15_000);
       expect(lastArgs(d, paneId)).toEqual(expect.arrayContaining(["--resume", session]));
       expect(view(d).specs[paneId]).toMatchObject({ resumeOrigin: "manual", resumeRetry: true });
@@ -91,7 +91,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const d = await open();
       await d.resumeParked(paneId);
       await building.caught;
-      expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "resuming" });
+      expect(await d.runtime.orchestrator.resume(d.project().id, paneId)).toEqual({ kind: "resuming" });
       building.release();
       await host().until("up", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live", 15_000);
       expect(resumePlans(d)).toHaveLength(1);
@@ -105,7 +105,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       const d = await open();
       await d.resumeParked(paneId);
       await probing.caught;
-      expect(await d.runtime.orchestrator.suspend(d.workspace().id, paneId)).toEqual({ kind: "suspending" });
+      expect(await d.runtime.orchestrator.suspend(d.project().id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.pane(paneId).idle?.reason === "suspended");
       probing.release();
       await probeOver(d);
@@ -128,7 +128,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
       // The folder goes while the probe is on its way, and the person stops
       // the agent: the probe finds nothing there.
       rmSync(folder, { recursive: true, force: true });
-      expect(await d.runtime.orchestrator.suspend(d.workspace().id, paneId)).toEqual({ kind: "suspending" });
+      expect(await d.runtime.orchestrator.suspend(d.project().id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.pane(paneId).idle?.reason === "suspended");
       probing.release();
       await probeOver(d);
@@ -138,24 +138,24 @@ describe("wakes and the requests that overtake them, on the host", () => {
     });
   });
 
-  describe("a pane asked for in a workspace that is not open", () => {
-    /** Two workspaces, the first open; in the second an agent — at `site`,
+  describe("a pane asked for in a project that is not open", () => {
+    /** Two projects, the first open; in the second an agent — at `site`,
      * or its root — up and bound, then suspended. */
     async function offScreen(d: Deck, site?: Site) {
-      const one = await d.workspaceUp();
-      const two = await d.anotherWorkspace("two", host().trees);
+      const one = await d.projectUp();
+      const two = await d.anotherProject("two", host().otherWork);
       const team = site ? await d.teamUp("api", site, two) : undefined;
-      const paneId = await d.addAgent({ role: "lead", workspace: two, ...(team !== undefined && { team }) });
+      const paneId = await d.addAgent({ role: "lead", project: two, ...(team !== undefined && { team }) });
       const session = await d.upAndBound(paneId);
       expect(await d.runtime.orchestrator.suspend(two.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("suspended", () => d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
-      d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: one.id });
+      d.runtime.deckStore.dispatch({ type: "selectProject", id: one.id });
       await host().until("the first one open", () => d.runtime.deckStore.getSnapshot().activeId === one.id);
       return { one, two, paneId, session, launched: d.launches(paneId).length };
     }
     const activeId = (d: Deck) => d.runtime.deckStore.getSnapshot().activeId;
 
-    it("is served where it stands: it starts there, in its conversation, and the open workspace stays open", async () => {
+    it("is served where it stands: it starts there, in its conversation, and the open project stays open", async () => {
       const d = await open();
       const { one, two, paneId, session, launched } = await offScreen(d);
       expect(await d.runtime.orchestrator.resume(two.id, paneId)).toEqual({ kind: "resuming" });
@@ -189,7 +189,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
 
     it("owes it no start once its wake gives up — asked again, it starts", async () => {
       const d = await open();
-      const folder = join(host().trees, "api");
+      const folder = join(host().otherWork, "api");
       mkdirSync(folder);
       const { two, paneId, launched } = await offScreen(d, { kind: "existing", cwd: folder });
       rmSync(folder, { recursive: true, force: true });
@@ -208,15 +208,15 @@ describe("wakes and the requests that overtake them, on the host", () => {
       await host().until("started fresh off screen", () => d.launches(paneId).length === launched + 1 && d.slot(paneId) === "live" && d.phase(paneId) === "live", 15_000);
     });
 
-    it("leaves a pane its boot restores alone in a workspace that is not open", async () => {
+    it("leaves a pane its boot restores alone in a project that is not open", async () => {
       const { paneId } = await quitAfter(
         host(),
         async (d) => {
-          const one = await d.workspaceUp();
-          const two = await d.anotherWorkspace("two", host().trees);
-          const pane = await d.addAgent({ role: "lead", workspace: two });
+          const one = await d.projectUp();
+          const two = await d.anotherProject("two", host().otherWork);
+          const pane = await d.addAgent({ role: "lead", project: two });
           const session = await d.upAndBound(pane);
-          d.runtime.deckStore.dispatch({ type: "selectWorkspace", id: one.id });
+          d.runtime.deckStore.dispatch({ type: "selectProject", id: one.id });
           return { one, paneId: pane, session };
         },
         (onDisk, { one, session }) => onDisk.includes(session) && onDisk.includes(`"activeId":"${one.id}"`),
@@ -233,8 +233,8 @@ describe("wakes and the requests that overtake them, on the host", () => {
     const { paneId } = await quitAfter(
       host(),
       async (d) => {
-        const { ws, paneId: pane, session } = await d.agentUp();
-        expect(await d.runtime.orchestrator.suspend(ws.id, pane)).toEqual({ kind: "suspending" });
+        const { project, paneId: pane, session } = await d.agentUp();
+        expect(await d.runtime.orchestrator.suspend(project.id, pane)).toEqual({ kind: "suspending" });
         await host().until("suspended", () => d.phase(pane) === "suspended" && d.settled() && d.slot(pane) === "none", 15_000);
         return { paneId: pane, session };
       },
@@ -247,7 +247,7 @@ describe("wakes and the requests that overtake them, on the host", () => {
     // The machine knows its catalog, and so that nothing provides the agent.
     await host().until("the machine has the catalog", () => d.runtime.orchestrator.startFacts.current().catalogReady && d.factsTaken() && d.settled(), 15_000);
     expect(view(d).paneActions[paneId]?.canWake).toBe(false);
-    expect(await d.runtime.orchestrator.resume(d.workspace().id, paneId)).toEqual({ kind: "refused", refusal: { kind: "agentUnavailable" } });
+    expect(await d.runtime.orchestrator.resume(d.project().id, paneId)).toEqual({ kind: "refused", refusal: { kind: "agentUnavailable" } });
     expect(d.pane(paneId).idle).toEqual(before);
   });
 });

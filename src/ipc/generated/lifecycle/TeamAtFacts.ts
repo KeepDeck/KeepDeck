@@ -4,4 +4,4 @@ import type { Dir } from "./Dir";
 /**
  * Where the deck says a team runs — every team runs somewhere.
  */
-export type TeamAtFacts = { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", path: Dir, branch: string | null, };
+export type TeamAtFacts = { "kind": "attached", cwd: Dir, branch: string | null, } | { "kind": "provisioning", repo: Dir | null, path: Dir, branch: string | null, base: string | null, };

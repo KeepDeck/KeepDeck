@@ -9,7 +9,7 @@ import {
   type PluginSettings,
   type SpawnPlanOutput,
   type SpeechCapture,
-  type WorkspaceRef,
+  type ProjectRef,
 } from "@keepdeck/plugin-api";
 import { createHostDispatch } from "./hostDispatch";
 import { dispatchHarness as harness } from "./hostDispatch.testSupport";
@@ -35,10 +35,10 @@ const entry = {
 
 const output = (): SpawnPlanOutput => ({ command: "gemini", args: [], env: [] });
 
-describe("workspace storage over the RPC seam", () => {
-  const ref: WorkspaceRef = { id: "ws-1", instance: "instance-1" };
+describe("project storage over the RPC seam", () => {
+  const ref: ProjectRef = { id: "ws-1", instance: "instance-1" };
 
-  it("forwards the exact workspace lifetime on every operation", async () => {
+  it("forwards the exact project lifetime on every operation", async () => {
     // `get<T>` lets its caller name T, so the one answer a typed fake can
     // give for every T is "nothing stored"; the seam under test is the ref.
     const kv: PluginKV = {
@@ -46,49 +46,49 @@ describe("workspace storage over the RPC seam", () => {
       set: vi.fn(async () => {}),
       delete: vi.fn(async () => {}),
     };
-    const workspace = vi.fn(() => kv);
+    const project = vi.fn(() => kv);
     const dispatch = createHostDispatch(
-      fakePluginContext({ storage: { workspace } }),
+      fakePluginContext({ storage: { project } }),
       () => {},
     );
 
     await expect(
-      dispatch.call("storage.workspace.get", [ref, "key"]),
+      dispatch.call("storage.project.get", [ref, "key"]),
     ).resolves.toBeUndefined();
     expect(kv.get).toHaveBeenCalledWith("key", expect.any(Function));
-    await dispatch.call("storage.workspace.set", [ref, "key", 42]);
-    await dispatch.call("storage.workspace.delete", [ref, "key"]);
+    await dispatch.call("storage.project.set", [ref, "key", 42]);
+    await dispatch.call("storage.project.delete", [ref, "key"]);
 
-    expect(workspace).toHaveBeenCalledTimes(3);
-    expect(workspace).toHaveBeenNthCalledWith(1, ref);
-    expect(workspace).toHaveBeenNthCalledWith(2, ref);
-    expect(workspace).toHaveBeenNthCalledWith(3, ref);
+    expect(project).toHaveBeenCalledTimes(3);
+    expect(project).toHaveBeenNthCalledWith(1, ref);
+    expect(project).toHaveBeenNthCalledWith(2, ref);
+    expect(project).toHaveBeenNthCalledWith(3, ref);
     expect(kv.set).toHaveBeenCalledWith("key", 42);
     expect(kv.delete).toHaveBeenCalledWith("key");
   });
 
-  it("rejects the pre-API-21 wsId-only shape", async () => {
-    const workspace = vi.fn();
+  it("rejects the pre-API-21 projectId-only shape", async () => {
+    const project = vi.fn();
     const dispatch = createHostDispatch(
-      fakePluginContext({ storage: { workspace } }),
+      fakePluginContext({ storage: { project } }),
       () => {},
     );
 
     await expect(
-      dispatch.call("storage.workspace.get", ["ws-1", "key"]),
+      dispatch.call("storage.project.get", ["ws-1", "key"]),
     ).rejects.toThrow(/lifetime ref/);
-    expect(workspace).not.toHaveBeenCalled();
+    expect(project).not.toHaveBeenCalled();
   });
 });
 
-describe("workspace directories, moves and copies over the RPC seam", () => {
-  it("asks for a directory by the exact workspace lifetime, and refuses a bare id", async () => {
+describe("project directories, moves and copies over the RPC seam", () => {
+  it("asks for a directory by the exact project lifetime, and refuses a bare id", async () => {
     const dir = vi.fn(async () => "/home/plugin-workspaces/p/ws-1");
-    const dispatch = createHostDispatch(fakePluginContext({ workspaces: { dir } }), () => {});
-    const ref: WorkspaceRef = { id: "ws-1", instance: "instance-1" };
-    await expect(dispatch.call("workspaces.dir", [ref])).resolves.toBe("/home/plugin-workspaces/p/ws-1");
+    const dispatch = createHostDispatch(fakePluginContext({ projects: { dir } }), () => {});
+    const ref: ProjectRef = { id: "ws-1", instance: "instance-1" };
+    await expect(dispatch.call("projects.dir", [ref])).resolves.toBe("/home/plugin-workspaces/p/ws-1");
     expect(dir).toHaveBeenCalledWith(ref);
-    await expect(dispatch.call("workspaces.dir", ["ws-1"])).rejects.toThrow(/lifetime ref/);
+    await expect(dispatch.call("projects.dir", ["ws-1"])).rejects.toThrow(/lifetime ref/);
     expect(dir).toHaveBeenCalledTimes(1);
   });
 
@@ -202,7 +202,7 @@ describe("agent hooks over the RPC seam", () => {
     const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(
       {
         paneId: "pane-1",
-        workspace: { id: "ws-1", instance: "workspace-instance-1" },
+        project: { id: "ws-1", instance: "project-instance-1" },
         cwd: "/repo",
       },
       out,
@@ -227,7 +227,7 @@ describe("agent hooks over the RPC seam", () => {
     await h.dispatch.call("agents.register", [1, { ...entry, hookNames: ["fork.plan"] }]);
     const forkInput = {
       paneId: "pane-1",
-      workspace: { id: "ws-1", instance: "workspace-instance-1" },
+      project: { id: "ws-1", instance: "project-instance-1" },
       cwd: "/repo",
       sessionId: "S",
       sourceCwd: "/old",
@@ -252,7 +252,7 @@ describe("agent hooks over the RPC seam", () => {
   it("a plan's word that it starts in YOLO crosses as a boolean; anything else is malformed", async () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);
-    const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo" };
+    const input = { paneId: "pane-1", project: { id: "ws-1", instance: "project-instance-1" }, cwd: "/repo" };
     const answer = async (yolo: unknown) => {
       const out = output();
       const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
@@ -269,7 +269,7 @@ describe("agent hooks over the RPC seam", () => {
   it("returns only a recognised scope for a role installed by the guest", async () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);
-    const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo", role: "Review." };
+    const input = { paneId: "pane-1", project: { id: "ws-1", instance: "project-instance-1" }, cwd: "/repo", role: "Review." };
     const answer = async (roleCoverage: unknown) => {
       const out = output();
       const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
@@ -287,7 +287,7 @@ describe("agent hooks over the RPC seam", () => {
     const h = harness();
     await h.dispatch.call("agents.register", [1, entry]);
     const choice = { id: "alpha", effort: "high" };
-    const input = { paneId: "pane-1", workspace: { id: "ws-1", instance: "workspace-instance-1" }, cwd: "/repo", modelChoice: choice };
+    const input = { paneId: "pane-1", project: { id: "ws-1", instance: "project-instance-1" }, cwd: "/repo", modelChoice: choice };
     const answer = async (modelDelivery: unknown) => {
       const out = output();
       const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(input, out);
@@ -310,7 +310,7 @@ describe("agent hooks over the RPC seam", () => {
     const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(
       {
         paneId: "pane-1",
-        workspace: { id: "ws-1", instance: "workspace-instance-1" },
+        project: { id: "ws-1", instance: "project-instance-1" },
         cwd: "/repo",
       },
       output(),
@@ -330,7 +330,7 @@ describe("agent hooks over the RPC seam", () => {
     const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(
       {
         paneId: "pane-1",
-        workspace: { id: "ws-1", instance: "workspace-instance-1" },
+        project: { id: "ws-1", instance: "project-instance-1" },
         cwd: "/repo",
       },
       output(),
@@ -576,7 +576,7 @@ describe("file-open handlers over the RPC seam", () => {
     const running = present(h.agent().hooks["spawn.plan"], "the spawn.plan hook")(
       {
         paneId: "pane-1",
-        workspace: { id: "ws-1", instance: "workspace-instance-1" },
+        project: { id: "ws-1", instance: "project-instance-1" },
         cwd: "/repo",
       },
       output(),

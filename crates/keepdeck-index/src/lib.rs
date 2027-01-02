@@ -104,9 +104,9 @@ pub struct FolderActivity {
 }
 
 /// Directory-based membership, carried IN the query itself: the sessions
-/// browser's top block asks for the workspace's folders (`Only`), the
+/// browser's top block asks for the project's folders (`Only`), the
 /// bottom block asks for everything but them (`Except`). Exact paths both
-/// ways — the workspace-directory rule lives in the webview's domain; to
+/// ways — the project-directory rule lives in the webview's domain; to
 /// this crate a folder is an opaque cwd string.
 #[derive(Debug, Clone)]
 pub enum FolderScope {
@@ -172,7 +172,7 @@ struct FilterPlan {
     /// operator moves with Only/Except, the ALLOCATION does not.
     folder_op: Option<&'static str>,
     /// `Only` with NO folders matches nothing — unreachable from a
-    /// real workspace (its own folder is always in the set), and
+    /// real project (its own folder is always in the set), and
     /// `1=0` keeps that honest if a caller ever sends it. `Except`
     /// with no folders excludes nothing: no clause, no values.
     only_empty: bool,
@@ -870,7 +870,7 @@ impl SessionIndex {
             }
         }
         // One IN over the DISTINCT ids — a key set spans agents (one
-        // workspace's journal holds several CLIs' rows), so the pair
+        // project's journal holds several CLIs' rows), so the pair
         // can't be sought in a single statement. See the doc comment:
         // seeking by session_id alone is the Foreign branch's
         // correctness condition, not a batching convenience.
@@ -1412,18 +1412,18 @@ mod tests {
 
     #[test]
     fn folder_scope_splits_the_store_both_ways_on_both_query_paths() {
-        // Membership rides IN the query: Only picks the workspace's exact
+        // Membership rides IN the query: Only picks the project's exact
         // folders, Except is its complement — on the empty-query path AND
         // the FTS/title path alike, and the totals agree with the pages.
         let dir = tempfile::tempdir().unwrap();
         let mut index = SessionIndex::open(&dir.path().join("i.sqlite")).unwrap();
-        let mut in_ws = row("claude", "a", 3, "the auth bug lives here");
-        in_ws.cwd = "/wt/kd-x-1".into();
-        let mut other_ws = row("claude", "b", 2, "the auth bug lives here");
-        other_ws.cwd = "/wt/kd-x-2".into();
+        let mut in_project = row("claude", "a", 3, "the auth bug lives here");
+        in_project.cwd = "/wt/kd-x-1".into();
+        let mut other_project = row("claude", "b", 2, "the auth bug lives here");
+        other_project.cwd = "/wt/kd-x-2".into();
         let mut global = row("codex", "c", 1, "unrelated work");
         global.cwd = "/elsewhere".into();
-        index.upsert(&[in_ws, other_ws, global]).unwrap();
+        index.upsert(&[in_project, other_project, global]).unwrap();
 
         let scope = FolderScope::Only(vec!["/wt/kd-x-1".into(), "/gone".into()]);
         let top = index.search("", 10, 0, None, Some(&scope)).unwrap();
@@ -1469,7 +1469,7 @@ mod tests {
 
         // Except with NO folders excludes nothing — the global block's
         // degenerate case. Only with NO folders matches nothing (a real
-        // workspace always carries its own folder; kept honest anyway).
+        // project always carries its own folder; kept honest anyway).
         let no_except = FolderScope::Except(vec![]);
         assert_eq!(index.search_total("", None, Some(&no_except)).unwrap(), 1);
         let no_only = FolderScope::Only(vec![]);
@@ -1719,7 +1719,7 @@ mod tests {
         index
             .upsert(&[
                 row("claude", "a", 2, "the auth bug lives in the token refresh"),
-                row("codex", "b", 1, "renamed the workspace rail"),
+                row("codex", "b", 1, "renamed the project rail"),
             ])
             .unwrap();
 

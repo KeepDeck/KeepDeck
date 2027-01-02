@@ -19,13 +19,14 @@
  */
 import { useRuntimePart } from "../../app/runtimeContext";
 import { useHeldBoard } from "../../app/tasks/useHeldBoard";
-import type { GitPosition, TeamActs, Workspace } from "../../domain/deck";
+import type { GitPosition, TeamActs, Project } from "../../domain/deck";
 import type { Snapshot } from "../../ipc/generated/arrangement/Snapshot";
 import type { MarkOf } from "../../presentation/agentMark";
 import type { ShapeAsk } from "../../presentation/stage/afterShape";
 import { TEAM_CARD_WORDS, teamCardsViewOn, type TeamCardView } from "../../presentation/teamCardView";
 import { TEAM_MENU_WORDS, teamShapeOf } from "../../presentation/teamMenuView";
 import { BranchBadge } from "../../ui/badges";
+import { ChevronDownIcon } from "@keepdeck/ui-kit/icons";
 import { RenameInput } from "../../ui/RenameInput";
 import { MenuButton } from "../../ui/MenuButton";
 import { useInlineRename, type InlineRename } from "../../ui/useInlineRename";
@@ -33,7 +34,7 @@ import { useSingleClick } from "../../ui/useSingleClick";
 import { teamMenuActions } from "./teamMenuActions";
 
 export interface TeamCardsProps {
-  workspace: Workspace;
+  project: Project;
   /** What each agent's dot shows, the same the strip reads. */
   markOf: MarkOf;
   /** Live git heads by directory — a card's branch follows the head. */
@@ -44,7 +45,7 @@ export interface TeamCardsProps {
    * offers the shape's lines by — or null before the first. */
   arrangement: Snapshot | null;
   /** Whether this layer may hold the keyboard; a rename in flight is
-   * dropped the moment it may not (a dialog over it, another workspace). */
+   * dropped the moment it may not (a dialog over it, another project). */
   keyboardFocusEnabled: boolean;
   /** Drill into the team. */
   onEnter(teamId: string): void;
@@ -52,6 +53,8 @@ export interface TeamCardsProps {
   onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
   onRename(teamId: string, name: string): void;
+  /** Choose where the team's next sessions start. */
+  onChangeDirectory(teamId: string): void;
   onDisband(teamId: string): void;
   /** Re-issue the failed worktree create behind a card. */
   onRetry(teamId: string): void;
@@ -66,7 +69,7 @@ export interface TeamCardsProps {
 }
 
 export function TeamCards({
-  workspace,
+  project,
   markOf,
   gitHeads,
   actsOf,
@@ -76,6 +79,7 @@ export function TeamCards({
   onOpenBoard,
   onAddMember,
   onRename,
+  onChangeDirectory,
   onDisband,
   onRetry,
   onResume,
@@ -84,9 +88,9 @@ export function TeamCards({
   onRenameStart,
 }: TeamCardsProps) {
   const tasks = useRuntimePart("tasks");
-  const board = useHeldBoard(tasks.feed, workspace.id);
+  const board = useHeldBoard(tasks.feed, project.id);
   const cards = teamCardsViewOn(
-    workspace,
+    project,
     markOf,
     gitHeads,
     board,
@@ -114,6 +118,7 @@ export function TeamCards({
           onEnter={onEnter}
           onOpenBoard={onOpenBoard}
           onAddMember={onAddMember}
+          onChangeDirectory={onChangeDirectory}
           onDisband={onDisband}
           onRetry={onRetry}
           onResume={onResume}
@@ -132,6 +137,7 @@ function TeamCard({
   onEnter,
   onOpenBoard,
   onAddMember,
+  onChangeDirectory,
   onDisband,
   onRetry,
   onResume,
@@ -146,6 +152,7 @@ function TeamCard({
   onEnter(teamId: string): void;
   onOpenBoard(teamId: string): void;
   onAddMember(teamId: string): void;
+  onChangeDirectory(teamId: string): void;
   onDisband(teamId: string): void;
   onRetry(teamId: string): void;
   onResume(teamId: string): void;
@@ -155,6 +162,7 @@ function TeamCard({
   const actions = teamMenuActions(card.menu, {
     addMember: () => onAddMember(card.id),
     rename: () => rename.start(card.id, card.name),
+    changeDirectory: () => onChangeDirectory(card.id),
     resume: () => onResume(card.id),
     suspend: () => onSuspend(card.id),
     disband: () => onDisband(card.id),
@@ -172,8 +180,8 @@ function TeamCard({
       data-team-id={card.id}
       role="listitem"
       aria-label={TEAM_CARD_WORDS.card(card.name)}
-      // The whole card is the way in; the menu and the tasks line below
-      // stop their own clicks.
+      // The whole card is the way in; the menu, the directory and the tasks line
+      // below stop their own clicks.
       onClick={() => onEnter(card.id)}
     >
       <div className="team-card__head">
@@ -227,9 +235,25 @@ function TeamCard({
         )}
         <span className="team-card__count">{TEAM_CARD_WORDS.agents(card.size)}</span>
       </div>
-      <span className="team-card__dir" title={card.cwd}>
-        {card.dir}
-      </span>
+      {card.dirOpens ? (
+        <button
+          type="button"
+          className="team-card__dir team-card__dir--door"
+          title={TEAM_CARD_WORDS.changeDirectoryHint(card.cwd)}
+          aria-label={TEAM_CARD_WORDS.changeDirectory(card.name)}
+          onClick={(event) => {
+            event.stopPropagation();
+            onChangeDirectory(card.id);
+          }}
+        >
+          <span className="team-card__dir-name">{card.dir}</span>
+          <ChevronDownIcon />
+        </button>
+      ) : (
+        <span className="team-card__dir" title={card.cwd}>
+          {card.dir}
+        </span>
+      )}
       {card.tasksLine !== null && (
         <button
           type="button"

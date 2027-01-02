@@ -64,7 +64,7 @@ export const NEW_TASK_WORDS = {
   notOnTeam: (role: string) => `${role} is not on this team`,
   closed: (task: string) => `${task} is closed`,
   elsewhere: (task: string) => `${task} is no longer on the board`,
-  noArtifact: (slug: string) => `${slug} is gone from the workspace`,
+  noArtifact: (slug: string) => `${slug} is gone from the project`,
 } as const;
 
 /** What the form shows for its draft now. */
@@ -116,7 +116,7 @@ function blockersWords(board: HeldBoard, keys: readonly string[]): string {
 /** The new-task form over the board as its machine publishes it: the
  * priorities, start statuses and caps it publishes, and the tasks
  * of the team it says new work may go under; its artifacts are the
- * workspace's `registry`. */
+ * project's `registry`. */
 export function newTaskFormViewOf(
   roster: readonly string[],
   board: HeldBoard,

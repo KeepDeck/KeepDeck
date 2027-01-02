@@ -99,7 +99,7 @@ export function createNotificationCenter(): NotificationCenter {
    * no list, and one cleared must not take the banner's answer with it. */
   const banners = new Map<string, Notification>();
   /** Resolves whether a source is on screen right now; owned by the view root
-   * (it knows the active workspace and pane visibility). Unset = not visible,
+   * (it knows the active project and pane visibility). Unset = not visible,
    * the direction that shows a possibly-redundant banner rather than
    * swallowing a needed one. */
   let sourceVisible: ((source: NotificationSource) => boolean) | null = null;

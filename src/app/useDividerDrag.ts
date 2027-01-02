@@ -12,7 +12,7 @@
  *   that meets there, each once: the deck taking any off the grid ends it,
  *   as everything else the manager ends a drag for does — Escape, the
  *   window lost or resized, a context menu, an item of the menu, another
- *   workspace or team in front.
+ *   project or team in front.
  * - Its travel is the cursor's from the press, across and down. At most
  *   once a frame, while the press's picture is pinned, the point the
  *   gesture stands at is written as one custom property of the grid's box
@@ -76,8 +76,8 @@ export interface DividerDrag {
    * null as it goes. */
   label(pane: string, element: HTMLElement | null): void;
   /** The press's picture while a divider's or a corner's gesture pins it
-   * on `workspaceId`'s stage; null with none pinned there. */
-  pinnedOn(workspaceId: string): PinnedTrack | null;
+   * on `projectId`'s stage; null with none pinned there. */
+  pinnedOn(projectId: string): PinnedTrack | null;
 }
 
 /** What a label was last written: its text and its dimming. */
@@ -142,25 +142,25 @@ function drawn(shown: PinnedTrack, travel: Travel, nameOf: (paneId: string) => s
 
 /** What a handle pressed or double-clicked — a divider's, named by the
  * members it stands `between`, or a `corner`'s — asks of the gesture's owner
- * on `workspaceId`'s stage, its open team framed as `ask`: nothing at the
+ * on `projectId`'s stage, its open team framed as `ask`: nothing at the
  * cards level, none framed; ⌥ held moving it alone. */
 function gestureAsk<Handle extends Pick<GestureAsk, "between"> | Pick<CornerGestureAsk, "corner">>(
-  { workspaceId, ask }: { workspaceId: string; ask: FrameAsk | null },
+  { projectId, ask }: { projectId: string; ask: FrameAsk | null },
   handle: Handle,
   alt: boolean,
 ): (Handle & Omit<GestureAsk, "between">) | null {
-  return ask === null ? null : { ...handle, workspaceId, team: ask.team, ask, alone: alt };
+  return ask === null ? null : { ...handle, projectId, team: ask.team, ask, alone: alt };
 }
 
 /**
- * The divider drag of `workspaceId`'s stage, whose open team is framed as
+ * The divider drag of `projectId`'s stage, whose open team is framed as
  * `ask` — none at the cards level — its members named by `nameOf`.
  */
-export function useDividerDrag(workspaceId: string, ask: FrameAsk | null, nameOf: (paneId: string) => string | null): DividerDrag {
+export function useDividerDrag(projectId: string, ask: FrameAsk | null, nameOf: (paneId: string) => string | null): DividerDrag {
   const gesture = useRuntimePart("stageGesture");
   const pinned = useSyncExternalStore(gesture.subscribe, gesture.getSnapshot);
-  const latest = useRef({ workspaceId, ask, nameOf });
-  latest.current = { workspaceId, ask, nameOf };
+  const latest = useRef({ projectId, ask, nameOf });
+  latest.current = { projectId, ask, nameOf };
   const box = useRef<HTMLElement | null>(null);
   const labels = useRef(new Map<string, HTMLElement>());
   const written = useRef(new WeakMap<HTMLElement, Written>());

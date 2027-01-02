@@ -1,5 +1,5 @@
 //! An operation names work, never its author. The owner checks the original
-//! grant for this exact operation, including the current workspace instance.
+//! grant for this exact operation, including the current project instance.
 pub mod anchor;
 mod discussions;
 mod input;
@@ -39,7 +39,7 @@ pub enum Presentation {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resource {
-    pub workspace: String,
+    pub project: String,
     /// Changes at every load. Only the access check uses this value.
     pub instance: String,
     pub source: Source,
@@ -379,7 +379,7 @@ pub enum Request {
     Open {
         link: ReviewLink,
     },
-    /// The host resolves the person's task against this workspace's board first.
+    /// The host resolves the person's task against this project's board first.
     LinkTask {
         link: ReviewLink,
         thread_id: String,
@@ -405,7 +405,7 @@ pub struct Publication {
     pub id: String,
     pub review_uid: String,
     pub round: u32,
-    /// Permanent within the workspace.
+    /// Permanent within the project.
     pub number: u32,
 }
 
@@ -453,7 +453,7 @@ pub enum Author {
 /// Internal KeepDeck navigation only. No path, text or capability.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReviewLink {
-    pub workspace: String,
+    pub project: String,
     pub review_uid: String,
     pub publication_id: String,
 }
@@ -505,8 +505,8 @@ pub enum Operation {
         request: Request,
     },
     /// Reserved for lifecycle cleanup through the trusted owner.
-    ForgetWorkspace {
-        workspace: String,
+    ForgetProject {
+        project: String,
     },
 }
 
@@ -609,8 +609,8 @@ pub struct Budget {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct WorkspaceUsage {
-    pub workspace: String,
+pub struct ProjectUsage {
+    pub project: String,
     pub budget: Budget,
 }
 
@@ -622,7 +622,7 @@ pub struct StorageReport {
     pub warning_percent: u64,
     pub reserve_percent: u64,
     pub profile: Budget,
-    pub workspaces: Vec<WorkspaceUsage>,
+    pub projects: Vec<ProjectUsage>,
     pub database_bytes: u64,
     pub free_pages: u64,
     pub page_bytes: u64,
@@ -631,7 +631,7 @@ pub struct StorageReport {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StorageLimits {
-    pub workspace_mib: u32,
+    pub project_mib: u32,
     pub profile_mib: u32,
 }
 

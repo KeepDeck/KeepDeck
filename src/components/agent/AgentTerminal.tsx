@@ -18,7 +18,7 @@ export interface AgentTerminalProps {
   /** The form its terminal is counted in cells by — its tile's hole's —
    * or none, counted by its hole's box. */
   form: HoleForm | null;
-  /** Whether this pane is currently on screen (active workspace, not hidden). */
+  /** Whether this pane is currently on screen (active project, not hidden). */
   visible: boolean;
   /** The highlighted pane — its terminal takes the keyboard while on screen. */
   selected: boolean;

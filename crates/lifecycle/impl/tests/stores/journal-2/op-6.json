@@ -1,0 +1,48 @@
+{
+  "format": 2,
+  "op": 6,
+  "project": "ws-a1b2c3d4",
+  "work": {
+    "kind": "archive",
+    "panes": [
+      "pane-3"
+    ]
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 6,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "markArchived",
+          "project": "ws-a1b2c3d4",
+          "panes": [
+            "pane-3"
+          ],
+          "park": [
+            "pane-4"
+          ]
+        }
+      },
+      "settled": true
+    },
+    {
+      "command": {
+        "id": {
+          "op": 6,
+          "index": 1
+        },
+        "cmd": {
+          "kind": "settleArchive",
+          "project": "ws-a1b2c3d4",
+          "disarmOwed": true
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": []
+}

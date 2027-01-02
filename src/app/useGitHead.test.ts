@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DeckState, GitPosition } from "../domain/deck";
 import { paneBranch } from "../domain/deck";
-import { createWorkspaceInstance } from "../domain/workspaceInstance";
+import { createProjectInstance } from "../domain/projectInstance";
 import type { WorktreeHead } from "../ipc/worktree";
 import type { Deck } from "./useDeck";
 import { useDeck } from "./useDeck";
@@ -40,14 +40,14 @@ function Probe() {
   return null;
 }
 
-/** A deck with one owned worktree pane and one workspace-cwd pane. */
+/** A deck with one owned worktree pane and one project-cwd pane. */
 const restored = (): DeckState => ({
-  workspaces: [
+  projects: [
     {
       id: "ws-1",
-      instance: createWorkspaceInstance(),
+      instance: createProjectInstance(),
       name: "ws",
-      cwd: "/repo",
+      folders: [{ id: "root", path: "/repo" }],
       worktreeBaseDir: null,
       teams: [
         { id: "team-1", name: "one", location: { kind: "attached", cwd: "/wt/one", branch: "kd/ws/1" } },
@@ -62,7 +62,7 @@ const restored = (): DeckState => ({
   activeId: "ws-1",
   recentTeams: [],
   journal: emptyJournal,
-  viewByWs: {},
+  viewByProject: {},
 });
 
 /** Let the listen→ready→watch effect chain settle. */
@@ -93,9 +93,9 @@ describe("useGitHead", () => {
     vi.useRealTimers();
   });
 
-  const pane = () => deck.workspaces[0].panes[0];
+  const pane = () => deck.projects[0].panes[0];
 
-  it("watches each effective pane cwd once, including workspace-cwd panes", async () => {
+  it("watches each effective pane cwd once, including project-cwd panes", async () => {
     act(() => deck.hydrate(restored()));
     await settle();
 
@@ -115,7 +115,7 @@ describe("useGitHead", () => {
 
     act(() => emit({ path: "/wt/one", branch: "feature/x", head: null }));
     expect(heads.get("/wt/one")).toEqual({ branch: "feature/x" });
-    expect(paneBranch(deck.workspaces[0], pane())).toBe("kd/ws/1");
+    expect(paneBranch(deck.projects[0], pane())).toBe("kd/ws/1");
 
     const sha = "a".repeat(40);
     act(() => emit({ path: "/repo", branch: null, head: sha }));

@@ -10,7 +10,7 @@ import { readPreferences } from "./viewPreferences";
 
 const panel: VisibleView = {
   place: "panel", interactive: true, selectedPaneId: null,
-  workspace: {
+  project: {
     id: "ws", instance: "one", name: "Example", cwd: "/repo", panes: [],
     teams: [{ id: "review", name: "Review", cwd: "/review" }],
   },
@@ -77,6 +77,20 @@ it("blocks navigation during setup and keeps a late partial result with the orig
   await until(session, s => s.snapshot?.scope === "replacement");
   expect(session.getSnapshot().recent).toEqual([]);
   expect(setup.run).toHaveBeenCalledOnce();
+  session.dispose();
+});
+
+it("opens the repository created in the folder that was picked", async () => {
+  const setup = { cwd: "/code", run: vi.fn(async () => ok("completed" as const)), close: vi.fn() };
+  const reopen = vi.fn().mockResolvedValueOnce({ ok: false, error: "notCheckout", setup }).mockResolvedValue(ok(scope("code")));
+  const git = { ...fixture(), folder: vi.fn(() => ({ path: "/code", reopen })) };
+  const session = createSession(git, { ...panel, project: { ...panel.project, cwd: undefined, teams: [] } });
+  session.openFolder("place");
+  await until(session, s => !!s.setup);
+  await session.setup({ kind: "init" }, new MouseEvent("click"));
+  await until(session, s => s.snapshot?.scope === "code");
+  expect(session.getSnapshot().worktree?.path).toBe("/code");
+  expect(git.discover).not.toHaveBeenCalled();
   session.dispose();
 });
 
@@ -169,7 +183,7 @@ it("saves only display settings in order across a late load, slow write and recr
     saved = value;
   }).mockImplementation(async (_key, value) => { saved = value; });
   const kv = slot(() => saved ? Promise.resolve(saved) : load.promise, write);
-  const storage: PluginStorage = { workspace: vi.fn(() => kv), global: slot(vi.fn()) };
+  const storage: PluginStorage = { project: vi.fn(() => kv), global: slot(vi.fn()) };
   const first = createSession(fixture(), panel, storage);
   await until(first, s => !!s.snapshot);
   first.setDraft("private");
@@ -190,7 +204,7 @@ it("saves only display settings in order across a late load, slow write and recr
   expect(write).toHaveBeenCalledOnce();
   finish.resolve();
   await until(second, s => s.diffMode === "split");
-  expect(storage.workspace).toHaveBeenCalledWith({ id: "ws", instance: "one" });
+  expect(storage.project).toHaveBeenCalledWith({ id: "ws", instance: "one" });
   expect(write).toHaveBeenCalledTimes(2);
   expect(saved).toEqual({
     diffMode: "split", wrap: false, sidebarCollapsed: true, folded: ["branches"], tagOrder: "oldest",
@@ -217,12 +231,12 @@ it("isolates late workspace preferences and rejects malformed fields independent
     diffMode: "bad", wrap: 0, sidebarCollapsed: "yes", folded: ["tags", "invalid", 123], tagOrder: "bad",
     graphWidths: { graph: -1, refs: 160, author: 90000 }, groupHeights: { branches: 3, tags: -1 },
   }));
-  const storage: PluginStorage = { workspace: ref => ref.id === "ws" ? old : fresh, global: slot(vi.fn()) };
+  const storage: PluginStorage = { project: ref => ref.id === "ws" ? old : fresh, global: slot(vi.fn()) };
   const session = createSession(fixture(), panel, storage);
   session.toggleSidebar();
   session.setDiffMode("file");
   session.setTagOrder("oldest");
-  session.update({ ...panel, workspace: { ...panel.workspace, id: "different" } });
+  session.update({ ...panel, project: { ...panel.project, id: "different" } });
   expect(session.getSnapshot()).toMatchObject({ diffMode: "hunks", sidebarCollapsed: false, tagOrder: "newest" });
   await until(session, s => s.graphWidths?.refs === 160);
   load.resolve({ diffMode: "inline", wrap: false, tagOrder: "oldest" });
@@ -240,7 +254,7 @@ it("isolates late workspace preferences and rejects malformed fields independent
 
 it("keeps local display choices when workspace storage is unavailable", async () => {
   const failing = slot(async () => { throw new Error("offline"); }, async () => { throw new Error("offline"); });
-  const storage: PluginStorage = { workspace: () => failing, global: slot(vi.fn()) };
+  const storage: PluginStorage = { project: () => failing, global: slot(vi.fn()) };
   const session = createSession(fixture(), panel, storage);
   session.setDiffMode("inline");
   session.toggleSidebar();
@@ -264,7 +278,7 @@ it("merges early sync choices with the saved destination and access, even when t
   const load = deferred<unknown>();
   let saved: unknown;
   const kv = slot(() => saved ? Promise.resolve(saved) : load.promise, async (_key, value) => { saved = value; });
-  const storage: PluginStorage = { workspace: () => kv, global: slot(vi.fn()) };
+  const storage: PluginStorage = { project: () => kv, global: slot(vi.fn()) };
   const first = createSession(git, panel, storage);
   await until(first, s => !!s.sync?.ok);
   first.chooseSync(syncSnapshot, { pull: "ffOnly" });
@@ -283,7 +297,7 @@ it("keeps explicit sync choices within one checkout, without saving a grant or s
   git.syncOptions.mockResolvedValue(ok(catalog));
   let saved: unknown;
   const kv = slot(async () => saved, async (_key, value) => { saved = value; });
-  const storage: PluginStorage = { workspace: () => kv, global: slot(vi.fn()) };
+  const storage: PluginStorage = { project: () => kv, global: slot(vi.fn()) };
   const first = createSession(git, panel, storage);
   await until(first, s => !!s.sync?.ok);
   first.chooseSync(syncSnapshot, { kind: "fetch", option: syncOption });
@@ -677,11 +691,11 @@ it("releases a late discovery without starting work or displacing the new worksp
   const first = createSession(git, panel);
   first.update({ place: "hidden" });
   expect(git.discover.mock.calls[0][2]?.aborted).toBe(true);
-  const workspace = {
-    ...panel.workspace, id: "two", instance: "second",
+  const project = {
+    ...panel.project, id: "two", instance: "second",
     panes: [{ id: "pane", name: "Pane", agentType: "codex", team: "review" }],
   };
-  const second = createSession(git, { ...panel, workspace, selectedPaneId: "pane" });
+  const second = createSession(git, { ...panel, project, selectedPaneId: "pane" });
   expect(git.discover).toHaveBeenLastCalledWith({ id: "two", instance: "second" }, "review", expect.any(AbortSignal));
   old.resolve(ok(scope("old")));
   await until(second, (s) => !!s.snapshot);
@@ -994,8 +1008,8 @@ it("drops a pending hook check on hide and checks the restored draft on the new 
 
 it("keeps a switch pending until the latest checkout settles and drops late scopes", async () => {
   const git = fixture();
-  const teams = [...panel.workspace.teams, { id: "third", cwd: "/third", name: "Third" }];
-  const session = createSession(git, { ...panel, workspace: { ...panel.workspace, teams } });
+  const teams = [...panel.project.teams, { id: "third", cwd: "/third", name: "Third" }];
+  const session = createSession(git, { ...panel, project: { ...panel.project, teams } });
   await until(session, s => !!s.snapshot);
   const old = session.getSnapshot();
   const delayed = deferred<GitResult<GitScope>>();
@@ -1051,8 +1065,8 @@ it.each(["removed", "moved", "replaced", "notCheckout"])("returns to the root wh
   if (reason === "replaced") git.discover.mockResolvedValueOnce(ok({ ...scope("other"), checkoutId: "b".repeat(64) }));
   if (reason === "notCheckout") git.discover.mockResolvedValueOnce({ ok: false, error: "notCheckout" });
   const teams = reason === "removed" ? [] : reason === "moved"
-    ? [{ ...panel.workspace.teams[0], cwd: "/new" }] : panel.workspace.teams;
-  session.update({ ...panel, workspace: { ...panel.workspace, teams } });
+    ? [{ ...panel.project.teams[0], cwd: "/new" }] : panel.project.teams;
+  session.update({ ...panel, project: { ...panel.project, teams } });
   await until(session, s => s.snapshot?.scope === "root");
   expect(session.getSnapshot().teamId).toBeUndefined();
   expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, undefined, expect.any(AbortSignal));
@@ -1150,14 +1164,14 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
   session.update(panel);
   await until(session, s => s.snapshot?.scope === "resumed");
   expect(session.getSnapshot()).toMatchObject({ teamId: "review", draft: "review draft" });
-  session.update({ ...panel, workspace: { ...panel.workspace, teams: [] } });
+  session.update({ ...panel, project: { ...panel.project, teams: [] } });
   expect(session.getSnapshot().failure).toBe("revoked");
   const removed = session.getSnapshot();
   session.select("review");
   expect(session.getSnapshot()).toBe(removed);
   expect(git.discover).toHaveBeenCalledTimes(3);
   git.discover.mockResolvedValueOnce(ok(scope("moved")));
-  session.update({ ...panel, workspace: { ...panel.workspace, teams: [{ ...panel.workspace.teams[0], cwd: "/new" }] } });
+  session.update({ ...panel, project: { ...panel.project, teams: [{ ...panel.project.teams[0], cwd: "/new" }] } });
   await until(session, (s) => s.snapshot?.scope === "moved");
   expect(session.getSnapshot().draft).toBe("");
   expect(git.discover).toHaveBeenLastCalledWith({ id: "ws", instance: "one" }, "review", expect.any(AbortSignal));
@@ -1177,8 +1191,8 @@ it("reopens from fresh facts after hiding and keeps drafts with the selected dir
 
 it.each(["while hidden", "before hiding"])("opens the new team when the stage changes %s", async when => {
   const git = fixture();
-  const teams = [...panel.workspace.teams, { id: "other", name: "Other", cwd: "/other" }];
-  const first: VisibleView = { ...panel, openTeamId: "review", workspace: { ...panel.workspace, teams } };
+  const teams = [...panel.project.teams, { id: "other", name: "Other", cwd: "/other" }];
+  const first: VisibleView = { ...panel, openTeamId: "review", project: { ...panel.project, teams } };
   const second: VisibleView = { ...first, openTeamId: "other" };
   git.discover.mockResolvedValueOnce(ok(scope("review")));
   const session = createSession(git, first);
@@ -1289,7 +1303,7 @@ it("uses the root while the open team is provisioning, then opens its working di
   const git = fixture();
   const team: VisibleView = { ...panel, openTeamId: "review" };
   const provisioning: VisibleView = {
-    ...team, workspace: { ...team.workspace, teams: [{ id: "review", name: "Review" }] },
+    ...team, project: { ...team.project, teams: [{ id: "review", name: "Review" }] },
   };
   const session = createSession(git, provisioning);
   try {
@@ -1345,6 +1359,34 @@ it("retries a revoked initial discovery only when the same directory is explicit
   expect(git.snapshot.mock.calls).toEqual([["root"]]);
   expect(git.close).not.toHaveBeenCalled();
   session.dispose();
+});
+
+it("keeps a picked working tree while the project has several folders, and opens none of them by itself", async () => {
+  const git = fixture();
+  const several = { ...panel.project, cwd: undefined };
+  const facts = { ...panel, openTeamId: "review", project: several };
+  const session = createSession(git, facts);
+  await until(session, s => !!s.snapshot);
+  const reopen = vi.fn().mockResolvedValue(ok(scope("returned")));
+  git.openWorktree.mockResolvedValue({ ...ok(undefined), selection: { scope: scope("picked"), worktree: { path: "/b", reopen } } });
+  await session.openWorktree("root", "b", new MouseEvent("click"));
+  await until(session, s => s.snapshot?.scope === "picked");
+  expect(session.getSnapshot()).toMatchObject({ worktree: { path: "/b" }, failure: undefined });
+  // Another folder, or the last one left, does not move the choice.
+  session.update({ ...facts, project: panel.project });
+  session.update(facts);
+  expect(reopen).not.toHaveBeenCalled();
+  session.update({ place: "hidden" });
+  session.update(facts);
+  await until(session, s => s.scope?.scope === "returned");
+  expect(reopen).toHaveBeenCalledOnce();
+  session.dispose();
+
+  git.discover.mockClear();
+  const empty = createSession(git, { ...panel, project: { ...several, teams: [] } });
+  expect(empty.getSnapshot()).toMatchObject({ failure: "revoked", loading: false });
+  expect(git.discover).not.toHaveBeenCalled();
+  empty.dispose();
 });
 
 it.each(["replacement", "revoked"] as const)("retires a displayed checkout as soon as discovery reports %s", async reason => {

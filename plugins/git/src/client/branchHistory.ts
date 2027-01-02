@@ -162,7 +162,7 @@ export function createBranchHistory(git: GitOperations, session: Session) {
     }
     const { head, repository: { graphVersion: version } } = snapshot;
     const identified = !!scope.checkoutId;
-    const key = JSON.stringify([facts.workspace.id, facts.workspace.instance, scope.checkoutId || scope.scope,
+    const key = JSON.stringify([facts.project.id, facts.project.instance, scope.checkoutId || scope.scope,
       head.kind, head.kind === "detached" ? head.oid : head.branch]);
     if (picked?.key !== key) picked = undefined;
     const name = identified && head.kind === "branch" ? branchBases?.get(key) : undefined;

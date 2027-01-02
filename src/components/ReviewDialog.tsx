@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { NoticeThread, ReviewChoice, ReviewDestination } from "../app/reviewNotices";
 import { useReviewTasks, type TaskDoors } from "../app/useReviewTasks";
-import type { Workspace } from "../domain/deck";
+import type { Project } from "../domain/deck";
 import { reviewLocation, reviewTaskIssue, reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import { Button } from "../ui/Button";
 import { CloseButton } from "../ui/CloseButton";
@@ -12,22 +12,22 @@ function label({ location }: ReviewChoice) {
   return location ? reviewLocation(location.path, location.side, location.lines) : "General comment";
 }
 
-interface Props extends Omit<TaskDoors, "workspace"> {
+interface Props extends Omit<TaskDoors, "project"> {
   review: ReviewDestination;
-  workspace: Workspace | null;
+  project: Project | null;
   canClose: boolean;
   onClose(): void;
 }
 
-export function ReviewDialog({ review, workspace, tasks, onOpenTask, pushAlert, canClose, onClose }: Props) {
+export function ReviewDialog({ review, project, tasks, onOpenTask, pushAlert, canClose, onClose }: Props) {
   const surface = useRef<HTMLDivElement>(null);
   useEscape(onClose, canClose, surface);
   const live = useSyncExternalStore(review.subscribe, review.current);
   const [unavailable, setUnavailable] = useState(false);
   const [choice, choose] = useState(review.choices[0]);
   const title = reviewTitle(review.number);
-  const allowed = live && !unavailable && workspace?.id === review.workspace.id
-    && workspace.instance === review.workspace.instance;
+  const allowed = live && !unavailable && project?.id === review.project.id
+    && project.instance === review.project.instance;
   return (
     <ModalOverlay>
       <div className="review-dialog kd-float" role="dialog" aria-modal="true" aria-label={title} ref={surface}>
@@ -44,7 +44,7 @@ export function ReviewDialog({ review, workspace, tasks, onOpenTask, pushAlert, 
             </select>
           )}
           <Discussion key={choice.thread} review={review} choice={choice} deny={setUnavailable}
-            doors={{ workspace, tasks, onOpenTask, pushAlert }} />
+            doors={{ project, tasks, onOpenTask, pushAlert }} />
         </> : <p role="status">{reviewUnavailable}</p>}
       </div>
     </ModalOverlay>

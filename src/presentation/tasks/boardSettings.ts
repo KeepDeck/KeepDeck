@@ -1,6 +1,6 @@
 /**
  * What the tracker's list folds: the status groups a team's list does
- * (`WorkspaceView.foldedGroups`), with what stands in their place before the
+ * (`ProjectView.foldedGroups`), with what stands in their place before the
  * person folds any, and the parents of the list by parent (`foldedEpics`).
  */
 import type { HeldBoard } from "./boardView";

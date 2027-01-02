@@ -44,7 +44,7 @@ describe("a terminal view the page lets go, on the app itself", () => {
   it("is forgotten on the display in the layout that tells it, and nothing names it after, its terminal shown on in the view that stays", async () => {
     const start = host().tape.length;
     const d = (deck = await startDeck(host()));
-    await d.workspaceUp();
+    await d.projectUp();
     const surface = startTerminalSurface(d.runtime.terminals, { phase: d.runtime.windowPhase, measure: d.runtime.stageMeasure, gesture: d.runtime.stageGesture }, d.runtime.hints);
     const launch = await d.leaseLaunch();
     const session = await openSession(

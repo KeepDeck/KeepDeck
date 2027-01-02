@@ -15,7 +15,7 @@ export function TerminalViewOf({ terminal, input, autoFocus, cwd }: TerminalView
 export function inertViewPorts(over: Partial<RunViewPorts> = {}): RunViewPorts {
   return {
     storage: {
-      workspace: () => ({
+      project: () => ({
         get: async () => undefined,
         set: async () => {},
         delete: async () => {},

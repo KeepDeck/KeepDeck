@@ -21,7 +21,7 @@ fn a_terminal_names_its_own_servers_until_it_closes() {
 fn entry(shared: bool, auth: &str, header: &str) -> Definition {
     Definition {
         name: "memory".into(),
-        workspace: None,
+        project: None,
         share_connection: shared,
         target: Target::Http {
             url: "http://localhost".into(),

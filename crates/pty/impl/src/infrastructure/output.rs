@@ -9,7 +9,7 @@
 //! - **Drop** (a Bytes session): the reader NEVER waits — a page that is not
 //!   reading must not look like a hung program. Three properties hold at
 //!   once, and no channel in the standard library (or already in this
-//!   workspace) offers all three: the producer never waits, memory is
+//!   project) offers all three: the producer never waits, memory is
 //!   bounded, and content stays intact up to the cap. A bounded
 //!   `sync_channel` buys the second at the cost of the first; an unbounded
 //!   one the reverse; a bounded try-send drops silently. So: pending chunks

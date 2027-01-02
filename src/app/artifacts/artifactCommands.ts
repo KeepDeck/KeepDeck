@@ -22,8 +22,8 @@ import type {
   CommandSource,
   CommandSpec,
 } from "../../domain/commands";
-import type { Workspace } from "../../domain/deck";
-import { findWorkspaceOfPane, remoteEndpointOf, teamOfPane } from "../../domain/deck";
+import type { Project } from "../../domain/deck";
+import { findProjectOfPane, remoteEndpointOf, teamOfPane } from "../../domain/deck";
 import { paneExecutionCwd } from "../../domain/deck/roots";
 import {
   isArtifactFormat,
@@ -44,14 +44,14 @@ import { deleteArtifact } from "./remove";
 /** What the Rust publish result gives the command layer (urls null while
  * the display server is down — a publish never fails on that). */
 export interface ArtifactCommandDeps {
-  /** The live deck — workspaces and panes for identity resolution. */
-  deck: () => { workspaces: Workspace[] } | null;
+  /** The live deck — projects and panes for identity resolution. */
+  deck: () => { projects: Project[] } | null;
   /** The notification producers' announce — first-publish and delete
    * events (republish never announces; the note carries it). */
   announce?: (event: {
     kind: "published" | "deleted";
-    workspaceId: string;
-    workspaceInstance: Workspace["instance"];
+    projectId: string;
+    projectInstance: Project["instance"];
     slug: string;
     paneLabel: string;
   }) => void;
@@ -74,7 +74,7 @@ export interface ArtifactCommandDeps {
  * reason AND remedy, per the design's §3 populations. */
 function noPaneRefusal(): Error {
   return new CommandRefusal(
-    "artifact tools are deck-internal: publishing needs a KeepDeck-launched pane (no workspace to scope to); run the agent inside a KeepDeck pane or via the injected shim",
+    "artifact tools are deck-internal: publishing needs a KeepDeck-launched pane (no project to scope to); run the agent inside a KeepDeck pane or via the injected shim",
   );
 }
 
@@ -83,10 +83,10 @@ function str(args: Record<string, unknown>, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** The resolved rung-3 context: which workspace, which pane, which cwd. */
+/** The resolved rung-3 context: which project, which pane, which cwd. */
 interface CallerContext {
-  workspaceId: string;
-  workspaceInstance: Workspace["instance"];
+  projectId: string;
+  projectInstance: Project["instance"];
   /** The caller's team, for the store's gate beside its pane. */
   teamId: string;
   paneId: string;
@@ -99,9 +99,9 @@ interface CallerContext {
 }
 
 /** Rungs 1-3 of the ladder. Returns the context, or throws the refusal.
- * The source's pane `{id, workspaceId, label}` is the one the socket door
- * admitted the caller for; findWorkspaceOfPane turns its id into this deck's
- * live pane and workspace for the cwd. A caller that is no pane's — the
+ * The source's pane `{id, projectId, label}` is the one the socket door
+ * admitted the caller for; findProjectOfPane turns its id into this deck's
+ * live pane and project for the cwd. A caller that is no pane's — the
  * host, a plugin — and a pane the deck no longer holds are refused alike. */
 function callerContext(
   source: CommandSource,
@@ -110,12 +110,12 @@ function callerContext(
   if (source.kind !== "external") throw noPaneRefusal();
   const pane = source.pane;
   const deck = deps.deck();
-  const owner = findWorkspaceOfPane(deck?.workspaces ?? [], pane.id);
+  const owner = findProjectOfPane(deck?.projects ?? [], pane.id);
   const found = owner?.panes.find((p) => p.id === pane.id);
   if (owner && found) {
     return {
-      workspaceId: owner.id,
-      workspaceInstance: owner.instance,
+      projectId: owner.id,
+      projectInstance: owner.instance,
       teamId: teamOfPane(owner, found).id,
       paneId: found.id,
       label: pane.label,
@@ -151,14 +151,14 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
         name: "id",
         type: "string",
         description:
-          "The artifact's id — lowercase letters, digits, dashes (e.g. auth-flow). Agents in this workspace reference it in mail. Omit to mint one from the title",
+          "The artifact's id — lowercase letters, digits, dashes (e.g. auth-flow). Agents in this project reference it in mail. Omit to mint one from the title",
       },
       {
         name: "title",
         type: "string",
         required: true,
         description:
-          "Human title (shown in the workspace index and artifact_list; nothing injects it into the page)",
+          "Human title (shown in the project index and artifact_list; nothing injects it into the page)",
       },
       {
         name: "format",
@@ -226,7 +226,7 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
       const autoOpen =
         getSettings()?.artifactAutoOpen ?? DEFAULT_SETTINGS.artifactAutoOpen;
       const wire = await artifactPublish({
-        workspaceId: caller.workspaceId,
+        projectId: caller.projectId,
         team: caller.teamId,
         pane: caller.paneId,
         cwd: caller.cwd,
@@ -244,8 +244,8 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
       if (wire.isNew && deps.announce) {
         deps.announce({
           kind: "published",
-          workspaceId: caller.workspaceId,
-          workspaceInstance: caller.workspaceInstance,
+          projectId: caller.projectId,
+          projectInstance: caller.projectInstance,
           slug: wire.slug,
           paneLabel: caller.label,
         });
@@ -269,19 +269,19 @@ function listCommand(deps: ArtifactCommandDeps): CommandSpec {
   return {
     id: "artifact.list",
     title:
-      "List this workspace's artifacts (id, title, format, versions, last author) — the review surface every team in the workspace shares",
+      "List this project's artifacts (id, title, format, versions, last author) — the review surface every team in the project shares",
     args: [],
     run: async (_args, source) => {
       const caller = callerContext(source, deps);
       const artifacts = await artifactList({
-        workspaceId: caller.workspaceId,
+        projectId: caller.projectId,
       });
       return {
         artifacts,
         note:
           artifacts.length > 0
             ? "read one with artifact_read — id + version"
-            : "nothing published in this workspace yet",
+            : "nothing published in this project yet",
       };
     },
   };
@@ -317,7 +317,7 @@ function readCommand(deps: ArtifactCommandDeps): CommandSpec {
         throw new CommandRefusal(artifactFailure.invalidVersion);
       }
       return await artifactRead({
-        workspaceId: caller.workspaceId,
+        projectId: caller.projectId,
         slug: id,
         version,
       }).catch((error: unknown) => {
@@ -342,14 +342,14 @@ function deleteCommand(deps: ArtifactCommandDeps): CommandSpec {
       // No expected generation: an agent's delete is an instruction about
       // a NAME, not an answer about a row it was shown.
       const outcome = await deleteArtifact(
-        { workspaceId: caller.workspaceId, team: caller.teamId, pane: caller.paneId, slug: id },
+        { projectId: caller.projectId, team: caller.teamId, pane: caller.paneId, slug: id },
         { changed: deps.changed },
       );
       if (outcome.deleted && deps.announce) {
         deps.announce({
           kind: "deleted",
-          workspaceId: caller.workspaceId,
-          workspaceInstance: caller.workspaceInstance,
+          projectId: caller.projectId,
+          projectInstance: caller.projectInstance,
           slug: id,
           paneLabel: caller.label,
         });

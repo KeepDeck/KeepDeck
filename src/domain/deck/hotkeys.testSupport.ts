@@ -1,13 +1,13 @@
 import type { AgentInfo } from "../agents";
-import { createWorkspaceInstance } from "../workspaceInstance";
+import { createProjectInstance } from "../projectInstance";
 import type { Pane } from "./panes";
 import { team } from "./reducer.testSupport";
 import type { Team } from "./teams";
-import type { Workspace } from "./workspaces";
+import type { Project } from "./projects";
 
 /**
  * The deck the hotkeys' targets are asked about: the agents a pane's title
- * is told by, a workspace of panes on its teams, and ws-1's view with its
+ * is told by, a project of panes on its teams, and ws-1's view with its
  * team open.
  */
 
@@ -27,15 +27,15 @@ export const agents: AgentInfo[] = [
  * the seat to team-1 here, once, rather than at every call site. */
 export type PaneSeed = Omit<Pane, "agentType" | "team"> & Partial<Pick<Pane, "agentType" | "team">>;
 
-/** A workspace with one team, `team-1`, and every pane on it — a hotkey
+/** A project with one team, `team-1`, and every pane on it — a hotkey
  * only ever targets a pane inside the open team, so that is where the
  * cases live. A pane's role is its own id: unique, which is all that is
  * asked of it here. */
-export const ws = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1")]): Workspace => ({
+export const project = (id: string, panes: PaneSeed[], teams: Team[] = [team("team-1")]): Project => ({
   id,
-  instance: createWorkspaceInstance(),
+  instance: createProjectInstance(),
   name: id,
-  cwd: "/tmp",
+  folders: [{ id: "root", path: "/tmp" }],
   worktreeBaseDir: null,
   teams,
   panes: panes.map((pane) => ({ agentType: "claude" as const, ...pane, team: pane.team ?? { teamId: "team-1", role: pane.id, roleId: null } })),

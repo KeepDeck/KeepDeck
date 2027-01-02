@@ -45,8 +45,10 @@ export interface Host {
   home: string;
   /** The process id of the app's current launch. */
   pid(): number;
-  /** A folder for the test's workspaces and repositories. */
+  /** A folder for the test's projects and repositories. */
   work: string;
+  /** An independent folder for a second project. */
+  otherWork: string;
   /** A folder for the worktrees the test's teams are given. */
   trees: string;
   tape: TapeLine[];
@@ -283,6 +285,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
   if (typeof Reflect.get(globalThis, "window") === "undefined") Reflect.set(globalThis, "window", globalThis);
   const home = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-home-")));
   const work = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-work-")));
+  const otherWork = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-work-")));
   const trees = realpathSync(mkdtempSync(join(tmpdir(), "kd-host-trees-")));
   const started = performance.now();
   const tape: TapeLine[] = [];
@@ -460,6 +463,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
     home,
     pid: () => current.child.pid ?? -1,
     work,
+    otherWork,
     trees,
     tape,
     launchedAt: () => launchedAt,
@@ -506,7 +510,7 @@ export async function startHost({ stopGraceMs }: HostOptions = {}): Promise<Host
     async stop() {
       const ended = await end("quit");
       clearMocks();
-      const unremoved = [home, work, trees].flatMap((folder) => {
+      const unremoved = [home, work, otherWork, trees].flatMap((folder) => {
         try {
           rmSync(folder, { recursive: true, force: true });
           return [];

@@ -5,7 +5,7 @@ export interface ReviewInbox {
   pane: string;
   session: number;
   assignmentUuid: string;
-  workspace: string;
+  project: string;
   instance: string;
   team: string;
   items: ReviewNotice[];

@@ -20,7 +20,7 @@ import { hasUsableSkillDescription } from "@keepdeck/plugin-api";
  * staging materializes them for agents behind the feature gate). */
 export type SkillScope =
   | { kind: "global" }
-  | { kind: "workspace"; wsId: string }
+  | { kind: "project"; projectId: string }
   | { kind: "bundled" };
 
 /** The scopes a skill can be AUTHORED into — every scope but the bundled
@@ -29,27 +29,27 @@ export type SkillLibraryScope = Exclude<SkillScope, { kind: "bundled" }>;
 
 /** Whether two scopes name the SAME library. Here rather than at a call site
  * because every surface that groups, filters or looks a skill up asks it, and
- * two copies of the workspace-id comparison would drift. */
+ * two copies of the project-id comparison would drift. */
 export function sameSkillScope(a: SkillScope, b: SkillScope): boolean {
   if (a.kind === "bundled") return b.kind === "bundled";
   if (a.kind === "global") return b.kind === "global";
-  return b.kind === "workspace" && a.wsId === b.wsId;
+  return b.kind === "project" && a.projectId === b.projectId;
 }
 
 /** The scope a stored skill lives in. Takes the stored row's shape structurally
- * — the domain must not reach for the IPC type that mirrors it. A workspace row
+ * — the domain must not reach for the IPC type that mirrors it. A project row
  * with no id is malformed rather than global: it keeps an empty id, which
- * matches no REAL workspace and so stays out of every live library. (Two such
+ * matches no REAL project and so stays out of every live library. (Two such
  * rows do match each other — the id is compared, not vetted — so a caller must
  * not manufacture an empty id and expect it to match nothing.) */
 export function skillScopeOf(stored: {
-  scope: "global" | "workspace" | "bundled";
-  wsId: string | null;
+  scope: "global" | "project" | "bundled";
+  projectId: string | null;
 }): SkillScope {
   if (stored.scope === "bundled") return { kind: "bundled" };
   return stored.scope === "global"
     ? { kind: "global" }
-    : { kind: "workspace", wsId: stored.wsId ?? "" };
+    : { kind: "project", projectId: stored.projectId ?? "" };
 }
 
 /** Which skill a caller means: a library, and a name within it. */
@@ -77,7 +77,7 @@ export const skillScopeKey = (scope: SkillScope): string =>
     ? "global"
     : scope.kind === "bundled"
       ? "bundled"
-      : `ws:${scope.wsId}`;
+      : `project:${scope.projectId}`;
 
 /** The naming rule in words, for whoever has to explain a refusal. Here beside
  * the regex because three surfaces were each describing it from memory and all

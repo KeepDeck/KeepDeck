@@ -41,6 +41,7 @@
 //
 // Cues, one per line typed into its terminal:
 //   exit <code>    end with that code
+//   pwd            print the process's working directory
 //   say <text>     print the text
 //   title <text>   name its terminal the text (OSC 2)
 //   fill <n> <c>   print the character c, n times over, as one line
@@ -273,6 +274,7 @@ cues.on("line", (line) => {
   const [cue = "", ...words] = line.trim().split(/\s+/);
   const rest = words.join(" ");
   if (cue === "exit") process.exit(Number(words[0] ?? 0));
+  if (cue === "pwd") print(`stub: cwd ${process.cwd()}`);
   if (cue === "say") print(rest);
   if (cue === "title") process.stdout.write(`\u001b]2;${rest}\u0007`);
   if (cue === "fill") print(String(words[1] ?? "x").repeat(Number(words[0] ?? 0)));

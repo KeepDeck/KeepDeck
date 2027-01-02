@@ -2,12 +2,13 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
-import type { PluginSessions, ViewInstance, WorkspaceSnapshot } from "@keepdeck/plugin-api";
+import type { PluginSessions, ProjectPlace, ViewInstance, ProjectSnapshot } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
+import { pickerNamed } from "@keepdeck/ui-kit/dropdown.test-support";
 import { createFakeHost, fakeManifest } from "../../../packages/plugin-guest/src/fakeHost";
 import plugin from "./index";
 
-const workspace: WorkspaceSnapshot = {
+const defaultProject: ProjectSnapshot = {
   id: "ws", instance: "one", name: "Example", cwd: "/repo", teams: [],
   panes: [
     { id: "p", name: "Agent", agentType: "test", cwd: "/branch", branch: "feature" },
@@ -15,6 +16,8 @@ const workspace: WorkspaceSnapshot = {
     { id: "r", name: "Main", agentType: "test", cwd: "/repo" },
   ],
 };
+
+const PLACES: ProjectPlace[] = [{ id: "branch#1", cwd: "/branch", branch: "feature" }, { id: "repo#1", cwd: "/repo" }];
 
 const button = (text: string) => present(
   Array.from(document.querySelectorAll("button")).find((item) =>
@@ -42,14 +45,14 @@ function mount() {
   const views = new Map<string, ViewInstance>();
   let current: ViewInstance | undefined;
   const hide = () => current?.update({ place: "hidden" });
-  const render = (ws = workspace, pane: string | null = "p", interactive = true) => act(() => {
-    const facts = { place: "panel" as const, workspace: ws, selectedPaneId: pane, interactive };
-    const previous = views.get(ws.instance);
+  const render = (project = defaultProject, pane: string | null = "p", interactive = true, places = PLACES) => act(() => {
+    const facts = { place: "panel" as const, project, selectedPaneId: pane, interactive, places };
+    const previous = views.get(project.instance);
     if (previous !== current) hide();
     const view = previous ?? tab.create(facts);
     if (previous) view.update(facts);
     current = view;
-    views.set(ws.instance, view);
+    views.set(project.instance, view);
     root.render(<view.Component />);
   });
   cleanup = () => act(() => {
@@ -72,7 +75,7 @@ it("starts on demand, pins each starting folder and keeps the selected terminal 
   expect(spawn).not.toHaveBeenCalled();
   await click("New Terminal");
   expect(view()?.dataset).toMatchObject({ cwd: "/branch", terminal: "1", input: "true", focus: "true" });
-  render(workspace, "r");
+  render(defaultProject, "r");
   expect(view()?.dataset.cwd).toBe("/branch");
   await click("New Terminal");
   expect(view()?.dataset.cwd).toBe("/repo");
@@ -81,7 +84,7 @@ it("starts on demand, pins each starting folder and keeps the selected terminal 
   expect(document.querySelector<HTMLElement>(".shells__controls")?.hidden).toBe(true);
   await click("Show list");
   await click("Close terminal");
-  render({ ...workspace, instance: "two" });
+  render({ ...defaultProject, instance: "two" });
   expect(view()).toBeNull();
   await click("New Terminal");
   expect(document.querySelector(".shells__confirm")).toBeNull();
@@ -102,7 +105,7 @@ it("retains the shell and layout without restoring focus on reveal or modal dism
   expect(document.querySelector<HTMLElement>(".shells__controls")?.hidden).toBe(true);
   const restored = view();
   await click("Close terminal");
-  render(workspace, "p", false);
+  render(defaultProject, "p", false);
   expect(view()?.dataset.input).toBe("false");
   render();
   expect(view()).toBe(restored);
@@ -158,14 +161,36 @@ it("confirms inline, preserves the view on Escape and closes an exited shell imm
   expect(closed).toEqual(["1", "2"]);
 });
 
-it("retires the right lifetime on workspace close and releases the rest on disable", async () => {
+it("retires the right lifetime on project close and releases the rest on disable", async () => {
   const { host, closed, render } = mount();
   await click("New Terminal");
-  render({ ...workspace, instance: "two" });
+  render({ ...defaultProject, instance: "two" });
   await click("New Terminal");
-  act(() => host.fire.workspaceClosed({ workspace }));
+  act(() => host.fire.projectClosed({ project: defaultProject }));
   expect(closed).toEqual(["1"]);
   expect(view()?.dataset.terminal).toBe("2");
   act(() => { void plugin.deactivate?.(); });
   expect(closed).toEqual(["1", "2"]);
+});
+
+it("starts only in a folder the person chose, and forgets the choice once it is detached", async () => {
+  const { spawn, render, hide } = mount();
+  const several = { ...defaultProject, instance: "several", cwd: undefined, panes: [] };
+  const a = { id: "A#1", cwd: "/A" }, b = { id: "B#1", cwd: "/B" };
+  const show = (...places: ProjectPlace[]) => render(several, null, true, places);
+  const start = () => button("New Terminal") as HTMLButtonElement;
+  show(a, b);
+  expect(start().disabled).toBe(true);
+  act(() => present(pickerNamed("Start in"), "the picker").click());
+  await act(async () => present(Array.from(document.querySelectorAll<HTMLElement>('[role="option"]'))
+    .find((option) => option.textContent === "B"), "B").click());
+  act(hide);
+  show(b, a);
+  await click("New Terminal");
+  expect(spawn.mock.calls.map(([options]) => options)).toMatchObject([{ cwd: "/B", place: "B#1" }]);
+  // Detached and attached again while the tab was hidden.
+  act(hide);
+  show(a, { ...b, id: "B#2" });
+  expect(start().disabled).toBe(true);
+  expect(spawn).toHaveBeenCalledOnce();
 });

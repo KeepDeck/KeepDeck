@@ -1,8 +1,8 @@
-import type { WorkspaceRef as PluginWorkspaceRef } from "@keepdeck/plugin-api";
+import type { ProjectRef as PluginProjectRef } from "@keepdeck/plugin-api";
 import {
-  findWorkspace,
+  findProject,
   paneDisplayTitle,
-  type Workspace,
+  type Project,
 } from "../domain/deck";
 import type { AgentInfo } from "../domain/agents";
 import type { NotificationSource } from "../domain/notifications";
@@ -14,7 +14,7 @@ import { activityBadge } from "../presentation/activityBadge";
 import { startFailureText } from "../presentation/lifecycleWords";
 import { unconnectedLaunchView } from "../presentation/unconnectedLaunchView";
 import type { SpawnPlan } from "./spawnSpecs";
-import { workspaceInstanceOf } from "../domain/workspaceInstance";
+import { projectInstanceOf } from "../domain/projectInstance";
 import { DEFAULT_SETTINGS } from "../domain/settings";
 import type { AgentStatusTracker } from "./agentStatusTracker";
 import { notify } from "./notificationCenter";
@@ -24,49 +24,49 @@ import { getUpdateState, subscribeUpdates } from "./updateManager";
 /**
  * The built-in notification producers — thin adapters that turn moments the
  * app already observes into [`notify`] calls. Pane-scoped ones are invoked
- * from the composition root (it holds the deck state that names workspaces
+ * from the composition root (it holds the deck state that names projects
  * and panes); the update producer subscribes to `updateManager` at boot.
  */
 
 function paneContext(
-  workspaces: Workspace[],
-  wsId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   agents: AgentInfo[],
 ): {
   title: string;
-  wsName: string;
-  workspace: { id: string; instance: Workspace["instance"] };
+  projectName: string;
+  project: { id: string; instance: Project["instance"] };
   /** The pane's agent in the catalog — absent while it loads, or when its
    * plugin is gone. */
   agent: AgentInfo | undefined;
 } | null {
-  const ws = findWorkspace(workspaces, wsId);
-  const index = ws?.panes.findIndex((p) => p.id === paneId) ?? -1;
-  if (!ws || index === -1) return null;
-  const pane = ws.panes[index];
+  const project = findProject(projects, projectId);
+  const index = project?.panes.findIndex((p) => p.id === paneId) ?? -1;
+  if (!project || index === -1) return null;
+  const pane = project.panes[index];
   return {
     title: paneDisplayTitle(pane, index, agents),
-    wsName: ws.name,
-    workspace: { id: ws.id, instance: ws.instance },
+    projectName: project.name,
+    project: { id: project.id, instance: project.instance },
     agent: agents.find((agent) => agent.id === pane.agentType),
   };
 }
 
-/** Preserve the exact workspace lifetime supplied by a plugin notification so
+/** Preserve the exact project lifetime supplied by a plugin notification so
  * delayed delivery can never attach to a replacement that reused its id. */
 export function pluginNotificationSource(
   pluginId: string,
-  workspace?: PluginWorkspaceRef,
+  project?: PluginProjectRef,
   viewId?: string,
 ): Extract<NotificationSource, { type: "plugin" }> {
   return {
     type: "plugin",
     pluginId,
-    ...(workspace !== undefined && {
-      workspace: {
-        id: workspace.id,
-        instance: workspaceInstanceOf(workspace.instance),
+    ...(project !== undefined && {
+      project: {
+        id: project.id,
+        instance: projectInstanceOf(project.instance),
       },
     }),
     ...(viewId !== undefined && { viewId }),
@@ -76,41 +76,41 @@ export function pluginNotificationSource(
 /** An agent's process died abnormally (non-zero code, or killed). Clean exits
  * never come here — they're the user's own doing, on screen. */
 export function notifyAgentCrashed(
-  workspaces: Workspace[],
-  wsId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   code: number | null,
   agents: AgentInfo[],
 ): void {
-  const ctx = paneContext(workspaces, wsId, paneId, agents);
+  const ctx = paneContext(projects, projectId, paneId, agents);
   if (!ctx) return; // the pane closed before the exit event landed
   notify({
     title: `${ctx.title} crashed`,
     body:
       code === null
-        ? `Terminated · ${ctx.wsName}`
-        : `Exit code ${code} · ${ctx.wsName}`,
+        ? `Terminated · ${ctx.projectName}`
+        : `Exit code ${code} · ${ctx.projectName}`,
     severity: "error",
-    source: { type: "pane", workspace: ctx.workspace, paneId },
+    source: { type: "pane", project: ctx.project, paneId },
     tag: `pane:${paneId}:crash`,
   });
 }
 
 /** The spawn itself failed — there never was a process. */
 export function notifyAgentSpawnFailed(
-  workspaces: Workspace[],
-  wsId: string,
+  projects: Project[],
+  projectId: string,
   paneId: string,
   message: string,
   agents: AgentInfo[],
 ): void {
-  const ctx = paneContext(workspaces, wsId, paneId, agents);
+  const ctx = paneContext(projects, projectId, paneId, agents);
   if (!ctx) return;
   notify({
     title: `${ctx.title} failed to start`,
-    body: `${startFailureText(message)} · ${ctx.wsName}`,
+    body: `${startFailureText(message)} · ${ctx.projectName}`,
     severity: "error",
-    source: { type: "pane", workspace: ctx.workspace, paneId },
+    source: { type: "pane", project: ctx.project, paneId },
     tag: `pane:${paneId}:spawn`,
   });
 }
@@ -132,24 +132,24 @@ export interface PanePlansPort {
  */
 export function initUnconnectedLaunchNotifications(
   plans: PanePlansPort,
-  read: () => { workspaces: Workspace[]; agents: AgentInfo[] },
+  read: () => { projects: Project[]; agents: AgentInfo[] },
 ): () => void {
   const announced = new WeakSet<object>();
   const sweep = () => {
-    const { workspaces, agents } = read();
-    for (const ws of workspaces) {
-      for (const pane of ws.panes) {
+    const { projects, agents } = read();
+    for (const project of projects) {
+      for (const pane of project.panes) {
         const plan = plans.peek(pane.id);
         if (!plan?.unconnected || announced.has(plan)) continue;
         announced.add(plan);
-        const ctx = paneContext(workspaces, ws.id, pane.id, agents);
+        const ctx = paneContext(projects, project.id, pane.id, agents);
         if (!ctx) continue;
         const view = unconnectedLaunchView(plan.unconnected);
         notify({
           title: `${ctx.title} — ${view.sentence}`,
-          body: `${view.reason} · ${ctx.wsName}`,
+          body: `${view.reason} · ${ctx.projectName}`,
           severity: "error",
-          source: { type: "pane", workspace: ctx.workspace, paneId: pane.id },
+          source: { type: "pane", project: ctx.project, paneId: pane.id },
           tag: `pane:${pane.id}:unconnected`,
         });
       }
@@ -160,21 +160,21 @@ export function initUnconnectedLaunchNotifications(
 }
 
 /** [`paneContext`] when only the pane id is known (the status tracker keys
- * by pane alone) — the deck is scanned for the owning workspace. */
+ * by pane alone) — the deck is scanned for the owning project. */
 function paneContextById(
-  workspaces: Workspace[],
+  projects: Project[],
   paneId: string,
   agents: AgentInfo[],
 ) {
-  for (const ws of workspaces) {
-    if (ws.panes.some((p) => p.id === paneId)) {
-      return paneContext(workspaces, ws.id, paneId, agents);
+  for (const project of projects) {
+    if (project.panes.some((p) => p.id === paneId)) {
+      return paneContext(projects, project.id, paneId, agents);
     }
   }
   return null;
 }
 
-type ReadActivityContext = () => { workspaces: Workspace[]; agents: AgentInfo[] };
+type ReadActivityContext = () => { projects: Project[]; agents: AgentInfo[] };
 
 /**
  * Watch the activity tracker and announce the transitions worth leaving the
@@ -221,20 +221,20 @@ function announceActivity(
 ): void {
   const verdict = activityTransition(before, activity);
   if (verdict === "none") return;
-  const { workspaces, agents } = read();
-  const c = paneContextById(workspaces, paneId, agents);
+  const { projects, agents } = read();
+  const c = paneContextById(projects, paneId, agents);
   if (!c) return;
   const badge = activityBadge(activity, c.agent?.failureLabels);
   const source = {
     type: "pane",
-    workspace: c.workspace,
+    project: c.project,
     paneId,
   } as const;
   switch (activity.state) {
     case "waiting":
       notify({
         title: `${c.title} — ${badge.sentence}`,
-        body: c.wsName,
+        body: c.projectName,
         severity: "warning",
         source,
       });
@@ -244,7 +244,7 @@ function announceActivity(
       // must keep its casing ("failed: QuotaCliff", never "quotacliff").
       notify({
         title: `${c.title} — ${badge.sentence}`,
-        body: activity.detail ? `${activity.detail} · ${c.wsName}` : c.wsName,
+        body: activity.detail ? `${activity.detail} · ${c.projectName}` : c.projectName,
         severity: "error",
         source,
       });
@@ -254,7 +254,7 @@ function announceActivity(
     case "done":
       notify({
         title: `${c.title} finished`,
-        body: c.wsName,
+        body: c.projectName,
         source,
       });
   }

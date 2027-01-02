@@ -122,9 +122,9 @@ describe("askBackgroundCarriers — the seam's one entry, single-entry cases", (
   });
 });
 
-describe("askBackgroundCarriers (the batch a workspace close asks with)", () => {
+describe("askBackgroundCarriers (the batch a project close asks with)", () => {
   it("ONE registry query per distinct agent, answers aligned to entries", async () => {
-    // N panes of one CLI must cost one spawn, not N — a workspace close
+    // N panes of one CLI must cost one spawn, not N — a project close
     // would otherwise fan out a CLI army per pane.
     const list = vi.fn(async () => [
       { sessionId: "s-1", kind: "background" },

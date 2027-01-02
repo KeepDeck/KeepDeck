@@ -32,7 +32,7 @@ describe("statsHeaderView", () => {
     const view = statsHeaderView("overview", 7, "spend", TODAY, true);
     expect([view.measure.idle, view.period.idle]).toEqual([true, true]);
     expect(view.tabs.filter((tab) => tab.active).map((tab) => tab.id)).toEqual(["overview"]);
-    expect(statsRange("overview", overviewReply(), TODAY, true)).toBe("All time · all workspaces");
+    expect(statsRange("overview", overviewReply(), TODAY, true)).toBe("All time · all projects");
   });
 
   it("names every tab and marks the selected one", () => {
@@ -77,8 +77,8 @@ describe("what the numbers cover, in the header", () => {
 
   it("is a tab's own note where no answer fills it", () => {
     expect(statsRange("limits", null, TODAY)).toBe("Account-wide · each window runs on its provider's clock");
-    expect(statsRange("achievements", overviewReply(), TODAY)).toBe("All time · all workspaces");
-    expect(statsRange("weekly", weeklyReply(), TODAY)).toBe("Calendar weeks, local time · all workspaces");
+    expect(statsRange("achievements", overviewReply(), TODAY)).toBe("All time · all projects");
+    expect(statsRange("weekly", weeklyReply(), TODAY)).toBe("Calendar weeks, local time · all projects");
   });
 });
 

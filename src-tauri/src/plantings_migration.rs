@@ -414,7 +414,7 @@ mod tests {
         retire(&s.home);
 
         assert!(!s.home.join("skills").join(CONFIG_HOMES).exists());
-        assert!(!s.home.join("plugin-workspaces").exists());
+        assert!(!s.home.join("plugin-projects").exists());
     }
 
     #[test]

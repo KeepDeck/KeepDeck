@@ -1,16 +1,20 @@
 import {
   foldJournal,
   lastRan,
+  sameSession,
   snapshotJournal,
   type JournalRecords,
+  type JournalSlice,
 } from "../domain/journal";
 import {
   decodeJournalLines,
   encodeJournalEvent,
   shouldCompactJournal,
 } from "../domain/journal/persist";
-import { appendJournal, compactJournal, loadJournal } from "../ipc/journal";
+import { appendJournal, compactJournal, loadJournal, pruneJournal } from "../ipc/journal";
 import { log } from "../ipc/log";
+import { bindSession, findProject, paneResumeSessionId, type Project } from "../domain/deck";
+import type { MissingBinding } from "../ipc/generated/lifecycle/MissingBinding";
 import { createDeckActions } from "./deckActions";
 import type { DeckPersistence } from "./deckPersistence";
 import type { DeckStore } from "./deckStore";
@@ -19,7 +23,11 @@ import { errorMessage, type ModelChoice } from "@keepdeck/plugin-api";
 
 interface LoadedJournal {
   records: JournalRecords;
-  compact: boolean;
+  compaction?: { source: string[]; projects: Set<string> };
+  closeMarkers: Set<string>;
+  complete: boolean;
+  lines: number | null;
+  incomplete?: StoredJournal["incomplete"];
 }
 
 /** What the journal's file held when the app started. */
@@ -27,6 +35,37 @@ export interface StoredJournal {
   records: JournalRecords;
   /** It has lines of a newer build, which this one cannot read. */
   foreign: boolean;
+  /** Present if any line could not be decoded or uniquely addressed. */
+  incomplete?: {
+    garbage: number;
+    foreign: number;
+    ambiguous: { projectId: string; sessionId: string }[];
+  };
+}
+
+function readLines(lines: string[]) {
+  const { events, cleanupLines, garbage, foreign } = decodeJournalLines(lines);
+  const { records, ambiguous } = foldJournal(events);
+  const incomplete = garbage || foreign || ambiguous.length ? { garbage, foreign, ambiguous } : undefined;
+  return { records, cleanupLines, incomplete, foreign: foreign > 0 };
+}
+
+function sameLines(first: string[], second: string[]): boolean {
+  return first.length === second.length && first.every((line, index) => line === second[index]);
+}
+
+/** Folder checks rely on these durable bindings, including the absence of
+ * any additional binding. The file may also hold rows of absent projects. */
+function sameBindings(projects: readonly Project[], first: JournalRecords, second: JournalRecords): boolean {
+  return projects.every(({ id }) => {
+    const expected = first[id] ?? [];
+    const actual = second[id] ?? [];
+    return expected.length === actual.length && expected.every((binding, index) => {
+      const other = actual[index];
+      return sameSession(binding, other) && binding.cwd === other.cwd && binding.boundAt === other.boundAt &&
+        binding.teamId === other.teamId && binding.branch === other.branch;
+    });
+  });
 }
 
 /** What a conversation last ran on, or undefined when nobody knows. */
@@ -35,6 +74,9 @@ export type LastModel = (agent: AgentType, sessionId: string) => Promise<ModelCh
 export interface JournalPersistence {
   /** The file as it was read; null when it could not be. */
   read: Promise<StoredJournal | null>;
+  /** The live index, including unflushed changes. The line count is a
+   * receipt for the index only once the entire outbox has landed. */
+  current(): Pick<StoredJournal, "records" | "incomplete"> & { journalLines: number | null };
   /** The model and the effort a conversation last ran on. It waits for the
    * file; one that cannot be read tells nothing. */
   lastModel: LastModel;
@@ -45,14 +87,18 @@ export interface JournalPersistence {
 export function createJournalPersistence(
   deck: DeckStore,
   persistence: DeckPersistence,
+  missingBindings?: () => readonly MissingBinding[] | undefined,
 ): JournalPersistence {
   const actions = createDeckActions(deck);
   let loaded: LoadedJournal | null = null;
   let hydrateStarted = false;
   let hydrated = false;
-  let appending = false;
+  let writing = false;
   let disposed = false;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let pruneRetry: ReturnType<typeof setTimeout> | null = null;
+  let recountAfterAppend = false;
+  const pendingCloses = new Set<string>();
 
   function clearRetry(): void {
     if (retryTimer === null) return;
@@ -63,21 +109,54 @@ export function createJournalPersistence(
   function drain(): void {
     if (disposed) return;
     void hydrateIfReady();
-    const { frozen } = persistence.getSnapshot();
-    const tail = deck.getSnapshot().journal.tail;
-    if (!hydrated || frozen !== null || appending || tail.length === 0) return;
-    appending = true;
+    const { frozen, savedProjects } = persistence.getSnapshot();
+    const { journal: { records, tail }, projects } = deck.getSnapshot();
+    if (!hydrated || frozen !== null || writing) return;
+    if (tail.length === 0) {
+      if (pendingCloses.size === 0 || !savedProjects || pruneRetry !== null) return;
+      const live = deck.lifecycleRoots();
+      const closed: string[] = [];
+      for (const id of pendingCloses) {
+        if (!savedProjects.has(id) && !live.has(id)) closed.push(id);
+      }
+      if (closed.length > 0) void prune(closed, projects, records);
+      return;
+    }
+    writing = true;
     const count = tail.length;
     void appendJournal(tail.map(encodeJournalEvent)).then(
-      () => {
+      async () => {
         if (disposed) return;
-        appending = false;
+        if (loaded && loaded.lines !== null) loaded.lines += count;
+        // A failed append can reach disk before its error, or can tear a
+        // line. Read back the successful retry before issuing another count.
+        if (recountAfterAppend && loaded) {
+          try {
+            const physical = await loadJournal();
+            if (disposed) return;
+            const recovered = readLines(physical);
+            loaded.lines = sameBindings(projects, records, recovered.records) ? physical.length : null;
+            loaded.incomplete = recovered.incomplete;
+            recountAfterAppend = false;
+          } catch (error) {
+            log.warn("web:journal", `journal recount failed: ${errorMessage(error)}`);
+          }
+        }
+        if (disposed) return;
+        writing = false;
+        for (const event of tail) {
+          if (event.e === "projectClosing") pendingCloses.add(event.projectId);
+        }
         actions.journalFlushed(count);
         drain();
       },
       (error) => {
         if (disposed) return;
-        appending = false;
+        writing = false;
+        if (loaded && loaded.lines !== null) {
+          loaded.lines = null;
+          recountAfterAppend = true;
+        }
         log.warn(
           "web:journal",
           `journal append failed: ${errorMessage(error)}`,
@@ -91,31 +170,106 @@ export function createJournalPersistence(
     );
   }
 
+  async function prune(closed: string[], projects: readonly Project[], records: JournalRecords): Promise<void> {
+    writing = true;
+    try {
+      const expected = await loadJournal();
+      const { frozen, savedProjects } = persistence.getSnapshot();
+      if (disposed || frozen !== null || !savedProjects) return;
+      const { records: stored, cleanupLines, incomplete } = readLines(expected);
+      const live = deck.lifecycleRoots();
+      const eligible = new Set<string>();
+      for (const id of closed) {
+        if (!savedProjects.has(id) && !live.has(id)) eligible.add(id);
+      }
+      for (const { projectId } of incomplete?.ambiguous ?? []) eligible.delete(projectId);
+      const verified = sameBindings(projects, records, stored);
+      const count = await pruneJournal(expected, cleanupLines, [...eligible]);
+      if (loaded && !disposed) {
+        loaded.lines = verified ? count : null;
+        loaded.incomplete = incomplete;
+        recountAfterAppend = false;
+      }
+      for (const id of closed) pendingCloses.delete(id);
+    } catch (error) {
+      if (disposed) return;
+      if (loaded) loaded.lines = null;
+      log.warn("web:journal", `journal cleanup failed: ${errorMessage(error)}`);
+      pruneRetry = globalThis.setTimeout(() => {
+        pruneRetry = null;
+        drain();
+      }, 2000);
+    } finally {
+      writing = false;
+      drain();
+    }
+  }
+
   async function hydrateIfReady(): Promise<void> {
     const state = persistence.getSnapshot();
     if (
       hydrateStarted ||
       state.restoring ||
+      state.waitingForHost ||
       state.frozen !== null ||
       loaded === null
     ) {
       return;
     }
     hydrateStarted = true;
-    if (loaded.compact) {
+    const { compaction, closeMarkers } = loaded;
+    const savedProjects = state.load === "loaded" ? state.savedProjects : undefined;
+    if (savedProjects) {
+      const live = deck.lifecycleRoots();
+      for (const id of closeMarkers) {
+        if (!savedProjects.has(id) && !live.has(id)) pendingCloses.add(id);
+      }
+    }
+    // The host's cold read may predate this page or a reporter's binding.
+    // Recheck the exact key against both indexes before replaying a gap.
+    let restored: JournalSlice = { records: loaded.records, tail: [] };
+    const { projects, journal } = deck.getSnapshot();
+    const gaps = loaded.complete ? missingBindings?.() : undefined;
+    for (const { project: projectId, pane: id, conversation } of gaps ?? []) {
+      const project = findProject(projects, projectId);
+      const pane = project?.panes.find(p => p.id === id);
+      if (!project || pane?.start?.kind !== "fixed" || !pane.session || pane.agentType !== conversation.agent ||
+          paneResumeSessionId(pane) !== conversation.session) continue;
+      const key = { agent: conversation.agent, sessionId: conversation.session };
+      if (restored.records[projectId]?.some(r => sameSession(r, key)) ||
+          journal.records[projectId]?.some(r => sameSession(r, key))) continue;
+      restored = bindSession(restored, project, pane, pane.session);
+    }
+    // Install the outbox before yielding to compaction. Even a close during
+    // that write must wait for the missing bound to reach disk.
+    actions.hydrateJournal(restored, loaded.complete);
+    // Size-based snapshots must leave unconfirmed projects and uninterpreted
+    // fields alone. The targeted rewrite copies survivors byte-for-byte.
+    if (compaction && savedProjects && [...compaction.projects].every((id) => savedProjects.has(id))) {
+      const { source } = compaction;
+      const lines = snapshotJournal(loaded.records).map(encodeJournalEvent);
       try {
-        await compactJournal(
-          snapshotJournal(loaded.records).map(encodeJournalEvent),
-        );
+        await compactJournal(lines, source);
+        loaded.lines = lines.length;
       } catch (error) {
+        loaded.lines = null;
         log.warn(
           "web:journal",
           `journal compact failed: ${errorMessage(error)}`,
         );
+        // A failed atomic write leaves the old file in place. A lost reply
+        // can also mean the new snapshot landed. Verify before either count.
+        try {
+          const physical = await loadJournal();
+          if (sameLines(physical, source) || sameLines(physical, lines)) loaded.lines = physical.length;
+        } catch (readError) {
+          log.warn("web:journal", `journal recount failed: ${errorMessage(readError)}`);
+        }
       }
     }
     if (disposed) return;
-    actions.hydrateJournal(loaded.records);
+    loaded.compaction = undefined;
+    loaded.closeMarkers.clear();
     hydrated = true;
     drain();
   }
@@ -126,24 +280,32 @@ export function createJournalPersistence(
   const read = loadJournal()
     .then((lines) => {
       if (disposed) return null;
-      const { events, garbage, foreign } = decodeJournalLines(lines);
-      if (garbage > 0 || foreign > 0) {
+      const { records, cleanupLines, incomplete, foreign } = readLines(lines);
+      const recordCount = Object.values(records).reduce((count, list) => count + list.length, 0);
+      const closeMarkers = new Set<string>();
+      let projects = shouldCompactJournal(lines.length, recordCount, incomplete !== undefined)
+        ? new Set<string>() : undefined;
+      for (const line of cleanupLines) {
+        if (line.kind === "close") closeMarkers.add(line.project);
+        if (line.kind === "history") projects?.add(line.project);
+        else projects = undefined;
+      }
+      if (incomplete) {
         log.warn(
           "web:journal",
-          `journal.jsonl: ${garbage} garbage / ${foreign} foreign line(s) skipped`,
+          `journal.jsonl: ${incomplete.garbage} garbage / ${incomplete.foreign} foreign / ${incomplete.ambiguous.length} ambiguous line(s) skipped`,
         );
       }
-      const records = foldJournal(events);
-      const recordCount = Object.values(records).reduce(
-        (count, list) => count + list.length,
-        0,
-      );
       loaded = {
         records,
-        compact: shouldCompactJournal(lines.length, recordCount, foreign),
+        ...(projects && { compaction: { source: lines, projects } }),
+        closeMarkers,
+        lines: lines.length,
+        incomplete,
+        complete: incomplete === undefined,
       };
       drain();
-      return { records, foreign: foreign > 0 };
+      return { records, foreign, incomplete };
     })
     .catch((error) => {
       if (disposed) return null;
@@ -151,13 +313,21 @@ export function createJournalPersistence(
         "web:journal",
         `journal load failed: ${errorMessage(error)}`,
       );
-      loaded = { records: {}, compact: false };
+      loaded = { records: {}, closeMarkers: new Set(), complete: false, lines: null };
       drain();
       return null;
     });
 
   return {
     read,
+    current() {
+      const { records, tail } = deck.getSnapshot().journal;
+      return {
+        records,
+        incomplete: loaded?.incomplete,
+        journalLines: hydrated && loaded && !disposed && !writing && tail.length === 0 ? loaded.lines : null,
+      };
+    },
     async lastModel(agent, sessionId) {
       const stored = await read;
       const { records } = deck.getSnapshot().journal;
@@ -168,6 +338,7 @@ export function createJournalPersistence(
       if (disposed) return;
       disposed = true;
       clearRetry();
+      if (pruneRetry !== null) globalThis.clearTimeout(pruneRetry);
       unsubscribeDeck();
       unsubscribePersistence();
     },

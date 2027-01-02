@@ -4,7 +4,7 @@ use keepdeck_file_preview::{
     domain::{PreviewKind, PreviewMode, PreviewRender, IMAGE_LIMIT, TEXT_LIMIT},
     infrastructure::Previews,
 };
-use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveWorkspace, WorkspaceId};
+use keepdeck_lifecycle_api::{LiveDirectory, LiveRoots, LiveProject, ProjectId};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -24,18 +24,23 @@ fn image_render_reads_the_pixels_past_the_text_prefix() {
     input.save_with_format(&path, ImageFormat::Png).unwrap();
     let bytes = path.metadata().unwrap().len();
     assert!(bytes > TEXT_LIMIT && bytes < IMAGE_LIMIT);
-    let workspace = LiveWorkspace {
+    let project = LiveProject {
         instance: "test".into(),
-        directory: LiveDirectory {
+        assigned_at: 1,
+        generation: 1,
+        folders: BTreeMap::from([("root".into(), LiveDirectory {
             cwd: root.to_str().unwrap().into(),
             generation: 1,
             assigned_at: 1,
-        },
+        })]),
         teams: BTreeMap::new(),
+        git_folders: BTreeMap::new(),
+        unproven: Default::default(),
+        starts: BTreeMap::new(),
     };
     let roots = LiveRoots(Arc::new(BTreeMap::from([(
-        WorkspaceId("workspace".into()),
-        Arc::new(workspace),
+        ProjectId("project".into()),
+        Arc::new(project),
     )])));
     let service = Arc::new(Previews::new(|_| false, move || roots.clone()));
     let request = || {

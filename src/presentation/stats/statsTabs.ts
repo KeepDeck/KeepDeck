@@ -13,7 +13,7 @@ export interface StatsTabSpec {
   label: string;
   /** What a period-independent tab says its numbers cover instead. */
   note?: string;
-  /** The tab's numbers narrow to the workspace the reader picked. */
+  /** The tab's numbers narrow to the project the reader picked. */
   scoped?: true;
   /** The tab counts in the measure the reader picked: money, or tokens. */
   measured?: true;
@@ -25,9 +25,9 @@ export interface StatsTabSpec {
 export const TAB_SPECS: Record<StatsTab, StatsTabSpec> = {
   overview: { label: "Overview", scoped: true, measured: true },
   limits: { label: "Limits", note: "Account-wide · each window runs on its provider's clock" },
-  weekly: { label: "Weekly", note: "Calendar weeks, local time · all workspaces", measured: true },
+  weekly: { label: "Weekly", note: "Calendar weeks, local time · all projects", measured: true },
   breakdown: { label: "Breakdown", scoped: true, measured: true, fills: true },
-  achievements: { label: "Achievements", note: "All time · all workspaces" },
+  achievements: { label: "Achievements", note: "All time · all projects" },
 };
 
 /** The usage counted twice, in the place of a tab: all of the ledger's. */

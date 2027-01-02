@@ -379,7 +379,7 @@ describe("the panel's artifacts and labels", () => {
     expect(panel.attachEmpty).toBeNull();
     // Nothing published: said where the task has none, not beside its chips.
     expect(lastOpened("task-5", { registry: published() }).panel.attachEmpty).toBeNull();
-    expect(lastOpened("task-2", { registry: published() }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this workspace yet" });
+    expect(lastOpened("task-2", { registry: published() }).panel.attachEmpty).toEqual({ text: "none", title: "Nothing published in this project yet" });
   });
 
   it("says the version and the age of an attached one", () => {

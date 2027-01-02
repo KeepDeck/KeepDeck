@@ -1,7 +1,7 @@
 /**
  * "Open in" — the Run target directory in an application from the plugin's
  * settings. The list is user-managed (Settings → Run, any app the OS can
- * resolve by name — on macOS the `open -a` argument); each workspace
+ * resolve by name — on macOS the `open -a` argument); each project
  * remembers its own pick out of that list.
  */
 export const OPEN_APPS_KEY = "openApps";
@@ -24,7 +24,7 @@ export function openAppsFrom(values: Record<string, unknown>): string[] {
   return apps;
 }
 
-/** The workspace's effective app: its stored pick while the list still has
+/** The project's effective app: its stored pick while the list still has
  * it, else the list's first entry; `null` when nothing is configured — the
  * "Open in" row hides entirely. */
 export function resolveOpenApp(pick: unknown, apps: string[]): string | null {

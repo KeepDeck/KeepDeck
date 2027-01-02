@@ -30,7 +30,7 @@ mod paths;
 mod plugin_http;
 mod plugin_permissions;
 mod plantings_migration;
-mod plugin_workspaces;
+mod plugin_projects;
 mod cwd_arm;
 mod plugins_fs;
 mod plugins_fs_write;
@@ -40,6 +40,7 @@ mod ports;
 mod project_fs;
 mod file_preview;
 mod project_git;
+mod project_roots;
 #[cfg(target_os = "macos")]
 mod quit_signal;
 mod release_version;
@@ -54,7 +55,7 @@ mod unix_door;
 mod voice;
 mod git_operations;
 mod history;
-mod recent_projects;
+mod recent_folders;
 mod journal;
 mod exec_once;
 mod keyed_locks;
@@ -372,7 +373,7 @@ fn compose<R: tauri::Runtime>(
         .manage(rpc_child::RpcChildPool::default())
         .manage(plugins_fs::PluginSources::default())
         .manage(plugin_permissions::PluginGrants::default())
-        .manage(plugin_workspaces::PluginDirsLock::default())
+        .manage(plugin_projects::PluginDirsLock::default())
         .manage(project_fs::ProjectFsWatchers::default())
         .manage(project_git::ProjectGitWatchers::default())
         .manage(downloads::DownloadRegistry::default())
@@ -385,6 +386,12 @@ fn compose<R: tauri::Runtime>(
         .on_window_event(window_frame::on_window_event)
         .setup(move |app| {
             shell(app)?;
+            // Stored data of the version before, after `shell` has adopted
+            // what a legacy install left and before anything reads it. One
+            // that cannot be moved stops the start: the app never goes on as
+            // if the data were not there.
+            project_roots::run()?;
+            journal::upgrade()?;
             // The window's machine, before anything that needs the window:
             // it builds the window once setup is over.
             window_frame::start(app, screens, page, waits.window_quiet)?;
@@ -419,7 +426,7 @@ fn compose<R: tauri::Runtime>(
             let forgetting = lifecycle::MachineForgetting::new(lifecycle.requester());
             let gate = forgotten::Gate::new(forgetting);
             // The tasks' boards follow the machine's facts of their
-            // workspaces, and write through the same gate.
+            // projects, and write through the same gate.
             let states = lifecycle.requester().machine().state();
             let reviews = app.handle().clone();
             app.manage(discussions::Discussions::open(discussions_db, gate.clone(), states.clone(), sessions.machine.state())
@@ -531,6 +538,7 @@ fn compose<R: tauri::Runtime>(
             git_operations::git_operations_save_resolution,
             git_operations::git_operations_plan_integration,
             git_operations::git_operations_worktrees,
+            git_operations::git_operations_project_worktrees,
             git_operations::git_operations_plan_worktree,
             git_operations::git_operations_submodules,
             git_operations::git_operations_plan_submodule,
@@ -608,6 +616,14 @@ fn compose<R: tauri::Runtime>(
             lifecycle::lifecycle_hook_ended,
             lifecycle::lifecycle_deck_saved,
             lifecycle::lifecycle_preview,
+            lifecycle::lifecycle_resume_offers,
+            lifecycle::lifecycle_folder_usage,
+            lifecycle::lifecycle_preview_folder_change,
+            lifecycle::lifecycle_preview_team_target,
+            lifecycle::lifecycle_mcp_worktrees,
+            lifecycle::lifecycle_preview_mcp_team,
+            lifecycle::lifecycle_check_team_share,
+            lifecycle::lifecycle_begin_detach,
             lifecycle::lifecycle_claims,
             lifecycle::lifecycle_location,
             session_machine::pty_open,
@@ -696,6 +712,7 @@ fn compose<R: tauri::Runtime>(
             journal::journal_load,
             journal::journal_append,
             journal::journal_compact,
+            journal::journal_prune,
             history::index_refs,
             history::index_upsert,
             history::index_merge_store,
@@ -704,7 +721,7 @@ fn compose<R: tauri::Runtime>(
             history::index_search,
             history::index_lookup,
             history::index_mentions,
-            recent_projects::recent_projects,
+            recent_folders::recent_folders,
             plugins_sqlite::plugins_sqlite_query,
             plugins_fs_write::plugins_fs_write_mkdir,
             plugins_fs_write::plugins_fs_write_copy,
@@ -713,7 +730,7 @@ fn compose<R: tauri::Runtime>(
             plugins_fs_write::plugins_fs_write_remove,
             plugins_fs_write::plugins_fs_write_move,
             plugins_fs_write::plugins_fs_write_copy_dir,
-            plugin_workspaces::plugin_workspace_dir,
+            plugin_projects::plugin_project_dir,
             cwd_arm::cwd_arm,
             skills::skills_list,
             skills::skills_save,
@@ -740,6 +757,7 @@ fn compose<R: tauri::Runtime>(
             plugins_fs::plugins_scan,
             plugins_fs::plugin_resource_path,
             plugins_fs::plugin_external_resource_path,
+            file_preview::project_access,
             file_preview::project_preview_open,
             file_preview::project_preview_render,
             file_preview::project_preview_cancel,

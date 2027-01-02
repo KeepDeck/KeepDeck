@@ -13,7 +13,7 @@ export const GESTURE_TEAM: FrameAsk = { team: "team-1", members: ["pane-1", "pan
 
 /** The divider between pane-1 and pane-2 of GESTURE_TEAM, pressed on
  * ws-1's stage. */
-export const PRESS: GestureAsk = { workspaceId: "ws-1", team: "team-1", ask: GESTURE_TEAM, between: { before: "pane-1", after: "pane-2" }, alone: false };
+export const PRESS: GestureAsk = { projectId: "ws-1", team: "team-1", ask: GESTURE_TEAM, between: { before: "pane-1", after: "pane-2" }, alone: false };
 
 /** What the track door answers a divider's press with: its track. */
 export type DividerTrack = Extract<Pressed, { kind: "divider" }>;
@@ -50,7 +50,7 @@ export function trackAt(rev: number): DividerTrack {
  * one between pane-1 and that stack — a T — of GESTURE_TEAM, pressed on
  * ws-1's stage. */
 export const CORNER_PRESS: CornerGestureAsk = {
-  workspaceId: "ws-1",
+  projectId: "ws-1",
   team: "team-1",
   ask: GESTURE_TEAM,
   corner: { across: [PRESS.between], down: [{ before: "pane-2", after: "pane-3" }] },
@@ -161,7 +161,7 @@ export function trackDoor(): TrackDoor {
 
 /** pane-3 of GESTURE_TEAM pressed by its header to be moved, on ws-1's
  * stage. */
-export const MOVE_PRESS: MoveGestureAsk = { workspaceId: "ws-1", team: "team-1", ask: GESTURE_TEAM, source: "pane-3" };
+export const MOVE_PRESS: MoveGestureAsk = { projectId: "ws-1", team: "team-1", ask: GESTURE_TEAM, source: "pane-3" };
 
 const rect = (left: number, top: number, right: number, bottom: number): BoxRect => ({ left, top, right, bottom });
 

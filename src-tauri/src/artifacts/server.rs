@@ -45,7 +45,7 @@ pub const KEEPALIVE_TICK: Duration = Duration::from_secs(15);
 /// INVARIANT (2): the only MIMEs this server may ever answer with.
 const MIME_SSE: &str = "text/event-stream";
 
-/// (workspace, slug) — an artifact's identity for subscribers.
+/// (project, slug) — an artifact's identity for subscribers.
 type SubKey = (String, String);
 
 struct SubEntry {
@@ -53,7 +53,7 @@ struct SubEntry {
     /// A `?v=`-pinned tab: never yanked to latest (§5's reviewer rule).
     pinned: Option<u64>,
     /// The artifact TOKEN this subscription was minted against. Delete
-    /// → resurrect reuses the (ws,slug) KEY with a FRESH token; without
+    /// → resurrect reuses the (project,slug) KEY with a FRESH token; without
     /// the tie, stale tabs of the dead artifact would receive the NEW
     /// artifact's version events, reload, and 404 into a silent dead
     /// end. Broadcasts and the tick compare tokens before writing; a
@@ -76,7 +76,7 @@ pub(super) struct Shared {
     /// Read by the lock-free tail entries (index_url_for, the resolve
     /// path) — pub(super) so mod.rs's router command reaches it.
     pub(super) port: u16,
-    /// Index tokens: boot-minted per workspace, in-memory, dying with
+    /// Index tokens: boot-minted per project, in-memory, dying with
     /// the port (B5 — born together, dead together).
     index_tokens: Mutex<HashMap<String, String>>,
     subs: Mutex<HashMap<SubKey, Vec<SubEntry>>>,
@@ -172,13 +172,13 @@ impl DisplayServer {
     /// compose_urls (B10): the ONE URL builder, the publish path's entry
     /// (token in hand from the store commit) — built from the shared
     /// builders' pair below.
-    pub fn compose_urls(&self, ws: &str, slug: &str, token: &str) -> (String, String) {
-        let index = self.index_url(ws);
+    pub fn compose_urls(&self, project: &str, slug: &str, token: &str) -> (String, String) {
+        let index = self.index_url(project);
         (artifact_url_for(&self.shared, token, slug), index)
     }
 
-    fn index_url(&self, ws: &str) -> String {
-        index_url_for(&self.shared, ws)
+    fn index_url(&self, project: &str) -> String {
+        index_url_for(&self.shared, project)
     }
 
     // (resolve_urls and broadcast_version moved to the LOCK-FREE
@@ -195,9 +195,9 @@ impl DisplayServer {
 
     /// Broadcast `bye` + close SYNCHRONOUSLY (tool-delete) — the
     /// milliseconds walk, not tick-paced (B4).
-    pub fn broadcast_bye(&self, ws: &str, slug: &str, reason: &str) {
+    pub fn broadcast_bye(&self, project: &str, slug: &str, reason: &str) {
         let mut registry = self.shared.subs.lock().expect("subs poisoned");
-        if let Some(entries) = registry.remove(&(ws.to_string(), slug.to_string())) {
+        if let Some(entries) = registry.remove(&(project.to_string(), slug.to_string())) {
             for entry in entries {
                 let _ = write_event(&entry.write, "bye", reason);
                 let _ = entry.write.shutdown(std::net::Shutdown::Both);
@@ -214,16 +214,16 @@ impl DisplayServer {
 /// reused the key); they get bye, never the new artifact's events.
 pub(super) fn broadcast_version_on(
     shared: &Arc<Shared>,
-    ws: &str,
+    project: &str,
     slug: &str,
     version: u64,
 ) {
-    let live_token = manifest_for(&shared.root, ws, slug)
+    let live_token = manifest_for(&shared.root, project, slug)
         .ok()
         .flatten()
         .map(|m| m.token);
     let mut registry = shared.subs.lock().expect("subs poisoned");
-    if let Some(entries) = registry.get_mut(&(ws.to_string(), slug.to_string())) {
+    if let Some(entries) = registry.get_mut(&(project.to_string(), slug.to_string())) {
         entries.retain(|entry| {
             if let Some(token) = &live_token {
                 if &entry.token != token {
@@ -240,18 +240,18 @@ pub(super) fn broadcast_version_on(
     }
 }
 
-fn ensure_index_token(shared: &Shared, ws: &str) -> String {
+fn ensure_index_token(shared: &Shared, project: &str) -> String {
     let mut tokens = shared.index_tokens.lock().expect("index tokens poisoned");
     tokens
-        .entry(ws.to_string())
+        .entry(project.to_string())
         .or_insert_with(mint_token)
         .clone()
 }
 
-/// The workspace index URL — lock-free entry (the notification router's
+/// The project index URL — lock-free entry (the notification router's
 /// resolution runs without the server mutex).
-pub(super) fn index_url_for(shared: &Arc<Shared>, ws: &str) -> String {
-    let token = ensure_index_token(shared, ws);
+pub(super) fn index_url_for(shared: &Arc<Shared>, project: &str) -> String {
+    let token = ensure_index_token(shared, project);
     format!("http://127.0.0.1:{}/{}/", shared.port, token)
 }
 
@@ -330,13 +330,13 @@ fn handle_connection(mut stream: TcpStream, request: Request, shared: Arc<Shared
         // Artifact routes: the TOKEN is the first segment under /a/.
         ["a", token, slug] => {
             match resolve_by_token(&shared, token, slug) {
-                Some((ws, manifest)) => {
+                Some((project, manifest)) => {
                     let events = events_url_for(&shared, &manifest.token, slug);
                     serve::serve_artifact(
                         &mut stream,
                         &shared.root,
                         &events,
-                        &ws,
+                        &project,
                         &manifest,
                         slug,
                         query_v,
@@ -349,8 +349,8 @@ fn handle_connection(mut stream: TcpStream, request: Request, shared: Arc<Shared
         }
         ["a", token, slug, "events"] => {
             match resolve_by_token(&shared, token, slug) {
-                Some((ws, manifest)) => {
-                    subscribe(stream, &shared, ws, slug, manifest, query_v);
+                Some((project, manifest)) => {
+                    subscribe(stream, &shared, project, slug, manifest, query_v);
                 }
                 None => {
                     let _ = not_found(&mut stream);
@@ -358,25 +358,25 @@ fn handle_connection(mut stream: TcpStream, request: Request, shared: Arc<Shared
             }
         }
         ["a", token, slug, "export"] => match resolve_by_token(&shared, token, slug) {
-            Some((ws, manifest)) => {
-                serve::serve_export(&mut stream, &shared.root, &ws, &manifest, slug);
+            Some((project, manifest)) => {
+                serve::serve_export(&mut stream, &shared.root, &project, &manifest, slug);
             }
             None => {
                 let _ = not_found(&mut stream);
             }
         },
         [index_token] => {
-            // The workspace INDEX: the token resolves the workspace via
+            // The project INDEX: the token resolves the project via
             // the in-memory boot-mint map (constant-time compare).
-            let ws = shared
+            let project = shared
                 .index_tokens
                 .lock()
                 .expect("index tokens poisoned")
                 .iter()
                 .find(|(_, v)| token_eq(v, index_token))
                 .map(|(k, _)| k.clone());
-            match ws {
-                Some(ws) => serve::serve_index(&mut stream, &shared.root, &ws),
+            match project {
+                Some(project) => serve::serve_index(&mut stream, &shared.root, &project),
                 None => {
                     let _ = not_found(&mut stream);
                 }
@@ -389,13 +389,13 @@ fn handle_connection(mut stream: TcpStream, request: Request, shared: Arc<Shared
 }
 
 /// Token resolution is a SCAN, not a map (B3): a token+slug pair names
-/// no workspace; iterate ws/*/ reading each matching slug's manifest,
-/// constant-time token compare. O(workspaces) per request — a stated
+/// no project; iterate ws/*/ reading each matching slug's manifest,
+/// constant-time token compare. O(projects) per request — a stated
 /// decision, not an accident.
 fn resolve_by_token(shared: &Shared, token: &str, slug: &str) -> Option<(String, crate::artifacts::store::Manifest)> {
-    for (ws, manifest) in crate::artifacts::store::scan_workspaces(&shared.root, slug).ok()? {
+    for (project, manifest) in crate::artifacts::store::scan_projects(&shared.root, slug).ok()? {
         if token_eq(&manifest.token, token) {
-            return Some((ws, manifest));
+            return Some((project, manifest));
         }
     }
     None
@@ -412,7 +412,7 @@ fn write_event(stream: &TcpStream, event: &str, data: &str) -> std::io::Result<(
 fn subscribe(
     mut stream: TcpStream,
     shared: &Arc<Shared>,
-    ws: String,
+    project: String,
     slug: &str,
     manifest: Manifest,
     pinned: Option<u64>,
@@ -454,7 +454,7 @@ fn subscribe(
         .subs
         .lock()
         .expect("subs poisoned")
-        .entry((ws, slug.to_string()))
+        .entry((project, slug.to_string()))
         .or_default()
         .push(SubEntry { write: stream, pinned, token: manifest.token, strikes: 0 });
     // The connection thread ENDS here; broadcasts and the tick write to
@@ -487,10 +487,10 @@ fn tick_loop(shared: Arc<Shared>, tick: Duration) {
             .keys()
             .cloned()
             .collect();
-        for (ws, slug) in keys {
-            if !artifact_exists(&shared.root, &ws, &slug) {
+        for (project, slug) in keys {
+            if !artifact_exists(&shared.root, &project, &slug) {
                 let mut registry = shared.subs.lock().expect("subs poisoned");
-                if let Some(entries) = registry.remove(&(ws, slug)) {
+                if let Some(entries) = registry.remove(&(project, slug)) {
                     for entry in entries {
                         let _ = write_event(&entry.write, "bye", "artifact gone");
                         let _ = entry.write.shutdown(std::net::Shutdown::Both);
@@ -499,7 +499,7 @@ fn tick_loop(shared: Arc<Shared>, tick: Duration) {
                 continue;
             }
             let mut registry = shared.subs.lock().expect("subs poisoned");
-            if let Some(entries) = registry.get_mut(&(ws, slug)) {
+            if let Some(entries) = registry.get_mut(&(project, slug)) {
                 let mut doomed = Vec::new();
                 for (index, entry) in entries.iter_mut().enumerate() {
                     let ping_ok = entry
@@ -541,7 +541,7 @@ mod tests {
     use std::os::fd::AsRawFd as _;
     use std::collections::{BTreeMap, BTreeSet};
 
-    /// Wait until `count` subscribers are REGISTERED for (ws, slug).
+    /// Wait until `count` subscribers are REGISTERED for (project, slug).
     ///
     /// Replaces a fixed sleep before every broadcast. The sleep was a
     /// guess at how long the accept thread needs to write the SSE head
@@ -555,8 +555,8 @@ mod tests {
     /// Registration is the LAST thing `subscribe` does, after the head
     /// is written — so once the entry is visible here, any broadcast
     /// that follows will find it.
-    fn await_subscribers(server: &DisplayServer, ws: &str, slug: &str, count: usize) {
-        let key = (ws.to_string(), slug.to_string());
+    fn await_subscribers(server: &DisplayServer, project: &str, slug: &str, count: usize) {
+        let key = (project.to_string(), slug.to_string());
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
             let seen = {
@@ -568,7 +568,7 @@ mod tests {
             }
             assert!(
                 std::time::Instant::now() < deadline,
-                "{ws}/{slug}: {seen} of {count} subscribers registered within 5s",
+                "{project}/{slug}: {seen} of {count} subscribers registered within 5s",
             );
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -951,7 +951,7 @@ mod tests {
         .unwrap();
         await_subscribers(&server, "ws-1", "gone-later", 1);
         // The external rm: outside the server, outside the store.
-        std::fs::remove_dir_all(root.join("ws/ws-1/gone-later")).unwrap();
+        std::fs::remove_dir_all(root.join("project/ws-1/gone-later")).unwrap();
         let _ = dir;
         let mut raw = Vec::new();
         sub.set_read_timeout(Some(Duration::from_secs(30)))

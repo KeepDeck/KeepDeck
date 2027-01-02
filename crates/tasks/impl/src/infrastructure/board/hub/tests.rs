@@ -19,7 +19,7 @@ impl Channel for Page {
 }
 
 fn gone(life: u64) -> Published {
-    Published::Gone { ws: "ws-1".into(), life }
+    Published::Gone { project: "ws-1".into(), life }
 }
 
 #[test]

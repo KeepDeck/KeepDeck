@@ -54,10 +54,10 @@ describe("the lifecycle snapshot", () => {
 
   it("reads forgotten immediately but delivers only the latest commands when the page connects", async () => {
     const { store, carried, answer } = rig(undefined, false);
-    const pane9 = { workspace: "ws-a", pane: "pane-9" };
+    const pane9 = { project: "ws-a", pane: "pane-9" };
     expect(store.forgotten(pane9)).toBe(false);
     store.receive(at(1, [removePane]));
-    store.receive(at(3, [forgetMail], { workspaces: [], teams: [], panes: ["pane-9"] }));
+    store.receive(at(3, [forgetMail], { projects: [], teams: [], panes: ["pane-9"] }));
     store.receive(at(2, [removePane]));
     expect(store.forgotten(pane9)).toBe(true);
     await vi.advanceTimersByTimeAsync(BACKOFF.maxMs);

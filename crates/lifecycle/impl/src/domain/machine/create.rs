@@ -1,4 +1,4 @@
-//! Making things: workspaces, teams with their places, seats, resumed and
+//! Making things: projects, teams with their places, seats, resumed and
 //! forked conversations, relocations.
 //!
 //! A team in a new worktree gets its place from the machine — the first
@@ -8,14 +8,20 @@
 //! back everything the fork made.
 
 use super::boundary::Boundary;
+mod target;
+mod team_move;
+pub(super) use team_move::{advance_move, moving_team, work_move, TeamMove};
+pub(super) use target::{advance_target, begin_target, TargetChange};
+pub use target::{check_team_share, TeamShareCheck};
 use super::{answer_op, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning, HOOK_DEADLINE};
-use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace};
+use crate::domain::command::{Cmd, Member, Outcome, Revision, TeamPlace, TeamSource};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, WorkspaceId};
-use crate::domain::journal::{Discard, Step, Ticket, Work};
+use crate::domain::doors::{Created, CreateError, LinkedIdentity, LinkedKey, Probe, ProbeFailure, Protection};
+use crate::domain::ids::{AttemptId, OpId, PaneId, TeamId, ProjectId};
+use crate::domain::journal::{Birth, Discard, Step, Ticket, Work};
 use crate::domain::model::{Answer, Draft, Folder, Minted, Refusal, RunId, SessionKey, Site};
 use crate::domain::places::{self, Held};
-use crate::domain::world::{Pane, Team, TeamAt};
+use crate::domain::world::{Pane, ProjectFolder, Team, TeamAt, Project, World};
 use keepdeck_fsm::Owed;
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
@@ -31,11 +37,10 @@ pub enum CreateStage {
     Adding,
     /// `git worktree add` by the ticket.
     Creating,
+    /// A receipt from a previous launch awaits a read-only check.
+    Verifying,
     /// Its last deck commands are settling.
     Settling,
-    /// Boot found its entry but no team on the deck: what its ticket may have
-    /// made is taken back.
-    Undoing,
 }
 
 /// A team being made.
@@ -43,13 +48,12 @@ pub enum CreateStage {
 pub struct Create {
     pub team: TeamId,
     pub draft: Draft,
-    pub site: Site,
-    pub members: Vec<Member>,
-    /// The first member resumes this conversation.
-    pub resume: Option<SessionKey>,
-    /// That resume's plan did not come within the hook's deadline.
+    /// The place it was asked for. None for a creation taken up by its
+    /// ticket, which already names the repository, the place and the branch.
+    pub site: Option<Site>,
     #[serde(default)]
-    pub plan_expired: bool,
+    pub(super) selection: Option<Box<target::Selection>>,
+    pub members: Vec<Member>,
     pub retry: bool,
     /// Part of a fork: the fork carries its conversation in once it exists.
     pub for_fork: bool,
@@ -68,57 +72,103 @@ pub struct Create {
     pub taken_by: Option<OpId>,
     /// `git worktree add` has answered.
     pub created: bool,
-    /// Restored, taken over by a close whose entry does not hold its
-    /// checkout yet: git is asked whether the checkout stands, never to make
-    /// one, before it is handed over.
+    /// Until a queued project close can take over, this creation
+    /// may still need to settle its own team with Git's answer.
     #[serde(default)]
-    pub find_only: bool,
-    /// The steps of an undo that are done.
-    pub undone: Vec<Step>,
-    pub undo_failed: bool,
+    deferred: Option<Created>,
+    #[serde(default)]
+    protected: Option<Protection>,
 }
 
 impl Create {
-    pub fn new(team: TeamId, draft: Draft, site: Site, members: Vec<Member>, resume: Option<SessionKey>, for_fork: bool) -> Create {
+    pub fn new(team: TeamId, draft: Draft, site: Site, members: Vec<Member>, for_fork: bool) -> Create {
+        Create { site: Some(site), members, ..Create::taken_up(team, draft, None, for_fork) }
+    }
+
+    /// A creation its ticket describes: a Retry, or one left in the journal.
+    /// No source is chosen for it again.
+    pub fn of_ticket(team: TeamId, ticket: Option<Ticket>, for_fork: bool) -> Create {
+        Create::taken_up(team, Draft(serde_json::Value::Null), ticket, for_fork)
+    }
+
+    fn taken_up(team: TeamId, draft: Draft, ticket: Option<Ticket>, for_fork: bool) -> Create {
         Create {
             team,
             draft,
-            site,
-            members,
-            resume,
-            plan_expired: false,
+            site: None,
+            selection: None,
+            members: Vec::new(),
             retry: false,
             for_fork,
-            ticket: None,
+            ticket,
             from: 1,
             probing: None,
             stage: CreateStage::Placing,
             abandoned: false,
             taken_by: None,
             created: false,
-            find_only: false,
-            undone: Vec::new(),
-            undo_failed: false,
+            deferred: None,
+            protected: None,
         }
     }
 
     /// The steps that take back what its ticket made: the checkout, then
     /// the branch it was created on.
-    fn undo_steps(&self) -> Vec<Step> {
+    pub(super) fn undo_steps(&self) -> Vec<Step> {
         let Some(ticket) = &self.ticket else { return Vec::new() };
         vec![Step::Checkout { path: ticket.path.clone() }, Step::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() }]
     }
 
     pub fn retry(team: TeamId, ticket: Ticket) -> Create {
-        let mut create = Create::new(team, Draft(serde_json::Value::Null), Site::Root, Vec::new(), None, false);
-        create.retry = true;
-        create.ticket = Some(ticket);
-        create.stage = CreateStage::Journaling;
-        create
+        let probing = Some((ticket.path.clone(), ticket.branch.clone()));
+        Create { retry: true, probing, ..Create::of_ticket(team, Some(ticket), false) }
+    }
+
+    /// The folder whose repository its worktree is made from: its ticket's,
+    /// or the one its site chose.
+    fn source<'a>(&self, project_record: &'a Project) -> Option<&'a ProjectFolder> {
+        match (&self.ticket, &self.site) {
+            (Some(ticket), _) => project_record.folder_at(&ticket.repo),
+            (None, Some(Site::New { source, .. })) => project_record.folder(&source.folder_id),
+            (None, _) => None,
+        }
+    }
+
+    /// What its branch starts from. None: the repository's HEAD.
+    fn base(&self) -> Option<String> {
+        match (&self.ticket, &self.site) {
+            (Some(ticket), _) => ticket.base.clone(),
+            (None, Some(Site::New { base, .. })) => base.clone(),
+            (None, _) => None,
+        }
+    }
+
+    /// The repository its team's directory was found to be a checkout of.
+    fn common(&self) -> Option<Dir> {
+        match &self.ticket {
+            Some(ticket) => ticket.plan.as_ref().map(|plan| plan.common.clone()),
+            None => self.selection.as_ref()?.granted.as_ref()?.git.as_ref().map(|git| git.common.clone()),
+        }
+    }
+
+    fn protection(&self, state: &State, id: OpId) -> Protection {
+        if self.worktree() {
+            super::managed::protection(state, id, [self.team.clone()].into(), Default::default())
+        } else {
+            Protection::default()
+        }
+    }
+
+    pub(super) fn dispatched(&self) -> bool {
+        self.stage == CreateStage::Creating && !self.created
+    }
+
+    pub fn uncertain(&self) -> bool {
+        self.ticket.as_ref().is_some_and(|ticket| ticket.issue.is_some())
     }
 
     pub fn worktree(&self) -> bool {
-        self.retry || matches!(self.site, Site::New { .. })
+        matches!(self.site, None | Some(Site::New { .. }))
     }
 
     pub fn journaled(&self) -> Option<Work> {
@@ -132,6 +182,13 @@ impl Create {
     }
 }
 
+/// A history seat always carries the start checked for its session.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Resume {
+    pub source: SessionKey,
+    pub start: super::history::ResumeStart,
+}
+
 /// A pane added to a team — a seat, or a resume of a recorded conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seat {
@@ -140,19 +197,19 @@ pub struct Seat {
     pub team: TeamId,
     pub pane: PaneId,
     pub draft: Draft,
-    pub resume: Option<SessionKey>,
+    pub resume: Option<Box<Resume>>,
     /// Its resume's plan did not come within the hook's deadline.
     #[serde(default)]
     pub plan_expired: bool,
 }
 
 impl Seat {
-    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<SessionKey>, assignment_uuid: Option<String>) -> Seat {
+    pub fn new(team: TeamId, pane: PaneId, draft: Draft, resume: Option<Box<Resume>>, assignment_uuid: Option<String>) -> Seat {
         Seat { team, pane, draft, resume, assignment_uuid, plan_expired: false }
     }
 }
 
-/// A member moved to the workspace's root team, under the role the person
+/// A member moved to another team that stands, under the role the person
 /// picked there if its own cannot come along.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Relocate {
@@ -161,7 +218,6 @@ pub struct Relocate {
     pub pane: PaneId,
     pub from: TeamId,
     pub to: TeamId,
-    pub new_root: bool,
     #[serde(default)]
     pub role: Option<String>,
     /// A suspend or a restart of the pane was asked since: the move brings
@@ -171,8 +227,8 @@ pub struct Relocate {
 }
 
 impl Relocate {
-    pub fn new(pane: PaneId, from: TeamId, to: TeamId, new_root: bool, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
-        Relocate { pane, from, to, new_root, role, assignment_uuid, outrun: false }
+    pub fn new(pane: PaneId, from: TeamId, to: TeamId, role: Option<String>, assignment_uuid: Option<String>) -> Relocate {
+        Relocate { pane, from, to, role, assignment_uuid, outrun: false }
     }
 }
 
@@ -217,6 +273,10 @@ pub struct Fork {
     pub expired: bool,
     pub done: Vec<Step>,
     pub failed: bool,
+    /// Snapshot once per Git step. A change to unrelated holds must
+    /// never dispatch the same removal twice.
+    #[serde(default)]
+    undo_protected: Option<(Step, Protection)>,
     /// The deck holds its pane — and its team, if it made one.
     pub added: bool,
     /// Taken back: the launches admitted into its checkout before, taken to
@@ -226,6 +286,13 @@ pub struct Fork {
 }
 
 impl Fork {
+    /// Undo runs the plugin discard first, then the checkout and branch.
+    pub(super) fn only_git_failed(&self) -> bool {
+        self.stage == ForkStage::Undoing && self.failed
+            && (self.discard.is_none() || self.done.contains(&Step::Discard))
+            && self.create.as_ref().is_some_and(|c| !c.abandoned && c.ticket.as_ref().is_some_and(|t| t.birth.is_some()))
+    }
+
     pub fn new(team: Option<TeamId>, pane: PaneId, draft: Draft, source: SessionKey, create: Option<Create>, assignment_uuid: Option<String>) -> Fork {
         let stage = if create.is_some() { ForkStage::Placing } else { ForkStage::Journaling };
         Fork {
@@ -242,6 +309,7 @@ impl Fork {
             expired: false,
             done: Vec::new(),
             failed: false,
+            undo_protected: None,
             added: false,
             boundary: Boundary::default(),
         }
@@ -343,13 +411,44 @@ pub fn unbound_fork_makes(state: &State, team: &TeamId) -> bool {
 /// The conversation an operation holds for a resume, while it goes.
 pub fn reserves(op: &Op) -> Option<&SessionKey> {
     match &op.kind {
-        Kind::Seat(seat) => seat.resume.as_ref(),
-        Kind::Create(create) => create.resume.as_ref(),
+        Kind::Seat(seat) => seat.resume.as_ref().map(|resume| &resume.source),
         _ => None,
     }
 }
 
+/// A worker's protection snapshot cannot gain a new occupant. Hold both
+/// spellings from dispatch until the answer, including restored removals.
+pub(super) fn dispatched(state: &State) -> impl Iterator<Item = &Dir> {
+    let creating = state.ops.values().filter_map(create_of).filter(|c| c.dispatched()).filter_map(|c| c.ticket.as_ref());
+    let undoing = state.ops.values().filter_map(|op| {
+        let Kind::Fork(fork) = &op.kind else { return None };
+        let (Step::Checkout { .. }, _) = fork.undo_protected.as_ref()? else { return None };
+        fork.create.as_ref()?.ticket.as_ref()
+    });
+    let closing = state.ops.values().filter_map(Op::teardown).flat_map(super::Teardown::removing);
+    let removing = state.ops.values().filter_map(|op| match &op.kind {
+        Kind::RemoveUnheld(job) if job.running.is_some() => Some(&job.path),
+        _ => None,
+    });
+    creating.chain(undoing).chain(closing)
+        .flat_map(|t| std::iter::once(&t.path).chain(t.plan.iter().map(|plan| &plan.destination)))
+        .chain(removing)
+}
+
+pub(super) fn reserved(state: &State, path: &Dir) -> bool {
+    dispatched(state).any(|dir| dir.overlaps(path))
+}
+
+/// The worktree an operation makes, for its own team or for a standing one.
 pub(super) fn create_of(op: &Op) -> Option<&Create> {
+    match &op.kind {
+        Kind::MoveTeam(change) => change.making(),
+        _ => team_made_by(op),
+    }
+}
+
+/// The team an operation brings into being. It has nowhere else to run.
+pub(super) fn team_made_by(op: &Op) -> Option<&Create> {
     match &op.kind {
         Kind::Create(create) => Some(&**create),
         Kind::Fork(fork) => fork.create.as_ref(),
@@ -373,52 +472,88 @@ pub fn still_creating_for(op: &Op, teams: &[TeamId]) -> bool {
     create_of(op).is_some_and(|create| teams.contains(&create.team) && create.stage == CreateStage::Creating && !create.created)
 }
 
-/// The repository a workspace's branch names are unique within, while its
-/// row stands.
-fn space_of<'a>(state: &'a State, workspace: &WorkspaceId) -> Option<&'a Dir> {
-    state.world.workspaces.get(workspace).map(|row| row.branch_space())
+/// The project folder a live writer answers for: the one its team's receipt
+/// names, the one that stands at `dir`, or the one the team's saved source
+/// names. None when nothing proves one: an equal repository only says what
+/// conflicts, and no other folder is taken once the evidence is lost.
+///
+/// `registration` is the linked checkout found at `dir` now. A worktree made
+/// again at the same path is not the one the team was given, so it is refused.
+pub(super) fn write_source<'a>(
+    state: &'a State, project: &ProjectId, team: Option<&TeamId>, dir: &Dir, registration: Option<&LinkedKey>,
+) -> Result<Option<&'a ProjectFolder>, Refusal> {
+    let Some(project_record) = state.world.projects.get(project) else { return Ok(None) };
+    let Some(id) = team else { return Ok(project_record.folder_at(dir)) };
+    let Some(row) = state.world.teams.get(id) else { return Ok(None) };
+    let receipt = match &row.at {
+        TeamAt::Attached { cwd, branch } => super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref()),
+        _ => None,
+    };
+    let born = receipt.and_then(|receipt| receipt.ticket.birth.as_deref()).map(birth_key);
+    let saved = state.starts.facts.as_ref()
+        .and_then(|facts| facts.projects.get(project)?.teams.get(id))
+        .filter(|at| Dir::new(&at.cwd) == *dir)
+        .and_then(|at| at.source.as_ref());
+    let bound = saved.and_then(|source| source.registration.as_ref());
+    if bound.or(born.as_ref()).is_some_and(|known| Some(known) != registration) {
+        return Err(Refusal::TargetLeaving);
+    }
+    // The person may have chosen a later checkout at the path of a made one.
+    let receipt = receipt.filter(|_| born.as_ref() == registration);
+    if let Some(folder) = project_record.folder_at(receipt.map_or(dir, |receipt| &receipt.ticket.repo)) {
+        return Ok(Some(folder));
+    }
+    Ok(saved.filter(|source| source.registration.is_some())
+        .and_then(|source| project_record.folder(&source.folder_id))
+        .filter(|folder| row.common.is_some() && folder.common == row.common))
 }
 
-/// Whether a branch reserved in `theirs` counts against a new one in
-/// `mine`: one repository. A reservation that does not know its repository
-/// (an entry written before it was kept) is held against every one: a name
-/// withheld costs nothing, a branch given twice costs a checkout.
-fn counts(mine: Option<&Dir>, theirs: Option<&Dir>) -> bool {
-    match (mine, theirs) {
-        (Some(mine), Some(theirs)) => mine == theirs,
-        (Some(_), None) => true,
-        (None, _) => false,
+fn shares_space(asking: &ProjectFolder, other: Option<&ProjectFolder>, strict: bool) -> bool {
+    if strict {
+        spaces_overlap(asking.common.as_ref(), other.and_then(|folder| folder.common.as_ref()))
+    } else {
+        other.is_none_or(|folder| asking.branch_space() == folder.branch_space())
     }
 }
 
-/// Whether `owner`'s branches count against `asking`'s: checkouts of one
-/// repository.
-pub(super) fn shares_branches(state: &State, asking: &WorkspaceId, owner: &WorkspaceId) -> bool {
-    counts(space_of(state, asking), space_of(state, owner))
+/// A receipt identifies the repository even when the checkout is elsewhere.
+/// Without one, the repository found at the team's directory does, and only
+/// then the folder it was attached by.
+pub(super) fn shares_branches(state: &State, asking: &ProjectFolder, id: &TeamId, team: &Team, strict: bool) -> bool {
+    let (path, plan) = match &team.at {
+        TeamAt::Attached { cwd, branch } => {
+            let receipt = super::queries::owner(state, std::slice::from_ref(id), cwd, branch.as_deref());
+            (Some(cwd), receipt.and_then(|r| r.ticket.plan.as_ref()))
+        }
+        TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => (Some(&ticket.repo), ticket.plan.as_ref()),
+        TeamAt::Unplaced { path, .. } => (path.as_ref(), None),
+    };
+    if let Some(common) = plan.map(|plan| &plan.common).or(team.common.as_ref()) {
+        return spaces_overlap(asking.common.as_ref(), Some(common));
+    }
+    let project_record = state.world.projects.get(&team.project);
+    let source = project_record.and_then(|project_record| project_record.folder_at(path?));
+    match (source, project_record, &team.at) {
+        // Nothing was found out about its directory. What it holds is in the
+        // repository of some folder of its project.
+        (None, Some(project_record), TeamAt::Attached { .. } | TeamAt::Unplaced { .. }) if !project_record.folders.is_empty() => {
+            project_record.folders.iter().any(|folder| shares_space(asking, Some(folder), strict))
+        }
+        _ => shares_space(asking, source, strict),
+    }
 }
 
-/// Every folder and branch held against a place for `workspace`. A path is
-/// one place on disk, so every workspace's count. A branch name is unique
-/// within a repository: the branches of every workspace on the same one —
-/// its folder opened twice, or two of its worktrees — count, and an
-/// unrelated repository's do not. A close's are counted by the repository
-/// it keeps with them, its workspace's row gone or not.
-pub(super) fn held(state: &State, workspace: &WorkspaceId) -> Held {
-    held_except(state, workspace, None)
-}
-
+/// Every folder and branch held against a place of `source`. A path is one
+/// place on disk, so every project's count. A branch name is unique within
+/// a repository: the branches of every project on the same one — its
+/// folder opened twice, or two of its worktrees — count, and an unrelated
+/// repository's do not. A close's are counted by the repository it keeps
+/// with them, its project's row gone or not.
+///
 /// Exempt only the verified attachment. Another owner of the same name,
 /// including a cleanup or concurrent writer, keeps its own reservation.
-pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Option<&TeamId>) -> Held {
-    let mine = space_of(state, workspace);
-    let shared_with = |owner: &WorkspaceId| {
-        if attachment.is_some() {
-            let repo = state.world.workspaces.get(owner).and_then(|ws| ws.repo.as_ref());
-            same_repository(state, workspace, repo)
-        } else {
-            counts(mine, space_of(state, owner))
-        }
-    };
+pub(super) fn held_except(state: &State, source: Option<&ProjectFolder>, attachment: Option<&TeamId>) -> Held {
+    let same_repository = |origin: Option<&Dir>| spaces_overlap(source.and_then(|folder| folder.common.as_ref()), origin);
     let mut held = Held::default();
     let mut hold = |path: &Dir, branches: &mut dyn Iterator<Item = String>, shared: bool| {
         held.paths.insert(path.clone());
@@ -427,23 +562,37 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         }
     };
     for (id, team) in &state.world.teams {
-        let shared = shared_with(&team.workspace);
+        let shared = source.is_some_and(|folder| shares_branches(state, folder, id, team, attachment.is_some()));
         match &team.at {
-            TeamAt::Attached { cwd, branch } => hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment),
-            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared),
-            TeamAt::Unplaced => {}
+            TeamAt::Attached { cwd, branch } => {
+                hold(cwd, &mut branch.clone().into_iter(), shared && Some(id) != attachment);
+            }
+            TeamAt::Creating { ticket, .. } | TeamAt::Failed { ticket } => {
+                hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
+            }
+            TeamAt::Unplaced { path, branch } => {
+                if let Some(path) = path {
+                    hold(path, &mut branch.clone().into_iter(), shared);
+                }
+            }
         }
     }
     for op in state.ops.values() {
         if let Some(job) = super::managed::job(op) {
             let ticket = &job.request.ticket;
-            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), counts(mine, Some(&job.space)));
+            let shared = source.is_some_and(|folder| folder.branch_space() == &job.space);
+            hold(&Dir::new(&ticket.path), &mut ticket.branch.clone().into_iter(), shared);
             if let Some(path) = job.destination() {
-                hold(&path, &mut std::iter::empty(), counts(mine, Some(&job.space)));
+                hold(&path, &mut std::iter::empty(), shared);
             }
         }
         if let Some(create) = create_of(op) {
-            let shared = shared_with(&op.workspace);
+            let shared = match create.ticket.as_ref().and_then(|ticket| ticket.plan.as_ref()) {
+                Some(plan) => same_repository(Some(&plan.common)),
+                None => state.world.projects.get(&op.project).is_none_or(|project_record| {
+                    source.is_some_and(|folder| shares_space(folder, create.source(project_record), attachment.is_some()))
+                }),
+            };
             if let Some(ticket) = &create.ticket {
                 hold(&ticket.path, &mut std::iter::once(ticket.branch.clone()), shared);
             }
@@ -454,31 +603,29 @@ pub(super) fn held_except(state: &State, workspace: &WorkspaceId, attachment: Op
         if let Some(teardown) = op.teardown() {
             // Until the last answer arrives the worker may already have
             // released the repository lock with another name in flight.
-            let shared = same_repository(state, workspace, teardown.space.as_ref());
-            held.reading |= !teardown.reading.is_empty() && shared;
+            let shared = same_repository(teardown.space.as_ref());
             for removal in &teardown.removals {
-                hold(&removal.path, &mut removal.branches.iter().cloned(), shared);
+                let repo = removal.owner.as_ref().and_then(|r| r.ticket.plan.as_ref()).map(|p| &p.common);
+                hold(&removal.path, &mut removal.branches.iter().cloned(), repo.map_or(shared, |dir| same_repository(Some(dir))));
             }
             for folder in &teardown.consent.folders {
+                let shared = same_repository(teardown.repository(state, folder));
+                held.reading |= teardown.reading.contains(&folder.path) && shared;
                 hold(&folder.path, &mut folder.branch.clone().into_iter(), shared);
             }
         }
     }
     for writer in state.writers.values() {
-        if same_repository(state, workspace, writer.space.as_ref()) {
+        if same_repository(writer.space.as_ref()) {
             held.branches.extend(writer.branches.iter().cloned());
         }
     }
+    held.paths.extend(super::managed::protected(state, None));
     held
 }
 
-/// A Git writer or cleanup can outlive both its workspace row and the binding to
+/// A Git writer or cleanup can outlive both its project row and the binding to
 /// the original checkout. Only two known, distinct repositories exclude it.
-pub(super) fn same_repository(state: &State, workspace: &WorkspaceId, origin: Option<&Dir>) -> bool {
-    let repo = state.world.workspaces.get(workspace).and_then(|row| row.repo.as_ref());
-    spaces_overlap(repo, origin)
-}
-
 pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
     a.zip(b).is_none_or(|(a, b)| a == b)
 }
@@ -486,6 +633,7 @@ pub(super) fn spaces_overlap(a: Option<&Dir>, b: Option<&Dir>) -> bool {
 fn create_mut(op: &mut Op) -> Option<&mut Create> {
     match &mut op.kind {
         Kind::Create(create) => Some(&mut **create),
+        Kind::MoveTeam(change) => Some(&mut change.create),
         Kind::Fork(fork) => fork.create.as_mut(),
         _ => None,
     }
@@ -495,32 +643,34 @@ fn create_mut(op: &mut Op) -> Option<&mut Create> {
 /// Returns the refusal that ends the operation, if one does.
 fn place(state: &mut State, id: OpId) -> Option<Refusal> {
     let op = &state.ops[&id];
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let create = create_of(op).expect("a creation");
     if create.probing.is_some() || create.ticket.is_some() {
         return None;
     }
-    let ws = state.world.workspaces.get(&workspace)?.clone();
-    let mut held = held(state, &workspace);
-    let candidate = match &create.site {
-        Site::New { place: Some(manual), .. } => {
+    let Some(Site::New { place: chosen, .. }) = &create.site else { return None };
+    let project_record = state.world.projects.get(&project)?;
+    let Some(source) = create.source(project_record) else { return Some(Refusal::ProjectChanged) };
+    let held = held_except(state, Some(source), None);
+    let candidate = match chosen {
+        Some(manual) => {
             // A place typed by hand meets the same rule — held by anyone,
             // and it is refused, never moved aside.
-            let own = create.probing.as_ref().map(|(path, _)| path.clone());
-            held.paths.retain(|path| Some(path) != own.as_ref());
             if held.holds(&manual.path, &manual.branch) {
                 return Some(Refusal::LocationHeld);
             }
             (manual.path.clone(), manual.branch.clone())
         }
-        Site::New { place: None, .. } => {
-            let Some(base) = &ws.base else { return Some(Refusal::LocationHeld) };
-            let Some(n) = places::first_free(&held, base, &ws.name, create.from) else { return Some(Refusal::LocationHeld) };
-            (places::path(base, &ws.name, n), places::branch(&ws.name, n))
+        None => {
+            let name = project_record.tree_name(source);
+            let Some(base) = &project_record.tree_base(source) else { return Some(Refusal::LocationHeld) };
+            let Some(n) = places::first_free(&held, base, name, create.from) else { return Some(Refusal::LocationHeld) };
+            (places::path(base, name, n), places::branch(name, n))
         }
-        Site::Root | Site::Existing { .. } => return None,
     };
-    if super::managed::reserved(state, &candidate.0) {
+    if super::managed::reserved(state, &candidate.0)
+        || state.world.projects.values().filter_map(|row| row.base.as_ref()).any(|base| candidate.0.contains(base))
+    {
         return Some(Refusal::LocationHeld);
     }
     let op = state.ops.get_mut(&id).expect("the op");
@@ -528,32 +678,52 @@ fn place(state: &mut State, id: OpId) -> Option<Refusal> {
     None
 }
 
-pub fn probed(state: &mut State, id: OpId, path: Dir, taken: bool, fx: &mut Fx) {
-    let Some(workspace) = state.ops.get(&id).map(|op| op.workspace.clone()) else { return };
-    let ws = state.world.workspaces.get(&workspace).cloned();
+pub fn probed(state: &mut State, id: OpId, path: Dir, result: Probe, fx: &mut Fx) {
+    let Some(project) = state.ops.get(&id).map(|op| op.project.clone()) else { return };
+    let project_record = state.world.projects.get(&project).cloned();
+    let held = result.as_ref().is_ok_and(|plan| reserved(state, &plan.destination));
     let Some(op) = state.ops.get_mut(&id) else { return };
     let Some(create) = create_mut(op) else { return };
     if create.probing.as_ref().map(|(probed, _)| probed) != Some(&path) {
         return;
     }
     let (path, branch) = create.probing.take().expect("probing");
-    let manual = matches!(create.site, Site::New { place: Some(_), .. });
-    if taken {
-        if manual {
+    let manual = create.retry || matches!(create.site, Some(Site::New { place: Some(_), .. }));
+    let Ok(plan) = result else {
+        if manual || result == Err(ProbeFailure::Unavailable) || create.from >= 100 {
             answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
             state.ops.remove(&id);
         } else {
             let number = path.as_str().rsplit('-').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(create.from);
-            create.from = number + 1;
+            create.from = number.saturating_add(1);
         }
         return;
-    }
-    let base = match &create.site {
-        Site::New { base, .. } => base.clone(),
-        _ => None,
     };
-    let Some(ws) = ws else { return };
-    create.ticket = Some(Ticket { repo: ws.cwd, path, branch, base });
+    let Some(project_record) = project_record else { return };
+    let source = create.source(&project_record);
+    // The folder now holds another repository than the one shown.
+    let moved = create.ticket.is_none() && source.is_none_or(|folder| {
+        matches!(&create.site, Some(Site::New { source: shown, .. }) if shown.checkout != plan.checkout_key(&folder.path))
+    });
+    let (Some(folder), false) = (source, moved) else {
+        let refusal = if create.retry { Refusal::LocationHeld } else { Refusal::ProjectChanged };
+        answer_op(op, fx, Answer::refused(refusal));
+        state.ops.remove(&id);
+        return;
+    };
+    let base = create.base();
+    let mut ticket = create.ticket.take().unwrap_or_else(|| Ticket {
+        plan: None, birth: None, issue: None, repo: folder.path.clone(), path, branch, base,
+    });
+    if held || folder.common.as_ref().is_some_and(|common| common != &plan.common)
+        || ticket.plan.as_ref().is_some_and(|old| old.common_id != plan.common_id || old.root_id != plan.root_id || old.destination != plan.destination)
+    {
+        answer_op(op, fx, Answer::refused(Refusal::LocationHeld));
+        state.ops.remove(&id);
+        return;
+    }
+    ticket.plan = Some(plan);
+    create.ticket = Some(ticket);
     create.stage = CreateStage::Journaling;
     if let Kind::Fork(fork) = &mut op.kind {
         fork.stage = ForkStage::Journaling;
@@ -579,6 +749,10 @@ fn handed_over(state: &State, create: &Create) -> bool {
     let (Some(close), Some(ticket)) = (create.taken_by, &create.ticket) else { return true };
     let Some(op) = state.ops.get(&close) else { return true };
     let Some(teardown) = op.teardown() else { return true };
+    // A queued close can still be refused even if it would keep the checkout.
+    if teardown.phase == super::TearPhase::Queued {
+        return false;
+    }
     if !teardown.consent.folders.iter().any(|folder| folder.path == ticket.path) {
         return true;
     }
@@ -586,71 +760,113 @@ fn handed_over(state: &State, create: &Create) -> bool {
     written.is_some_and(|entry| matches!(&entry.work, Work::Close { consent, .. } if consent.folders.iter().any(|folder| folder.path == ticket.path)))
 }
 
-/// Git's word on a restored, taken-over creation's checkout. Standing, it
-/// is handed over as a made one is; not standing, nothing is. When git
-/// could not read the repository nothing is known: the creation and the
-/// close that took it over are both owed, their entries kept, and the next
-/// launch joins them and asks again.
-pub fn found(state: &mut State, id: OpId, found: Result<bool, String>, fx: &mut Fx) {
-    match found {
-        Ok(true) => created(state, id, Ok(()), fx),
-        Ok(false) => created(state, id, Err("no checkout of this ticket stands at its path".into()), fx),
-        Err(reason) => {
-            let Some(op) = state.ops.get_mut(&id) else { return };
-            let Some(create) = create_mut(op) else { return };
-            if create.stage != CreateStage::Creating || create.created {
-                return;
-            }
-            let taker = create.taken_by;
-            fx.warn(Warning::CheckoutUnknown { op: id, reason });
-            op.owed = true;
-            if let Some(close) = taker.and_then(|close| state.ops.get_mut(&close)) {
-                close.owed = true;
+/// A refused close leaves every add it was waiting on with its owner.
+pub(super) fn release_creations(state: &mut State, close: OpId, fx: &mut Fx) {
+    let mut answers = Vec::new();
+    for (&id, op) in &mut state.ops {
+        let Kind::Create(create) = &mut op.kind else { continue };
+        if create.stage == CreateStage::Creating && create.taken_by == Some(close) {
+            create.taken_by = None;
+            create.abandoned = false;
+            if let Some(result) = create.deferred.take() {
+                answers.push((id, result));
             }
         }
     }
+    for (id, result) in answers {
+        apply_created(state, id, result, fx);
+    }
 }
 
-pub fn created(state: &mut State, id: OpId, result: StepResult, fx: &mut Fx) {
+pub fn verified(state: &mut State, id: OpId, result: Result<(), String>, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    if op.owed { return }
+    let Some(create) = create_mut(op).filter(|create| create.stage == CreateStage::Verifying) else { return };
+    let ticket = create.ticket.as_ref().expect("recovering a receipt");
+    if let Err(reason) = result {
+        fx.warn(Warning::CreationUncertain { op: id, path: ticket.path.clone(), reason });
+        match &mut op.kind {
+            Kind::MoveTeam(change) => team_move::unproven(change),
+            _ => op.owed = true,
+        }
+        return;
+    }
+    let birth = ticket.birth.clone().expect("recovering a receipt");
+    create.stage = CreateStage::Creating;
+    create.created = true;
+    apply_created(state, id, Ok(birth), fx);
+}
+
+pub fn created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    let project = op.project.clone();
     let Some(create) = create_mut(op) else { return };
     if create.stage != CreateStage::Creating || create.created {
         return;
     }
     create.created = true;
+    if let Ok(birth) = &result {
+        let ticket = create.ticket.as_mut().expect("a ticket");
+        ticket.birth = Some(birth.clone());
+        state.receipts.push(crate::domain::journal::Receipt {
+            op: id, project, team: create.team.clone(), ticket: ticket.clone(),
+        });
+    }
+    apply_created(state, id, result, fx);
+}
+
+fn apply_created(state: &mut State, id: OpId, result: Created, fx: &mut Fx) {
+    let Some(op) = state.ops.get_mut(&id) else { return };
+    if matches!(op.kind, Kind::MoveTeam(_)) {
+        return team_move::made(state, id, result, fx);
+    }
+    let project = op.project.clone();
+    let Some(create) = create_mut(op) else { return };
     let ticket = create.ticket.clone().expect("a ticket");
     let team = create.team.clone();
-    if create.abandoned {
-        // Git says this ticket made the checkout: the close that took the
-        // creation over may delete it, if the person agreed. Anything else —
-        // the path another checkout's, git refusing — hands nothing over.
-        if let (Ok(()), Some(by)) = (&result, create.taken_by) {
-            hand_over(state, by, id, ticket);
-        }
-        return;
-    }
     let for_fork = create.for_fork;
     match result {
-        Ok(()) => {
+        Err(CreateError::Uncertain { issue, reason }) => {
+            fx.warn(Warning::CreationUncertain { op: id, path: ticket.path, reason });
+            create.ticket.as_mut().expect("a ticket").issue = Some(issue);
+        }
+        outcome if create.abandoned => {
+            // Only a successful add can hand its checkout to the Close.
+            create.deferred = Some(outcome);
+            if let (Some(Ok(_)), Some(by)) = (&create.deferred, create.taken_by) {
+                hand_over(state, by, id, ticket);
+            }
+        }
+        Ok(_) => {
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Attached { cwd: ticket.path.clone(), branch: Some(ticket.branch.clone()) };
+                for (id, pane) in &mut state.world.panes {
+                    if pane.team == team && pane.start.is_none() && !state.usage.panes.contains(id) {
+                        pane.start = Some(ticket.path.clone());
+                    }
+                }
             }
             if !for_fork {
-                op.send(Cmd::SettleTeam { workspace, team, cwd: ticket.path, branch: Some(ticket.branch) });
+                let source = state.world.projects.get(&project).and_then(|project_record| made_source(project_record, &ticket));
+                op.send(Cmd::SettleTeam { project, team, cwd: ticket.path, branch: Some(ticket.branch), source });
                 if let Some(create) = create_mut(op) {
                     create.stage = CreateStage::Settling;
                 }
             }
         }
-        Err(reason) => {
+        Err(CreateError::Refused(reason)) => {
             fx.warn(Warning::WorktreeNotCreated { op: id, path: ticket.path.clone(), reason: reason.clone() });
             if let Some(row) = state.world.teams.get_mut(&team) {
                 row.at = TeamAt::Failed { ticket };
             }
-            op.send(Cmd::FailTeam { workspace, team, reason });
+            op.send(Cmd::FailTeam { project, team, reason });
             if let Some(create) = create_mut(op) {
                 create.stage = CreateStage::Settling;
+                // A failed fork owns only its new rows. Drop the claim
+                // before the rollback takes launches or stops sessions.
+                if create.for_fork {
+                    create.ticket = None;
+                }
             }
             if let Kind::Fork(fork) = &mut op.kind {
                 fork.stage = ForkStage::Undoing;
@@ -669,24 +885,6 @@ fn refused(outcome: &Outcome) -> Option<Refusal> {
     match outcome {
         Outcome::Rejected { why } => Some(Refusal::Rejected { why: why.clone() }),
         _ => None,
-    }
-}
-
-pub fn advance_workspace(state: &mut State, id: OpId, fx: &mut Fx) {
-    let saved = state.saved;
-    let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
-    if let Some(Some(outcome)) = outcome_of(op, |cmd| matches!(cmd, Cmd::AddWorkspace { .. })) {
-        if let Some(refusal) = refused(outcome) {
-            answer_op(op, fx, Answer::refused(refusal));
-            state.world.workspaces.remove(&workspace);
-            state.ops.remove(&id);
-            return;
-        }
-        answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { workspace: Some(workspace), ..Minted::default() } });
-        if op.all_settled(saved) {
-            finish(state, id);
-        }
     }
 }
 
@@ -727,6 +925,13 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
             }
         }
         CreateStage::RollingBack => {}
+        CreateStage::Verifying => {
+            let Some(create) = create_of(&state.ops[&id]).filter(|c| c.protected.is_none()) else { return };
+            let protected = create.protection(state, id);
+            if let Some(create) = state.ops.get_mut(&id).and_then(create_mut) {
+                create.protected = Some(protected);
+            }
+        }
         CreateStage::Adding => add_team(state, id, fx),
         CreateStage::Creating => {
             let op = &state.ops[&id];
@@ -741,43 +946,21 @@ pub fn advance_create(state: &mut State, id: OpId, fx: &mut Fx) {
                 finish(state, id);
             }
         }
-        CreateStage::Undoing => {
-            let op = state.ops.get_mut(&id).expect("the op");
-            let Kind::Create(create) = &op.kind else { return };
-            if create.undo_failed {
-                op.owed = true;
-            } else if create.undo_steps().iter().all(|step| create.undone.contains(step)) {
-                finish(state, id);
-            }
-        }
-    }
-}
-
-pub fn undo_step_done(create: &mut Create, step: Step, result: StepResult, fx: &mut Fx, id: OpId) {
-    if create.stage != CreateStage::Undoing || create.undone.contains(&step) {
-        return;
-    }
-    match result {
-        Ok(()) => create.undone.push(step),
-        Err(reason) => {
-            fx.warn(Warning::StepFailed { op: id, step, reason });
-            create.undo_failed = true;
-        }
     }
 }
 
 /// The deck knows where a member runs when it seats it. An archive can
 /// already ask about the pane before its first start facts arrive.
-fn seated_pane(workspace: WorkspaceId, team: TeamId, pane: PaneId, outcome: &Outcome) -> Pane {
+fn seat_pane(world: &mut World, project: ProjectId, team: TeamId, pane: PaneId, outcome: &Outcome, resume: Option<&super::history::ResumeStart>) {
     let remote = matches!(outcome, Outcome::Seated { panes, remote, .. } if panes.contains(&pane) && remote.contains(&pane));
-    Pane { workspace, team, remote, suspended: false }
+    let start = resume.map(|start| Dir::new(&start.cwd)).or_else(|| world.team_cwd(&team));
+    world.panes.insert(pane, Pane { start, project, team, remote, suspended: false });
 }
 
-/// The deck adds the team with its members — or shows a Retry as creating —
-/// after the resume plan, if the first member resumes.
+/// The deck adds the team with its members or shows a Retry as creating.
 fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Kind::Create(create) = &op.kind else { return };
     let create = create.clone();
     if create.abandoned {
@@ -785,33 +968,14 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
         finish(state, id);
         return;
     }
-    if let (Some(source), Some(first)) = (&create.resume, create.members.first()) {
-        if create.plan_expired {
-            return plan_expired(state, id, fx);
-        }
-        match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
-            None => {
-                op.send(Cmd::PrepareResume { workspace, pane: first.pane, source: source.clone(), draft: first.draft.clone() });
-                return;
-            }
-            Some(None) => return,
-            Some(Some(outcome)) => {
-                if let Some(refusal) = refused(outcome) {
-                    answer_op(op, fx, Answer::refused(refusal));
-                    finish(state, id);
-                    return;
-                }
-            }
-        }
-    }
     let is_add = |cmd: &Cmd| matches!(cmd, Cmd::AddTeam { .. } | Cmd::RetryTeam { .. });
     match outcome_of(&state.ops[&id], is_add) {
         None => {
             let cmd = if create.retry {
-                Cmd::RetryTeam { workspace, team: create.team.clone() }
+                Cmd::RetryTeam { project, team: create.team.clone() }
             } else {
-                let Some(place) = team_place(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
-                Cmd::AddTeam { workspace: workspace.clone(), team: create.team.clone(), draft: create.draft.clone(), place, members: create.members.clone() }
+                let Some(place) = team_place(state, &project, &create, id) else { return project_gone(state, id, fx) };
+                Cmd::AddTeam { project: project.clone(), team: create.team.clone(), draft: create.draft.clone(), place, members: create.members.clone() }
             };
             let op = state.ops.get_mut(&id).expect("the op");
             op.send(cmd);
@@ -824,65 +988,103 @@ fn add_team(state: &mut State, id: OpId, fx: &mut Fx) {
                 finish(state, id);
                 return;
             }
-            let Some(at) = made_team_at(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
+            if create.selection.is_some() && !state.ops[&id].all_settled(state.saved) {
+                return;
+            }
+            let Some(at) = made_team_at(state, &project, &create, id) else { return project_gone(state, id, fx) };
             let minted = Minted {
                 team: Some(create.team.clone()),
                 panes: create.members.iter().map(|member| member.pane).collect(),
                 ..Minted::default()
             };
-            state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-            for member in &create.members {
-                state.world.panes.insert(member.pane, seated_pane(workspace.clone(), create.team.clone(), member.pane, outcome));
+            let protected = create.protection(state, id);
+            if let Some(folder) = create.selection.as_ref().and_then(|s| s.granted.as_ref()?.attach.as_deref()) {
+                let project = state.world.projects.get_mut(&project).expect("held project");
+                // A reloaded deck may already contain the whole write.
+                if project.folder(&folder.id).is_none() {
+                    project.folders.push(super::project::observed(folder.clone()));
+                }
             }
+            state.world.teams.insert(create.team.clone(), Team { project: project.clone(), at, common: create.common() });
+            for member in &create.members {
+                seat_pane(&mut state.world, project.clone(), create.team.clone(), member.pane, outcome, None);
+            }
+            let saved_seat = create.selection.is_some().then(|| (minted.panes.clone(), outcome.revision()));
             let op = state.ops.get_mut(&id).expect("the op");
             answer_op(op, fx, Answer::Accepted { op: id, minted });
             let Kind::Create(create) = &mut op.kind else { return };
+            create.protected = Some(protected);
             create.stage = if create.worktree() { CreateStage::Creating } else { CreateStage::Settling };
+            if let Some((panes, revision)) = saved_seat {
+                super::start::seated(state, id, panes, revision);
+            }
         }
     }
 }
 
 /// Where a made team goes on the deck: its ticket's checkout, or the folder
-/// it attaches to. None once its workspace is gone.
-fn team_place(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamPlace> {
+/// it attaches to. None once its project is gone.
+fn team_place(state: &State, project: &ProjectId, create: &Create, id: OpId) -> Option<TeamPlace> {
     Some(match &create.ticket {
-        Some(ticket) => TeamPlace::Provisioning { op: id, path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
-        None => TeamPlace::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
+        Some(ticket) => TeamPlace::Provisioning { op: id, repo: Some(ticket.repo.clone()), path: ticket.path.clone(), branch: ticket.branch.clone(), base: ticket.base.clone() },
+        None if create.selection.is_some() => create.selection.as_ref()?.place(create.site.as_ref()?),
+        None => {
+            let (cwd, source) = attached_folder(state, project, create.site.as_ref()?)?;
+            TeamPlace::Attached { cwd, branch: None, source: Some(source) }
+        }
     })
 }
 
 /// Where a made team runs once the deck holds it: its ticket's checkout,
-/// being created, or the folder it attaches to. None once its workspace is
+/// being created, or the folder it attaches to. None once its project is
 /// gone.
-fn made_team_at(state: &State, workspace: &WorkspaceId, create: &Create, id: OpId) -> Option<TeamAt> {
+fn made_team_at(state: &State, project: &ProjectId, create: &Create, id: OpId) -> Option<TeamAt> {
     Some(match &create.ticket {
         Some(ticket) => TeamAt::Creating { op: id, ticket: ticket.clone() },
-        None => TeamAt::Attached { cwd: attached_cwd(state, workspace, &create.site)?, branch: None },
+        None if create.selection.is_some() => {
+            state.world.projects.get(project)?;
+            let destination = create.selection.as_ref()?.granted.as_ref()?.destination();
+            TeamAt::Attached { cwd: destination.cwd, branch: destination.branch }
+        }
+        None => TeamAt::Attached { cwd: attached_folder(state, project, create.site.as_ref()?)?.0, branch: None },
     })
 }
 
-/// The folder a team that makes no worktree runs in: the one its site names,
-/// or its workspace's own. None once the workspace is gone.
-fn attached_cwd(state: &State, workspace: &WorkspaceId, site: &Site) -> Option<Dir> {
-    match site {
-        Site::Existing { cwd } => Some(cwd.clone()),
-        Site::Root | Site::New { .. } => state.world.workspaces.get(workspace).map(|row| row.cwd.clone()),
+/// The folder a made worktree belongs to, by its receipt. None when nothing
+/// proves it: the team then keeps its directory alone.
+pub(super) fn made_source(project_record: &Project, ticket: &Ticket) -> Option<TeamSource> {
+    let (plan, birth) = (ticket.plan.as_ref()?, ticket.birth.as_ref()?);
+    let folder = project_record.folder_at(&ticket.repo)?;
+    if folder.common.as_ref().is_some_and(|common| common != &plan.common) {
+        return None;
     }
+    Some(TeamSource {
+        folder_id: folder.id.clone(),
+        registration: Some(birth_key(birth)),
+    })
 }
 
-/// The workspace an operation adds to is gone: an owner answered after its
+fn birth_key(birth: &Birth) -> LinkedKey {
+    LinkedIdentity { checkout: birth.checkout.clone(), admin: birth.admin.clone() }.key()
+}
+
+/// The project folder a team that makes no worktree runs in, when no disk
+/// check stands behind its choice. None once the project no longer has it.
+fn attached_folder(state: &State, project: &ProjectId, site: &Site) -> Option<(Dir, TeamSource)> {
+    let Site::Existing { cwd } = site else { return None };
+    let folder = state.world.projects.get(project)?.folder_at(cwd)?;
+    Some((cwd.clone(), TeamSource { folder_id: folder.id.clone(), registration: None }))
+}
+
+/// The project an operation adds to is gone: an owner answered after its
 /// close, or out of order. Nothing more is added to it. The operation is
 /// refused and owed: it neither runs on nor ends, and what it journaled is
 /// taken up by the next launch.
-fn workspace_gone(state: &mut State, id: OpId, fx: &mut Fx) {
+fn project_gone(state: &mut State, id: OpId, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    fx.warn(Warning::WorkspaceGone { op: id });
+    fx.warn(Warning::ProjectGone { op: id });
     answer_op(op, fx, Answer::refused(Refusal::NotFound));
     op.owed = true;
-}
-
-pub fn work(state: &State, id: OpId, op: &Op, create: &Create, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
-    owe_plan_deadline(id, op, create.plan_expired, work_create(state, id, op, create, owed))
 }
 
 /// Whether the operation's resume plan was asked of the page and has not
@@ -893,7 +1095,7 @@ fn plan_outstanding(op: &Op) -> bool {
 
 /// A resume's plan is a plugin's hook the machine waits on, like the fork
 /// step: it has the same deadline, so a hook that hangs holds nothing —
-/// least of all a Close of its workspace — for longer.
+/// least of all a Close of its project — for longer.
 pub fn owe_plan_deadline(id: OpId, op: &Op, expired: bool, owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if expired || !plan_outstanding(op) {
         return owed;
@@ -908,15 +1110,11 @@ pub fn plan_deadline(state: &mut State, id: OpId) {
     if !plan_outstanding(op) {
         return;
     }
-    let expired = match &mut op.kind {
-        Kind::Seat(seat) => &mut seat.plan_expired,
-        Kind::Create(create) => &mut create.plan_expired,
-        _ => return,
-    };
-    if *expired {
+    let Kind::Seat(seat) = &mut op.kind else { return };
+    if seat.plan_expired {
         return;
     }
-    *expired = true;
+    seat.plan_expired = true;
     op.send(Cmd::DropBuild { op: id });
 }
 
@@ -933,35 +1131,23 @@ fn plan_expired(state: &mut State, id: OpId, fx: &mut Fx) {
     }
 }
 
-fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
+pub fn work(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some((path, branch)) = &create.probing {
-        if let Some(ws) = state.world.workspaces.get(&op.workspace) {
-            owed = owed.run(Effect::Probe { op: id, repo: ws.cwd.clone(), path: path.clone(), branch: branch.clone() });
+        let repo = match &create.ticket {
+            Some(ticket) => Some(ticket.repo.clone()),
+            None => state.world.projects.get(&op.project).and_then(|project_record| create.source(project_record)).map(|folder| folder.path.clone()),
+        };
+        if let Some(repo) = repo {
+            owed = owed.run(Effect::Probe { op: id, repo, path: path.clone(), branch: branch.clone(), base: create.base() });
         }
     }
-    if create.stage == CreateStage::Creating && !create.created {
-        if let Some(ticket) = &create.ticket {
-            let (op, ticket) = (id, ticket.clone());
-            owed = owed.run(if create.find_only { Effect::FindWorktree { op, ticket } } else { Effect::CreateWorktree { op, ticket } });
-        }
+    if create.stage == CreateStage::Verifying {
+        let ticket = Box::new(create.ticket.clone().expect("recovering a receipt"));
+        return owed.run(Effect::VerifyCreated { op: id, ticket, protected: create.protected.clone().expect("verification holds") });
     }
-    if create.stage == CreateStage::Undoing && !create.undo_failed && state.boot.cleans() {
+    if create.dispatched() {
         if let Some(ticket) = &create.ticket {
-            // The branch goes only once the checkout is gone.
-            let checkout = Step::Checkout { path: ticket.path.clone() };
-            let step = if create.undone.contains(&checkout) {
-                Step::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() }
-            } else {
-                checkout
-            };
-            let how = match &step {
-                // The checkout this creation made, taken back.
-                Step::Checkout { path } => Clean::Checkout { repo: ticket.repo.clone(), path: path.clone(), discard: true },
-                _ => Clean::Branch { repo: ticket.repo.clone(), name: ticket.branch.clone() },
-            };
-            if !create.undone.contains(&step) {
-                owed = owed.run(Effect::Clean { op: id, step, how });
-            }
+            owed = owed.run(Effect::CreateWorktree { op: id, project: op.project.clone(), team: create.team.clone(), ticket: ticket.clone(), protected: create.protected.clone().expect("creation holds") });
         }
     }
     owed
@@ -970,16 +1156,16 @@ fn work_create(state: &State, id: OpId, op: &Op, create: &Create, mut owed: Owed
 pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Kind::Seat(seat) = &op.kind else { return };
     let seat = seat.clone();
-    if let Some(source) = &seat.resume {
+    if let Some(resume) = &seat.resume {
         if seat.plan_expired {
             return plan_expired(state, id, fx);
         }
         match outcome_of(op, |cmd| matches!(cmd, Cmd::PrepareResume { .. })) {
             None => {
-                op.send(Cmd::PrepareResume { workspace, pane: seat.pane, source: source.clone(), draft: seat.draft.clone() });
+                op.send(Cmd::PrepareResume { start: Some(Box::new(resume.start.clone())), project, pane: seat.pane, source: resume.source.clone(), draft: seat.draft.clone() });
                 return;
             }
             Some(None) => return,
@@ -994,18 +1180,18 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
     }
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
+            op.send(Cmd::AddPane { start: seat.resume.as_ref().map(|resume| Box::new(resume.start.clone())), project, team: seat.team.clone(), pane: seat.pane, draft: seat.draft.clone(), assignment_uuid: seat.assignment_uuid.clone() });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
             if let Some(refusal) = refused(outcome) {
                 if op.ask.is_some() && seat.resume.is_some() {
                     // The plan built for it has nowhere to run.
-                    op.send(Cmd::Retire { workspace, pane: seat.pane, expected_open: None });
+                    op.send(Cmd::Retire { project, pane: seat.pane, expected_open: None });
                 }
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                state.world.panes.insert(seat.pane, seated_pane(workspace, seat.team.clone(), seat.pane, outcome));
+                seat_pane(&mut state.world, project, seat.team.clone(), seat.pane, outcome, seat.resume.as_ref().map(|resume| &resume.start));
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![seat.pane], ..Minted::default() } });
             }
             if state.ops[&id].all_settled(saved) {
@@ -1018,16 +1204,15 @@ pub fn advance_seat(state: &mut State, id: OpId, fx: &mut Fx) {
 pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Kind::Relocate(relocate) = &op.kind else { return };
     let relocate = relocate.clone();
     match outcome_of(op, |cmd| matches!(cmd, Cmd::MovePane { .. })) {
         None => {
             op.send(Cmd::MovePane {
-                workspace,
+                project,
                 pane: relocate.pane,
                 to: relocate.to.clone(),
-                new_root: relocate.new_root,
                 assignment_uuid: relocate.assignment_uuid.clone(),
                 role: relocate.role.clone(),
             });
@@ -1038,21 +1223,14 @@ pub fn advance_relocate(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(outcome) {
                 answer_op(op, fx, Answer::refused(refusal));
             } else if op.ask.is_some() {
-                // A new root team runs in the workspace's own folder.
-                let root = attached_cwd(state, &workspace, &Site::Root);
-                if relocate.new_root && root.is_none() {
-                    return workspace_gone(state, id, fx);
-                }
-                let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
-                if let (true, Some(cwd)) = (relocate.new_root, root) {
-                    state.world.teams.insert(relocate.to.clone(), Team { workspace: workspace.clone(), at: TeamAt::Attached { cwd, branch: None } });
-                }
+                let start = state.world.team_cwd(&relocate.to);
                 if let Some(row) = state.world.panes.get_mut(&relocate.pane) {
+                    row.start = start;
                     row.team = relocate.to.clone();
                 }
                 // A new conversation there: the pane rises by this same ask.
-                super::capture::wake_moved(state, &workspace, &relocate, id, revision, fx);
+                super::capture::wake_moved(state, &project, &relocate, id, revision, fx);
             }
             if state.ops[&id].all_settled(saved) {
                 finish(state, id);
@@ -1067,7 +1245,7 @@ pub fn advance_flag(state: &mut State, id: OpId, fx: &mut Fx) {
     if matches!(op.kind, Kind::Restore) && op.sent.is_empty() {
         // Clearing the marker before the old journal entry is gone would
         // let the next boot replay the archive over a saved restore.
-        let archive = state.ops.values().find(|other| other.workspace == op.workspace
+        let archive = state.ops.values().find(|other| other.project == op.project
             && other.teardown().is_some_and(|t| t.phase == super::TearPhase::Abandoned));
         if let Some(archive) = archive {
             if archive.owed {
@@ -1077,7 +1255,7 @@ pub fn advance_flag(state: &mut State, id: OpId, fx: &mut Fx) {
             return;
         }
         let op = state.ops.get_mut(&id).expect("the restore");
-        op.send(Cmd::ClearArchived { workspace: op.workspace.clone() });
+        op.send(Cmd::ClearArchived { project: op.project.clone() });
         answer_op(op, fx, Answer::Accepted { op: id, minted: Minted::default() });
         return;
     }
@@ -1085,12 +1263,12 @@ pub fn advance_flag(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     let rejected = op.sent.iter().any(|sent| sent.rejected().is_some());
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     if !rejected {
         match &op.kind {
             Kind::Restore => {
-                if let Some(ws) = state.world.workspaces.get_mut(&workspace) {
-                    ws.archived = false;
+                if let Some(project_record) = state.world.projects.get_mut(&project) {
+                    project_record.archived = false;
                 }
             }
             Kind::Resume { pane } => {
@@ -1118,20 +1296,22 @@ fn fork_mut(op: &mut Op) -> Option<&mut Fork> {
 
 pub fn fork_deadline(state: &mut State, id: OpId) {
     let Some(op) = state.ops.get_mut(&id) else { return };
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(fork) = fork_mut(op) else { return };
     if fork.stage != ForkStage::Forking || fork.expired {
         return;
     }
     fork.expired = true;
     fork.stage = ForkStage::Undoing;
-    let _ = workspace;
+    let _ = project;
     op.send(Cmd::DropBuild { op: id });
 }
 
 pub fn fork_step_done(fork: &mut Fork, step: Step, result: StepResult, fx: &mut Fx, id: OpId) {
-    if fork.done.contains(&step) {
-        return;
+    if fork.failed || fork.done.contains(&step) { return }
+    if step != Step::Discard {
+        if fork.undo_protected.as_ref().is_none_or(|(active, _)| active != &step) { return }
+        fork.undo_protected = None;
     }
     match result {
         Ok(()) => fork.done.push(step),
@@ -1155,6 +1335,8 @@ fn fork_cwd(state: &State, fork: &Fork) -> Option<Dir> {
 /// The live sessions in the fork's own checkout, its pane's aside — what the
 /// hook started there. They stop before the checkout goes.
 fn fork_folder_sessions(state: &State, fork: &Fork) -> Vec<SessionId> {
+    // No hook of the previous launch owns a current session.
+    if !fork.hook_sent { return Vec::new() }
     let Some(ticket) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()) else { return Vec::new() };
     state
         .sessions
@@ -1180,6 +1362,7 @@ fn fork_folder_quiet(state: &State, fork: &Fork) -> bool {
 fn take_to_boundary(state: &mut State, id: OpId) {
     let State { ops, attempts, .. } = state;
     let Some(fork) = ops.get_mut(&id).and_then(fork_mut) else { return };
+    if !fork.hook_sent { return }
     let Some(path) = fork.create.as_ref().and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.path.clone()) else { return };
     fork.boundary.take(attempts, id, |row| row.dir.as_ref() == Some(&path));
 }
@@ -1225,7 +1408,7 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                 fork_cwd(state, fork)
             };
             let op = state.ops.get_mut(&id).expect("the op");
-            let workspace = op.workspace.clone();
+            let project = op.project.clone();
             let outcome = outcome_of(op, |cmd| matches!(cmd, Cmd::Fork { .. })).map(|outcome| outcome.cloned());
             let Some(fork) = fork_mut(op) else { return };
             match outcome {
@@ -1233,7 +1416,7 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     let Some(cwd) = cwd else { return };
                     fork.hook_sent = true;
                     let (pane, source, draft) = (fork.pane, fork.source.clone(), fork.draft.clone());
-                    op.send(Cmd::Fork { workspace, pane, source, cwd, draft });
+                    op.send(Cmd::Fork { project, pane, source, cwd, draft });
                 }
                 Some(None) => {}
                 Some(Some(Outcome::Forked { discard })) => {
@@ -1260,12 +1443,12 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
         }
         ForkStage::Binding => {
             let op = state.ops.get_mut(&id).expect("the op");
-            let workspace = op.workspace.clone();
+            let project = op.project.clone();
             let Some(fork) = fork_mut(op) else { return };
             let pane = fork.pane;
             match outcome_of(op, |cmd| matches!(cmd, Cmd::ReportBinding { .. })).map(|outcome| outcome.cloned()) {
                 None => {
-                    op.send(Cmd::ReportBinding { workspace, pane, op: id });
+                    op.send(Cmd::ReportBinding { project, pane, op: id });
                 }
                 Some(Some(Outcome::Applied { .. } | Outcome::Unchanged { .. })) => {
                     if let Some(fork) = fork_mut(op) {
@@ -1321,7 +1504,7 @@ pub fn advance_fork(state: &mut State, id: OpId, fx: &mut Fx) {
 
 fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(fork) = fork_mut(op) else { return };
     let Some(create) = fork.create.clone() else { return };
     let pane = fork.pane;
@@ -1329,10 +1512,10 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
     let assignment_uuid = fork.assignment_uuid.clone();
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddTeam { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            let Some(place) = team_place(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
+            let Some(place) = team_place(state, &project, &create, id) else { return project_gone(state, id, fx) };
             let op = state.ops.get_mut(&id).expect("the op");
             op.send(Cmd::AddTeam {
-                workspace,
+                project,
                 team: create.team.clone(),
                 draft: create.draft.clone(),
                 place,
@@ -1344,22 +1527,28 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
             if let Some(refusal) = refused(&outcome) {
                 answer_op(op, fx, Answer::refused(refusal));
                 if let Some(fork) = fork_mut(op) {
+                    // The deck rejected these rows before Git was called.
+                    fork.create = None;
                     fork.stage = ForkStage::Undoing;
                 }
                 return;
             }
             if op.ask.is_some() {
-                let Some(at) = made_team_at(state, &workspace, &create, id) else { return workspace_gone(state, id, fx) };
+                let Some(at) = made_team_at(state, &project, &create, id) else { return project_gone(state, id, fx) };
                 let minted = Minted { team: Some(create.team.clone()), panes: vec![pane], ..Minted::default() };
                 let op = state.ops.get_mut(&id).expect("the op");
                 answer_op(op, fx, Answer::Accepted { op: id, minted });
-                state.world.teams.insert(create.team.clone(), Team { workspace: workspace.clone(), at });
-                state.world.panes.insert(pane, seated_pane(workspace, create.team.clone(), pane, &outcome));
+                let protected = create.protection(state, id);
+                state.world.teams.insert(create.team.clone(), Team { project: project.clone(), at, common: create.common() });
+                seat_pane(&mut state.world, project, create.team.clone(), pane, &outcome, None);
                 let op = state.ops.get_mut(&id).expect("the op");
                 let Some(fork) = fork_mut(op) else { return };
                 fork.added = true;
                 match fork.create.as_mut() {
-                    Some(create) if create.worktree() => create.stage = CreateStage::Creating,
+                    Some(create) if create.worktree() => {
+                        create.protected = Some(protected);
+                        create.stage = CreateStage::Creating;
+                    }
                     _ => fork.stage = ForkStage::Forking,
                 }
                 return;
@@ -1374,7 +1563,7 @@ fn make_fork_team(state: &mut State, id: OpId, fx: &mut Fx) {
 
 fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     let Some(fork) = fork_mut(op) else { return };
     let (team, pane, draft) = (fork.team.clone(), fork.pane, fork.draft.clone());
     let assignment_uuid = fork.assignment_uuid.clone();
@@ -1382,15 +1571,18 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
         // Its team was made for it: the pane is there; the team now runs.
         match outcome_of(op, |cmd| matches!(cmd, Cmd::SettleTeam { .. })).map(|outcome| outcome.cloned()) {
             None => {
-                let (cwd, branch) = match create.ticket {
-                    Some(ticket) => (ticket.path, Some(ticket.branch)),
-                    None => match attached_cwd(state, &workspace, &create.site) {
-                        Some(cwd) => (cwd, None),
-                        None => return workspace_gone(state, id, fx),
+                let (cwd, branch, source) = match create.ticket {
+                    Some(ticket) => {
+                        let source = state.world.projects.get(&project).and_then(|project_record| made_source(project_record, &ticket));
+                        (ticket.path, Some(ticket.branch), source)
+                    }
+                    None => match create.site.as_ref().and_then(|site| attached_folder(state, &project, site)) {
+                        Some((cwd, source)) => (cwd, None, Some(source)),
+                        None => return project_gone(state, id, fx),
                     },
                 };
                 let op = state.ops.get_mut(&id).expect("the op");
-                op.send(Cmd::SettleTeam { workspace, team: create.team, cwd, branch });
+                op.send(Cmd::SettleTeam { project, team: create.team, cwd, branch, source });
             }
             Some(None) => {}
             Some(Some(_)) => {
@@ -1412,7 +1604,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
     };
     match outcome_of(op, |cmd| matches!(cmd, Cmd::AddPane { .. })).map(|outcome| outcome.cloned()) {
         None => {
-            op.send(Cmd::AddPane { workspace, team: landing, pane, draft, assignment_uuid });
+            op.send(Cmd::AddPane { start: None, project, team: landing, pane, draft, assignment_uuid });
         }
         Some(None) => {}
         Some(Some(outcome)) => {
@@ -1424,7 +1616,7 @@ fn add_fork_pane(state: &mut State, id: OpId, fx: &mut Fx) {
                 return;
             }
             answer_op(op, fx, Answer::Accepted { op: id, minted: Minted { panes: vec![pane], ..Minted::default() } });
-            state.world.panes.insert(pane, seated_pane(workspace, landing, pane, &outcome));
+            seat_pane(&mut state.world, project, landing, pane, &outcome, None);
             let op = state.ops.get_mut(&id).expect("the op");
             if let Some(fork) = fork_mut(op) {
                 fork.added = true;
@@ -1461,7 +1653,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     take_to_boundary(state, id);
     let op = state.ops.get_mut(&id).expect("the op");
-    let workspace = op.workspace.clone();
+    let project = op.project.clone();
     // The hook's own result, late — after its deadline turned the fork back:
     // what it made is still to be taken back, its lists to the journal first.
     let late = match outcome_of(op, |cmd| matches!(cmd, Cmd::Fork { .. })) {
@@ -1488,15 +1680,15 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     // process of the pane runs in the slot let go of.
     if fork.hook_sent {
         let op = state.ops.get_mut(&id).expect("the op");
-        op.send_once(Cmd::Retire { workspace: workspace.clone(), pane: fork.pane, expected_open: None });
+        op.send_once(Cmd::Retire { project: project.clone(), pane: fork.pane, expected_open: None });
     }
     // Its rows on the deck go: its pane's, or the team made for it whole.
     let leaving = undone_panes(state, &fork, made_team.as_ref());
     if fork.added {
         let op = state.ops.get_mut(&id).expect("the op");
         op.send_once(match &made_team {
-            Some(team) => Cmd::RemoveTeam { workspace: workspace.clone(), team: team.clone() },
-            None => Cmd::RemovePane { workspace: workspace.clone(), pane: fork.pane },
+            Some(team) => Cmd::RemoveTeam { project: project.clone(), team: team.clone() },
+            None => Cmd::RemovePane { project: project.clone(), pane: fork.pane },
         });
         state.forgotten.panes.extend(leaving.iter().copied());
         if let Some(team) = &made_team {
@@ -1519,9 +1711,19 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
                     continue;
                 }
                 let op = state.ops.get_mut(&id).expect("the op");
-                op.send_once(Cmd::Retire { workspace: workspace.clone(), pane, expected_open: None });
-                op.send_once(Cmd::Release { workspace: workspace.clone(), pane, in_place: false, expected_open: None });
+                op.send_once(Cmd::Retire { project: project.clone(), pane, expected_open: None });
+                op.send_once(Cmd::Release { project: project.clone(), pane, in_place: false, expected_open: None });
             }
+        }
+    }
+    if !fork.failed && fork.undo_protected.is_none() && (fork.discard.is_none() || fork.done.contains(&Step::Discard))
+        && durable(id, &state.ops[&id], saved) && fork_folder_quiet(state, &fork)
+    {
+        if let Some((create, step)) = fork.create.as_ref().filter(|c| !c.abandoned).and_then(|c| {
+            c.undo_steps().into_iter().find(|step| !fork.done.contains(step)).map(|step| (c, step))
+        }) {
+            let protected = super::managed::protection(state, id, [create.team.clone()].into(), [fork.pane].into());
+            state.ops.get_mut(&id).and_then(fork_mut).expect("undoing fork").undo_protected = Some((step, protected));
         }
     }
     let steps_done = undo_steps(&fork).iter().all(|step| fork.done.contains(step)) || fork.failed;
@@ -1536,8 +1738,11 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
         return;
     }
     if fork.failed {
+        if !durable(id, &state.ops[&id], saved) { return }
         state.ops.get_mut(&id).expect("the op").owed = true;
-        return;
+        // A Git failure leaves the ticket in the journal. The deck already
+        // removed the team and its panes, so the world must forget them too.
+        if !fork.only_git_failed() { return }
     }
     for pane in &leaving {
         state.world.panes.remove(pane);
@@ -1546,7 +1751,7 @@ fn undo_fork(state: &mut State, id: OpId, fx: &mut Fx) {
     if let Some(team) = made_team {
         state.world.teams.remove(&team);
     }
-    finish(state, id);
+    if !fork.failed { finish(state, id); }
 }
 
 fn undo_steps(fork: &Fork) -> Vec<Step> {
@@ -1592,7 +1797,7 @@ pub fn fork_alive_over(state: &State, except: OpId, panes: &[PaneId]) -> bool {
 
 pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<Effect, Event>) -> Owed<Effect, Event> {
     if let Some(create) = &fork.create {
-        owed = work_create(state, id, op, create, owed);
+        owed = work(state, id, op, create, owed);
     }
     match fork.stage {
         ForkStage::Forking if fork.hook_sent && !fork.expired => {
@@ -1602,7 +1807,7 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
             if let Some(discard) = &fork.discard {
                 if !discard.once_started.is_empty() && !fork.done.contains(&Step::Discard) && !fork.failed {
                     let how = Clean::Discard { plugin: discard.plugin.clone(), paths: discard.once_started.clone() };
-                    owed = owed.run(Effect::Clean { op: id, step: Step::Discard, how });
+                    owed = owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step: Step::Discard, how });
                 }
             }
         }
@@ -1637,28 +1842,25 @@ pub fn work_fork(state: &State, id: OpId, op: &Op, fork: &Fork, mut owed: Owed<E
                             let paths = discard.once_started.iter().chain(&discard.if_never_started).cloned().collect();
                             Clean::Discard { plugin: discard.plugin.clone(), paths }
                         }
-                        Step::Checkout { path } => {
-                            // One step after the other: the scaffolding first, and
-                            // nothing running in the checkout, nor about to.
-                            if !discarded || !folder_quiet {
+                        Step::Checkout { .. } | Step::Branch { .. } => {
+                            if !discarded || !folder_quiet || !durable(id, op, state.saved) { continue }
+                            let Some(create) = &fork.create else { continue };
+                            let Some(ticket) = &create.ticket else { continue };
+                            let checkout = Step::Checkout { path: ticket.path.clone() };
+                            let Some((_, protected)) = fork.undo_protected.as_ref().filter(|(active, _)| active == &step) else { continue };
+                            let protected = std::sync::Arc::new(protected.clone());
+                            let ticket = Box::new(ticket.clone());
+                            if step == checkout {
+                                Clean::Checkout { ticket, protected }
+                            } else if fork.done.contains(&checkout) {
+                                Clean::BranchAt { ticket, protected }
+                            } else {
                                 continue;
                             }
-                            let repo = fork.create.as_ref().and_then(|create| create.ticket.as_ref()).map(|ticket| ticket.repo.clone());
-                            let Some(repo) = repo else { continue };
-                            // The checkout the fork made, taken back.
-                            Clean::Checkout { repo, path: path.clone(), discard: true }
-                        }
-                        Step::Branch { repo, name } => {
-                            // A branch goes once nothing checks it out.
-                            let checked_out = undo_steps(fork).iter().any(|step| matches!(step, Step::Checkout { .. }) && !fork.done.contains(step));
-                            if checked_out {
-                                continue;
-                            }
-                            Clean::Branch { repo: repo.clone(), name: name.clone() }
                         }
                         _ => continue,
                     };
-                    owed = owed.run(Effect::Clean { op: id, step, how });
+                    owed = owed.run(Effect::Clean { op: id, attempt: 0, slot: None, step, how });
                 }
             }
         }

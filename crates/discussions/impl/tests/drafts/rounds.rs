@@ -110,7 +110,7 @@ fn history_is_paged_by_publication_and_excludes_private_or_foreign_content() {
         publish(uid, "answer", &[&a]),
     ));
     let mut foreign = revised();
-    foreign.resource.workspace = "other".into();
+    foreign.resource.project = "other".into();
     assert_eq!(
         run(agent(FIRST), &foreign, threads.clone()),
         Err(Failure::Missing)
@@ -1053,7 +1053,7 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
         Err(Failure::Denied)
     );
     let mut other = git();
-    other.resource.workspace.push('x');
+    other.resource.project.push('x');
     assert_eq!(
         run(Subject::User, &other, assign(&root)),
         Err(Failure::Missing)
@@ -1108,8 +1108,8 @@ fn only_the_user_assigns_one_public_review_and_notices_do_not_grant_rights() {
         .run(
             &mut store,
             Subject::Lifecycle,
-            Operation::ForgetWorkspace {
-                workspace: git().resource.workspace,
+            Operation::ForgetProject {
+                project: git().resource.project,
             },
         )
         .unwrap();
@@ -1150,7 +1150,7 @@ fn stored_public_reviews_allow_exact_revocation_without_a_live_file() {
         assignment_uuid: None,
     };
     let mut other = stored.clone();
-    other.resource.workspace.push_str("-other");
+    other.resource.project.push_str("-other");
     assert_eq!(run(Subject::User, &other, revoke(1)), Err(Failure::Missing));
     other = stored.clone();
     other.resource.source = Source::Git {
@@ -1300,7 +1300,7 @@ fn a_reply_notice_follows_its_published_root_and_only_that_thread_across_rounds(
         notices::send(&answer, vec![Author::User]),
     ));
     let link = ReviewLink {
-        workspace: git().resource.workspace,
+        project: git().resource.project,
         review_uid: uid.clone(),
         publication_id: batch.id,
     };

@@ -1,94 +1,94 @@
 import { describe, expect, it } from "vitest";
 import { closeHotkeyTarget } from "../../domain/deck";
-import { agents, v, ws } from "../../domain/deck/hotkeys.testSupport";
+import { agents, v, project } from "../../domain/deck/hotkeys.testSupport";
 import { team } from "../../domain/deck/reducer.testSupport";
 import { maximizeHotkeyTarget, paneHotkeyTarget } from "./hotkeyTargets";
 
 describe("paneHotkeyTarget", () => {
-  it("targets the active workspace's selected pane with its display title", () => {
-    const workspaces = [
-      ws("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
+  it("targets the active project's selected pane with its display title", () => {
+    const projects = [
+      project("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
     ];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-2" }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-2" }), agents),
     ).toEqual({
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-2",
       label: "Claude Code 2",
     });
   });
 
   it("prefers the pane's manual name for the confirm label", () => {
-    const workspaces = [ws("ws-1", [{ id: "pane-1", name: "api" }])];
+    const projects = [project("ws-1", [{ id: "pane-1", name: "api" }])];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-1" }), agents),
-    ).toEqual({ wsId: "ws-1", paneId: "pane-1", label: "api" });
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-1" }), agents),
+    ).toEqual({ projectId: "ws-1", paneId: "pane-1", label: "api" });
   });
 
   it("falls back to a solo pane when nothing is selected", () => {
-    const workspaces = [ws("ws-1", [{ id: "pane-1", agentType: "claude" }])];
-    expect(paneHotkeyTarget(workspaces, "ws-1", v(), agents)).toEqual({
-      wsId: "ws-1",
+    const projects = [project("ws-1", [{ id: "pane-1", agentType: "claude" }])];
+    expect(paneHotkeyTarget(projects, "ws-1", v(), agents)).toEqual({
+      projectId: "ws-1",
       paneId: "pane-1",
       label: "Claude Code 1",
     });
   });
 
   it("treats a stale selection as no selection", () => {
-    const multi = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
+    const multi = [project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
     expect(
       paneHotkeyTarget(multi, "ws-1", v({ select: "pane-9" }), agents),
     ).toBeNull();
     // …but a solo pane is still unambiguous.
-    const solo = [ws("ws-1", [{ id: "pane-1" }])];
+    const solo = [project("ws-1", [{ id: "pane-1" }])];
     expect(
       paneHotkeyTarget(solo, "ws-1", v({ select: "pane-9" }), agents),
     ).toMatchObject({ paneId: "pane-1" });
   });
 
   it("resolves the same agent ⌘W closes, so the two chords never disagree", () => {
-    const workspaces = [
-      ws("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
+    const projects = [
+      project("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
     ];
-    const viewByWs = v({ select: "pane-2" });
-    const target = paneHotkeyTarget(workspaces, "ws-1", viewByWs, agents);
+    const viewByProject = v({ select: "pane-2" });
+    const target = paneHotkeyTarget(projects, "ws-1", viewByProject, agents);
     expect(target).toEqual({
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-2",
       label: "Claude Code 2",
     });
-    expect(closeHotkeyTarget(workspaces, "ws-1", target)).toEqual({ kind: "agent", wsId: "ws-1", paneId: "pane-2", label: "Claude Code 2" });
+    expect(closeHotkeyTarget(projects, "ws-1", target)).toEqual({ kind: "agent", projectId: "ws-1", paneId: "pane-2", label: "Claude Code 2" });
   });
 
-  it("has nothing to act on in an empty workspace — unlike close, which takes the workspace", () => {
-    const workspaces = [ws("ws-1", [], [])];
-    const target = paneHotkeyTarget(workspaces, "ws-1", {}, agents);
+  it("has nothing to act on in an empty project — unlike close, which takes the project", () => {
+    const projects = [project("ws-1", [], [])];
+    const target = paneHotkeyTarget(projects, "ws-1", {}, agents);
     expect(target).toBeNull();
-    expect(closeHotkeyTarget(workspaces, "ws-1", target)).toEqual({
-      kind: "workspace",
-      wsId: "ws-1",
+    expect(closeHotkeyTarget(projects, "ws-1", target)).toEqual({
+      kind: "project",
+      projectId: "ws-1",
     });
   });
 
   it("has nothing to act on inside a team with nobody on it", () => {
-    // A team with nobody on it is still a team: the workspace is not empty,
+    // A team with nobody on it is still a team: the project is not empty,
     // and inside the empty team there is no pane either.
-    expect(paneHotkeyTarget([ws("ws-1", [])], "ws-1", {}, agents)).toBeNull();
-    expect(paneHotkeyTarget([ws("ws-1", [])], "ws-1", v(), agents)).toBeNull();
+    expect(paneHotkeyTarget([project("ws-1", [])], "ws-1", {}, agents)).toBeNull();
+    expect(paneHotkeyTarget([project("ws-1", [])], "ws-1", v(), agents)).toBeNull();
   });
 
   it("has nothing to act on at the cards level, whatever the stored selection says", () => {
     // No team open: no pane is in front of the person, so a habituated
     // chord acts on nothing — not a pane a stale view names.
-    const workspaces = [ws("ws-1", [{ id: "pane-1" }])];
-    expect(paneHotkeyTarget(workspaces, "ws-1", {}, agents)).toBeNull();
-    expect(paneHotkeyTarget(workspaces, "ws-1", { "ws-1": { select: "pane-1" } }, agents)).toBeNull();
-    expect(paneHotkeyTarget(workspaces, "ws-1", v(), agents)).toMatchObject({ paneId: "pane-1" });
+    const projects = [project("ws-1", [{ id: "pane-1" }])];
+    expect(paneHotkeyTarget(projects, "ws-1", {}, agents)).toBeNull();
+    expect(paneHotkeyTarget(projects, "ws-1", { "ws-1": { select: "pane-1" } }, agents)).toBeNull();
+    expect(paneHotkeyTarget(projects, "ws-1", v(), agents)).toMatchObject({ paneId: "pane-1" });
   });
 
   it("never targets another team's pane, even the selected one", () => {
     const two = [
-      ws(
+      project(
         "ws-1",
         [
           { id: "pane-1", team: { roleId: null, teamId: "team-1", role: "lead" } },
@@ -111,14 +111,14 @@ describe("paneHotkeyTarget", () => {
     ).toMatchObject({ paneId: "pane-2", label: "Claude Code 2" });
   });
 
-  it("ignores another workspace's selection", () => {
-    const workspaces = [
-      ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }]),
-      ws("ws-2", [{ id: "pane-3" }]),
+  it("ignores another project's selection", () => {
+    const projects = [
+      project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }]),
+      project("ws-2", [{ id: "pane-3" }]),
     ];
     expect(
       paneHotkeyTarget(
-        workspaces,
+        projects,
         "ws-1",
         { ...v(), "ws-2": { teamOpen: "team-1", select: "pane-3" } },
         agents,
@@ -127,11 +127,11 @@ describe("paneHotkeyTarget", () => {
   });
 
   it("never targets a minimized pane — a blind chord must not hit an off-screen agent", () => {
-    const workspaces = [
-      ws("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
+    const projects = [
+      project("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
     ];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-1", minimized: ["pane-1"] }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-1", minimized: ["pane-1"] }), agents),
       // pane-2 is the only visible one, so it becomes the unambiguous target.
     ).toMatchObject({ paneId: "pane-2" });
   });
@@ -139,34 +139,34 @@ describe("paneHotkeyTarget", () => {
   it("treats the one still-visible pane as the unambiguous target", () => {
     // Numbering stays by ORIGINAL position: pane-2 is "Claude Code 2" even
     // while pane-1 is minimized.
-    const workspaces = [
-      ws("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
+    const projects = [
+      project("ws-1", [{ id: "pane-1" }, { id: "pane-2", agentType: "claude" }]),
     ];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ minimized: ["pane-1"] }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ minimized: ["pane-1"] }), agents),
     ).toEqual({
-      wsId: "ws-1",
+      projectId: "ws-1",
       paneId: "pane-2",
       label: "Claude Code 2",
     });
   });
 
   it("returns null when every pane is minimized", () => {
-    const workspaces = [ws("ws-1", [{ id: "pane-1" }])];
+    const projects = [project("ws-1", [{ id: "pane-1" }])];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-1", minimized: ["pane-1"] }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-1", minimized: ["pane-1"] }), agents),
     ).toBeNull();
   });
 
   it("returns null when several visible panes leave no selection", () => {
-    const workspaces = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
-    expect(paneHotkeyTarget(workspaces, "ws-1", v(), agents)).toBeNull();
-    expect(paneHotkeyTarget(workspaces, "nope", v(), agents)).toBeNull();
+    const projects = [project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
+    expect(paneHotkeyTarget(projects, "ws-1", v(), agents)).toBeNull();
+    expect(paneHotkeyTarget(projects, "nope", v(), agents)).toBeNull();
   });
 
   it("never targets a suspended pane placed in the tray", () => {
-    const workspaces = [
-      ws("ws-1", [
+    const projects = [
+      project("ws-1", [
         {
           id: "pane-1",
           idle: {
@@ -179,39 +179,39 @@ describe("paneHotkeyTarget", () => {
       ]),
     ];
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-1", suspendedTray: ["pane-1"] }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-1", suspendedTray: ["pane-1"] }), agents),
     ).toMatchObject({ paneId: "pane-2" });
     // Keeping the pane retains the existing behavior: its card is a valid
     // target (the suspend command will then explain that it is stopped).
     expect(
-      paneHotkeyTarget(workspaces, "ws-1", v({ select: "pane-1" }), agents),
+      paneHotkeyTarget(projects, "ws-1", v({ select: "pane-1" }), agents),
     ).toMatchObject({ paneId: "pane-1" });
   });
 });
 
 describe("maximizeHotkeyTarget", () => {
-  const multi = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
+  const multi = [project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }])];
 
   it("maximizes the selected pane", () => {
     expect(
       maximizeHotkeyTarget(multi, "ws-1", v({ select: "pane-2" })),
-    ).toEqual({ wsId: "ws-1", paneId: "pane-2" });
+    ).toEqual({ projectId: "ws-1", paneId: "pane-2" });
   });
 
   it("restores the maximized pane even when the selection points elsewhere", () => {
     expect(
       maximizeHotkeyTarget(multi, "ws-1", v({ focus: ["pane-1"], select: "pane-2" })),
-    ).toEqual({ wsId: "ws-1", paneId: "pane-1" });
+    ).toEqual({ projectId: "ws-1", paneId: "pane-1" });
   });
 
   it("falls back to the selection when the focus entry is stale", () => {
     expect(
       maximizeHotkeyTarget(multi, "ws-1", v({ focus: ["pane-9"], select: "pane-2" })),
-    ).toEqual({ wsId: "ws-1", paneId: "pane-2" });
+    ).toEqual({ projectId: "ws-1", paneId: "pane-2" });
   });
 
   it("returns null for a solo pane — it is already full-size", () => {
-    const solo = [ws("ws-1", [{ id: "pane-1" }])];
+    const solo = [project("ws-1", [{ id: "pane-1" }])];
     expect(
       maximizeHotkeyTarget(solo, "ws-1", v({ select: "pane-1" })),
     ).toBeNull();
@@ -224,9 +224,9 @@ describe("maximizeHotkeyTarget", () => {
     ).toBeNull();
   });
 
-  it("returns null for an unknown active workspace, an empty one, or the cards level", () => {
+  it("returns null for an unknown active project, an empty one, or the cards level", () => {
     expect(maximizeHotkeyTarget([], "ws-1", {})).toBeNull();
-    expect(maximizeHotkeyTarget([ws("ws-1", [])], "ws-1", v())).toBeNull();
+    expect(maximizeHotkeyTarget([project("ws-1", [])], "ws-1", v())).toBeNull();
     // Two panes, but no team open: the slice is empty.
     expect(maximizeHotkeyTarget(multi, "ws-1", { "ws-1": { select: "pane-2" } })).toBeNull();
   });
@@ -239,15 +239,15 @@ describe("maximizeHotkeyTarget", () => {
   });
 
   it("never picks a minimized pane as the maximize target", () => {
-    const three = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }, { id: "pane-3" }])];
+    const three = [project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }, { id: "pane-3" }])];
     expect(
       maximizeHotkeyTarget(three, "ws-1", v({ select: "pane-3", minimized: ["pane-3"] })),
     ).toBeNull();
   });
 
   it("does not maximize a suspended tray pane or count it as visible", () => {
-    const workspaces = [
-      ws("ws-1", [
+    const projects = [
+      project("ws-1", [
         {
           id: "pane-1",
           idle: {
@@ -260,7 +260,7 @@ describe("maximizeHotkeyTarget", () => {
     ];
     expect(
       maximizeHotkeyTarget(
-        workspaces,
+        projects,
         "ws-1",
         v({ select: "pane-1", suspendedTray: ["pane-1"] }),
       ),
@@ -271,14 +271,14 @@ describe("maximizeHotkeyTarget", () => {
 describe("the chords' targets with a member on loan to the maximize", () => {
   // pane-3 minimized, yet its grid's spotlight names it: it is the one in
   // front of the person, and pane-1 is covered behind it.
-  const three = [ws("ws-1", [{ id: "pane-1" }, { id: "pane-2" }, { id: "pane-3", name: "api" }])];
+  const three = [project("ws-1", [{ id: "pane-1" }, { id: "pane-2" }, { id: "pane-3", name: "api" }])];
   const loan = v({ focus: ["pane-3"], minimized: ["pane-3"], select: "pane-3" });
 
   it("acts on the member on loan — ⌘W, ⇧⌘W, Minimize Agent — not on one it covers", () => {
-    expect(paneHotkeyTarget(three, "ws-1", loan, agents)).toEqual({ wsId: "ws-1", paneId: "pane-3", label: "api" });
+    expect(paneHotkeyTarget(three, "ws-1", loan, agents)).toEqual({ projectId: "ws-1", paneId: "pane-3", label: "api" });
   });
 
   it("restores the member on loan by the maximize chord", () => {
-    expect(maximizeHotkeyTarget(three, "ws-1", loan)).toEqual({ wsId: "ws-1", paneId: "pane-3" });
+    expect(maximizeHotkeyTarget(three, "ws-1", loan)).toEqual({ projectId: "ws-1", paneId: "pane-3" });
   });
 });

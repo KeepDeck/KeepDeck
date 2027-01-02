@@ -2,7 +2,7 @@ import type { ReviewDestination } from "./reviewNotices";
 import { reviewTitle, reviewUnavailable } from "../presentation/reviewNoticeWords";
 import type { AgentInfo } from "../domain/agents";
 import type { CommandRegistry } from "../domain/commands";
-import { findWorkspace, tellInputBlock, type SpawnConfig } from "../domain/deck";
+import { findProject, tellInputBlock } from "../domain/deck";
 import type { IntentOutcome } from "../domain/lifecycle";
 import type { Notification } from "../domain/notifications";
 import type { PaneActivity } from "../domain/status";
@@ -20,13 +20,14 @@ import { openArtifactFromNotification } from "./artifacts/entryPoints";
 import {
   settingsSectionForNotification,
   followPluginNotification,
-  workspaceForNotification,
+  projectForNotification,
 } from "./notificationNavigation";
-import type { AgentOrchestrator } from "./agentOrchestrator";
+import type { AgentOrchestrator, ProjectCreationObserver } from "./agentOrchestrator";
 import type { PaneInputFocusPort } from "../presentation/paneInputFocusController";
 import { createPaneActivation } from "../presentation/paneViewActions";
 import { paneHotkeyTarget } from "../presentation/stage/hotkeyTargets";
 import { intentOutcomeText } from "../presentation/lifecycleWords";
+import { PROJECTS_WORDS } from "../presentation/projectsWindowView";
 import type { TaskFocus } from "../presentation/tasks/dialogState";
 import type { Arrival } from "./useModalRouter";
 import { askForTeamBack } from "./resumeOutcome";
@@ -53,19 +54,19 @@ export type ApplicationOrchestrator = Pick<
   | "createPane"
   | "createTeam"
   | "retryProvisioning"
-  | "createWorkspace"
+  | "createProject"
   | "restore"
   | "reachOf"
-  | "updateWorkspace"
+  | "updateProject"
   | "startFresh"
 >;
 
 export interface ApplicationUi {
   agents(): AgentInfo[];
-  requestCloseAgent(wsId: string, paneId: string, label: string): void;
+  requestCloseAgent(projectId: string, paneId: string, label: string): void;
   /** Open the disband-confirm flow for a team — the card's Disband. */
-  requestDisbandTeam(wsId: string, teamId: string): void;
-  requestSuspendTeam(wsId: string, teamId: string): boolean;
+  requestDisbandTeam(projectId: string, teamId: string): void;
+  requestSuspendTeam(projectId: string, teamId: string): boolean;
   openSettings(sectionId: string | null): boolean;
   /** Statistics, on a tab when one is named — and Weekly on a week. */
   openUsage(tab: StatsTab | null, week?: number): boolean;
@@ -76,58 +77,61 @@ export interface ApplicationUi {
    * the deck. */
   canOpenTasks(): boolean;
   /** Open the Tasks dialog, on a task when one is named, saying which
-   * workspace it takes the person from. */
+   * project it takes the person from. */
   openTasks(focus: TaskFocus | null, arrival: Arrival): boolean;
   setCreating(creating: boolean): void;
   pushAlert(title: string, message: string): void;
 }
 
+export interface NewProjectDraft {
+  name: string;
+  folders: readonly string[];
+}
+
 export interface ApplicationController {
   start(): void;
   bindUi(ui: ApplicationUi): () => void;
-  selectWorkspace(id: string): void;
-  /** Put the person inside a team: its workspace on screen, the team open
+  selectProject(id: string): void;
+  /** Put the person inside a team: its project on screen, the team open
    * on the stage. One named operation rather than two calls from a view —
    * the `showPane` precedent — because the order is policy, not
-   * rendering. The workspace comes forward once the team is open; a team
+   * rendering. The project comes forward once the team is open; a team
    * the stage did not open brings nothing forward. */
-  activateTeam(wsId: string, teamId: string): void;
+  activateTeam(projectId: string, teamId: string): void;
   /** Show one agent to the person, on every path a person takes to it — a
    * tray chip, a notification, needs-you, statistics, the voice: the pane
-   * shown on its stage, then its workspace on screen and the pane selected
+   * shown on its stage, then its project on screen and the pane selected
    * and taking the keyboard — once the show is written; a show the stage
    * did not write goes no further. */
-  showPane(wsId: string, paneId: string): void;
+  showPane(projectId: string, paneId: string): void;
   /** Type `text` into a pane's input line as if by hand, Enter not
    * pressed: whether its terminal took it. */
   typeInto(paneId: string, text: string): Promise<PaneTook>;
   /** Open one task to the person, on every path that names one — a
-   * notification, a pane's chip: its workspace on screen, then Tasks open on
+   * notification, a pane's chip: its project on screen, then Tasks open on
    * the task, or on the board when none is named. `expanded`: the task alone,
    * for a door whose person wants that task and not the list. While the app
    * offers no board the person stays where they are and is shown the switch. */
-  openTask(wsId: string, taskId: string | null, expanded?: true): void;
+  openTask(projectId: string, taskId: string | null, expanded?: true): void;
   /** View ▸ Minimize Agent: the agent the chords act on
    * (`paneHotkeyTarget`) minimized through the stage's one door, which says
    * its own refusal in the hint channel. Nothing with no agent to act on. */
   minimizeAgent(): void;
-  /** Start a pane whose team's folder is gone afresh on the workspace's
-   * root team, and show it to the person once the machine took it there.
-   * A refusal shows nothing: the pane's card already says why. */
-  startFresh(wsId: string, paneId: string, role?: string): void;
+  /** Show the pane once the machine accepts a fresh start on its team. */
+  startFresh(projectId: string, paneId: string): void;
   /** Go to what `notification` told of — its line in the bell pressed, or its
    * system banner clicked. Nothing at all behind an open dialog, where it
    * would go unseen; an artifact opens in the browser, dialog or not.
    * Whether it was done. */
   openNotification(notification: Notification): boolean;
-  createWorkspace(config: SpawnConfig): void;
+  createProject(draft: NewProjectDraft, observer: ProjectCreationObserver): Promise<IntentOutcome>;
   /** Retry a team's failed worktree create, saying the machine's refusal. */
-  retryProvisioning(wsId: string, teamId: string): void;
+  retryProvisioning(projectId: string, teamId: string): void;
   /** Ask back every member a team's Resume would take, saying who is not
    * coming and why. */
-  resumeTeam(wsId: string, teamId: string): void;
-  /** Bring an archived workspace back, saying the machine's refusal. */
-  restoreWorkspace(wsId: string): void;
+  resumeTeam(projectId: string, teamId: string): void;
+  /** Bring an archived project back, saying the machine's refusal. */
+  restoreProject(projectId: string): void;
   dispose(): void;
 }
 
@@ -172,8 +176,8 @@ export interface ApplicationControllerDeps {
   models: CoreCommandDeps["models"];
   /** The role catalog, for the roles commands. */
   roles: CoreCommandDeps["roles"];
-  /** The teams the lifecycle machine says work in a folder. */
-  teamsIn(path: string): Promise<string[]>;
+  mcpWorktrees: CoreCommandDeps["mcpWorktrees"];
+  previewMcpTeam: CoreCommandDeps["previewMcpTeam"];
 }
 
 export function createApplicationController({
@@ -193,7 +197,8 @@ export function createApplicationController({
   previewClose,
   models,
   roles,
-  teamsIn,
+  mcpWorktrees,
+  previewMcpTeam,
 }: ApplicationControllerDeps): ApplicationController {
   const actions = createDeckActions(deck);
   let ui: ApplicationUi | null = null;
@@ -213,35 +218,35 @@ export function createApplicationController({
     if (why !== null) ui?.pushAlert(title, why);
   };
 
-  /** A workspace came on screen — chosen, or brought by the stage's write
+  /** A project came on screen — chosen, or brought by the stage's write
    * that shows a pane in it, once that write is done (`onScreen`): the form
-   * of a new workspace closes. */
+   * of a new project closes. */
   const cameOnScreen = (onScreen: boolean) => {
     if (onScreen) ui?.setCreating(false);
   };
 
-  const selectWorkspace = (id: string) => {
-    actions.selectWorkspace(id);
+  const selectProject = (id: string) => {
+    actions.selectProject(id);
     cameOnScreen(true);
   };
 
   // The order a team or a pane comes in front of the person in is the
-  // presentation's; this owner only gives it the stage and the workspace on
+  // presentation's; this owner only gives it the stage and the project on
   // screen.
-  const activation = createPaneActivation(stage, { selectWorkspace }, paneInputFocus);
-  const activateTeam = (wsId: string, teamId: string) => void activation.activateTeam(wsId, teamId);
-  // A pane's workspace comes on screen by the stage's write that brings the
+  const activation = createPaneActivation(stage, { selectProject }, paneInputFocus);
+  const activateTeam = (projectId: string, teamId: string) => void activation.activateTeam(projectId, teamId);
+  // A pane's project comes on screen by the stage's write that brings the
   // pane, as a chosen one does.
-  const showPane = (wsId: string, paneId: string) => void activation.showPane(wsId, paneId).then(cameOnScreen);
-  const revealPane = (wsId: string, paneId: string) => void activation.revealPane(wsId, paneId).then(cameOnScreen);
+  const showPane = (projectId: string, paneId: string) => void activation.showPane(projectId, paneId).then(cameOnScreen);
+  const revealPane = (projectId: string, paneId: string) => void activation.revealPane(projectId, paneId).then(cameOnScreen);
 
-  const openTask = (wsId: string, taskId: string | null, expanded?: true) => {
-    // Asked first, before the workspace changes under the person: behind
+  const openTask = (projectId: string, taskId: string | null, expanded?: true) => {
+    // Asked first, before the project changes under the person: behind
     // another dialog they would be moved and see nothing.
     if (ui?.canOpenTasks() !== true) return;
-    const arrival = { from: deck.getSnapshot().activeId, to: wsId };
-    selectWorkspace(wsId);
-    ui.openTasks(taskId === null ? null : { workspaceId: wsId, taskId, expanded }, arrival);
+    const arrival = { from: deck.getSnapshot().activeId, to: projectId };
+    selectProject(projectId);
+    ui.openTasks(taskId === null ? null : { projectId, taskId, expanded }, arrival);
   };
 
   /** Whether the person would see what a notification of `source` opens. */
@@ -259,24 +264,24 @@ export function createApplicationController({
   const goTo = (notification: Notification) => {
     switch (notification.source.type) {
       case "pane": {
-        const { workspace, paneId } = notification.source;
+        const { project, paneId } = notification.source;
         const state = deck.getSnapshot();
-        const target = workspaceForNotification(
-          state.workspaces,
-          workspace,
+        const target = projectForNotification(
+          state.projects,
+          project,
         );
         if (!target) return;
         if (target.panes.some((pane) => pane.id === paneId)) {
           showPane(target.id, paneId);
         } else {
-          selectWorkspace(target.id);
+          selectProject(target.id);
         }
         return;
       }
       case "plugin": {
         const source = notification.source;
         const preciseTargetResolved = followPluginNotification(
-          source, deck.getSnapshot(), plugins.revealPluginView, selectWorkspace,
+          source, deck.getSnapshot(), plugins.revealPluginView, selectProject,
         );
         const section = settingsSectionForNotification(
           source,
@@ -299,21 +304,21 @@ export function createApplicationController({
         // The external destination: resolve the LIVE URL at click time
         // (identifiers only — never a stored URL) and hand it to the
         // system browser. Fallbacks and failures live in the helper:
-        // dead artifactId → the workspace index; unresolvable → a
+        // dead artifactId → the project index; unresolvable → a
         // silent no-op, never an error dialog off a click.
         void openArtifactFromNotification(
           notification.source,
-          (workspace) =>
-            workspaceForNotification(
-              deck.getSnapshot().workspaces,
-              workspace,
+          (project) =>
+            projectForNotification(
+              deck.getSnapshot().projects,
+              project,
             ) !== null,
         );
         return;
       }
       case "review": {
         const source = notification.source;
-        const current = () => workspaceForNotification(deck.getSnapshot().workspaces, source.workspace);
+        const current = () => projectForNotification(deck.getSnapshot().projects, source.project);
         if (current()) openReview?.(source, review => {
           if (disposed || !ui?.canOpenDialog() || !current()) return;
           if (review?.current()) ui.showReview(review);
@@ -322,12 +327,12 @@ export function createApplicationController({
         return;
       }
       case "tasks": {
-        // A workspace that is gone has no board to show — a silent no-op,
+        // A project that is gone has no board to show — a silent no-op,
         // never an error dialog off a click.
-        const { workspace, taskId } = notification.source;
-        const target = workspaceForNotification(
-          deck.getSnapshot().workspaces,
-          workspace,
+        const { project, taskId } = notification.source;
+        const target = projectForNotification(
+          deck.getSnapshot().projects,
+          project,
         );
         if (target) openTask(target.id, taskId, true);
         return;
@@ -352,13 +357,13 @@ export function createApplicationController({
         reportedModelOf,
         showPane,
         revealPane,
-        requestCloseAgent: (wsId, paneId, label) =>
-          requireUi().requestCloseAgent(wsId, paneId, label),
+        requestCloseAgent: (projectId, paneId, label) =>
+          requireUi().requestCloseAgent(projectId, paneId, label),
         stopAgent: orchestrator.stop,
         restartAgent: orchestrator.restart,
         suspendAgent: orchestrator.suspend,
         resumeAgent: orchestrator.resume,
-        updateWorkspace: orchestrator.updateWorkspace,
+        updateProject: orchestrator.updateProject,
         createPane: orchestrator.createPane,
         createTeam: orchestrator.createTeam,
         judgeSpawn,
@@ -368,11 +373,12 @@ export function createApplicationController({
         teamActs: orchestrator.teamActs,
         suspendTeam: orchestrator.suspendTeam,
         models,
-        teamsIn,
+        mcpWorktrees,
+        previewMcpTeam,
         activateTeam,
-        requestSuspendTeam: (wsId, teamId) => requireUi().requestSuspendTeam(wsId, teamId),
+        requestSuspendTeam: (projectId, teamId) => requireUi().requestSuspendTeam(projectId, teamId),
         resumeTeam: orchestrator.resumeTeam,
-        requestDisbandTeam: (wsId, teamId) => requireUi().requestDisbandTeam(wsId, teamId),
+        requestDisbandTeam: (projectId, teamId) => requireUi().requestDisbandTeam(projectId, teamId),
         retryProvisioning: orchestrator.retryProvisioning,
         openSettings: (sectionId) =>
           ui?.openSettings(sectionId) ?? false,
@@ -391,7 +397,7 @@ export function createApplicationController({
       };
     },
 
-    selectWorkspace,
+    selectProject,
 
     activateTeam,
 
@@ -407,16 +413,14 @@ export function createApplicationController({
     openTask,
 
     minimizeAgent() {
-      const { workspaces, activeId, viewByWs } = deck.getSnapshot();
-      const target = paneHotkeyTarget(workspaces, activeId, viewByWs, ui?.agents() ?? []);
-      if (target) void stage.minimize(target.wsId, target.paneId);
+      const { projects, activeId, viewByProject } = deck.getSnapshot();
+      const target = paneHotkeyTarget(projects, activeId, viewByProject, ui?.agents() ?? []);
+      if (target) void stage.minimize(target.projectId, target.paneId);
     },
 
-    // The machine answers once the pane is on the root's team: the show
-    // finds it there.
-    startFresh(wsId, paneId, role) {
-      void orchestrator.startFresh(wsId, paneId, role).then((outcome) => {
-        if (outcome.kind === "accepted") showPane(wsId, paneId);
+    startFresh(projectId, paneId) {
+      void orchestrator.startFresh(projectId, paneId).then((outcome) => {
+        if (outcome.kind === "accepted") showPane(projectId, paneId);
       });
     },
 
@@ -426,36 +430,31 @@ export function createApplicationController({
       return true;
     },
 
-    // The form closes at once; the workspace lands, active, by the
-    // machine's command — or the machine's refusal is said.
-    createWorkspace(config) {
-      ui?.setCreating(false);
-      void orchestrator.createWorkspace(config).then(sayRefusal("Couldn't create the workspace"));
-    },
+    createProject: (draft, observer) => orchestrator.createProject(draft, observer),
 
     // The tile's and the crumb's Retry: the team turns to creating by the
     // machine's command — or the machine's refusal is said.
-    retryProvisioning(wsId, teamId) {
-      void orchestrator.retryProvisioning(wsId, teamId).then(sayRefusal("Couldn't retry the worktree"));
+    retryProvisioning(projectId, teamId) {
+      void orchestrator.retryProvisioning(projectId, teamId).then(sayRefusal("Couldn't retry the worktree"));
     },
 
     // A team's Resume, from its card, its crumb and the empty grid: every
     // member that is not coming back is said, by name.
-    resumeTeam(wsId, teamId) {
+    resumeTeam(projectId, teamId) {
       const agents = ui?.agents() ?? [];
-      void askForTeamBack(orchestrator.resumeTeam, deck.getSnapshot().workspaces, agents, wsId, teamId).then(
+      void askForTeamBack(orchestrator.resumeTeam, deck.getSnapshot().projects, agents, projectId, teamId).then(
         (refused) => {
           if (refused !== null) ui?.pushAlert("Can't resume the team", refused);
         },
       );
     },
 
-    // Restore from the Workspaces window: the workspace comes back by the
+    // Restore from the Projects window: the project comes back by the
     // machine's command — or the machine's refusal is said.
-    restoreWorkspace(wsId) {
-      const ws = findWorkspace(deck.getSnapshot().workspaces, wsId);
-      if (!ws) return;
-      void orchestrator.restore({ id: ws.id, instance: ws.instance }).then(sayRefusal("Couldn't restore the workspace"));
+    restoreProject(projectId) {
+      const project = findProject(deck.getSnapshot().projects, projectId);
+      if (!project) return;
+      void orchestrator.restore({ id: project.id, instance: project.instance }).then(sayRefusal(PROJECTS_WORDS.restoreRefusedTitle));
     },
 
     dispose() {

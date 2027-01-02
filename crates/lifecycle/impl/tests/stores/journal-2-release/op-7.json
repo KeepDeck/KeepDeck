@@ -1,0 +1,37 @@
+{
+  "format": 2,
+  "op": 7,
+  "work": {
+    "kind": "removeUnheld",
+    "path": "/workspace/wt",
+    "tag": "workspace",
+    "repo": "/repo",
+    "discard": true
+  },
+  "joined": [],
+  "commands": [
+    {
+      "command": {
+        "id": {
+          "op": 7,
+          "index": 0
+        },
+        "cmd": {
+          "kind": "worktreeNotDeleted",
+          "path": "/workspace/wt",
+          "reason": "busy",
+          "project": "ws-a1b2c3d4"
+        }
+      },
+      "settled": false
+    }
+  ],
+  "done": [
+    {
+      "kind": "tag",
+      "path": "/workspace/wt",
+      "name": "workspace"
+    }
+  ],
+  "project": "ws-a1b2c3d4"
+}

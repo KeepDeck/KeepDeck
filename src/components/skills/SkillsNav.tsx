@@ -5,6 +5,7 @@ import {
   type SkillScope,
 } from "../../domain/skills";
 import type { LibrarySkill } from "../../app/skillsLibrary";
+import { skillCreateTitle, skillEmptyCopy } from "../../presentation/skillWords";
 import { LibraryNav, type LibraryNavCopy, type LibraryNavGroup } from "../library/LibraryNav";
 
 export type SkillsNavGroup = LibraryNavGroup<SkillScope, SkillLibraryScope, LibrarySkill>;
@@ -16,16 +17,8 @@ export const SKILLS_NAV_COPY: LibraryNavCopy<SkillScope, SkillLibraryScope, Libr
   ariaLabel: "Skills library",
   scopeKey: skillScopeKey,
   describe: (skill) => skillDraftOf(skill).description || undefined,
-  // The KIND of library, not which one — a different question from the
-  // group's own label, which names it. Kept deliberately generic: "New site
-  // skill" reads worse than "New workspace skill".
-  createTitle: (scope) => `New ${scope.kind === "global" ? "global" : "workspace"} skill`,
-  emptyCopy: (scope) =>
-    scope.kind === "bundled"
-      ? "Bundled skills ship with KeepDeck — create your own in Global and copy any part"
-      : scope.kind === "global"
-        ? "Nothing here yet — a global skill reaches every workspace"
-        : "Nothing here yet — these stay with this workspace",
+  createTitle: (scope) => skillCreateTitle(scope.kind),
+  emptyCopy: (scope) => skillEmptyCopy(scope.kind),
 };
 
 interface SkillsNavProps {

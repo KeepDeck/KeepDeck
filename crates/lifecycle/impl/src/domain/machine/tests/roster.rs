@@ -4,6 +4,7 @@ pub(super) fn loaded(facts: StartFacts, roster: Roster, candidates: Vec<String>)
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
     let event = PageEvent::Handshake {
+        bindings: None,
         ask,
         deck: start_deck(),
         load: Load::Loaded,
@@ -18,7 +19,7 @@ pub(super) fn loaded(facts: StartFacts, roster: Roster, candidates: Vec<String>)
 pub(super) fn member(id: u64, uuid: &str) -> SavedSeat {
     SavedSeat {
         pane: PaneId(id),
-        workspace: ws(),
+        project: test_project_id(),
         team: team("1"),
         uuid: Some(uuid.into()),
     }
@@ -71,7 +72,7 @@ fn roster_rejects_a_restored_deck_after_retirement_but_retains_an_archived_seat(
     let facts = with_owner();
     let mut deck = start_deck();
     let first = Roster::restore(None, &deck, Some(&facts), Load::Loaded, true);
-    deck.workspaces[0].archived = true;
+    deck.projects[0].archived = true;
     let mut partial = facts.clone();
     partial.panes.remove(&PaneId(1));
     let archive = Roster::restore(
@@ -187,6 +188,7 @@ fn roster_forgets_a_seat_added_and_removed_after_quarantine_but_not_the_seats_ne
     let mut sim = Sim::new(Vec::new());
     let ask = sim.next_ask();
     let event = PageEvent::Handshake {
+        bindings: None,
         ask,
         deck: start_deck(),
         load: Load::Quarantined,

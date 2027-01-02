@@ -15,7 +15,7 @@ use crate::domain::awards::standing::Awards;
 use crate::domain::models;
 use crate::domain::places::Identity;
 
-/// `scope` is the workspace whose usage alone counts; none for all of them.
+/// `scope` is the project whose usage alone counts; none for all of them.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageQuestion")]
@@ -32,7 +32,7 @@ pub enum Question {
     Rhythm { span: Period, measure: Measure },
     /// What an agent used inside the window of one of its limits.
     Window(Window),
-    /// Every workspace to choose from.
+    /// Every project to choose from.
     Menu { span: Period, measure: Measure },
     /// On how many days in a row, up to now, an agent was used.
     Streak,
@@ -57,7 +57,7 @@ pub struct Window {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageGrouping")]
 pub enum By {
-    Workspace,
+    Project,
     Team,
     Agent,
     Model,
@@ -70,8 +70,8 @@ pub enum By {
 #[serde(tag = "kind", rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageGroupKey")]
 pub enum GroupKey {
-    Workspace { identity: Identity },
-    Team { workspace: Identity, team: TeamKey },
+    Project { identity: Identity },
+    Team { project: Identity, team: TeamKey },
     Agent { agent: String },
     Model { identity: models::Key },
     UnknownModel,
@@ -133,7 +133,7 @@ pub struct Answer {
     pub last: Date,
     /// When a week was asked for.
     pub week: Option<WeekAsked>,
-    /// Whether there was any usage then, in the workspace asked for: one that
+    /// Whether there was any usage then, in the project asked for: one that
     /// counted no tokens is some.
     pub used: bool,
     pub found: Found,
@@ -177,7 +177,7 @@ pub enum Found {
     /// it has not begun.
     Window { step: Step, steps: Vec<WindowStep> },
     /// `sum` is that of all of them together.
-    Menu { workspaces: Vec<MenuLine>, sum: Sum },
+    Menu { projects: Vec<MenuLine>, sum: Sum },
     /// None while the file of the days with a report is not read.
     Streak { days: Option<u32> },
     /// None while the file of the awards is not read, or nothing was measured
@@ -209,25 +209,25 @@ pub struct Group {
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageGroupOf")]
 pub enum GroupOf {
-    Workspace(UsedWorkspace),
+    Project(UsedProject),
     /// `name` is none for no team and for an unknown one; `first` and `last`
     /// are the days it was used on, ever.
-    Team { workspace: UsedWorkspace, team: TeamKey, name: Option<String>, first: Date, last: Date, provenance: Provenance },
+    Team { project: UsedProject, team: TeamKey, name: Option<String>, first: Date, last: Date, provenance: Provenance },
     Agent { agent: String },
     /// `identity` is the same however it was booked, `name` is ready to be
     /// shown, and the agent is the one that ran it last.
     Model { identity: models::Key, name: String, agent: String },
     /// Nobody said on which model.
     UnknownModel { agent: String },
-    /// The workspace is the one it was in last, `name` the last its pane had.
-    Session { agent: String, id: String, workspace: Identity, workspace_name: String, name: Option<String> },
+    /// The project is the one it was in last, `name` the last its pane had.
+    Session { agent: String, id: String, project: Identity, project_name: String, name: Option<String> },
 }
 
-/// A workspace as the ledger knows it.
+/// A project as the ledger knows it.
 #[derive(Clone, Debug, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/")]
-pub struct UsedWorkspace {
+pub struct UsedProject {
     pub identity: Identity,
     /// Name and folder it had last.
     pub name: String,
@@ -327,7 +327,7 @@ pub struct BusiestDay {
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "usage/", rename = "UsageMenuLine")]
 pub struct MenuLine {
-    pub workspace: UsedWorkspace,
+    pub project: UsedProject,
     pub sum: Sum,
     pub share: Option<f64>,
 }
@@ -347,14 +347,14 @@ mod tests {
             Question::Totals { span: Period::Today, scope: Some(folder), measure: Measure::Spend, compare: true }
         );
         assert_eq!(
-            read(json!({ "kind": "groups", "by": "workspace", "within": null, "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 }, "compare": true })),
-            Question::Groups { by: By::Workspace, within: None, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 }, compare: true }
+            read(json!({ "kind": "groups", "by": "project", "within": null, "span": { "kind": "last", "days": 7 }, "scope": null, "measure": "tokens", "list": { "kind": "everyAndTop", "n": 3 }, "compare": true })),
+            Question::Groups { by: By::Project, within: None, span: Period::Last { days: 7 }, scope: None, measure: Measure::Tokens, list: List::EveryAndTop { n: 3 }, compare: true }
         );
-        let workspace = Identity::Token { id: "ws-k3x9".into() };
+        let project = Identity::Token { id: "ws-k3x9".into() };
         for (key, within) in [
-            (json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" } }), GroupKey::Workspace { identity: workspace.clone() }),
-            (json!({ "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "recorded", "id": "team-1" } }), GroupKey::Team { workspace: workspace.clone(), team: TeamKey::Recorded { id: "team-1".into() } }),
-            (json!({ "kind": "team", "workspace": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "none" } }), GroupKey::Team { workspace, team: TeamKey::None }),
+            (json!({ "kind": "project", "identity": { "kind": "token", "id": "ws-k3x9" } }), GroupKey::Project { identity: project.clone() }),
+            (json!({ "kind": "team", "project": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "recorded", "id": "team-1" } }), GroupKey::Team { project: project.clone(), team: TeamKey::Recorded { id: "team-1".into() } }),
+            (json!({ "kind": "team", "project": { "kind": "token", "id": "ws-k3x9" }, "team": { "kind": "none" } }), GroupKey::Team { project, team: TeamKey::None }),
             (json!({ "kind": "agent", "agent": "claude" }), GroupKey::Agent { agent: "claude".into() }),
             (json!({ "kind": "model", "identity": { "provider": null, "id": "Opus" } }), GroupKey::Model { identity: models::Key { provider: None, id: "Opus".into() } }),
             (json!({ "kind": "unknownModel" }), GroupKey::UnknownModel),
@@ -385,10 +385,10 @@ mod tests {
     #[test]
     fn an_answer_tells_dates_and_codes() {
         let day = |day| Date(Day::new(2026, 12, day).unwrap());
-        let workspace = UsedWorkspace { identity: Identity::Token { id: "ws-k3x9".into() }, name: "Deck".into(), folder: "/r".into(), first: day(1), last: day(22) };
+        let project = UsedProject { identity: Identity::Token { id: "ws-k3x9".into() }, name: "Deck".into(), folder: "/r".into(), first: day(1), last: day(22) };
         assert_eq!(
-            serde_json::to_value(GroupOf::Workspace(workspace.clone())).unwrap(),
-            json!({ "kind": "workspace", "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" })
+            serde_json::to_value(GroupOf::Project(project.clone())).unwrap(),
+            json!({ "kind": "project", "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" })
         );
         let identity = models::Key { provider: None, id: "Opus 4.5".into() };
         assert_eq!(
@@ -397,7 +397,7 @@ mod tests {
         );
         assert_eq!(serde_json::to_value(GroupOf::UnknownModel { agent: "claude".into() }).unwrap(), json!({ "kind": "unknownModel", "agent": "claude" }));
         let team = GroupOf::Team {
-            workspace: workspace.clone(),
+            project: project.clone(),
             team: TeamKey::Filled { name: "Core".into() },
             name: Some("Core".into()),
             first: day(3),
@@ -408,14 +408,14 @@ mod tests {
             serde_json::to_value(team).unwrap(),
             json!({
                 "kind": "team",
-                "workspace": { "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" },
+                "project": { "identity": { "kind": "token", "id": "ws-k3x9" }, "name": "Deck", "folder": "/r", "first": "2026-12-01", "last": "2026-12-22" },
                 "team": { "kind": "filled", "name": "Core" }, "name": "Core", "first": "2026-12-03", "last": "2026-12-20", "provenance": "inferred"
             })
         );
-        let session = GroupOf::Session { agent: "claude".into(), id: "s".into(), workspace: workspace.identity, workspace_name: "Deck".into(), name: None };
+        let session = GroupOf::Session { agent: "claude".into(), id: "s".into(), project: project.identity, project_name: "Deck".into(), name: None };
         assert_eq!(
             serde_json::to_value(session).unwrap(),
-            json!({ "kind": "session", "agent": "claude", "id": "s", "workspace": { "kind": "token", "id": "ws-k3x9" }, "workspaceName": "Deck", "name": null })
+            json!({ "kind": "session", "agent": "claude", "id": "s", "project": { "kind": "token", "id": "ws-k3x9" }, "projectName": "Deck", "name": null })
         );
         let steps = vec![WindowStep { from: 1_000, to: 2_000, tokens: 3.0, cache_reads: 4.0 }];
         assert_eq!(

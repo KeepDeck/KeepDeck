@@ -161,7 +161,7 @@ describe("the peek opener", () => {
     expect(takeOpenRequest()).toBeNull();
   });
 
-  it("does not open a preview or fall through after the original workspace goes away", async () => {
+  it("does not open a preview or fall through after the original project goes away", async () => {
     let finish!: () => void;
     let live = true;
     const { ctx, open } = await handler(async () => {

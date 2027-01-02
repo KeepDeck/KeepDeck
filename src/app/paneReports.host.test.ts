@@ -32,19 +32,19 @@ describe("a pane's reports through the bridge, on the host", () => {
   const usageOf = (d: Deck, paneId: string) => d.runtime.paneUsage.getSnapshot().panes.get(paneId);
   /** What the deck still owes the journal on disk. */
   const unwritten = (d: Deck) => d.runtime.deckStore.getSnapshot().journal.tail;
-  /** A stub agent added to the deck's first workspace, its process running
+  /** A stub agent added to the deck's first project, its process running
    * — bound to nothing yet, when its agent reports nothing at start. */
   const live = async (d: Deck, ask: Partial<AgentAsk> = {}) => {
-    await d.workspaceUp();
+    await d.projectUp();
     const paneId = await d.addAgent({ role: "lead", ...ask });
     await host().until(`${paneId} runs`, () => d.slot(paneId) === "live", 15_000);
     return paneId;
   };
   /** A restart into the pane's conversation: the one the page holds it in
    * is the one it resumes. */
-  const resumedInto = async (d: Deck, wsId: string, paneId: string) => {
+  const resumedInto = async (d: Deck, projectId: string, paneId: string) => {
     await d.restartReady(paneId);
-    expect((await d.runtime.orchestrator.restart(wsId, paneId, "resume")).kind).toBe("accepted");
+    expect((await d.runtime.orchestrator.restart(projectId, paneId, "resume")).kind).toBe("accepted");
     await host().until("a new process", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live", 15_000);
     const args = d.launches(paneId)[1]?.args ?? [];
     return args[args.indexOf("--resume") + 1];
@@ -53,7 +53,7 @@ describe("a pane's reports through the bridge, on the host", () => {
   describe("a binding", () => {
     it("binds the pane to the conversation its agent swapped to, its usage started over", async () => {
       const d = await open();
-      const { ws, paneId, session } = await d.agentUp();
+      const { project, paneId, session } = await d.agentUp();
       expect(await d.report(paneId, usage(40))).toBe(204);
       expect(usageOf(d, paneId)?.context?.usedPct).toBe(40);
       // The person cleared the conversation: the CLI's word for one that
@@ -61,7 +61,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       expect(await d.report(paneId, bound("s-cleared", "clear"))).toBe(204);
       expect(d.pane(paneId).session?.id).toBe("s-cleared");
       expect(usageOf(d, paneId)).toBeUndefined();
-      expect(await resumedInto(d, ws.id, paneId)).toBe("s-cleared");
+      expect(await resumedInto(d, project.id, paneId)).toBe("s-cleared");
       expect(session).not.toBe("s-cleared");
     });
 
@@ -97,12 +97,12 @@ describe("a pane's reports through the bridge, on the host", () => {
 
     it("refuses a second fresh conversation in one process: the pane's resume stays on its own", async () => {
       const d = await open();
-      const { ws, paneId, session } = await d.agentUp();
+      const { project, paneId, session } = await d.agentUp();
       // A session of the same agent starting up under the pane's secret,
       // while the pane's own is bound: not a conversation the person had.
       expect(await d.report(paneId, bound("s-teammate"))).toBe(204);
       expect(d.pane(paneId).session?.id).toBe(session);
-      expect(await resumedInto(d, ws.id, paneId)).toBe(session);
+      expect(await resumedInto(d, project.id, paneId)).toBe(session);
     });
 
     it("follows the conversation into the process its agent re-hosts it in, which speaks for the pane from then on", async () => {
@@ -148,19 +148,19 @@ describe("a pane's reports through the bridge, on the host", () => {
 
     it("forgets the pane's conversation when its own agent leaves it, and its usage with it", async () => {
       const d = await open();
-      const { ws, paneId } = await d.agentUp();
+      const { project, paneId } = await d.agentUp();
       await d.report(paneId, usage(40));
       // The person pressed /new and has sent nothing yet.
       expect(await d.report(paneId, unbound)).toBe(204);
       expect(d.pane(paneId).session).toBeUndefined();
       expect(usageOf(d, paneId)).toBeUndefined();
       await d.restartReady(paneId);
-      expect(await d.runtime.orchestrator.restart(ws.id, paneId, "resume")).toEqual({
+      expect(await d.runtime.orchestrator.restart(project.id, paneId, "resume")).toEqual({
         kind: "refused", refusal: { kind: "agentUnavailable" },
       });
       expect(d.launches(paneId)).toHaveLength(1);
       expect(d.slot(paneId)).toBe("live");
-      expect((await d.runtime.orchestrator.restart(ws.id, paneId, "fresh")).kind).toBe("accepted");
+      expect((await d.runtime.orchestrator.restart(project.id, paneId, "fresh")).kind).toBe("accepted");
       await host().until("a new process", () => d.launches(paneId).length === 2 && d.slot(paneId) === "live", 15_000);
       expect(d.launches(paneId)[1]?.args).not.toContain("--resume");
     });
@@ -276,14 +276,14 @@ describe("a pane's reports through the bridge, on the host", () => {
 
     it("drops what its agent says once the deck retired the pane's plan, while its process waits to be stopped", async () => {
       const d = await open();
-      const { ws, paneId } = await ready(d);
+      const { project, paneId } = await ready(d);
       // The machine retires the plan, then stops the process once that is
       // answered: the answer held, the process lives on, its terminal and
       // secret still open the door — and the page has no launch left that
       // it speaks for.
       await d.restartReady(paneId);
       const answering = host().hold({ request: "lifecycle_applied" });
-      const restarting = d.runtime.orchestrator.restart(ws.id, paneId, "resume");
+      const restarting = d.runtime.orchestrator.restart(project.id, paneId, "resume");
       await answering.caught;
       expect(d.holdsPlan(paneId)).toBe(false);
       const before = activityOf(d, paneId);
@@ -313,7 +313,7 @@ describe("a pane's reports through the bridge, on the host", () => {
 
     it("takes a status from a process still starting: its hook can beat the spawn's answer", async () => {
       const d = await open();
-      await d.workspaceUp();
+      await d.projectUp();
       const spawned = host().hold({ reply: "pty_open" });
       const paneId = await d.addAgent({ role: "lead" });
       await spawned.caught;
@@ -326,7 +326,7 @@ describe("a pane's reports through the bridge, on the host", () => {
 
     it.each(["prepared", "starting"])("ignores an old hook during the next spawn (%s) even when both spawn replies are held", async (phase) => {
       const d = await open({ startsWaiting: true });
-      const ws = await d.workspaceUp();
+      const project = await d.projectUp();
       const spawning = host().hold({ reply: "pty_open" });
       const holdHooks = () => {
         const binding = host().hold({ nextEvent: "deck://session/bound" });
@@ -343,7 +343,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       await Promise.all([spawning.caught, first.caught]);
       expect(d.slot(paneId)).toBe("starting");
       await d.deckSaved();
-      expect(await d.runtime.orchestrator.suspend(ws.id, paneId)).toEqual({ kind: "suspending" });
+      expect(await d.runtime.orchestrator.suspend(project.id, paneId)).toEqual({ kind: "suspending" });
       await host().until("the first slot is gone", () =>
         d.phase(paneId) === "suspended" && d.settled() && d.slot(paneId) === "none", 15_000);
 
@@ -352,7 +352,7 @@ describe("a pane's reports through the bridge, on the host", () => {
       const prepared = phase === "prepared"
         ? host().hold({ request: "lifecycle_applied", carrying: '"kind":"prepared"' })
         : undefined;
-      expect(await d.runtime.orchestrator.resume(ws.id, paneId)).toEqual({ kind: "resuming" });
+      expect(await d.runtime.orchestrator.resume(project.id, paneId)).toEqual({ kind: "resuming" });
       await (prepared ?? second).caught;
       expect(d.slot(paneId)).toBe(prepared ? "none" : "starting");
       first.release();

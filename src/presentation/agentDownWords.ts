@@ -7,8 +7,8 @@ export const AGENT_DOWN_WORDS: Record<AgentDown, string> = {
   "provisioning-failed": "has no directory — its team's could not be created",
   "agent-unavailable": "runs an agent no installed plugin provides",
   "worktree-missing": "has lost its directory",
-  "workspace-closed": "has not started — its workspace is not open",
-  "workspace-archived": "is in an archived workspace",
+  "project-closed": "has not started — its project is not open",
+  "project-archived": "is in an archived project",
   exited: "has exited",
   unconfirmed: "has an unconfirmed process status",
   "failed-to-start": "could not be started",
@@ -36,10 +36,10 @@ export function unreachableText(to: string, why: AgentDown): string {
         return "it cannot start until a plugin provides that agent";
       case "worktree-missing":
         return "ask your user to relocate it";
-      case "workspace-closed":
-        return "it starts when your user opens that workspace";
-      case "workspace-archived":
-        return "only your user can restore that workspace";
+      case "project-closed":
+        return "it starts when your user opens that project";
+      case "project-archived":
+        return "only your user can restore that project";
       case "exited":
         return "ask your user to restart it";
       case "failed-to-start":
