@@ -138,6 +138,13 @@ export type GitReviewAction =
   | { kind: "notificationDeliveries"; notificationId: string }
   | { kind: "retryNotification"; notificationId: string; recipient: ReviewAuthor };
 
+export type GitReviewRoundAction =
+  | { kind: "review"; reviewUid: string; page: { kind: "threads"; after: number }
+    | Extract<ReviewPage, { threadId: string }> }
+  | (Omit<Extract<GitReviewAction, { kind: "transition" }>, "action"> & {
+    action: { kind: "accept" | "reopen" } | Extract<ReviewTransition, { kind: "return" }>;
+  });
+
 export type GitReviewResult =
   | { kind: "drafts"; items: ReviewDraft[]; before: number | null }
   | { kind: "draft"; draft: ReviewDraft }
