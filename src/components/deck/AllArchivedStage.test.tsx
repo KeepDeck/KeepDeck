@@ -17,7 +17,7 @@ describe("AllArchivedStage", () => {
     const onOpenArchived = vi.fn();
     const onCreate = vi.fn();
     act(() => root.render(createElement(AllArchivedStage, { onOpenArchived, onCreate })));
-    expect(document.body.textContent).toContain("Every workspace is archived");
+    expect(document.body.textContent).toContain("Every project is archived");
     const button = (text: string) =>
       present(Array.from(document.querySelectorAll("button")).find((b) => b.textContent === text), text);
     act(() => button("Show archived projects").click());

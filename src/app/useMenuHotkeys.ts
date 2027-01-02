@@ -6,7 +6,7 @@ import { useDragManager } from "../ui/dragManager";
 import { errorMessage } from "@keepdeck/plugin-api";
 
 export interface MenuActions {
-  /** File → New Workspace… (⌘N). */
+  /** File → New Project… (⌘N). */
   newWorkspace(): void;
   /** File → New Agent… (⌘T). */
   newAgent(): void;

@@ -23,7 +23,7 @@ use ts_rs::TS;
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "menu/")]
 pub enum MenuAction {
-    /// File → New Workspace… (⌘N).
+    /// File → New Project… (⌘N).
     NewWorkspace,
     /// File → New Agent… (⌘T).
     NewAgent,
@@ -88,7 +88,7 @@ impl MenuAction {
 /// dropping them would break copy/paste inside the webview. No "Close Window"
 /// anywhere: its default ⌘W accelerator would collide with Close Agent.
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    let new_workspace = MenuItemBuilder::with_id(MenuAction::NewWorkspace.id(), "New Workspace…")
+    let new_workspace = MenuItemBuilder::with_id(MenuAction::NewWorkspace.id(), "New Project…")
         .accelerator("CmdOrCtrl+N")
         .build(app)?;
     let new_agent = MenuItemBuilder::with_id(MenuAction::NewAgent.id(), "New Agent…")
