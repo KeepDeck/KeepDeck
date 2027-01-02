@@ -51,9 +51,11 @@ export type ReviewView = {
   threads?: ThreadReading;
   /** Reasons for a return begun and not sent. */
   reasons?: Map<ThreadKey, string>;
-  /** The discussion a person came here to decide. */
-  arrive?: { key: ThreadKey; item: DiscussedThread };
+  arrive?: Arrival;
 };
+/** A discussion to open in another comparison: one to decide on there, or
+ * the one a person left here, with the place it stood at. */
+export type Arrival = { key: ThreadKey; item: DiscussedThread; place?: Location; stop?: ReplyStop };
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadRow = (key: ThreadKey) => "thread/" + key;
@@ -95,15 +97,16 @@ type Props = {
   copy: CopyReviewText;
   restart(): void;
   nextRound?: ReactNode;
-  /** The way to the comparison of a recorded round. Undefined while this
-   * checkout cannot open it. */
-  openRound?(round: ReviewProvenance): ((arrive: NonNullable<ReviewView["arrive"]>) => void) | undefined;
+  /** The way to the comparison of a recorded round. Undefined when it is the
+   * open one, and when this host cannot open it. `left` is where to come back to here. */
+  openRound?(round: ReviewProvenance, current: ReviewRound): ((arrive: Arrival, left: Arrival) => void) | undefined;
   changes?: AssignmentChanges;
   back(): void;
   header: ReactNode;
 };
 
 export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, openRound, changes, back, header }: Props) {
+  const { recorded } = files;
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
@@ -392,20 +395,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     files.retain([...next.values()]);
   });
 
-  // To the discussion a person came for, once there is something to show it
-  // in: its line, or the list with its quotation.
-  useLayoutEffect(() => {
-    const key = view.arrive?.key;
-    if (!key || !talk.thread(key)) return;
-    const shown = !!review.snapshot && listing.complete;
-    if (!shown && (review.loading || !(listing.failure || review.failure))) return;
-    view.arrive = undefined;
-    if (openThread(key) || !all) return;
-    setQuoted({ open: key });
-    openList(all);
-    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
-  });
-
   // After every layout, over the rows drawn alone.
   useLayoutEffect(() => {
     const node = scroll.current;
@@ -439,6 +428,27 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (wanted === retained.current) return;
     retained.current = wanted;
     published.retainReplies([...keys]);
+  });
+
+  // To the discussion a person came for, once there is something to show it
+  // in: its line, or the list with its quotation. This comes after the wait for
+  // replies above, which would end at once: it does not see them asked for yet.
+  useLayoutEffect(() => {
+    if (!view.arrive || !talk.thread(view.arrive.key)) return;
+    const { key, place, stop } = view.arrive;
+    const shown = !!review.snapshot && listing.complete;
+    if (!shown && (review.loading || !(listing.failure || review.failure))) return;
+    view.arrive = undefined;
+    if (place && placed.threads.has(threadRow(key))) {
+      if (stop) keepRecent(threadStops.current, key, stop);
+      if (openThreads.has(key)) unfoldThread(key);
+      return go(place, false);
+    }
+    // What was read before is in the other comparison.
+    if (openThread(key, false) || !all) return;
+    setQuoted({ open: key });
+    openList(all);
+    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
   });
 
   useEffect(() => {
@@ -648,13 +658,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
 
   /** Go to a discussion under its line. False when it has no line in this
    * comparison, and has to be read elsewhere. */
-  function openThread(key: ThreadKey) {
+  function openThread(key: ThreadKey, comeBack = true) {
     const note = threadRow(key);
     const location = placed.threads.get(note)?.location;
     if (!location) return false;
     closeDrawer(false);
     setDiscussions(false);
-    if (!returnPlace) setReturnPlace(readingPlace());
+    if (comeBack && !returnPlace) setReturnPlace(readingPlace());
     unfoldThread(key);
     awaited.current = undefined;
     go({ file: location.file, line: location, note, focus: true });
@@ -810,6 +820,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   }
 
   function assignButton(reviewUid: string, origin: string, of?: DiscussedThread["review"]) {
+    if (recorded) return null;
     const snapshot = review.snapshot;
     if (!snapshot || !review.ready) return;
     const toolbar = origin === "toolbar";
@@ -829,15 +840,34 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
+  /** Where a discussion stands now, to come back to it. One read beside its
+   * quotation has no line, and is opened there again. */
+  function leftAt(key: ThreadKey, item: DiscussedThread): Arrival {
+    const note = threadRow(key);
+    const location = placed.threads.get(note)?.location;
+    const top = threadTop(key);
+    if (list || !location || top === undefined) return { key, item };
+    const stop = top < 0 && openThreads.has(key) ? replyStop(key, top) : undefined;
+    // Its replies are read again first, so go to its head and then to the reply.
+    const reply = stop?.number === undefined ? undefined : stop;
+    return { key, item, stop: reply, place: { file: location.file, line: location, note, offset: reply ? 0 : top, focus: true } };
+  }
+
   /** The way to the round that decides, or why there is none. */
-  function otherRound(key: ThreadKey, item: DiscussedThread) {
-    const { current, number, provenance } = item.review;
+  function otherRound(key: ThreadKey, item: DiscussedThread, open = item.review.provenance && openRound?.(item.review.provenance, item.review.current)) {
+    const { current, number, provenance, snapshot } = item.review;
     const round = `Round ${current.number} of review #${number}`;
-    if (!review.snapshot) return <span>Steps are shown once this comparison is open.</span>;
-    const open = provenance && openRound?.(provenance);
+    if (recorded && sameRound(current, recorded.current) && !review.snapshot) {
+      const why = recorded.failure();
+      return <span>{why === "missing" ? `${round} can’t be opened: its commits, or the record of what it compared, are gone. The lines are quoted as they were.`
+        : why === "conflict" ? `Review #${number} has moved on since. Reload comparison to see its current round.`
+        : why || listing.failure ? `${round} couldn’t be opened. Reload comparison to try again.` : `Opening round ${current.number}…`}</span>;
+    }
+    // A recorded round that did not open must not hide the way to a later one.
+    if (!review.snapshot && !recorded?.failure()) return <span>Steps are shown once this comparison is open.</span>;
     if (open) return <>
-      <span>{round} is on another version of the code.</span>
-      <Button size="sm" disabled={review.loading || !!review.publication} onClick={() => open({ key, item })}>Open round {current.number} to decide</Button>
+      <span>{snapshot === review.snapshot ? `The branch or its base has moved since round ${current.number}.` : `${round} is on another version of the code.`}</span>
+      <Button size="sm" disabled={review.loading || !!review.publication} onClick={() => open({ key, item }, leftAt(key, item))}>Open round {current.number} to decide</Button>
     </>;
     return <span>{provenance?.kind === "branch" && provenance.after
       ? `${round} is on ${provenance.after.slice(0, 8)}. The branch or its base has moved since, so that version can’t be opened to decide.`
@@ -853,9 +883,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const known = chosen ? model.thread(threadId) : undefined;
     // The focus stays here while a button gives way to what it brought.
     const stay = (button: HTMLElement | null) => button?.closest<HTMLElement>(".kdg-thread-steps")?.focus({ preventScroll: true });
+    // The open comparison is that round's, but the checkout has left it.
+    const moved = !recorded && of.snapshot === review.snapshot && of.provenance ? openRound?.(of.provenance, of.current) : undefined;
+    const elsewhere = of.snapshot !== review.snapshot || (recorded && !sameRound(of.current, recorded.current));
     return <div className="kdg-review-row kdg-thread-steps" tabIndex={-1} role="group" aria-label="Steps in this discussion">
-      {of.snapshot !== review.snapshot ? otherRound(key, item)
-        : known && known.version >= thread.version ? <ReviewThreadActions key={key} thread={known} locked={!model.canWrite()}
+      {elsewhere || moved ? otherRound(key, item, moved)
+        : known && known.version >= thread.version ? <ReviewThreadActions key={key}
+          thread={recorded ? { ...known, canMarkReady: false, canResolve: false } : known} locked={!model.canDecide()}
           kept={returnReasons.get(key)} keep={reason => keepRecent(returnReasons, key, reason)}
           submit={action => {
             stay(document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -878,7 +912,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const input = answers.get(key);
     if (input) return <ThreadAnswer key={input.id} input={input} review={of} model={model} copy={copy}
       focusInput={!destination && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} posted={() => answered(key)} />;
-    return of.snapshot === review.snapshot && thread.status !== "closed" &&
+    return !recorded && of.snapshot === review.snapshot && thread.status !== "closed" &&
       <Button size="sm" disabled={!model.canReply()} onClick={() => answerThread(key)}>Reply</Button>;
   }
 
@@ -1006,9 +1040,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         {showDiscussions ? "Back to changes" : all?.view.open === undefined ? "Discussions" : `Discussions · ${all.view.open}`}
       </Button>}
       {currentReview && assignButton(currentReview.current.reviewUid, "toolbar")}
-      <BranchReviewNotify key={round && JSON.stringify([round.reviewUid, round.number])} round={round}
+      {!recorded && <BranchReviewNotify key={round && JSON.stringify([round.reviewUid, round.number])} round={round}
         current={currentReview && sameRound(currentReview.current, round) ? currentReview : undefined}
-        notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />
+        notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />}
       <Button size="sm" className="kdg-stream-files-toggle" ref={filesButton} expanded={drawer}
         onClick={() => {
           if (drawer) closeDrawer(true);
@@ -1016,12 +1050,14 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
             drawerPlace.current ??= readingPlace(true);
             setDrawer(true);
           }
-        }}>{drawer ? "Hide files" : "Files & drafts"}</Button>
+        }}>{drawer ? "Hide files" : recorded ? "Files" : "Files & drafts"}</Button>
       </>} />
     {assignmentOpen && <BranchReviewImplementer key={assignmentOpen.origin} id={assignId}
       model={assignment} reviewUid={assignmentOpen.reviewUid} summary={assignmentOpen.summary} snapshot={assignmentOpen.snapshot}
       anchor={assignmentOpen.anchor} panes={panes} teams={teams} close={() => setAssigning(undefined)} />}
-    {(anotherSnapshot || continueReview || otherInputs > 0) &&
+    {recorded && <div className="kdg-stream-status"><span role="status">
+      Round {recorded.current.number} as it was published, whatever the branch is at now. Its discussions can be read and decided here.</span></div>}
+    {!recorded && (anotherSnapshot || continueReview || otherInputs > 0) &&
       <div className="kdg-stream-status">
         {continueReview && <Button size="sm" disabled={review.loading} onClick={() => void model.select(continueReview.current)}>
           Continue review #{continueReview.number}
@@ -1086,7 +1122,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
                 content = <ContextControls row={row} change={action => showContext(row, item.index, action)} />;
               } else {
                 const destination = choosing?.destination?.location;
-                const changeGutter: ChangeGutter = {
+                const changeGutter: ChangeGutter | undefined = recorded ? undefined : {
                   width: 22,
                   render: (side, line) => <ReviewLineButton side={side} line={line}
                     active={choosing

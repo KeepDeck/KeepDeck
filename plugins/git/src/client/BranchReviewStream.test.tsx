@@ -245,6 +245,12 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expect(regions("Published discussions").textContent).not.toContain("Open round 2");
     await render("fourth", "clean", main("base"));
     await click("Open round 2 to decide");
+    await click("Back to previous comparison");
+    expect(git.range).toHaveBeenLastCalledWith("scope", "fourth", { kind: "branch", left: "base", right: "new-tip",
+      base: { kind: "commit", oid: "base" } }, undefined);
+    expect(regions("Published discussions").textContent).toContain("A question about the branch");
+    expect(document.body.textContent).not.toContain("Back to previous comparison");
+    await click("Open round 2 to decide");
     expect(git.range).toHaveBeenLastCalledWith("scope", "fourth", { kind: "branch", left: "base", right: "third-tip",
       base: { kind: "ref", name: "refs/heads/main", oid: "base" } }, undefined);
     expect(regions("Published discussions").textContent).toContain("A question about the branch");
