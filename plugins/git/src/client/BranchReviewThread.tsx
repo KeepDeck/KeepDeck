@@ -32,14 +32,17 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
 /** A published thread under its line: the first comment, and once opened
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
-export function BranchReviewThread({ item, replies, open, seen, input, focusInput, height, keepHeight, model, toggle, load, go, reply, posted,
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, height, keepHeight, model, toggle, load, go, reply, posted,
   children, ...people }: People & {
   item: DiscussedThread;
   replies?: ThreadReplies;
   open: boolean;
   seen: number;
   input?: BranchReplyInput;
+  /** Asks for the field's focus once: `focused` takes the request back, or
+   * the row would take the focus again on coming back into the list. */
   focusInput: boolean;
+  focused(): void;
   /** How high the replies stood before they were let go. */
   height?: number;
   keepHeight(height: number): void;
@@ -63,14 +66,18 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   const label = counted(total, "reply", "replies");
   const remember = useRef(keepHeight);
   remember.current = keepHeight;
+  const request = useRef(focused);
+  request.current = focused;
   useLayoutEffect(() => {
     const node = list.current;
     if (loaded && node) return () => remember.current(node.offsetHeight);
   }, [loaded, open]);
   useLayoutEffect(() => {
-    if (!focusInput) return;
-    editor.current?.querySelector("textarea")?.focus({ preventScroll: true });
-    editor.current?.scrollIntoView({ block: "nearest" });
+    const node = editor.current;
+    if (!focusInput || !node) return;
+    node.querySelector("textarea")?.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "nearest" });
+    request.current();
   }, [focusInput]);
 
   function loading(where: "open" | "earlier" | "later", text: string) {
