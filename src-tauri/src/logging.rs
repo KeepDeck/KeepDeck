@@ -203,12 +203,14 @@ mod tests {
     }
 
     /// Set in the copy of this binary that plays the lost terminal.
-    #[cfg(unix)]
+    /// The terminal is a target of a dev build alone, so the tests of its loss
+    /// are too.
+    #[cfg(all(unix, debug_assertions))]
     const LOST_TERMINAL: &str = "KEEPDECK_TEST_LOST_TERMINAL";
 
     /// A quit logs through every target: a terminal that takes no more writes
     /// must neither stop it nor turn a panic's record into an abort.
-    #[cfg(unix)]
+    #[cfg(all(unix, debug_assertions))]
     #[test]
     fn a_lost_terminal_neither_ends_the_app_nor_costs_the_file_its_log() {
         let copy = std::process::Command::new(std::env::current_exe().expect("this test binary"))
@@ -224,16 +226,18 @@ mod tests {
             .expect("a copy of this test binary runs");
         let said = String::from_utf8_lossy(&copy.stdout);
         assert!(copy.status.success(), "{:?}: {said}", copy.status);
-        assert!(said.contains("with the terminal"), "{said}");
+        for line in ["with the terminal", "the copy checked its file"] {
+            assert!(said.contains(line), "{said}");
+        }
     }
 
     /// Run by the test above in a copy of this binary; anywhere else it
-    /// returns at once. The copy's logger is global to it, and it exits by
-    /// itself: the test harness cannot report to the streams it broke.
-    #[cfg(unix)]
+    /// returns at once. The copy's logger is global to it. It takes its
+    /// streams back before it asserts: the test harness reports to them.
+    #[cfg(all(unix, debug_assertions))]
     #[test]
     fn copy_loses_its_terminal() {
-        use std::os::fd::AsRawFd;
+        use std::os::fd::{AsFd, AsRawFd};
 
         if std::env::var_os(LOST_TERMINAL).is_none() {
             return;
@@ -247,13 +251,24 @@ mod tests {
 
         let (reader, writer) = io::pipe().expect("a pipe");
         drop(reader);
-        for stream in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+        let kept = [
+            io::stdout().as_fd().try_clone_to_owned().expect("stdout"),
+            io::stderr().as_fd().try_clone_to_owned().expect("stderr"),
+        ];
+        let point = |stream, to: &dyn AsRawFd| {
             // SAFETY: both descriptors are open, and this copy's alone.
-            assert_eq!(unsafe { libc::dup2(writer.as_raw_fd(), stream) }, stream);
+            assert_eq!(unsafe { libc::dup2(to.as_raw_fd(), stream) }, stream);
+        };
+        let streams = [libc::STDOUT_FILENO, libc::STDERR_FILENO];
+        for stream in streams {
+            point(stream, &writer);
         }
         log::info!("without the terminal");
-        std::panic::catch_unwind(|| panic!("a panic without the terminal"))
-            .expect_err("the panic unwinds");
+        let panicked = std::panic::catch_unwind(|| panic!("a panic without the terminal"));
+        for (stream, kept) in streams.into_iter().zip(&kept) {
+            point(stream, kept);
+        }
+        panicked.expect_err("the panic unwinds");
 
         let path = paths::logs_dir()
             .expect("a test home")
@@ -266,7 +281,7 @@ mod tests {
         ] {
             assert!(logged.contains(line), "{logged}");
         }
-        std::process::exit(0);
+        println!("the copy checked its file");
     }
 
     #[test]
