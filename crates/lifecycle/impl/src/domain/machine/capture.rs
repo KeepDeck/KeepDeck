@@ -404,7 +404,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
                 return refuse(fx, ask, Refusal::Busy);
             }
             if let Err(reason) = super::project::begin_create(state, project, ask, name, folders, worktree_base) {
-                return refuse(fx, ask, reason);
+                refuse(fx, ask, reason);
             }
         }
         Intent::AddFolder { project, page, instance, path } => {
