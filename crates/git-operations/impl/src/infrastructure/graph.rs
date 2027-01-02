@@ -304,7 +304,8 @@ fn start(
                 .map_err(failure);
         }
         Some(GitSearch::BranchSolo { oid, .. }) => {
-            return Cursor::first_parent(dir, resume.unwrap_or(&oid)).map_err(failure);
+            return Cursor::first_parent(dir, resume.unwrap_or(&oid), tips.boundary)
+                .map_err(failure);
         }
         Some(GitSearch::TagRange { .. }) => {
             let range = range.ok_or(GitFailure::Stale)?;
@@ -553,6 +554,33 @@ mod tests {
         let last = rows.last().unwrap();
         assert_eq!(last.oid, merge);
         assert!(last.parents.is_empty() && !more);
+
+        // A wide shallow file should not force another Git process at row
+        // 512. The next page still ends at the recorded first-parent boundary.
+        let unrelated = commits
+            .replace("commit refs/heads/solo", "commit refs/heads/unrelated")
+            .replace("committer Test", "committer Unrelated");
+        git(dir, &["fast-import", "--quiet"], unrelated.as_bytes());
+        let unrelated = run(&["rev-list", "refs/heads/unrelated", &format!("^{merge}")]);
+        let mut boundaries: Vec<_> = unrelated.lines().chain([first.as_str(), &side]).collect();
+        boundaries.sort_unstable();
+        std::fs::write(
+            dir.join(".git/shallow"),
+            format!("{}\n", boundaries.join("\n")),
+        )
+        .unwrap();
+        let wide = Walk::default();
+        let tips = observe();
+        let (rows, more) = batch(&wide, &tips);
+        assert!(rows.len() == FIRST_PARENT_BATCH && more);
+        assert!(matches!(
+            *wide.shared.slot.lock().unwrap(),
+            Slot::Live { .. }
+        ));
+        let end = page(&wide, &tips).unwrap();
+        assert_eq!(end.rows.len(), 1);
+        assert_eq!(end.rows[0].oid, first);
+        assert!(end.rows[0].parents.is_empty() && end.next.is_none());
     }
 
     #[test]

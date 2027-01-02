@@ -10,7 +10,7 @@ mod text;
 #[cfg(unix)]
 pub mod trace;
 
-use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
+use crate::{cmd, guard, head::is_commit_sha, snapshot::Shallow, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
@@ -274,10 +274,16 @@ impl Cursor {
 
     /// Walk one bounded block of the first-parent chain, retaining the
     /// complete parent list in each row. Resume at the last row's first parent.
-    pub fn first_parent(repo: &Path, tip: &str) -> Result<Self, Error> {
+    pub fn first_parent(repo: &Path, tip: &str, shallow: Shallow) -> Result<Self, Error> {
         if !is_commit_sha(tip) {
             return Err(Error::InvalidRecord);
         }
+        // Git rereads the shallow file for each block. Allow at least as
+        // many commits as shallow entries, using the accepted file's size
+        // and the OID width. The queue and page limits still apply.
+        let boundaries = shallow.file_len().div_ceil((tip.len() + 1) as u64);
+        let batch =
+            i32::try_from(boundaries.max(FIRST_PARENT_BATCH as u64)).map_err(|_| Error::Limit)?;
         let args = ARGS
             .iter()
             .copied()
@@ -285,7 +291,7 @@ impl Cursor {
             .map(OsString::from)
             .chain([
                 OsString::from("--first-parent"),
-                format!("--max-count={FIRST_PARENT_BATCH}").into(),
+                format!("--max-count={batch}").into(),
                 OsString::from("--stdin"),
             ])
             .collect();
