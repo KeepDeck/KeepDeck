@@ -370,6 +370,10 @@ pub(super) fn inspect(
             storage::bounded(request),
         )
         .map_err(unavailable),
+        Request::PublicationReceipt { review_uid, lookup } => {
+            publication::receipt(tx, &resource.workspace, &source, author, review_uid, lookup)
+                .map_err(unavailable)
+        }
         Request::Published { review_uid } => {
             publication::read(tx, target, &source, &presentation, review_uid, None)
                 .map_err(unavailable)
@@ -593,7 +597,10 @@ pub(super) fn apply(
             selected,
             key,
         )
-        .map(Reply::Publication)
+        .map(|receipt| Reply::Publication {
+            receipt,
+            notices: Default::default(),
+        })
         .map_err(unavailable),
         (Operation::ForgetWorkspace { workspace }, Some(Effect::Delete)) => {
             tx.execute("DELETE FROM review_inputs WHERE workspace=?1", [workspace])

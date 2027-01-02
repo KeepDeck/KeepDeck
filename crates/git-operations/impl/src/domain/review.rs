@@ -476,7 +476,7 @@ enum Output {
     Notification {
         id: String,
         #[serde(skip_serializing_if = "Option::is_none")]
-        delivery: Option<Receipt>,
+        delivery: Option<DeliveryReceipt>,
     },
     Decision {
         decision: Decision,
@@ -488,14 +488,8 @@ enum Output {
         preview: Box<RoundPreview>,
     },
     Deliveries {
-        items: Vec<Receipt>,
+        items: Vec<DeliveryReceipt>,
     },
-}
-
-#[derive(Serialize)]
-struct Receipt {
-    recipient: Author,
-    status: DeliveryStatus,
 }
 
 #[derive(Serialize)]
@@ -752,7 +746,9 @@ impl Answer {
                     ),
                 },
             },
-            Reply::Publication(publication) => Output::Publication { publication },
+            Reply::Publication { receipt, .. } => Output::Publication {
+                publication: receipt,
+            },
             Reply::Notification { id } => Output::Notification { id, delivery: None },
             Reply::NotificationDelivery {
                 id,
@@ -760,7 +756,7 @@ impl Answer {
                 status,
             } => Output::Notification {
                 id,
-                delivery: Some(Receipt { recipient, status }),
+                delivery: Some(DeliveryReceipt { recipient, status }),
             },
             Reply::Decision(decision) => Output::Decision { decision },
             Reply::Round(current) => Output::Round { current },
@@ -768,7 +764,7 @@ impl Answer {
             Reply::Deliveries(rows) => Output::Deliveries {
                 items: rows
                     .into_iter()
-                    .map(|d| Receipt {
+                    .map(|d| DeliveryReceipt {
                         recipient: d.recipient,
                         status: d.status,
                     })

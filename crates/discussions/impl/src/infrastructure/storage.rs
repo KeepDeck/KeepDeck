@@ -1,3 +1,4 @@
+use super::count;
 use crate::domain::storage::{Growth, Usage, DEFAULT_LIMITS};
 use keepdeck_discussions_api::{Failure, Operation, StorageLimits, StorageReport};
 use rusqlite::{params, Result, Transaction};
@@ -131,11 +132,6 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
         )?;
     }
     Ok(())
-}
-
-fn count(row: &rusqlite::Row<'_>, index: usize) -> Result<u64> {
-    let n: i64 = row.get(index)?;
-    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, n))
 }
 
 pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Growth>> {

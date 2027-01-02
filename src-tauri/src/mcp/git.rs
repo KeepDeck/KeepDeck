@@ -2,7 +2,7 @@
 //! a pending request, never replace its operation or its arguments.
 use keepdeck_discussions::recipients::{Addressee, Addressees, Holder, Place, Team};
 use keepdeck_discussions_api::{
-    Message, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
+    Message, PublicationLookup, Request, ReviewPage, ReviewRound, Revision, Slice, ThreadAction,
 };
 use keepdeck_git_operations::{
     domain::{
@@ -53,7 +53,7 @@ pub(crate) enum Intent {
     PastDrafts {
         review_uid: String,
     },
-    /// A write about what a published round has recorded, or a discard.
+    /// An operation on stored review data, without opening code.
     Stored(Request),
     Review {
         file: String,
@@ -410,6 +410,23 @@ impl Args {
             "drafts" if self.0.contains_key("review") => Intent::PastDrafts {
                 review_uid: self.take("review")?,
             },
+            "deliveries" if self.0.contains_key("review") => {
+                Intent::Stored(Request::PublicationReceipt {
+                    review_uid: self.take("review")?,
+                    lookup: if self.0.contains_key("key") {
+                        PublicationLookup::Key(self.take("key")?)
+                    } else {
+                        PublicationLookup::Id {
+                            id: self.take("publication")?,
+                            after: if self.0.contains_key("after") {
+                                Some(self.take("after")?)
+                            } else {
+                                None
+                            },
+                        }
+                    },
+                })
+            }
             "discard" => Intent::Stored(Request::DiscardDraft {
                 message: Message {
                     review_uid: self.take("review")?,
@@ -463,6 +480,23 @@ mod tests {
             matches!(decode(json!({"file":"f","snapshot":"s","before":8})),
             Some(Ask::Ready(Intent::Review {snapshot: Some(id), action, ..})) if id=="s" &&
                 matches!(action.operation(), Request::List { before: Some(8) }))
+        );
+    }
+
+    #[test]
+    fn delivery_lookups_require_one_form_and_only_publication_pages_take_after() {
+        let routes = routes();
+        let decode = |args: Value| routes["keepdeck_git_deliveries"]("pane", false, &args);
+        assert!(matches!(
+            decode(json!({"review":"r","publication":"p","after":"p/next"})),
+            Some(Ask::Ready(Intent::Stored(Request::PublicationReceipt {
+                lookup: PublicationLookup::Id { after: Some(cursor), .. },
+                ..
+            }))) if cursor == "p/next"
+        ));
+        assert!(decode(json!({"review":"r","key":"k","after":"p/next"})).is_none());
+        assert!(
+            decode(json!({"review":"r","publication":"p","file":"f","snapshot":"s"})).is_none()
         );
     }
 

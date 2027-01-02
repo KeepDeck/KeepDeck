@@ -25,7 +25,7 @@ pub(super) fn published(uid: &str) -> Request {
 }
 
 pub(super) fn receipt(result: Result<Reply, Failure>) -> Publication {
-    let Reply::Publication(receipt) = result.unwrap() else {
+    let Reply::Publication { receipt, .. } = result.unwrap() else {
         panic!()
     };
     receipt

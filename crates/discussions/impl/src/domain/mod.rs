@@ -2,6 +2,7 @@
 //! grant, even one for that same subject, cannot substitute for the original.
 pub(crate) mod input;
 pub(crate) mod pair;
+pub(crate) mod publication;
 pub mod recipients;
 pub(crate) mod round;
 pub(crate) mod storage;
@@ -9,8 +10,8 @@ pub(crate) mod thread;
 use keepdeck_discussions_api::anchor::{Anchor, Comparison};
 use keepdeck_discussions_api::{
     Assignment, Author, Delivery, DeliveryStatus, DiscussionScope, Draft, Failure, GitProvenance,
-    Message, Notice, Operation, Presentation, Publication, PublishedMessage, Reply, Request,
-    ReviewRound, Revision, RoundChange, Slice, Source, Target,
+    Message, Notice, Operation, Presentation, Publication, PublicationLookup, PublishedMessage,
+    Reply, Request, ReviewRound, Revision, RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
 
@@ -240,6 +241,7 @@ pub(crate) enum Facts {
         found: Vec<Candidate>,
     },
     Replay(Option<PublicationReplay>),
+    PublicationReceipt(Publication),
     NotificationReplay(Option<(String, Vec<Author>, Option<String>)>),
     NotificationRound,
     RetryNotice(Delivery),
@@ -285,6 +287,10 @@ pub(crate) enum Effect {
     LinkTask,
     Present(ReviewRound),
     Publish,
+    ReportPublication {
+        receipt: Publication,
+        after: Option<String>,
+    },
     EnqueueNotification,
     RetryNotification(Box<Delivery>),
     Notify(Box<Delivery>),
@@ -428,6 +434,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::Talk { .. }
             | Request::ReplyDraft { .. }
             | Request::Publish { .. }
+            | Request::PublicationReceipt { .. }
             | Request::Assign {
                 expected_epoch: Some(_),
                 assignment_uuid: None,
@@ -618,6 +625,18 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Published { review_uid } => !review_uid.is_empty(),
+            Request::PublicationReceipt { review_uid, lookup } => {
+                !review_uid.is_empty()
+                    && match lookup {
+                        PublicationLookup::Key(key) => !key.is_empty(),
+                        PublicationLookup::Id { id, after } => {
+                            !id.is_empty()
+                                && after
+                                    .as_deref()
+                                    .is_none_or(|cursor| publication::after(id, cursor).is_some())
+                        }
+                    }
+            }
             Request::Publish {
                 review_uid,
                 round,
@@ -1003,6 +1022,13 @@ fn decide(request: &Request, facts: Facts) -> Effect {
             Answer(Ok(Reply::Linked { changed, messages }))
         }
         (_, Facts::Deliveries(_) | Facts::Linked { .. }) => Answer(Err(Failure::Missing)),
+        (Request::PublicationReceipt { lookup, .. }, Facts::PublicationReceipt(receipt)) => {
+            let after = match lookup {
+                PublicationLookup::Key(_) => None,
+                PublicationLookup::Id { after, .. } => after.clone(),
+            };
+            Effect::ReportPublication { receipt, after }
+        }
         (
             Request::Publish {
                 selected,
@@ -1021,7 +1047,10 @@ fn decide(request: &Request, facts: Facts) -> Effect {
                 && same_members(recipients, &saved.recipients)
                 && message == &saved.message
             {
-                Answer(Ok(Reply::Publication(saved.publication)))
+                Effect::ReportPublication {
+                    receipt: saved.publication,
+                    after: None,
+                }
             } else {
                 Answer(Err(Failure::Conflict))
             }

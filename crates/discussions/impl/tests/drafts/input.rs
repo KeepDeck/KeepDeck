@@ -273,7 +273,7 @@ fn private_input_survives_reopen_and_never_implicitly_publishes_the_saved_revisi
     );
     assert!(matches!(
         owner.run(&mut store, Subject::User, publish(2)),
-        Ok(Reply::Publication(_))
+        Ok(Reply::Publication { .. })
     ));
     assert_eq!(
         owner.run(
