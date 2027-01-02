@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useHighlights } from "@keepdeck/code-kit";
-import type { PaneSnapshot, ReviewDraft, ReviewRound, ReviewSummary, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
+import type { PaneSnapshot, ReviewDraft, ReviewProvenance, ReviewRound, ReviewSummary, ReviewThread, TeamSnapshot } from "@keepdeck/plugin-api";
 import { Button, Checkbox, ChevronDownIcon, ChevronUpIcon, DisclosureChevron } from "@keepdeck/ui-kit";
 import { DiffLineCells, type ChangeGutter } from "@keepdeck/ui-kit/DiffView";
 import { useRowWindow } from "@keepdeck/ui-kit/useRowWindow";
@@ -49,6 +49,10 @@ export type ReviewView = {
   current?: ReturnType<BranchReviewModel["getSnapshot"]>["current"];
   published?: ReturnType<BranchReviewModel["getSnapshot"]>["current"];
   threads?: ThreadReading;
+  /** Reasons for a return begun and not sent. */
+  reasons?: Map<ThreadKey, string>;
+  /** The discussion a person came here to decide. */
+  arrive?: { key: ThreadKey; item: DiscussedThread };
 };
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
@@ -91,12 +95,15 @@ type Props = {
   copy: CopyReviewText;
   restart(): void;
   nextRound?: ReactNode;
+  /** The way to the comparison of a recorded round. Undefined while this
+   * checkout cannot open it. */
+  openRound?(round: ReviewProvenance): ((arrive: NonNullable<ReviewView["arrive"]>) => void) | undefined;
   changes?: AssignmentChanges;
   back(): void;
   header: ReactNode;
 };
 
-export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, changes, back, header }: Props) {
+export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, openRound, changes, back, header }: Props) {
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
@@ -140,8 +147,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const threadLayouts = useRef(new Map<ThreadKey, ThreadLayout>());
   const shownReplies = useRef(new Map<ThreadKey, number>());
   const threadStops = useRef(new Map<ThreadKey, ReplyStop>());
-  // Reasons for a return begun and not sent: the list takes rows off the page.
-  const returnReasons = useRef(new Map<ThreadKey, string>());
+  // The list takes rows off the page, and another comparison all of it.
+  const [returnReasons] = useState(() => view.reasons ?? new Map<ThreadKey, string>());
   const retained = useRef("[]");
   // The replies asked for, and the one that is to stay where it is.
   const loadingReplies = useRef<{ key: ThreadKey; where: "earlier" | "later"; edge: number; top: number; focus: boolean }>(undefined);
@@ -192,9 +199,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // code text remain in this mounted stream and are released when it closes.
   useLayoutEffect(() => {
     Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: round,
-      threads: { open: openThreads, seen: threadReading.seen } });
+      threads: { open: openThreads, seen: threadReading.seen }, reasons: returnReasons });
     if (review.ready) view.published = currentReview?.current;
-  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading]);
+  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading, returnReasons]);
 
   const openInputs = useMemo(() => entries.filter((input): input is BranchLineInput => !!input.location && input.comparison === comparison &&
     input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
@@ -383,6 +390,20 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     });
     if (pickedFile) next.set(pickedFile.key, pickedFile);
     files.retain([...next.values()]);
+  });
+
+  // To the discussion a person came for, once there is something to show it
+  // in: its line, or the list with its quotation.
+  useLayoutEffect(() => {
+    const key = view.arrive?.key;
+    if (!key || !talk.thread(key)) return;
+    const shown = !!review.snapshot && listing.complete;
+    if (!shown && (review.loading || !(listing.failure || review.failure))) return;
+    view.arrive = undefined;
+    if (openThread(key) || !all) return;
+    setQuoted({ open: key });
+    openList(all);
+    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
   });
 
   // After every layout, over the rows drawn alone.
@@ -808,28 +829,45 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
+  /** The way to the round that decides, or why there is none. */
+  function otherRound(key: ThreadKey, item: DiscussedThread) {
+    const { current, number, provenance } = item.review;
+    const round = `Round ${current.number} of review #${number}`;
+    if (!review.snapshot) return <span>Steps are shown once this comparison is open.</span>;
+    const open = provenance && openRound?.(provenance);
+    if (open) return <>
+      <span>{round} is on another version of the code.</span>
+      <Button size="sm" disabled={review.loading || !!review.publication} onClick={() => open({ key, item })}>Open round {current.number} to decide</Button>
+    </>;
+    return <span>{provenance?.kind === "branch" && provenance.after
+      ? `${round} is on ${provenance.after.slice(0, 8)}. The branch or its base has moved since, so that version can’t be opened to decide.`
+      : `${round} is on another version of the code, and can’t be opened from here.`}</span>;
+  }
+
   /** What may be done in a thread, here and beside its quotation. Its round's
    * own comparison decides that, not the one the thread was started on. */
-  function threadSteps(key: ThreadKey, { thread, review: of }: DiscussedThread) {
+  function threadSteps(key: ThreadKey, item: DiscussedThread) {
+    const { thread, review: of, at } = item;
     const { threadId } = thread.root.revision;
     const chosen = sameRound(of.current, round);
     const known = chosen ? model.thread(threadId) : undefined;
     // The focus stays here while a button gives way to what it brought.
     const stay = (button: HTMLElement | null) => button?.closest<HTMLElement>(".kdg-thread-steps")?.focus({ preventScroll: true });
     return <div className="kdg-review-row kdg-thread-steps" tabIndex={-1} role="group" aria-label="Steps in this discussion">
-      {of.snapshot !== review.snapshot ? <span>Round {of.current.number} of review #{of.number} is on another version of the code. It can be decided there.</span>
+      {of.snapshot !== review.snapshot ? otherRound(key, item)
         : known && known.version >= thread.version ? <ReviewThreadActions key={key} thread={known} locked={!model.canWrite()}
-          kept={returnReasons.current.get(key)} keep={reason => keepRecent(returnReasons.current, key, reason)}
+          kept={returnReasons.get(key)} keep={reason => keepRecent(returnReasons, key, reason)}
           submit={action => {
             stay(document.activeElement instanceof HTMLElement ? document.activeElement : null);
             void model.submit(known, action)?.then(() => {
-              if (!model.thread(threadId)?.canDecide) returnReasons.current.delete(key);
+              if (!model.thread(threadId)?.canDecide) returnReasons.delete(key);
               published.changed(key, model.thread(threadId));
             });
           }} />
+        : chosen && !known && at === undefined && !review.loading ? <span>The steps of this discussion could not be read.</span>
         : <Button size="sm" disabled={!review.ready || review.loading || !!review.publication} onClick={event => {
           stay(event.currentTarget);
-          void model.showSteps(of.current, threadId);
+          void model.showSteps(of.current, threadId, at);
         }}>{chosen ? "Show steps" : `Choose review #${of.number} to decide`}</Button>}
     </div>;
   }
@@ -912,8 +950,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     else groups.set(key, [item]);
   }
 
-  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDownCapture={() => { awaited.current = undefined; }} onPointerDownCapture={event => {
+  return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onKeyDownCapture={() => {
     awaited.current = undefined;
+    view.arrive = undefined;
+  }} onPointerDownCapture={event => {
+    awaited.current = undefined;
+    view.arrive = undefined;
     const target = event.target;
     const Element = event.currentTarget.ownerDocument.defaultView?.Element;
     if (!Element || !(target instanceof Element)) return;

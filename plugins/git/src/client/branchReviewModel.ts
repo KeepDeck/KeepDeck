@@ -1009,16 +1009,21 @@ export function createBranchReview(
     });
   }
 
-  /** Read what may be done in a thread now, on whichever page it stands. Its
-   * review becomes the chosen one: only there are the steps known. */
-  function showSteps(current: ReviewRound, threadId: string) {
+  /** Read what may be done in a thread now. Its review becomes the chosen
+   * one: only there are the steps known. `at` is where the thread stands in
+   * it, so that one page is enough however many come before. */
+  function showSteps(current: ReviewRound, threadId: string, at?: number) {
     if (!state.ready || !state.snapshot || state.loading || state.publication) return;
     const chosen = sameRound(current, state.current);
     if (!chosen) chooseRound(current);
     return run(async epoch => {
-      const after = threadPages.get(threadId)?.after;
-      if (after === undefined) await loadThread(epoch, threadId);
-      else await threads(epoch, { kind: "threads", after }, true);
+      if (!chosen) await threads(epoch);
+      const after = threadPages.get(threadId)?.after ?? (at === undefined ? undefined : at - 1);
+      if (after !== undefined && active === epoch && !state.failure && (chosen || !findThread(threadId))) {
+        const page = { kind: "threads", after } as const;
+        const row = (await threads(epoch, page, true))?.find(({ root }) => root.revision.threadId === threadId);
+        if (row && active === epoch) threadPages.set(threadId, { after, row });
+      }
       if (!chosen && active === epoch && !accessDenied()) await pastDrafts(epoch);
     });
   }
