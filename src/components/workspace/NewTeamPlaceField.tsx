@@ -35,6 +35,10 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
           {view.groups.map(({ folder, trees, note }) => (
             <div className="team-place__group" key={folder.key}>
               {choice(folder)}
+              {/* Outside the button, whose content is not a live region. */}
+              {folder.worktrees?.reading && (
+                <span className="team-place__reading" role="status">{folder.worktrees.reading}</span>
+              )}
               {trees.map(choice)}
               {note && <Note note={note} />}
             </div>
@@ -145,7 +149,12 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
   );
 }
 
-function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "of" | "branch" | "holders"> & { name: string | null } }) {
+function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "of" | "branch" | "holders" | "worktrees"> & { name: string | null } }) {
+  // The spinner takes the branch icon's box, and a repository with no branch
+  // name keeps that box, so the row is laid out alike before and after.
+  const mark = row.worktrees?.reading
+    ? <span className="team-place__spinner" aria-hidden />
+    : row.branch && <GitBranchIcon />;
   return (
     <>
       <span className="team-place__where">
@@ -158,9 +167,9 @@ function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "of" | "branch" | 
         <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
         {row.holders && <span className="team-place__holders">{row.holders}</span>}
       </span>
-      {row.branch && (
+      {(row.branch || row.worktrees) && (
         <span className="team-place__branch">
-          <GitBranchIcon />
+          {mark || <span className="team-place__mark" />}
           {row.branch}
         </span>
       )}

@@ -66,6 +66,7 @@
 }
 
 .team-place__group {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -75,6 +76,16 @@
 .team-place__group .team-place__note,
 .team-place__group .team-place__error {
   margin: 0;
+}
+
+/* For a screen reader: the spinner says it to the eye. */
+.team-place__reading {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .team-place__row--tree {
@@ -144,6 +155,28 @@
 
 .team-place__branch svg {
   flex: none;
+}
+
+/* The branch icon's box. */
+.team-place__mark,
+.team-place__spinner {
+  box-sizing: border-box;
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+
+.team-place__spinner {
+  border: 2px solid var(--kd-seam);
+  border-top-color: var(--kd-text-3);
+  border-radius: 50%;
+  animation: browser-spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-place__spinner {
+    animation: none;
+  }
 }
 
 .team-place__pair {

@@ -40,6 +40,8 @@ it("opens on the worktree it was asked for, and puts nothing in its place once t
     expect(gone.location).toBeNull();
     expect(note(gone, "k0")).toBe(PLACE_WORDS.treeGone);
   }
+  // Worktrees still being read: it is not called gone yet.
+  expect(note(view({ trees: undefined }), "k0")).toBeUndefined();
   const plain = view({ repo: { isRepo: false, branch: null } });
   expect(plain.location).toBeNull();
   expect(note(plain, "k0")).toBe(PLACE_WORDS.treeGone);

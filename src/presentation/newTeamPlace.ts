@@ -393,6 +393,9 @@ export interface PlaceRow {
   picked: boolean;
   /** What a press picks. */
   pick: Picked | null;
+  /** Set on a repository folder's row. `reading` is what is said while its
+   * worktrees are listed. */
+  worktrees?: { reading: string | null };
 }
 
 export interface PlaceNote {
@@ -493,6 +496,7 @@ export function placeView(
       available: repo !== null && (facts?.holders?.available ?? true),
       picked: picked?.kind === "folder" ? picked.folderId === folder.id : found?.folderId === folder.id && !found.registration,
       pick: { kind: "folder", folderId: folder.id },
+      worktrees: repo?.isRepo ? { reading: facts?.trees === undefined ? PLACE_WORDS.readingTrees : null } : undefined,
     };
     const wanted = picked?.kind === "tree" && picked.folderId === folder.id ? picked.tree : null;
     // A record whose folder is gone is nothing to start in, and a worktree
@@ -521,9 +525,9 @@ export function placeView(
     let note: PlaceNote | null = null;
     if (repo === undefined) note = said(PLACE_WORDS.reading);
     else if (repo === null) note = said(PLACE_WORDS.unreadable, true);
-    else if (repo.isRepo && facts?.trees === undefined) note = said(PLACE_WORDS.readingTrees);
     else if (repo.isRepo && facts?.trees === null) note = said(PLACE_WORDS.treesUnavailable, true);
-    else if (gone) note = said(PLACE_WORDS.treeGone, true);
+    // A worktree not listed yet is not gone.
+    else if (gone && !row.worktrees?.reading) note = said(PLACE_WORDS.treeGone, true);
     const group = { folder: row, trees, note };
     if (isAdded && sending) pendingGroup = group;
     else groups.push(group);
