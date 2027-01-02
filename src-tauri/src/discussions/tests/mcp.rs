@@ -322,7 +322,7 @@ fn two_full_diffs_read_on_until_a_third_file_takes_their_space() {
     let names = ["left", "right", "third"];
     let contents = |fill: u8| {
         let mut bytes = vec![fill; 1024 * 1024];
-        for line in bytes.chunks_exact_mut(8192) {
+        for line in bytes.as_chunks_mut::<8192>().0 {
             line[8191] = b'\n';
         }
         bytes
