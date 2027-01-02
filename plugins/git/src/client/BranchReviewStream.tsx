@@ -10,7 +10,7 @@ import { BranchReviewFinish, type ReviewProblem } from "./BranchReviewFinish";
 import { BranchReviewNotify } from "./BranchReviewNotify";
 import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
-import { ThreadHead, ThreadPartRow, ThreadPin } from "./BranchReviewThread";
+import { BranchReviewThread } from "./BranchReviewThread";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
@@ -21,7 +21,7 @@ import { createBranchReviewAssignment } from "./branchReviewAssignment";
 import type { AssignmentChanges } from "./reviewModel";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
 import {
-  fileOnPath, sameRound, transferThread, type BranchInput, type BranchLineInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
+  fileOnPath, sameRound, transferThread, type BranchInput, type BranchLineInput, type BranchReplyInput, type BranchReviewInputs, type BranchReviewModel, type ReviewLocation,
   type TransferDestination, type TransferSource,
 } from "./branchReviewModel";
 import {
@@ -29,13 +29,11 @@ import {
   type InlineNote, type ReviewContext, type ReviewMode, type StreamRow,
 } from "./branchReviewRows";
 import {
-  noDiscussions, noticeThreads, readThread, rememberThreadParts, replyRow, threadKey, type InlineDiscussions, type ThreadKey, type ThreadReading,
-} from "./branchReviewThreadRows";
+  noDiscussions, noticeThreads, readThread, threadKey, type InlineDiscussions, type ThreadKey, type ThreadReading,
+} from "./branchReviewThreads";
 import "./branchReview.css";
 
-type Location = { file: string; line?: ReviewLocation; note?: string;
-  /** The row of the discussion `note` belongs to, for when that one is gone. */
-  thread?: string; gap?: string; offset?: number; focus?: boolean };
+type Location = { file: string; line?: ReviewLocation; note?: string; gap?: string; offset?: number; focus?: boolean };
 type Destination = Location & { contextFocus?: { key: string; action: ContextAction } };
 export type ReviewView = {
   place?: Location;
@@ -54,6 +52,12 @@ const draftKey = (id: string) => "draft/" + id;
 const threadRow = (key: ThreadKey) => "thread/" + key;
 const scrollKeys = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "]);
 
+function replyNode(list: HTMLElement | null, key: ThreadKey, number: number) {
+  for (const node of list?.querySelectorAll<HTMLElement>(`[data-reply="${number}"]`) ?? []) {
+    if (node.closest<HTMLElement>("[data-thread]")?.dataset.thread === key) return node;
+  }
+}
+
 function linePlace(file: string, side: ReviewLocation["side"], first: number): ReviewLocation {
   return { file, side, first, end: first + 1 };
 }
@@ -61,7 +65,6 @@ function linePlace(file: string, side: ReviewLocation["side"], first: number): R
 function rowPlace(row: StreamRow, offset: number): Location {
   const file = row.file.key;
   if (row.kind === "note") return { file, line: row.note.location, note: row.note.key, offset };
-  if (row.kind === "part") return { file, line: row.note.location, note: row.key, thread: row.note.key, offset };
   if (row.kind === "gap") return { file, gap: row.key,
     line: linePlace(file, "after", Math.max(0, row.after - Number(row.count === 0))), offset };
   if (row.kind === "line") {
@@ -90,11 +93,11 @@ type Props = {
   header: ReactNode;
 };
 
-export function BranchReviewStream({ comparison, files, model, inputs, discussions = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, changes, back, header }: Props) {
+export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, changes, back, header }: Props) {
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
   const storedEntries = useSyncExternalStore(inputs.subscribe, inputs.getSnapshot);
-  const talk = useSyncExternalStore(discussions.subscribe, discussions.getSnapshot);
+  const talk = useSyncExternalStore(published.subscribe, published.getSnapshot);
   const { places } = talk;
   const entries = useMemo(() => review.inputsReadable ? storedEntries.filter(related) : [],
     [related, review.inputsReadable, storedEntries]);
@@ -103,9 +106,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const discussionsButton = useRef<HTMLButtonElement>(null);
   const [prepare] = useState(fileDiffs);
   const [rememberNotes] = useState(rememberInlineNotes);
-  const [rememberParts] = useState(rememberThreadParts);
-  const [reading] = useState<ThreadReading>(() => view.threads ?? { open: new Set(), seen: new Map() });
-  const [openThreads, setOpenThreads] = useState(reading.open);
   const measures = useRef(new Map<string, number>());
   const [mode, setMode] = useState(view.mode);
   const [context, setContext] = useState<ReviewContext>(() => new Map());
@@ -125,17 +125,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const [focusReply, setFocusReply] = useState<string>();
   const [active, setActive] = useState<string>();
   const [revealFile, setRevealFile] = useState(view.place?.file);
-  const [pinned, setPinned] = useState<string>();
-  const pin = useRef<HTMLDivElement>(null);
+  const [threadReading] = useState<ThreadReading>(() => view.threads ?? { open: new Set(), seen: new Map() });
+  const [openThreads, setOpenThreads] = useState(threadReading.open);
+  const [focusAnswer, setFocusAnswer] = useState<string>();
   // Of the open threads: how high their replies stood, how many were shown
-  // to the end, and where a folded one was left.
-  const threadHeights = useRef(new Map<string, number>());
+  // to the end, and how far into a folded one the person was.
+  const threadHeights = useRef(new Map<ThreadKey, number>());
   const shownReplies = useRef(new Map<ThreadKey, number>());
-  const threadPlaces = useRef(new Map<string, Location>());
+  const threadOffsets = useRef(new Map<ThreadKey, number>());
   const retained = useRef("[]");
-  // The replies asked for, and the row that is to stay where it is.
-  const loadingReplies = useRef<{ key: ThreadKey; file: string; row: string; where: "earlier" | "later"; edge: number;
-    offset: number; focus: boolean }>(undefined);
+  // The replies asked for, and the one that is to stay where it is.
+  const loadingReplies = useRef<{ key: ThreadKey; where: "earlier" | "later"; edge: number; top: number; focus: boolean }>(undefined);
   const [destination, jump] = useState<Destination | undefined>(view.place);
   const [returnPlace, setReturnPlace] = useState<Location>();
   const foldedPlace = useRef<Location | undefined>(undefined);
@@ -179,31 +179,32 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // code text remain in this mounted stream and are released when it closes.
   useLayoutEffect(() => {
     Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: round,
-      threads: { open: openThreads, seen: reading.seen } });
+      threads: { open: openThreads, seen: threadReading.seen } });
     if (review.ready) view.published = currentReview?.current;
-  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, reading]);
+  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading]);
 
   const openInputs = useMemo(() => entries.filter((input): input is BranchLineInput => !!input.location && input.comparison === comparison &&
     input.snapshot === review.snapshot && sameRound(input.round, round)), [entries, comparison, review.snapshot, round]);
-  const answering = entries.flatMap(input => !input.location && input.comparison === comparison && input.snapshot === review.snapshot
-    ? [threadKey(input.round.reviewUid, input.threadId)] : []);
+  const answers = useMemo(() => {
+    const found = new Map<ThreadKey, BranchReplyInput>();
+    for (const input of entries) if (!input.location && input.comparison === comparison && input.snapshot === review.snapshot &&
+      (!input.edit || input.posting)) found.set(threadKey(input.round.reviewUid, input.threadId), input);
+    return found;
+  }, [entries, comparison, review.snapshot]);
   const placed = useMemo(() => {
     const byFile = new Map<string, InlineNote[]>();
-    const keys = new Map<string, ThreadKey>();
-    if (!listing.complete) return { byFile, keys };
-    for (const place of places) {
-      if (place.snapshot !== review.snapshot) continue;
-      const { key, side, first, end } = place;
-      const file = fileOnPath(listing.files, side, place.path);
+    const threads = new Map<string, { key: ThreadKey; location: ReviewLocation }>();
+    // Until the whole list is read another file may have the same path.
+    if (listing.complete) for (const { key, path, side, first, end, snapshot } of places) {
+      const file = snapshot === review.snapshot ? fileOnPath(listing.files, side, path) : undefined;
       if (!file) continue;
-      const row = threadRow(key);
-      const note = { key: row, location: { file, side, first, end } };
+      const note = { key: threadRow(key), location: { file, side, first, end } };
       const list = byFile.get(file);
-      keys.set(row, key);
+      threads.set(note.key, { key, location: note.location });
       if (list) list.push(note);
       else byFile.set(file, [note]);
     }
-    return { byFile, keys };
+    return { byFile, threads };
   }, [places, listing.complete, listing.files, review.snapshot]);
   const notes = useMemo(() => {
     const byFile = new Map<string, InlineNote[]>();
@@ -227,7 +228,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           saved.set(key, draft);
         }
       }
-      if (discussions === noDiscussions) for (const { revision: draft } of review.roots) {
+      if (published === noDiscussions) for (const { revision: draft } of review.roots) {
         if (draft.round !== round?.number) continue;
         const location = model.location(draft, listing);
         const key = threadRow(threadKey(draft.message.reviewUid, draft.threadId));
@@ -239,39 +240,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       for (const [key, input] of editors) add(key, input.location);
     }
     return { byFile, editors, saved, threads };
-  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.roots, listing, discussions]);
-  // Only the files of open threads and of private notes are put together
-  // again when a reply arrives or a key is pressed.
+  }, [anotherSnapshot, model, openInputs, round, review.drafts, review.roots, listing, published]);
+  // A key pressed in a comment puts together only the files with private notes.
   const inlineNotes = useMemo(() => {
     const byFile = new Map<string, readonly InlineNote[]>(placed.byFile);
     for (const [file, own] of notes.byFile) {
-      const threads = byFile.get(file);
-      if (!threads) byFile.set(file, own);
-      else byFile.set(file, [...own.filter(note => !notes.editors.has(note.key)), ...threads, ...own.filter(note => notes.editors.has(note.key))]);
+      const threads = placed.byFile.get(file);
+      byFile.set(file, threads ? [...threads, ...own] : own);
     }
     return byFile;
   }, [placed, notes]);
-  const withReplies = useMemo(() => {
-    const asked: Parameters<typeof rememberParts>[0] = new Map([...openThreads].flatMap(key => {
-      const item = placed.keys.has(threadRow(key)) ? talk.thread(key) : undefined;
-      if (!item?.replies) return [];
-      const replies = talk.replies(key);
-      const row = threadRow(key);
-      return [[row, { replies, total: item.replies, seen: reading.seen.get(key) ?? item.replies,
-        height: replies?.rows.length ? undefined : threadHeights.current.get(row) }] as const];
-    }));
-    const parts = rememberParts(asked);
-    if (!parts.size) return inlineNotes;
-    const byFile = new Map(inlineNotes);
-    for (const [file, threads] of placed.byFile) {
-      if (!threads.some(note => parts.has(note.key))) continue;
-      byFile.set(file, (byFile.get(file) ?? threads).map(note => {
-        const open = parts.get(note.key);
-        return open ? { ...note, parts: open.parts } : note;
-      }));
-    }
-    return byFile;
-  }, [inlineNotes, placed, openThreads, talk, rememberParts, reading]);
 
   const visible = useMemo(() => {
     const search = filter.trim().toLowerCase();
@@ -279,7 +257,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       (file.path.toLowerCase().includes(search) && (!hideViewed || !viewed.has(file.key))));
   }, [filter, hideViewed, listing.files, revealFile, viewed]);
 
-  const noteRows = rememberNotes(withReplies);
+  const noteRows = rememberNotes(inlineNotes);
   const rowsView = useMemo(() => streamRows(visible, listing.data, key => allClosed !== closed.has(key),
     noteRows, measures.current, (file, value, notes) => prepare(file, value, mode, notes, context.get(file.key))),
   [visible, listing.data, allClosed, closed, noteRows, prepare, mode, context]);
@@ -294,10 +272,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (inputPreferred) {
       const selected = node.ownerDocument.activeElement?.closest<HTMLElement>("[data-review-editor]");
       const key = selected?.dataset.reviewEditor;
-      const input = key && notes.editors.get(key);
-      if (input && selected) {
-        const offset = selected.getBoundingClientRect().top - node.getBoundingClientRect().top;
-        return { file: input.location.file, note: key, line: input.location, offset, focus: true };
+      const location = key && (notes.editors.get(key) ?? placed.threads.get(key))?.location;
+      if (location && selected) {
+        const row = selected.closest(".kdg-stream-row") ?? selected;
+        const offset = row.getBoundingClientRect().top - node.getBoundingClientRect().top;
+        return { file: location.file, note: key, line: location, offset, focus: true };
       }
     }
     const position = window.rowAt(node.scrollTop + 1);
@@ -306,21 +285,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     return rowPlace(row, position.start - node.scrollTop);
   }
 
-  /** Scrolling keeps what stands over the list and what is to stay put. */
-  function followThreads(node: HTMLElement) {
-    const position = window.rowAt(node.scrollTop + 1);
-    const row = position && rows[position.index];
-    const over = row?.kind === "part" ? row.note.key : undefined;
-    if (pinned !== over) setPinned(over);
-    const loading = loadingReplies.current;
-    const index = loading && noteAt.get(loading.row);
-    const held = index === undefined ? undefined : window.rowOf(index);
-    if (loading && held) loading.offset = held.start - node.scrollTop;
-  }
-
   function recordPlace() {
     const node = scroll.current;
-    if (node) followThreads(node);
+    const loading = loadingReplies.current;
+    const held = loading && replyNode(node, loading.key, loading.edge);
+    if (loading && held) loading.top = held.getBoundingClientRect().top;
     if (destination || !node) return;
     const place = readingPlace();
     if (place) view.place = place;
@@ -330,21 +299,32 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (active !== file) setActive(file);
   }
 
-  // Replies that arrived go in around the row the person stood at. Ahead of the
-  // effect that follows that row, which would already find it moved.
+  useLayoutEffect(() => { noticeThreads(threadReading.seen, talk); }, [talk, threadReading]);
+
+  // A thread grows or shrinks inside its row. Take its height at once: told
+  // of it later, the list would move by all of it, as if it had changed above
+  // the view. Then put back the reply the person stood at. This comes ahead
+  // of `recordPlace`, which would already find that reply moved.
   useLayoutEffect(() => {
+    const node = scroll.current;
+    rowWindow.current.measureDrawn();
     const loading = loadingReplies.current;
-    if (!loading) return;
-    const { key, file, row, where, edge, offset } = loading;
+    if (!loading || !node) return;
+    const { key, where, edge, top, focus } = loading;
     const replies = talk.replies(key);
     const last = replies && replies.first + replies.rows.length - 1;
     if (replies && last !== undefined && (where === "earlier" ? replies.first < edge : last > edge)) {
       loadingReplies.current = undefined;
-      const post = where === "later" && replies.rows[edge + 1 - replies.first];
-      const note = post ? replyRow(threadRow(key), post) : row;
-      jump({ file, note, thread: threadRow(key), offset, focus: loading.focus });
+      const moved = (replyNode(node, key, edge)?.getBoundingClientRect().top ?? top) - top;
+      if (moved) {
+        node.scrollTop += moved;
+        rowWindow.current.movedItself();
+      }
+      if (focus) replyNode(node, key, where === "earlier" ? edge - 1 : edge + 1)?.focus({ preventScroll: true });
     } else if (!replies?.reading) loadingReplies.current = undefined;
-  }, [talk]);
+    // Only a change of the threads themselves. A move of the rows around
+    // them is the list's own to follow.
+  }, [talk, openThreads, answers]);
 
   useLayoutEffect(() => {
     recordPlace();
@@ -386,46 +366,33 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     files.retain([...next.values()]);
   });
 
-  useLayoutEffect(() => { noticeThreads(reading.seen, talk); }, [talk, reading]);
-
-  // Runs after every layout, over the rows drawn alone.
+  // After every layout, over the rows drawn alone.
   useLayoutEffect(() => {
     const node = scroll.current;
     if (!node) return;
     const bottom = node.scrollTop + node.clientHeight;
-    const keys = new Set(answering);
+    const keys = new Set(answers.keys());
     for (const item of window.items) {
-      const row = rows[item.index];
-      if (row.kind !== "part") continue;
-      const thread = row.note.key;
-      const key = placed.keys.get(thread);
-      if (!key) continue;
+      const key = placed.threads.get(rows[item.index].key)?.key;
+      if (!key || !openThreads.has(key)) continue;
       keys.add(key);
-      if (row.part.kind !== "foot") continue;
       const replies = talk.replies(key);
-      const first = noteAt.get(thread);
-      const top = first === undefined ? undefined : window.rowOf(first)?.end;
-      if (!replies?.rows.length || top === undefined) continue;
-      threadHeights.current.set(thread, item.start - top);
-      if (!replies.more && item.start < bottom && item.end > node.scrollTop) {
+      if (replies?.rows.length && !replies.more && item.end <= bottom && item.end > node.scrollTop) {
         shownReplies.current.set(key, replies.first + replies.rows.length - 1);
       }
     }
     const loading = loadingReplies.current;
-    if (loading) {
-      const focused = node.ownerDocument.activeElement?.closest<HTMLElement>("[data-thread-load]")?.dataset.threadLoad;
-      loading.focus = focused === threadRow(loading.key) + "/" + loading.where;
-    }
+    if (loading) loading.focus = !!node.ownerDocument.activeElement?.closest(`[data-thread-load="${loading.where}"]`);
     const wanted = JSON.stringify([...keys]);
     if (wanted === retained.current) return;
     retained.current = wanted;
-    discussions.retainReplies([...keys]);
+    published.retainReplies([...keys]);
   });
 
   useEffect(() => {
     const shown = shownReplies.current;
-    return () => shown.forEach((count, key) => readThread(reading.seen, key, count));
-  }, [reading]);
+    return () => shown.forEach((count, key) => readThread(threadReading.seen, key, count));
+  }, [threadReading]);
 
   // Kept over a move of the list to another window: the width there is a
   // change from the one here.
@@ -457,7 +424,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       if (listing.complete) jump(undefined);
       return;
     }
-    const note = (destination.note && noteAt.get(destination.note)) ?? (destination.thread && noteAt.get(destination.thread));
+    const note = destination.note && noteAt.get(destination.note);
     const gap = destination.gap && gapAt.get(destination.gap);
     const line = destination.line && lineAt(destination.line);
     const index = typeof note === "number" ? note : typeof gap === "number" ? gap : line ?? headerAt;
@@ -500,7 +467,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       const control = row.querySelector<HTMLElement>(
         destination.note ? "textarea, [data-note-focus]" : rows[index].kind === "line" ? ".kdg-add-note" : "button",
       );
-      (control ?? node).focus({ preventScroll: true });
+      // A reply being written in a thread keeps the focus it has.
+      if (!row.contains(row.ownerDocument.activeElement)) (control ?? node).focus({ preventScroll: true });
     }
     view.place = place;
     jump(undefined);
@@ -524,51 +492,77 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     jump(place);
   }
 
-  function toggleThread(key: ThreadKey, note: InlineNote) {
+  function threadTop(key: ThreadKey) {
+    const index = noteAt.get(threadRow(key));
+    const row = index === undefined ? undefined : window.rowOf(index);
+    return row && scroll.current ? row.start - scroll.current.scrollTop : undefined;
+  }
+
+  function toggleThread(key: ThreadKey, location: ReviewLocation) {
+    const note = { file: location.file, line: location, note: threadRow(key) };
     const next = new Set(openThreads);
-    const { file } = note.location;
-    if (!next.delete(key)) {
-      next.add(key);
-      if (!talk.replies(key)?.rows.length) discussions.openReplies(key);
-      else if (threadPlaces.current.has(note.key)) jump(threadPlaces.current.get(note.key));
-      threadPlaces.current.delete(note.key);
-    } else {
-      const place = readingPlace();
-      const inside = place?.thread === note.key;
-      if (inside) {
-        // Its rows go from above and under the top edge. Stand at its head.
-        threadPlaces.current.set(note.key, place);
-        jump({ file, note: note.key, offset: 0, focus: true });
+    if (next.delete(key)) {
+      const top = threadTop(key);
+      if (top !== undefined && top < 0) {
+        // Folded from the middle: stand at its head, not at what came after.
+        threadOffsets.current.set(key, top);
+        jump({ ...note, offset: 0 });
       }
       const shown = shownReplies.current.get(key);
-      if (shown !== undefined) readThread(reading.seen, key, shown);
+      if (shown !== undefined) readThread(threadReading.seen, key, shown);
       shownReplies.current.delete(key);
-      threadHeights.current.delete(note.key);
+    } else {
+      next.add(key);
+      const offset = threadOffsets.current.get(key);
+      threadOffsets.current.delete(key);
+      if (!talk.replies(key)?.rows.length) {
+        if (talk.thread(key)?.replies) published.openReplies(key);
+      } else if (offset !== undefined) jump({ ...note, offset });
     }
     setOpenThreads(next);
   }
 
-  function loadReplies(key: ThreadKey, note: InlineNote, where: "first" | "earlier" | "later") {
+  function loadReplies(key: ThreadKey, where: "open" | "earlier" | "later") {
     const replies = talk.replies(key);
-    if (where === "first" || !replies?.rows.length) return discussions.openReplies(key);
-    const row = where === "later" ? threadRow(key) + "/later" : replyRow(threadRow(key), replies.rows[0]);
-    const index = noteAt.get(row);
-    const at = index === undefined ? undefined : window.rowOf(index);
-    const edge = where === "later" ? replies.first + replies.rows.length - 1 : replies.first;
-    if (at && scroll.current) {
-      loadingReplies.current = { key, file: note.location.file, row, where, edge, offset: at.start - scroll.current.scrollTop, focus: false };
+    if (where === "open" || !replies?.rows.length) return published.openReplies(key);
+    const edge = where === "earlier" ? replies.first : replies.first + replies.rows.length - 1;
+    const top = replyNode(scroll.current, key, edge)?.getBoundingClientRect().top;
+    if (top !== undefined) loadingReplies.current = { key, where, edge, top, focus: false };
+    published.moreReplies(key, where);
+  }
+
+  function goInThread(key: ThreadKey, location: ReviewLocation, where: "code" | "first" | "latest") {
+    const node = scroll.current;
+    const note = { file: location.file, line: location, note: threadRow(key) };
+    if (!node) return;
+    if (where === "code") return jump({ file: location.file, line: location, offset: Math.round(node.clientHeight / 2), focus: true });
+    if (where === "first") return jump({ ...note, offset: 0 });
+    const replies = talk.replies(key);
+    const last = replies && replyNode(node, key, replies.first + replies.rows.length - 1);
+    const top = threadTop(key);
+    if (!last || top === undefined) return;
+    const head = last.closest(".kdg-thread")?.querySelector<HTMLElement>(".kdg-thread-head")?.offsetHeight ?? 0;
+    jump({ ...note, offset: top + head - (last.getBoundingClientRect().top - node.getBoundingClientRect().top) });
+    last.focus({ preventScroll: true });
+  }
+
+  function answerThread(key: ThreadKey) {
+    const item = talk.thread(key);
+    const input = item && model.answer(item.thread, item.review.current);
+    if (!item || !input) return;
+    if (!openThreads.has(key)) {
+      setOpenThreads(new Set(openThreads).add(key));
+      if (item.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
     }
-    discussions.moreReplies(key, where);
+    setFocusAnswer(input.id);
   }
 
-  function showCode({ location }: InlineNote) {
-    const height = scroll.current?.clientHeight ?? 0;
-    jump({ file: location.file, line: location, offset: Math.round(height / 2), focus: true });
-  }
-
-  /** Below what stands over the list. */
-  function showMessage({ key, location }: InlineNote, row: string) {
-    jump({ file: location.file, note: row, thread: key, offset: row === key ? 0 : pin.current?.offsetHeight ?? 0, focus: true });
+  function answered(key: ThreadKey) {
+    const item = talk.thread(key);
+    // One's own reply is not news.
+    if (item) readThread(threadReading.seen, key, item.replies + 1);
+    setFocusAnswer(undefined);
+    published.changed(key);
   }
 
   function showContext(row: ContextRow, index: number, action: ContextAction) {
@@ -705,52 +699,28 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
-  function freshReplies(key: ThreadKey, replies: number) {
-    return replies - (reading.seen.get(key) ?? replies);
-  }
-
-  /** The same thread with the steps the person may take. They are known for
-   * the chosen review alone. */
-  function actingThread({ root: { revision } }: ReviewThread) {
-    if (revision.message.reviewUid === round?.reviewUid) return model.thread(revision.threadId);
-  }
-
-  function partContent({ note, part }: Extract<StreamRow, { kind: "part" }>) {
-    const key = placed.keys.get(note.key);
-    const item = key && talk.thread(key);
-    if (!key || !item) return;
-    const acting = part.kind === "foot" ? actingThread(item.thread) : undefined;
-    return <ThreadPartRow part={part} total={item.replies} replies={talk.replies(key)} seats={review.seats} panes={panes} copy={copy}
-      load={where => loadReplies(key, note, where)} code={() => showCode(note)}>
-      {acting && <Button size="sm" disabled={review.loading} onClick={() => openDiscussion(acting)}>Open discussion</Button>}
-    </ThreadPartRow>;
-  }
-
-  function threadPin() {
-    const key = pinned && placed.keys.get(pinned);
-    const item = key && talk.thread(key);
-    const index = pinned && noteAt.get(pinned);
-    const head = typeof index === "number" ? rows[index] : undefined;
-    if (!key || !item || head?.kind !== "note" || !openThreads.has(key)) return;
-    const { note } = head;
-    const replies = talk.replies(key);
-    const last = replies && !replies.more ? replies.rows[replies.rows.length - 1] : undefined;
-    return <ThreadPin pin={pin} item={item} fresh={freshReplies(key, item.replies)} open toggle={() => toggleThread(key, note)}
-      code={() => showCode(note)} first={() => showMessage(note, note.key)}
-      latest={last && (() => showMessage(note, replyRow(note.key, last)))} />;
-  }
-
   function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
     const { note: { key, location } } = row;
-    const inline = placed.keys.get(key);
-    const item = inline && talk.thread(inline);
-    if (inline && item) {
-      const acting = actingThread(item.thread);
-      return <ThreadHead item={item} fresh={freshReplies(inline, item.replies)} open={openThreads.has(inline)}
-        toggle={() => toggleThread(inline, row.note)} seats={review.seats} panes={panes} copy={copy}>
-        {assignButton(item.review.current.reviewUid, "inline/" + inline)}
-        {acting && <ReviewThreadClosing thread={acting} locked={!model.canWrite()} submit={action => void model.submit(acting, action)} />}
-      </ThreadHead>;
+    const placedThread = placed.threads.get(key);
+    const item = placedThread && talk.thread(placedThread.key);
+    if (placedThread && item) {
+      const { key: thread } = placedThread;
+      const { revision } = item.thread.root;
+      // The steps to take are known for the chosen review alone.
+      const acting = revision.message.reviewUid === round?.reviewUid ? model.thread(revision.threadId) : undefined;
+      const input = answers.get(thread);
+      return <div data-thread={thread} data-review-editor={input && key}>
+        <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
+          seen={threadReading.seen.get(thread) ?? item.replies} input={input} focusInput={!!input && focusAnswer === input.id}
+          height={threadHeights.current.get(thread)} keepHeight={height => { threadHeights.current.set(thread, height); }}
+          model={model} seats={review.seats} panes={panes} copy={copy}
+          toggle={() => toggleThread(thread, location)} load={where => loadReplies(thread, where)}
+          go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}>
+          {assignButton(revision.message.reviewUid, "inline/" + thread)}
+          {acting && <ReviewThreadClosing thread={acting} locked={!model.canWrite()}
+            submit={action => void model.submit(acting, action)?.then(() => published.changed(thread))} />}
+        </BranchReviewThread>
+      </div>;
     }
     const input = notes.editors.get(key);
     if (input) return <div data-review-editor={key}>
@@ -889,7 +859,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         onKeyDown={event => { if (destination && scrollKeys.has(event.key)) jump(undefined); }}>
         {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
           : !listing.complete ? "Reading branch changes…" : listing.files.length ? "No matching files." : "No file changes."}</p>}
-        {threadPin()}
         <div className="kdg-stream-content" style={{ height: window.totalSize }}>
           {[...groups].map(([key, items]) => {
             const file = rows[items[0].index].file;
@@ -926,8 +895,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
                 </div>;
               } else if (row.kind === "note") {
                 content = noteContent(row);
-              } else if (row.kind === "part") {
-                content = partContent(row);
               } else if (row.kind === "gap") {
                 content = <ContextControls row={row} change={action => showContext(row, item.index, action)} />;
               } else {

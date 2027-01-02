@@ -10,7 +10,7 @@ import { NextReviewRound } from "./NextReviewRound";
 import { createBranchReviewFiles } from "./branchReviewFiles";
 import { BranchReviewInputs, createBranchReview } from "./branchReviewModel";
 import { BranchReview, BranchReviewMemory } from "./BranchReview";
-import { threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadReplies } from "./branchReviewThreadRows";
+import { threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadReplies } from "./branchReviewThreads";
 import type { BranchHistoryState } from "./branchHistory";
 import { referenceIndex } from "./navigationModel";
 
@@ -879,7 +879,7 @@ it("opens a draft from folded context and keeps the unsent edit focused across l
   }
 });
 
-it("opens one of two discussions on a line and keeps its place over loading, layouts and folding", async () => {
+it("answers one of two discussions on a line and keeps the unsent text over folding and layouts", async () => {
   const path = "source.txt";
   const side = { path, mode: 0o100644 };
   const source = Array.from({ length: 60 }, (_, line) => `source line ${line + 1}\n`);
@@ -897,9 +897,20 @@ it("opens one of two discussions on a line and keeps its place over loading, lay
     async review(_file, _snapshot, action) {
       if (action.kind === "list") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "drafts", items: [], before: null } };
       if (action.kind === "reviews") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "reviews", items: [], before: null } };
+      sent.push(action);
+      if (action.kind === "replyDraft") return { ok: true, snapshot: "tip", recipients: [], result: { kind: "draft",
+        draft: { ...post(action.current.reviewUid, "draft").revision, body: action.body } } };
+      if (action.kind === "publish" && !lost) {
+        lost = true;
+        return { ok: false, error: "unavailable" };
+      }
+      if (action.kind === "publish") return { ok: true, snapshot: "tip", recipients: [],
+        result: { kind: "publication", publication: { id: "publication", reviewUid: action.reviewUid, number: 2, round: 1 } } };
       return { ok: false, error: "invalid" };
     },
   };
+  const sent: GitReviewAction[] = [];
+  let lost = false;
   // Two reviews may give their threads the same id.
   const post = (reviewUid: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid, messageId }, threadId: "thread", anchor: null, version: 1, round: 1, body: `${reviewUid} ${messageId}` } });
@@ -918,7 +929,7 @@ it("opens one of two discussions on a line and keeps its place over loading, lay
   const discussions: InlineDiscussions = {
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     getSnapshot: () => current,
-    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(),
+    retainReplies: vi.fn(), openReplies: vi.fn(), moreReplies: vi.fn(), changed: vi.fn(),
   };
   const arrive = (next: ThreadReplies) => act(async () => {
     replies = new Map([[secondKey, next]]);
@@ -943,40 +954,41 @@ it("opens one of two discussions on a line and keeps its place over loading, lay
       panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
     await act(async () => { await model.refresh(); });
     const diff = present(host.querySelector<HTMLElement>('[aria-label="Branch changes"]'), "branch changes");
-    const top = (text: string) => {
-      const row = [...diff.querySelectorAll<HTMLElement>(".kdg-stream-row")].find(node => node.textContent?.includes(text));
-      return Number.parseFloat(present(row, text).style.top) - diff.scrollTop;
-    };
+    const second = () => present(diff.querySelector<HTMLElement>('[aria-label="Discussion in review #2, Open"]'), "second discussion");
+    const field = () => present(second().querySelector("textarea"), "reply");
     expect(discussions.openReplies).not.toHaveBeenCalled();
-    await click("Show 40 replies", present(diff.querySelector('[aria-label="Discussion in review #2, Open"]'), "second discussion"));
+    await click("Show 40 replies", second());
     expect(discussions.openReplies).toHaveBeenCalledExactlyOnceWith(secondKey);
     expect(discussions.retainReplies).toHaveBeenLastCalledWith([secondKey]);
+    await arrive(run(25, 40));
+    expect(second().querySelectorAll("[data-reply]")).toHaveLength(16);
 
-    await arrive(run(17, 32));
-    expect(diff.textContent).toContain("review-2 reply-17");
-    expect(diff.querySelectorAll('[aria-label^="Reply "]').length).toBeLessThan(16);
-    const before = top("review-2 reply-17");
-    await click("Load earlier replies · 16");
-    expect(discussions.moreReplies).toHaveBeenLastCalledWith(secondKey, "earlier");
-    await arrive({ ...run(17, 32), reading: true });
-    await arrive(run(1, 32));
-    expect(top("review-2 reply-17")).toBe(before);
-
+    await click("Reply", second());
+    expect(document.activeElement).toBe(field());
+    const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
     await act(async () => {
-      diff.scrollTop += 200;
-      diff.dispatchEvent(new Event("scroll"));
+      setValue.call(field(), "Unsent answer");
+      field().dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const read = present(/review-2 reply-\d+/.exec(present(diff.querySelector('[aria-label^="Reply "]'), "reply").textContent ?? ""), "reply")[0];
-    const stood = top(read);
     await click("Split");
-    expect(top(read)).toBe(stood);
+    expect(field().value).toBe("Unsent answer");
+    expect(document.activeElement).toBe(field());
+    await arrive(run(1, 40));
+    expect(document.activeElement).toBe(field());
+    await click("Hide 40 replies", second());
+    expect(second().textContent).toContain("Unsent reply");
+    await click("Show 40 replies", second());
+    expect(field().value).toBe("Unsent answer");
 
-    await click("Hide 40 replies", present(diff.querySelector('[aria-label="Discussion being read"]'), "pinned discussion"));
-    expect(diff.querySelector('[aria-label^="Reply "]')).toBeNull();
-    expect(document.activeElement?.getAttribute("aria-label")).toBe("Discussion in review #2, Open");
-    await click("Show 40 replies", document.activeElement ?? undefined);
-    expect(top(read)).toBe(stood);
-    expect(discussions.openReplies).toHaveBeenCalledTimes(1);
+    // The publication may have happened: the same one is asked for again.
+    await click("Post reply", second());
+    await click("Try again", second());
+    const round = { reviewUid: "review-2", number: 1 };
+    expect(sent[0]).toMatchObject({ kind: "replyDraft", current: round, threadId: "thread", body: "Unsent answer" });
+    expect(sent[1]).toMatchObject({ kind: "publish", reviewUid: "review-2", round: 1, selected: [{ messageId: "draft", version: 1 }], recipients: [] });
+    expect(sent.slice(2)).toEqual([sent[1]]);
+    expect(second().querySelector("textarea")).toBeNull();
+    expect(discussions.changed).toHaveBeenCalledExactlyOnceWith(secondKey);
     expect(discussions.openReplies).not.toHaveBeenCalledWith(firstKey);
   } finally {
     act(() => root.unmount());

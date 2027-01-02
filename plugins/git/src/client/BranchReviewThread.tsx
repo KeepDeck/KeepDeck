@@ -1,78 +1,119 @@
-import type { ReactNode, Ref } from "react";
+import { Fragment, memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import type { PaneSnapshot, ReviewRecipient } from "@keepdeck/plugin-api";
 import { Button, DisclosureChevron } from "@keepdeck/ui-kit";
-import { BranchPost, type CopyReviewText } from "./BranchReviewNotes";
+import { BranchEditor, BranchPost, type CopyReviewText } from "./BranchReviewNotes";
 import { reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
-import type { DiscussedThread, ThreadPart, ThreadReplies } from "./branchReviewThreadRows";
+import { sameRound, type BranchReplyInput, type BranchReviewModel } from "./branchReviewModel";
+import type { DiscussedThread, ThreadReplies } from "./branchReviewThreads";
+
+type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText };
 
 function counted(count: number, one: string, many: string) {
   return count + " " + (count === 1 ? one : many);
 }
 
-function ThreadState({ item: { thread, replies, review }, fresh, open, toggle }: {
-  item: DiscussedThread; fresh: number; open: boolean; toggle(): void;
+/** Apart from the controls around it, so that a key pressed in the reply or
+ * a scroll of the diff renders none of the messages again. */
+const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, copy }: Pick<ThreadReplies, "rows" | "first"> & People & {
+  total: number; seen: number;
 }) {
-  const label = counted(replies, "reply", "replies");
-  return <>
-    {replies ? <Button size="sm" variant="ghost" expanded={open} onClick={toggle}
-      label={(open ? "Hide " : "Show ") + label}><DisclosureChevron open={open} /> {label}</Button>
-      : <span>No replies</span>}
-    <strong>{threadStatus(thread)}</strong>
-    {fresh > 0 && <strong className="kdg-thread-new">{fresh} new</strong>}
-    <span className="kdg-thread-source">Review #{review.number} · Round {thread.root.revision.round}</span>
-  </>;
-}
+  return rows.map((post, index) => {
+    const number = first + index;
+    return <Fragment key={post.revision.message.messageId}>
+      {number === seen + 1 && <div className="kdg-thread-new">{counted(total - seen, "new reply", "new replies")}</div>}
+      <article className="kdg-thread-reply" tabIndex={-1} data-reply={number} aria-label={`Reply ${number} of ${total}`}>
+        <BranchPost post={post} seats={seats} panes={panes} copy={copy} />
+      </article>
+    </Fragment>;
+  });
+});
 
-type Head = { item: DiscussedThread; fresh: number; open: boolean; toggle(): void };
-
-export function ThreadHead({ children, seats, panes, copy, ...state }: Head & {
-  seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText; children?: ReactNode;
+/** A published thread under its line: the first comment, and once opened
+ * its replies and the answer being written. All of it is one row of the
+ * diff, so reading more of it lays out no file again. */
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, height, keepHeight, model, toggle, load, go, reply, posted,
+  children, ...people }: People & {
+  item: DiscussedThread;
+  replies?: ThreadReplies;
+  open: boolean;
+  seen: number;
+  input?: BranchReplyInput;
+  focusInput: boolean;
+  /** How high the replies stood before they were let go. */
+  height?: number;
+  keepHeight(height: number): void;
+  model: BranchReviewModel;
+  toggle(): void;
+  load(where: "open" | "earlier" | "later"): void;
+  go(where: "code" | "first" | "latest"): void;
+  reply(): void;
+  posted(): void;
+  children?: ReactNode;
 }) {
-  const { item: { thread, review } } = state;
-  return <article className="kdg-stream-note" tabIndex={-1} data-note-focus
-    aria-label={`Discussion in review #${review.number}, ${threadStatus(thread)}`}>
-    <div className="kdg-review-row"><ThreadState {...state} />{children}</div>
-    <BranchPost post={thread.root} seats={seats} panes={panes} copy={copy} />
-  </article>;
-}
+  const { thread, review } = item;
+  const total = item.replies;
+  const list = useRef<HTMLDivElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const loaded = !!replies?.rows.length;
+  const status = threadStatus(thread);
+  const fresh = total - seen;
+  const last = replies ? replies.first + replies.rows.length - 1 : 0;
+  const moved = input && !sameRound(input.round, review.current);
+  const label = counted(total, "reply", "replies");
+  const remember = useRef(keepHeight);
+  remember.current = keepHeight;
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (loaded && node) return () => remember.current(node.offsetHeight);
+  }, [loaded, open]);
+  useLayoutEffect(() => {
+    if (!focusInput) return;
+    editor.current?.querySelector("textarea")?.focus({ preventScroll: true });
+    editor.current?.scrollIntoView({ block: "nearest" });
+  }, [focusInput]);
 
-/** Stands at the top of the list while the replies of a thread scroll past,
- * so that a long one can be folded or left from the middle. */
-export function ThreadPin({ code, first, latest, pin, ...state }: Head & {
-  pin: Ref<HTMLDivElement>; code(): void; first(): void; latest?(): void;
-}) {
-  return <div className="kdg-thread-pin">
-    <div ref={pin} className="kdg-review-row" role="group" aria-label="Discussion being read">
-      <ThreadState {...state} />
-      <span className="kdg-thread-travel">
-        <Button size="sm" variant="ghost" onClick={code}>Back to code</Button>
-        <Button size="sm" variant="ghost" label="First message" onClick={first}>First</Button>
-        {latest && <Button size="sm" variant="ghost" label="Latest reply" onClick={latest}>Latest</Button>}
-      </span>
+  function loading(where: "open" | "earlier" | "later", text: string) {
+    // Stays enabled while it reads, or the keyboard would lose its place.
+    return <Button size="sm" variant="ghost" data-thread-load={where} onClick={() => { if (!replies?.reading) load(where); }}>
+      {replies?.reading ? "Loading replies…" : text}
+    </Button>;
+  }
+  const answer = !input && thread.status !== "closed" &&
+    <Button size="sm" disabled={!model.canReply()} onClick={reply}>Reply</Button>;
+
+  return <article className="kdg-stream-note kdg-thread" tabIndex={-1} data-note-focus
+    aria-label={`Discussion in review #${review.number}, ${status}`}>
+    <div className={open ? "kdg-review-row kdg-thread-head" : "kdg-review-row"}>
+      {total > 0 || input ? <Button size="sm" variant="ghost" expanded={open} label={(open ? "Hide " : "Show ") + label} onClick={toggle}>
+        <DisclosureChevron open={open} /> {label}</Button> : <span>No replies</span>}
+      <strong>{status}</strong>
+      {fresh > 0 && <strong className="kdg-thread-new">{fresh} new</strong>}
+      {input && !open && <strong>Unsent reply</strong>}
+      <span className="kdg-thread-source">Review #{review.number} · Round {thread.root.revision.round}</span>
+      {open && loaded && <span className="kdg-thread-travel">
+        <Button size="sm" variant="ghost" label="Back to code" onClick={() => go("code")}>Code</Button>
+        <Button size="sm" variant="ghost" label="First message" onClick={() => go("first")}>First</Button>
+        {!replies.more && <Button size="sm" variant="ghost" label="Latest reply" onClick={() => go("latest")}>Latest</Button>}
+      </span>}
+      {answer}
+      {children}
     </div>
-  </div>;
-}
-
-export function ThreadPartRow({ part, total, replies, seats, panes, copy, load, code, children }: {
-  part: ThreadPart; total: number; replies?: ThreadReplies; seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText;
-  load(where: "first" | "earlier" | "later"): void; code(): void; children?: ReactNode;
-}) {
-  if (part.kind === "reply") return <article className="kdg-stream-note kdg-thread-part" tabIndex={-1} data-note-focus
-    aria-label={`Reply ${part.number} of ${total}`}>
-    <BranchPost post={part.post} seats={seats} panes={panes} copy={copy} />
+    <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
+    {open && <>
+      {total > 0 && <div ref={list} className="kdg-thread-replies" style={loaded ? undefined : { minHeight: height }}>
+        {loaded ? <>
+          {replies.first > 1 && loading("earlier", `Load earlier replies · ${replies.first - 1}`)}
+          <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
+          {replies.more && loading("later", `Load later replies · ${Math.max(total - last, 1)}`)}
+        </> : loading("open", "Load replies")}
+        {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
+      </div>}
+      {input ? <div ref={editor}>
+        {moved && <div role="alert">This review has moved to round {review.current.number}. Your reply was not sent and is kept here.</div>}
+        <BranchEditor input={input} model={model} copy={people.copy} done={() => {}}
+          post={{ enabled: !moved && model.canPost(input), done: posted }} />
+      </div> : loaded && answer}
+    </>}
   </article>;
-  if (part.kind === "new") return <div className="kdg-thread-part kdg-thread-divider">{counted(part.count, "new reply", "new replies")}</div>;
-  if (part.kind === "foot") return <div className="kdg-stream-note kdg-thread-part kdg-review-row">
-    {children}<Button size="sm" variant="ghost" onClick={code}>Back to code</Button>
-  </div>;
-  const where = part.kind === "waiting" ? "first" : part.kind;
-  const label = part.kind === "waiting" ? "Load replies" : `Load ${part.kind} replies · ${part.count}`;
-  return <div className="kdg-thread-part kdg-thread-load" style={part.kind === "waiting" ? { minHeight: part.height } : undefined}>
-    {/* Stays enabled while it reads, or the keyboard would lose its place. */}
-    <Button size="sm" variant="ghost" data-thread-load={part.key} onClick={() => { if (!replies?.reading) load(where); }}>
-      {replies?.reading ? "Loading replies…" : label}
-    </Button>
-    {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
-  </div>;
 }

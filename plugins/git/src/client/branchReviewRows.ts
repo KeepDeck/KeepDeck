@@ -3,7 +3,6 @@ import type { GitComparison, GitFailure } from "@keepdeck/plugin-api";
 import { diffKey, diffRows, type DiffRow } from "@keepdeck/ui-kit/DiffView";
 import type { ReviewFile } from "./branchReviewFiles";
 import { sameLocation, type ReviewLocation } from "./branchReviewModel";
-import { estimateThreadPart, type ThreadPart } from "./branchReviewThreadRows";
 
 export type ReviewMode = "inline" | "split";
 type Side = ReviewLocation["side"];
@@ -13,8 +12,7 @@ type TextDiff = {
   rows: DiffRow[];
 };
 type FileData = { comparison?: GitComparison; failure?: GitFailure };
-/** `parts` are the rows an open thread has under its first comment. */
-export type InlineNote = { key: string; location: ReviewLocation; parts?: readonly ThreadPart[] };
+export type InlineNote = { key: string; location: ReviewLocation };
 type Range = { first: number; end: number };
 type OpenContext = ReadonlyMap<number, readonly Range[]>;
 export type ReviewContext = ReadonlyMap<string, OpenContext>;
@@ -22,7 +20,6 @@ export type ReviewContext = ReadonlyMap<string, OpenContext>;
 type FileRow =
   | { kind: "line"; line: Extract<DiffRow, { kind: "context" | "change" }>; text: TextDiff }
   | { kind: "note"; note: InlineNote }
-  | { kind: "part"; note: InlineNote; part: ThreadPart }
   | { kind: "gap"; gap: number; before: number; after: number; count: number; total: number;
       up: boolean; down: boolean; reset: boolean };
 export type StreamRow = { key: string; file: ReviewFile } & (
@@ -49,7 +46,7 @@ export function rememberInlineNotes() {
     for (const [file, entries] of notes) {
       const old = retained.get(file);
       if (old && old.length === entries.length && (old === entries || entries.every((note, i) =>
-        note.key === old[i].key && note.parts === old[i].parts && sameLocation(note.location, old[i].location)))) next.set(file, old);
+        note.key === old[i].key && sameLocation(note.location, old[i].location)))) next.set(file, old);
       else {
         unchanged = false;
         next.set(file, entries);
@@ -70,7 +67,6 @@ export const estimateStreamRow = (row: StreamRow) => {
     case "line": return 20;
     case "gap": return 30;
     case "note": return 92;
-    case "part": return estimateThreadPart(row.part);
   }
 };
 
@@ -244,10 +240,6 @@ function fileRows(file: ReviewFile, text: TextDiff, notes: readonly InlineNote[]
     for (const note of below.get(i) ?? []) {
       noteAt.set(note.key, rows.length);
       rows.push({ kind: "note", key: note.key, file, note });
-      for (const part of note.parts ?? []) {
-        noteAt.set(part.key, rows.length);
-        rows.push({ kind: "part", key: part.key, file, note, part });
-      }
     }
   });
   return { rows, noteAt, spots };
