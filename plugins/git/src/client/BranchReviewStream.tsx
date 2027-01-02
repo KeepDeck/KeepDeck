@@ -11,7 +11,8 @@ import { BranchReviewNotify } from "./BranchReviewNotify";
 import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { DiscussionList } from "./DiscussionList";
-import type { BranchDiscussions, DiscussionFilter, ListedThread } from "./discussionStore";
+import type { ThreadSpot } from "./discussionPlaces";
+import type { BranchDiscussions, DiscussionFilter, ReadThread } from "./discussionStore";
 import { BranchReviewThread, ThreadAnswer } from "./BranchReviewThread";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
@@ -32,7 +33,7 @@ import {
   type InlineNote, type ReviewContext, type ReviewMode, type StreamRow,
 } from "./branchReviewRows";
 import {
-  keepRecent, noDiscussions, noticeThreads, readThread, threadKey, withOpen, type DiscussedThread, type InlineDiscussions, type ReplyStop,
+  keepRecent, noDiscussions, noticeThread, readThread, threadKey, withOpen, type DiscussedThread, type InlineDiscussions, type ReplyStop,
   type ThreadKey, type ThreadLayout, type ThreadReading,
 } from "./branchReviewThreads";
 import "./branchReview.css";
@@ -144,9 +145,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const [quoted, setQuoted] = useState<{ open?: ThreadKey; last?: ThreadKey }>({});
   const standing = quoted.open ?? quoted.last;
   // Outlives the page of the list that brought it: the way goes on from there.
-  const stood = useRef<{ key: ThreadKey; item: DiscussedThread }>(undefined);
-  const standingItem = standing === undefined ? undefined : all?.view.thread(standing);
-  if (standing !== undefined && standingItem) stood.current = { key: standing, item: standingItem };
+  const stood = useRef<ThreadSpot>(undefined);
+  const standingSpot = standing === undefined ? undefined : all?.view.spot(standing);
+  if (standingSpot) stood.current = standingSpot;
   const position = standing === undefined ? undefined : all?.view.position(standing);
   // The step being read, and the discussion it led to until it is shown.
   const stepping = useRef<object>(undefined);
@@ -266,7 +267,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const threads = placed.byFile.get(file);
     return threads && { complete: talk.complete, total: threads.length, open: threads.filter(({ key }) => {
       const thread = placed.threads.get(key);
-      return thread && talk.thread(thread.key)?.thread.status !== "closed";
+      return thread && !talk.closed(thread.key);
     }).length };
   }
   const notes = useMemo(() => {
@@ -393,14 +394,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (active !== file) setActive(file);
   }
 
-  // Once for each new list of places, not for every page of replies.
-  const noticed = useRef<typeof places>(undefined);
-  useLayoutEffect(() => {
-    if (noticed.current === places) return;
-    noticed.current = places;
-    noticeThreads(threadReading.seen, talk);
-  }, [places, talk, threadReading]);
-
   // A thread grows or shrinks inside its row. Take its height at once: told
   // of it later, the list would move by all of it, as if it had changed above
   // the view.
@@ -479,9 +472,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const bottom = node.scrollTop + node.clientHeight;
     const keys = new Set(answers.keys());
     if (list && quoted.open) keys.add(quoted.open);
+    const drawn: { key: ThreadKey; away: number }[] = [];
     for (const item of window.items) {
       const key = placed.threads.get(rows[item.index].key)?.key;
-      if (!key || !openThreads.has(key)) continue;
+      if (!key) continue;
+      drawn.push({ key, away: Math.max(node.scrollTop - item.end, item.start - bottom, 0) });
+      noticeThread(threadReading.seen, key, talk);
+      if (!openThreads.has(key)) continue;
       keys.add(key);
       const replies = talk.replies(key);
       if (replies?.rows.length && !replies.more && item.end <= bottom && item.end > node.scrollTop) {
@@ -492,6 +489,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (loading) loading.focus = !!node.ownerDocument.activeElement?.closest(`[data-thread-load="${loading.where}"]`);
     openKeys.current = [...keys];
     tellShown();
+    published.drawThreads?.(drawn.sort((a, b) => a.away - b.away).map(({ key }) => key));
   });
 
   // To the discussion a person came for, once there is something to show it
@@ -733,7 +731,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const held = talk.replies(key);
     const wanted = stop?.number;
     const here = !!held?.rows.length && (wanted === undefined || (wanted >= held.first && wanted < held.first + held.rows.length));
-    if (talk.thread(key)?.replies && !here) published.openReplies(key, wanted);
+    // Its text may not be here yet to say that it has none.
+    if (talk.thread(key)?.replies !== 0 && !here) published.openReplies(key, wanted);
   }
 
   /** Go to a discussion under its line. False when it has no line in this
@@ -757,7 +756,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (openThread(key)) return setQuoted({ last: key });
     setQuoted({ open: key, last: key });
     if (!list) openList(all);
-    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
+    if (talk.thread(key)?.replies !== 0 && !talk.replies(key)?.rows.length) published.openReplies(key);
   }
 
   /** To the discussion before or after the one shown last, in the order of the
@@ -765,7 +764,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   async function stepThread(where: "newer" | "more") {
     if (!all || !listing.complete) return;
     const step = stepping.current = {};
-    const key = await all.store.step(stood.current?.key === standing ? stood.current?.item : undefined, where);
+    const key = await all.store.step(stood.current?.key === standing ? stood.current : undefined, where);
     // Whatever the person does meanwhile calls it off.
     if (key && stepping.current === step) setStepped(key);
   }
@@ -1009,7 +1008,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
 
   /** A thread with no line here is answered beside its quotation. The answer
    * goes to its review's round, so that round must be of this comparison. */
-  function quotedAnswer({ key, thread, review: of }: ListedThread) {
+  function quotedAnswer({ key, thread, review: of }: ReadThread) {
     const input = answers.get(key);
     if (input) return <ThreadAnswer key={input.id} input={input} review={of} model={model} copy={copy}
       focusInput={!destination && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} posted={() => answered(key)} />;
@@ -1017,15 +1016,22 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       <Button size="sm" disabled={!model.canReply()} onClick={() => answerThread(key)}>Reply</Button>;
   }
 
-  function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
+  function noteContent(row: Extract<StreamRow, { kind: "note" }>, height: number) {
     const { note: { key, location } } = row;
     const placedThread = placed.threads.get(key);
     const item = placedThread && talk.thread(placedThread.key);
+    // The place outlives the text. It keeps its height, and the focus that came
+    // to it, until the text is here.
+    if (placedThread && !item) return <div data-thread={placedThread.key} tabIndex={-1} data-note-focus>
+      <div className="kdg-stream-placeholder" style={{ height }}>{talk.unread(placedThread.key)
+        ? <>Couldn’t read this discussion. <Button size="sm" onClick={() => published.retryThreads?.()}>Retry</Button></>
+        : "Reading discussion…"}</div>
+    </div>;
     if (placedThread && item) {
       const { key: thread } = placedThread;
       const { revision } = item.thread.root;
       const input = answers.get(thread);
-      return <div data-thread={thread} data-review-editor={input && key}>
+      return <div data-thread={thread} data-review-editor={input && key} tabIndex={-1}>
         <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
           seen={threadReading.seen.get(thread) ?? item.replies} input={input}
           focusInput={!destination && !!input && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} canReadEnd={!!published.latestReplies}
@@ -1254,7 +1260,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
                   <div>Before · {describeFile(before)}</div><div>After · {describeFile(after)}</div>
                 </div>;
               } else if (row.kind === "note") {
-                content = noteContent(row);
+                content = noteContent(row, item.end - item.start);
               } else if (row.kind === "gap") {
                 content = <ContextControls row={row} change={action => showContext(row, item.index, action)} />;
               } else {

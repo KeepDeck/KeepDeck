@@ -60,10 +60,7 @@ export type ReviewDiscussionScope =
   | { kind: "branch"; head: string; branch: GitName | null; base: GitHistoryBase }
   /** Reviews that recorded no comparison, so they belong to no branch. */
   | { kind: "unrecorded" }
-  | { kind: "review"; reviewUid: string }
-  /** Up to 16 threads met before, each once. One that is gone is left out, and
-   * the totals are zero. */
-  | { kind: "threads"; threads: { reviewUid: string; at: number }[] };
+  | { kind: "review"; reviewUid: string };
 /** Where a page of discussions ended. It answers `conflict` once anything has
  * changed: read from the start, since what is new may stand before it. */
 export type ReviewDiscussionPlace = { revision: number; review: number; message: number };
@@ -79,6 +76,36 @@ export type DiscussedReview = ReviewSummary & {
   /** The comparison of its latest round. Null if it was not recorded. */
   provenance: ReviewProvenance | null;
 };
+/** The lines a thread was started on. */
+export type ReviewDiscussionSpan = Pick<ReviewAnchor, "path" | "side" | "lines">;
+/** What a list shows of a thread. */
+export type ListedDiscussion = Pick<ReviewThread, "status" | "closure" | "version"> & {
+  reviewUid: string;
+  threadId: string;
+  /** As in `ReviewDiscussion`. */
+  at: number;
+  author: ReviewAuthor;
+  /** The round it was started in. */
+  round: number;
+  replies: number;
+  /** The number of its last reply. */
+  lastReply: number;
+  /** The comparison the thread was started on. */
+  snapshot: string;
+  /** Null for a thread on the whole review. */
+  span: ReviewDiscussionSpan | null;
+  /** Where the comment begins. There is more of it while `cut`. */
+  preview: string;
+  cut: boolean;
+};
+/** Where threads of one review stand, all started on one comparison. */
+export type PlacedDiscussions = {
+  reviewUid: string;
+  number: number;
+  snapshot: string;
+  threads: { threadId: string; at: number; open: boolean; span: ReviewDiscussionSpan }[];
+};
+/** A thread in full. */
 export type ReviewDiscussion = {
   /** Read without a comparison: no action is offered and no position known. */
   thread: ReviewThread;
@@ -86,7 +113,8 @@ export type ReviewDiscussion = {
    * begins with this one. */
   at: number;
   replies: number;
-  /** The comparison the thread was started on. */
+  /** As in `ListedDiscussion`. */
+  lastReply: number;
   snapshot: string;
 };
 export type ReviewPage =
@@ -125,6 +153,12 @@ export type GitReviewAction =
   | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean;
     /** The items come in the same order either way. */
     from?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace } }
+  /** Up to 16 threads met before, each once. One that is gone is left out. */
+  | { kind: "discussionsAt"; threads: { reviewUid: string; at: number }[] }
+  /** Where the threads of a branch stand, in pages: all of them, or those that
+   * moved, closed or opened after the state `since`. Read everything first,
+   * and then the changes since the first of those pages. */
+  | { kind: "discussionPlaces"; of: ReviewDiscussionScope; since?: number; after?: ReviewDiscussionPlace }
   | { kind: "openDiscussions"; of: ReviewDiscussionScope }
   | { kind: "discussedReviews"; of: ReviewDiscussionScope; after?: DiscussedReviewPlace }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
@@ -158,7 +192,11 @@ export type GitReviewResult =
   /** Newest review first, then in the order its threads were published.
    * `open` counts all threads asked for that are not closed, and `next` is
    * where to read on in the same direction. */
-  | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
+  | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ListedDiscussion[]; next: ReviewDiscussionPlace | null }
+  | { kind: "discussionsAt"; reviews: DiscussedReview[]; items: ReviewDiscussion[] }
+  /** `left` are the numbers of reviews that compare something else by now.
+   * They go before the items are taken. A page may be empty and not the last. */
+  | { kind: "discussionPlaces"; open: number; revision: number; left: number[]; items: PlacedDiscussions[]; next: ReviewDiscussionPlace | null }
   /** `revision` grows with every publication, decision, round and assignment. */
   | { kind: "openDiscussions"; open: number; revision: number }
   | { kind: "discussedReviews"; open: number; revision: number; items: DiscussedReview[]; next: DiscussedReviewPlace | null }
@@ -180,7 +218,7 @@ export type GitReviewAnswer =
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 }
     | { kind: "replies"; threadId: string; after: number } | EarlierReplies }
@@ -188,6 +226,6 @@ export type GitReviewAccessAction =
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
+    kind: "reviews" | "discussions" | "discussionsAt" | "discussionPlaces" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;
