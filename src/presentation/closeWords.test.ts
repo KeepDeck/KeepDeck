@@ -86,19 +86,19 @@ describe("closeMessageFor", () => {
   });
 
   it("counts only a workspace's agents that still hold a session", () => {
-    expect(closeMessageFor(whole(0), 0)).toBe("This project has no agents.");
-    expect(closeMessageFor(whole(3), 3)).toBe(
+    expect(closeMessageFor(whole(0), 0)).toContain("This project has no agents.");
+    expect(closeMessageFor(whole(3), 3)).toContain(
       "This ends 3 agents and their sessions.",
     );
-    expect(closeMessageFor(whole(2), 1)).toBe(
+    expect(closeMessageFor(whole(2), 1)).toContain(
       "This ends 1 agent and its session.",
     );
     // None running says so in the one way that is true of every reason for
     // having no session — stopped, still rising, or mid-create.
-    expect(closeMessageFor(whole(2), 0)).toBe(
+    expect(closeMessageFor(whole(2), 0)).toContain(
       "This ends no sessions; closing removes 2 agents.",
     );
-    expect(closeMessageFor(whole(1), 0)).toBe(
+    expect(closeMessageFor(whole(1), 0)).toContain(
       "This ends no session; closing removes 1 agent.",
     );
   });

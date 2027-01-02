@@ -571,10 +571,8 @@ describe("useCloseFlow", () => {
     const wsId = seed();
     bindSession();
     await act(async () => flow.requestCloseWorkspace(wsId));
-    // Three panes hold sessions by seed + binding here; the exact old text.
-    expect(flow.closeMessage).toBe(
-      "This ends 3 agents and their sessions.",
-    );
+    // Three panes hold sessions by seed + binding here; no note follows.
+    expect(flow.closeMessage).toMatch(/This ends 3 agents and their sessions\.$/);
   });
 
   it("a workspace with ONE carried pane warns — painted when the answer lands", async () => {
@@ -919,13 +917,13 @@ describe("what the dialog promises is what confirming does", () => {
     }
 
     await act(async () => flow.requestCloseWorkspace(wsId));
-    expect(flow.closeMessage).toBe("This ends no sessions; closing removes 3 agents.");
+    expect(flow.closeMessage).toContain("This ends no sessions; closing removes 3 agents.");
   });
 
   it("counts the agents a workspace close ends", async () => {
     const wsId = seed();
     await act(async () => flow.requestCloseWorkspace(wsId));
-    expect(flow.closeMessage).toBe("This ends 3 agents and their sessions.");
+    expect(flow.closeMessage).toContain("This ends 3 agents and their sessions.");
   });
 
   it("does not count a stopped agent's session among the ones it ends", async () => {
@@ -935,12 +933,12 @@ describe("what the dialog promises is what confirming does", () => {
     const wsId = seed();
     act(() => deck.suspendPanes(wsId, ["pane-1"]));
     await act(async () => flow.requestCloseWorkspace(wsId));
-    expect(flow.closeMessage).toBe("This ends 2 agents and their sessions.");
+    expect(flow.closeMessage).toContain("This ends 2 agents and their sessions.");
 
     act(() => deck.suspendPanes(wsId, ["pane-0"]));
     act(() => deck.suspendPanes(wsId, ["pane-2"]));
     await act(async () => flow.requestCloseWorkspace(wsId));
-    expect(flow.closeMessage).toBe("This ends no sessions; closing removes 3 agents.");
+    expect(flow.closeMessage).toContain("This ends no sessions; closing removes 3 agents.");
   });
 
   it("counts only a team's own members for a disband", async () => {

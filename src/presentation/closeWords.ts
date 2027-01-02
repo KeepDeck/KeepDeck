@@ -45,6 +45,11 @@ export function closeTitleFor(closing: CloseTitleTarget): string {
   }
 }
 
+/** What closing a project erases, whether or not it has agents. Worktrees
+ * are not named here: the dialog's checkbox decides about them. */
+const PROJECT_ERASED =
+  "Closing permanently deletes this project’s KeepDeck data, including its teams, task board, artifacts and project MCP servers. Shared resources stay; only their links to this project are removed.";
+
 /** The sentence about the sessions a close of `count` agents ends, of
  * which `running` still hold one. Only the agents that actually HOLD a
  * session are counted as losing one. "Stopped" is not the word for all of
@@ -98,8 +103,11 @@ export function closeMessageFor(
           ? "\nIts conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the pane, not any work in progress."
           : "\nAt least one conversation may still be carried by a background agent (the live registry could not be reached) — closing removes the panes, not any work in progress.";
   if (closing.kind === "workspace") {
-    if (closing.count === 0) return "This project has no agents." + note;
-    return sessionsEnded(closing.count, runningAgents, "closing") + note;
+    const agents =
+      closing.count === 0
+        ? "This project has no agents."
+        : sessionsEnded(closing.count, runningAgents, "closing");
+    return `${PROJECT_ERASED}\n${agents}${note}`;
   }
   if (closing.kind === "team") {
     if (closing.count === 0) {
