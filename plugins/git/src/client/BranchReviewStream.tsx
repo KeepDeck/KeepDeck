@@ -180,7 +180,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const quoteReturn = useRef<ThreadKey>(undefined);
   const quotePanel = useRef<HTMLElement>(null);
   // Read at the press that leaves it, which takes the focus from its field.
-  const quotePoint = useRef<{ key: ThreadKey; left: ReturnType<typeof reading.leave> }>(undefined);
+  const quotePoint = useRef<{ key: ThreadKey; left: ReturnType<typeof reading.leaveFor> }>(undefined);
   const [destination, jump] = useState<Destination | undefined>(leftReading && view.place ? { ...view.place, offset: 0 } : view.place);
   const [returnPlace, setReturnPlace] = useState<Location>();
   const foldedPlace = useRef<Location | undefined>(undefined);
@@ -437,11 +437,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         want(item.index);
       }
     }
-    if (destination && !next.has(destination.file)) {
-      const index = fileAt.get(destination.file)?.first;
+    const openFile = (key?: string) => {
+      const index = key === undefined ? undefined : fileAt.get(key)?.first;
       const file = index === undefined ? undefined : rows[index].file;
-      if (file && allClosed === closed.has(file.key)) next.set(file.key, file);
-    }
+      return file && allClosed === closed.has(file.key) ? file : undefined;
+    };
+    const going = openFile(destination?.file);
+    if (going) next.set(going.key, going);
+    // Without its lines a file has no discussion to come back to either.
+    const heldFile = openFile(placed.threads.get(threadRow(reading.heldKey() ?? ""))?.location.file);
+    if (heldFile) next.set(heldFile.key, heldFile);
     if (!position && !next.size && rows.length && allClosed === closed.has(rows[0].file.key)) next.set(rows[0].file.key, rows[0].file);
     // Keep an estimate when a file leaves the data window so other file
     // positions don't shrink back to the unopened placeholder height.
@@ -929,12 +934,12 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   /** Where a discussion stands now, to come back to it. One read beside its
    * quotation has no line, and goes back to the list as it was. */
   function leftAt(key: ThreadKey, item: DiscussedThread): Arrival {
-    if (list) return { key, item, filter: list.view.filter, ...(quotePoint.current?.key === key ? quotePoint.current.left : quote.leave(key)) };
+    if (list) return { key, item, filter: list.view.filter, ...(quotePoint.current?.key === key ? quotePoint.current.left : quote.leaveFor(key)) };
     const note = threadRow(key);
     const location = placed.threads.get(note)?.location;
     const top = threadTop(key);
     if (!location || top === undefined) return { key, item };
-    const left = top < 0 && openThreads.has(key) ? reading.leave(key, false) : undefined;
+    const left = top < 0 && openThreads.has(key) ? reading.leaveFor(key, false) : undefined;
     // Its replies are read again first, so go to its head and then to the reply.
     return { key, item, ...left, place: { file: location.file, line: location, note, offset: left ? 0 : top, focus: true } };
   }
@@ -1014,7 +1019,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
           seen={threadReading.seen.get(thread) ?? item.replies} input={input}
           focusInput={!destination && !!input && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} canReadEnd={!!published.latestReplies}
-          layout={threadLayouts.current.get(thread)} keepLayout={layout => keepRecent(threadLayouts.current, thread, layout)}
+          layout={threadLayouts.current.get(thread)} room={reading.settling(thread)} keepLayout={layout => keepRecent(threadLayouts.current, thread, layout)}
           model={model} seats={review.seats} panes={panes} copy={copy}
           toggle={() => toggleThread(thread, location)} load={where => loadReplies(thread, where)}
           go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}
@@ -1084,7 +1089,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     reading.hold();
     quote.hold();
     quotePoint.current = quotedKey === undefined ? undefined : { key: quotedKey,
-      left: quote.leave(quotedKey, !!event.currentTarget.ownerDocument.activeElement?.closest("[data-answer]")) };
+      left: quote.leaveFor(quotedKey, !!event.currentTarget.ownerDocument.activeElement?.closest("[data-answer]")) };
     quoteReturn.current = undefined;
     stepping.current = undefined;
     view.arrive = undefined;
@@ -1282,7 +1287,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       </div>
       {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
         actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}</>}
-        quotation={{ panel: quotePanel, onScroll: () => { quote.scrolled(); quote.note(); tellShown(); }, load: loadReplies, room: quote.settling(),
+        quotation={{ panel: quotePanel, onScroll: () => { quote.scrolled(); quote.note(); tellShown(); }, load: loadReplies, room: quotedKey !== undefined && quote.settling(quotedKey),
           layout: quoted.open === undefined ? undefined : threadLayouts.current.get(quoted.open),
           keepLayout: (key, layout) => keepRecent(threadLayouts.current, key, layout) }}
         answer={quotedAnswer} picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}

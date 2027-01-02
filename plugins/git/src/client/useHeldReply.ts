@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { stopInside, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
 
 /** A point in an open discussion, and where it stands in the view. */
@@ -21,6 +21,8 @@ export type HeldPoint = {
   page?: ReplyStart;
   /** The last reply that was in view with it. */
   through?: number;
+  /** All that was in view is read again. */
+  returned?: boolean;
   /** It stands in the room kept for it already. */
   placed?: boolean;
 };
@@ -66,18 +68,53 @@ export function repliesLayout(node: HTMLElement): ThreadLayout | undefined {
 export function useHeldReply(input: Input) {
   const { scroll, list, talk, published, model, open, rowOf, threadAt, layoutOf, loading, paused, start } = input;
   const held = useRef<HeldPoint | undefined>(start);
-  /** Where the list was left. Found elsewhere, the person scrolled it. */
-  const left = useRef(0);
+  /** The list has not heard of the move that ended a return. By where it was
+   * before, it would let go of a discussion that got shorter. */
+  const unheard = useRef(false);
+  const [, redraw] = useState(0);
+  /** Where the list was left, and how tall the discussion was then. */
+  const left = useRef({ scroll: 0, height: 0 });
   const seen = useRef<HeldPoint>(undefined);
   const watched = useRef<{ node: HTMLElement; height: number; observer: ResizeObserver }>(undefined);
 
   function hold(point?: HeldPoint) {
     held.current = point;
-    left.current = scroll.current?.scrollTop ?? 0;
+    leave();
   }
 
-  function isLeft() {
-    return Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1;
+  function leave() {
+    const node = scroll.current;
+    const thread = node && held.current && threadNode(node, held.current.key);
+    left.current = { scroll: node?.scrollTop ?? 0, height: thread?.offsetHeight ?? 0 };
+  }
+
+  /** Where the room kept for the replies has a place for one of them. */
+  function roomTop(thread: HTMLElement, { key, at }: HeldPoint) {
+    const room = thread.querySelector('[data-replies="away"]');
+    const layout = room && layoutOf(key);
+    const inside = layout && typeof at === "number" ? layout.tops[at - layout.first] : undefined;
+    return room && inside !== undefined ? room.getBoundingClientRect().top + inside : undefined;
+  }
+
+  /** How far a reply is from where it is held. */
+  function gap(thread: HTMLElement, target: HTMLElement | null, point: HeldPoint) {
+    const top = scroll.current?.getBoundingClientRect().top ?? 0;
+    const box = target?.getBoundingClientRect();
+    if (box) return box.top - top - (point.above === undefined ? point.top : -point.above * box.height);
+    const room = roomTop(thread, point);
+    return room === undefined ? undefined : room - top - point.top;
+  }
+
+  /** The person scrolled. The list moves itself too, by what grew above the
+   * view: then the reply is where it was, or the discussion itself grew. */
+  function isScrolled() {
+    const node = scroll.current;
+    const point = held.current;
+    if (!node || !point || (point.waiting && !point.placed) || Math.abs(node.scrollTop - left.current.scroll) <= 1) return false;
+    const thread = threadNode(node, point.key);
+    if (!thread || thread.offsetHeight !== left.current.height) return false;
+    const off = typeof point.at === "number" ? gap(thread, thread.querySelector<HTMLElement>(`[data-reply="${point.at}"]`), point) : undefined;
+    return off === undefined || Math.abs(off) > 1;
   }
 
   /** What is read now: the field being written in, or the first reply in view
@@ -140,16 +177,18 @@ export function useHeldReply(input: Input) {
   }
 
   /** A point to come back to from elsewhere, with the page it is on. */
-  function leave(key: ThreadKey, fields = true): { point: HeldPoint; layout?: ThreadLayout } | undefined {
+  function leaveFor(key: ThreadKey, fields = true): { point: HeldPoint; layout?: ThreadLayout } | undefined {
     const thread = scroll.current && threadNode(scroll.current, key);
     if (!scroll.current || !thread) return;
     const replies = talk.replies(key);
+    const view = shown(key);
     const found = read(key, fields);
     const point = found?.key === key ? found : { key, top: thread.getBoundingClientRect().top - scroll.current.getBoundingClientRect().top };
-    const near = typeof point.at === "number" ? point.at : replies?.first;
+    // Over a field stand the replies in view, not the first of all read.
+    const near = typeof point.at === "number" ? point.at : view?.first ?? (replies && replies.first + Math.max(replies.rows.length - 1, 0));
     const room = thread.querySelector<HTMLElement>("[data-replies]");
     return {
-      point: { ...point, page: near === undefined ? undefined : published.replyPage?.(key, near), through: shown(key)?.last },
+      point: { ...point, page: near === undefined ? undefined : published.replyPage?.(key, near), through: view?.last },
       layout: room ? repliesLayout(room) ?? layoutOf(key) : undefined,
     };
   }
@@ -163,17 +202,20 @@ export function useHeldReply(input: Input) {
     const node = scroll.current;
     if (!node) return;
     if (Math.abs(by) > 0.5) {
+      // By an old height of its row the list would take it for out of view.
+      const before = node.scrollTop;
+      list.measureDrawn();
+      by += before - node.scrollTop;
       node.scrollTop += by;
       list.movedItself();
     }
-    left.current = node.scrollTop;
+    leave();
   }
 
   /** Before a change, while the page still shows what was there. */
   function take() {
     if (paused) return;
-    const now = held.current;
-    if (!now || (isLeft() && (!now.waiting || now.placed))) hold(read(loading()));
+    if (!held.current || isScrolled()) hold(read(loading()));
   }
 
   /** After a change, before it is painted. */
@@ -187,18 +229,16 @@ export function useHeldReply(input: Input) {
     if (!open.has(key)) return hold();
     const head = () => threadNode(node, key)?.querySelector<HTMLElement>(".kdg-thread-head")?.offsetHeight ?? 0;
     const focus = point.waiting && point.focus;
-    const top = node.getBoundingClientRect().top;
     let more = false;
     if (point.at !== "field" && point.at !== undefined) {
       const replies = talk.replies(key);
       if (!replies?.rows.length) {
         const ask = point.ask && !replies && !!talk.thread(key)?.replies;
         // The room kept for the replies already has a place for this one.
-        const room = threadNode(node, key)?.querySelector('[data-replies="away"]');
-        const layout = room && layoutOf(key);
-        const inside = layout && typeof point.at === "number" ? layout.tops[point.at - layout.first] : undefined;
-        if (room && inside !== undefined) move(room.getBoundingClientRect().top - top + inside - point.top);
-        held.current = { ...point, waiting: true, ask: point.ask && !ask, placed: inside !== undefined };
+        const thread = threadNode(node, key);
+        const off = thread ? gap(thread, null, point) : undefined;
+        held.current = { ...point, waiting: true, ask: point.ask && !ask, placed: off !== undefined };
+        if (off !== undefined) move(off);
         if (ask) published.openReplies(key, typeof point.at === "number" ? point.at : undefined, point.page);
         return;
       }
@@ -213,14 +253,15 @@ export function useHeldReply(input: Input) {
         // It cannot be found any more: the nearest one there is.
         point = { key, at: Math.min(Math.max(point.at, replies.first), last), top: head() };
       }
-      if (point.through !== undefined && !replies.reading) {
-        // Without the rest of what was in view the list may end too soon.
-        if (point.through > last && replies.more && !replies.failure && !replies.full) more = true;
-        else point = { ...point, through: undefined };
-      }
+    }
+    const loaded = talk.replies(key);
+    if (point.through !== undefined && loaded?.rows.length && !loaded.reading) {
+      // Without the rest of what was in view the list may end too soon.
+      if (point.through >= loaded.first + loaded.rows.length && loaded.more && !loaded.failure && !loaded.full) more = true;
+      else point = { ...point, through: undefined, returned: true };
     }
     const waited = point;
-    point = { ...point, waiting: false, focus: undefined, page: undefined, placed: undefined };
+    point = { ...point, waiting: false, focus: undefined, page: undefined, placed: undefined, returned: undefined };
     held.current = point;
     const thread = threadNode(node, key);
     if (!thread) {
@@ -231,7 +272,7 @@ export function useHeldReply(input: Input) {
         node.scrollTop = row.start;
         list.movedItself();
       }
-      left.current = node.scrollTop;
+      leave();
       return;
     }
     const field = node.ownerDocument.activeElement;
@@ -244,8 +285,12 @@ export function useHeldReply(input: Input) {
       else hold();
       return;
     }
-    const box = target.getBoundingClientRect();
-    move(box.top - top - (point.above === undefined ? point.top : -point.above * box.height));
+    const from = node.scrollTop;
+    move(gap(thread, target, point) ?? 0);
+    if (waited.returned) {
+      unheard.current = node.scrollTop !== from;
+      if (!unheard.current) redraw(count => count + 1);
+    }
     if (focus) target.focus({ preventScroll: true });
     if (more) published.moreReplies(key, "later");
   }
@@ -266,8 +311,10 @@ export function useHeldReply(input: Input) {
 
   /** Ahead of the list's own listener, which lays it out at once. */
   function scrolled() {
-    const now = held.current;
-    if (now && !paused && (!now.waiting || now.placed) && isLeft()) held.current = undefined;
+    unheard.current = false;
+    if (paused || !held.current) return;
+    if (isScrolled()) held.current = undefined;
+    else keep();
   }
 
   const latest = useRef({ take, resized, list });
@@ -301,8 +348,11 @@ export function useHeldReply(input: Input) {
     watched.current = undefined;
   }, []);
 
-  /** What was in view is not all read yet. */
-  const settling = () => held.current?.through !== undefined;
+  /** The discussion that is held, drawn or not. */
+  const heldKey = () => held.current?.key;
 
-  return { hold, read, leave, shown, settling, focusReply, buttonTop, keep, note, resized, scrolled };
+  /** What was in view is not all read yet, or the list not told of it. */
+  const settling = (key: ThreadKey) => held.current?.key === key && (held.current.through !== undefined || unheard.current);
+
+  return { hold, read, leaveFor, shown, heldKey, settling, focusReply, buttonTop, keep, note, resized, scrolled };
 }
