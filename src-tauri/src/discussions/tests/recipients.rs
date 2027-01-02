@@ -42,6 +42,12 @@ fn setup(home: &Path, repo: &Repo, assignment: &str) -> (Host, McpBridge) {
 
 /// The publications waiting in the mail of one agent.
 fn inbox(host: &Host, assignment: &str) -> Vec<Value> {
+    let items = waiting(host, assignment);
+    items.iter().map(|i| i["publication"].clone()).collect()
+}
+
+/// What waits in the mail of one agent.
+pub(super) fn waiting(host: &Host, assignment: &str) -> Vec<Value> {
     let collect = |action| mail::collect(&host.db, action, deadline()).unwrap();
     let mail::Response::Routes(routes) = collect(mail::Action::Routes) else {
         panic!()
@@ -52,8 +58,7 @@ fn inbox(host: &Host, assignment: &str) -> Vec<Value> {
         .filter(|inbox| inbox["assignmentUuid"] == assignment)
         .collect();
     assert_eq!(boxes.len(), 1);
-    let items = boxes[0]["items"].as_array().unwrap();
-    items.iter().map(|i| i["publication"].clone()).collect()
+    boxes[0]["items"].as_array().unwrap().clone()
 }
 
 /// What the implementer reads by the link in its mail.

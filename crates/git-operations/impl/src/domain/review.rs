@@ -142,6 +142,7 @@ pub enum Action {
     },
     Notify {
         current: ReviewRound,
+        thread_id: Option<String>,
         recipients: Vec<Author>,
         key: String,
         notification_message: Option<String>,
@@ -453,11 +454,13 @@ impl Action {
             Self::Deliveries { publication_id } => Request::Deliveries { publication_id },
             Self::Notify {
                 current,
+                thread_id,
                 recipients,
                 key,
                 notification_message,
             } => Request::Notify {
                 current,
+                thread_id,
                 recipients,
                 key,
                 message: notification_message,

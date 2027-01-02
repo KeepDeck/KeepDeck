@@ -230,7 +230,16 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v20(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE notice_batches DROP COLUMN thread;
+         PRAGMA user_version=20;",
+    )
+    .unwrap();
+}
+
 fn restore_v19(db: &Connection) {
+    restore_v20(db);
     db.execute_batch(
         "DROP TABLE deleted_replies;
          ALTER TABLE discussion_threads DROP COLUMN deleted;

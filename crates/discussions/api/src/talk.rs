@@ -56,6 +56,8 @@ pub struct Talk {
     pub number: u32,
     pub round: u32,
     pub linked_round: Option<u32>,
+    /// The link was to this thread alone, so it tells nothing of the others.
+    pub linked_thread: Option<String>,
     /// Only for the reader who implements this review now.
     pub assignment_epoch: Option<String>,
     pub messages: Vec<Said>,

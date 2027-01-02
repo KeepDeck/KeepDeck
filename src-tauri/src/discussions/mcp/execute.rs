@@ -285,6 +285,7 @@ impl Work<'_> {
         }
         match &slice {
             Slice::Thread { .. } => {}
+            _ if part.linked_thread.is_some() => head["linkedThread"] = json!(part.linked_thread),
             Slice::Since(seen) if seen.round != part.round => {
                 head["newRound"] = json!(true);
                 head["since"] = json!(talk::mark(mark));

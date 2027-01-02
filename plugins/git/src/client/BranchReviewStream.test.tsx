@@ -926,7 +926,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   const path = "source.txt";
   const side = { path, mode: 0o100644 };
   const source = Array.from({ length: 60 }, (_, line) => `source line ${line + 1}\n`);
-  const git: Pick<GitOperations, "range" | "compareCommit" | "review"> = {
+  const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess"> = {
     async range() {
       return { ok: true, value: { scope: "scope", version: "version", range: { parent: "base", commit: "tip" }, selection: "selection",
         next: null, changes: [{ index: 0, kind: "modified", score: null, before: { ...side, oid: "before" }, after: { ...side, oid: "after" } }] } };
@@ -951,7 +951,23 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
         result: { kind: "publication", publication: { id: "publication", reviewUid: action.reviewUid, number: 2, round: 1 } } };
       return { ok: false, error: "invalid" };
     },
+    async reviewAccess(_scope, action) {
+      const recipients = ["lead", "peer"].map(assignmentUuid => ({ assignmentUuid, pane: assignmentUuid + "-pane" }));
+      if (action.kind === "reviews") return { ok: true, recipients, result: { kind: "reviews", items: [], before: null } };
+      if (action.kind === "pastDrafts") return { ok: true, recipients, result: { kind: "drafts", items: [], before: null } };
+      if (action.kind === "notificationDeliveries") return { ok: true, recipients, result: { kind: "deliveries",
+        items: [{ recipient: { kind: "agent", assignmentUuid: "peer" }, status: "delivered" }] } };
+      if (action.kind !== "notify") return { ok: false, error: "invalid" };
+      asked.push(action);
+      return asked.length === 1 ? { ok: false, error: "unavailable" }
+        : { ok: true, recipients, result: { kind: "notification", id: "question" } };
+    },
   };
+  const asked: GitReviewAccessAction[] = [];
+  const panes = [
+    { id: "lead-pane", name: "Artem", agentType: "codex", team: "git", role: "lead" },
+    { id: "peer-pane", name: "Mira", agentType: "codex", team: "git", role: "reviewer" },
+  ];
   const sent: GitReviewAction[] = [];
   let lost = false;
   // Two reviews may give their threads the same id.
@@ -994,7 +1010,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   try {
     await act(async () => root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
       discussions={discussions} view={{ mode: "inline", filter: "", viewed: new Set(), closed: new Set(), collapseAll: false, hideViewed: false }}
-      panes={[]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
+      panes={panes} teams={[{ id: "git", name: "Git plugin" }]} related={() => true} copy={async () => {}} restart={() => {}} back={() => {}} header={null} />));
     await act(async () => { await model.refresh(); });
     const diff = present(host.querySelector<HTMLElement>('[aria-label="Branch changes"]'), "branch changes");
     const second = () => present(diff.querySelector<HTMLElement>('[aria-label="Discussion in review #2, Open"]'), "second discussion");
@@ -1035,10 +1051,42 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
     await click("Show 40 replies", second());
     expect(field().value).toBe("Unsent answer");
 
+    // An agent is asked about this discussion alone. The question outlives its
+    // form and a lost answer, and the unsent reply stays.
+    const round = { reviewUid: "review-2", number: 1 };
+    const panel = () => present(document.querySelector<HTMLElement>(".kdg-finish-panel"), "question to an agent");
+    const question = () => present(panel().querySelector("textarea"), "question");
+    const typeQuestion = () => act(async () => {
+      setValue.call(question(), "Is this enough?");
+      question().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click("Ask agent…", second());
+    await typeQuestion();
+    await click("Close notification", panel());
+    await click("Ask agent…", second());
+    expect(question().value).toBe("Is this enough?");
+    await click("Cancel", panel());
+    await click("Ask agent…", second());
+    expect(question().value).toBe("");
+    await typeQuestion();
+    for (const name of ["lead · Artem · Git plugin", "reviewer · Mira · Git plugin"]) {
+      await click("Find people", panel());
+      await click(name, panel());
+    }
+    await click("Ask agent", panel());
+    await click("Retry notification", panel());
+    expect(asked[0]).toEqual({ kind: "notify", current: round, threadId: "thread", key: expect.any(String),
+      recipients: [{ kind: "agent", assignmentUuid: "peer" }], notificationMessage: "Is this enough?" });
+    expect(asked.slice(1)).toEqual([asked[0]]);
+    expect(panel().textContent).toContain("Delivered to inbox");
+    expect(model.notifications.get(round)).toBeUndefined();
+    await click("Done", panel());
+    expect(field().value).toBe("Unsent answer");
+    expect(sent).toEqual([]);
+
     // The publication may have happened: the same one is asked for again.
     await click("Post reply", second());
     await click("Try again", second());
-    const round = { reviewUid: "review-2", number: 1 };
     expect(sent[0]).toMatchObject({ kind: "replyDraft", current: round, threadId: "thread", body: "Unsent answer" });
     expect(sent[1]).toMatchObject({ kind: "publish", reviewUid: "review-2", round: 1, selected: [{ messageId: "draft", version: 1 }], recipients: [] });
     expect(sent.slice(2)).toEqual([sent[1]]);

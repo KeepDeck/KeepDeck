@@ -4,6 +4,8 @@ import type {
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import { notificationText, notificationTextFits } from "./reviewNotificationMessage";
 
+/** What a notice is about: a round, or one published thread of it. */
+export type NoticeTopic = ReviewRound & { threadId?: string };
 type Notify = Extract<GitReviewAccessAction, { kind: "notify" }>;
 type Delivery = ReviewReceipt["status"];
 type Issue = GitReviewFailure | "attemptLimit";
@@ -89,7 +91,7 @@ function storedStatus(attempt: Attempt): StoredStatus {
   return attempt.checking || attempt.receipt.isRetrying() ? "working" : "receipt";
 }
 
-// Retain exact requests and receipts by checkout and round. A quiet, fully
+// Retain exact requests and receipts by checkout, thread and round. A quiet, fully
 // delivered receipt is the only record that can be removed automatically.
 export class ReviewNotificationMemory {
   private readonly groups = new Map<string, Map<number, StoredAttempt>>();
@@ -98,19 +100,19 @@ export class ReviewNotificationMemory {
   private nextId = 0;
   private revision = 0;
 
-  private groupKey(checkout: string, round: ReviewRound) {
-    return JSON.stringify([checkout, round.reviewUid]);
+  private groupKey(checkout: string, topic: NoticeTopic) {
+    return JSON.stringify([checkout, topic.reviewUid, topic.threadId]);
   }
 
-  get(checkout: string, round: ReviewRound) {
+  get(checkout: string, round: NoticeTopic) {
     return this.groups.get(this.groupKey(checkout, round))?.get(round.number)?.attempt;
   }
 
-  has(checkout: string, round: ReviewRound) {
+  has(checkout: string, round: NoticeTopic) {
     return this.groups.has(this.groupKey(checkout, round));
   }
 
-  earlier(checkout: string, round: ReviewRound) {
+  earlier(checkout: string, round: NoticeTopic) {
     return [...this.groups.get(this.groupKey(checkout, round))?.values() ?? []]
       .filter(record => record.round < round.number)
       .sort((a, b) => b.round - a.round)
@@ -129,7 +131,7 @@ export class ReviewNotificationMemory {
     for (const listener of this.listeners) listener();
   }
 
-  set(checkout: string, round: ReviewRound, attempt?: Attempt) {
+  set(checkout: string, round: NoticeTopic, attempt?: Attempt) {
     const key = this.groupKey(checkout, round);
     const existing = this.groups.get(key)?.get(round.number);
     if (existing) {
@@ -181,12 +183,12 @@ export class ReviewNotificationMemory {
 
 export function createBranchReviewNotifications(
   call: BranchReviewFiles["reviewAccess"], checkout: string, memory: ReviewNotificationMemory,
-  active: () => boolean, canCompose: (round: ReviewRound) => boolean,
+  active: () => boolean, canCompose: (topic: NoticeTopic) => boolean,
 ) {
-  const get = (round: ReviewRound) => memory.get(checkout, round);
-  const set = (round: ReviewRound, attempt?: Attempt) => memory.set(checkout, round, attempt);
+  const get = (round: NoticeTopic) => memory.get(checkout, round);
+  const set = (round: NoticeTopic, attempt?: Attempt) => memory.set(checkout, round, attempt);
 
-  async function loadRecipients(round: ReviewRound) {
+  async function loadRecipients(round: NoticeTopic) {
     if (!call || !canCompose(round)) return { ok: false, error: "denied" } as const;
     const answer = await call({ kind: "reviews" }).catch(() => unavailable);
     if (!canCompose(round)) return { ok: false, error: "conflict" } as const;
@@ -196,9 +198,9 @@ export function createBranchReviewNotifications(
 
   async function send(review: ReviewSummary, choice?: {
     seats: readonly ReviewRecipient[]; selected: ReadonlySet<string>; message: string;
-  }): Promise<Issue | undefined> {
+  }, threadId?: string): Promise<Issue | undefined> {
     if (!call || !active()) return "denied";
-    const round = review.current;
+    const round: NoticeTopic = { ...review.current, threadId };
     const saved = get(round);
     let action: Notify;
     if (saved) {
@@ -209,7 +211,8 @@ export function createBranchReviewNotifications(
       const recipients = noticeRecipients(choice.seats, choice.selected);
       if (!recipients) return "denied";
       const message = notificationText(choice.message);
-      action = { kind: "notify", current: round, key: crypto.randomUUID(), recipients,
+      action = { kind: "notify", current: review.current, key: crypto.randomUUID(), recipients,
+        ...(threadId !== undefined && { threadId }),
         ...(message !== undefined && { notificationMessage: message }) };
     }
 
@@ -230,7 +233,7 @@ export function createBranchReviewNotifications(
     await check(round);
   }
 
-  async function check(round: ReviewRound) {
+  async function check(round: NoticeTopic) {
     const saved = get(round);
     if (!call || !active() || !saved || !("receipt" in saved) || saved.checking) return;
     const { receipt } = saved;
@@ -251,7 +254,7 @@ export function createBranchReviewNotifications(
     set(round, { ...saved, checking: false, issue: undefined });
   }
 
-  async function retry(round: ReviewRound, recipient: ReviewAuthor) {
+  async function retry(round: NoticeTopic, recipient: ReviewAuthor) {
     const saved = get(round);
     if (!call || !active() || !saved || !("receipt" in saved) || recipient.kind !== "agent") return;
     const { receipt } = saved;
@@ -275,7 +278,7 @@ export function createBranchReviewNotifications(
     }
   }
 
-  function dismiss(round: ReviewRound) {
+  function dismiss(round: NoticeTopic) {
     const saved = get(round);
     if (!saved) return true;
     if ("action" in saved ? saved.sending || saved.issue !== "denied" : saved.checking || saved.receipt.isRetrying()) {
@@ -291,8 +294,8 @@ export function createBranchReviewNotifications(
     listStored: () => memory.listStored(),
     discardStored: (id: number, status: Exclude<StoredStatus, "working">) => memory.discardStored(id, status),
     get,
-    has: (round: ReviewRound) => memory.has(checkout, round),
-    earlier: (round: ReviewRound) => memory.earlier(checkout, round),
+    has: (round: NoticeTopic) => memory.has(checkout, round),
+    earlier: (round: NoticeTopic) => memory.earlier(checkout, round),
     canCheck: () => !!call && active(),
     canCompose,
     loadRecipients, send, check, retry, dismiss,

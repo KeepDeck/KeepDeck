@@ -210,6 +210,12 @@ To let an agent present new rounds and mark fixes ready for review, use **Choose
 
 To delete a comment or a reply of yours, open its discussion, choose **Delete** beside your name and confirm **Delete comment**. Its text is removed for good, and **Comment deleted** stands in its place for everyone, agents included. The other replies, the decisions and the status of the discussion stay. An agent that has already read the text may still have it in its conversation.
 
+### Ask an agent about one discussion
+
+Open a published discussion and choose **Ask agent…**. Pick one agent, add a question if you need to, and choose **Ask agent**. Only that agent gets the question, with a link that opens this discussion and its quoted lines, not the rest of the review. Its published reply appears in the discussion for everyone who can read the review.
+
+Asking does not change the implementer, the round or the status, and it sends none of your drafts or unsent replies. **Delivered to inbox** means the question is waiting for the agent, not that the agent has read it. If delivery stopped, choose **Retry**. If another agent has taken the place of the one you asked, the question does not pass to it, so ask the new agent yourself.
+
 ### Decide on a discussion
 
 Open the comparison for the review's current round. In **Discussions**, choose a thread to act under its line or beside its quotation. If **Choose review #… to decide** appears, use it to load the actions for that review.

@@ -2,7 +2,7 @@
 //! draft or an editor: every message comes through its published version.
 use super::deletion::{count_seen, Counts};
 use super::publication::{published, Scope};
-use super::thread::decision;
+use super::thread::{decision, last_through};
 use super::threads;
 use super::{totals::Home, Assignment, Facts};
 use crate::domain::{thread::status, Subject};
@@ -57,12 +57,29 @@ pub(super) fn read(
     counts: &Mutex<Counts>,
 ) -> Result<Facts> {
     let uid = ask.review;
+    // A link to one thread reads that thread and nothing beside it. Ask for
+    // the exact recipient again on every page. Its decisions are numbered by
+    // the thread's version, so that is where they end, not at their count in
+    // the whole review.
+    let linked_thread = match ask.slice {
+        Slice::Publication { publication_id } => tx
+            .query_row(
+                "SELECT b.thread FROM notices n JOIN notice_batches b ON b.id=n.publication
+                  WHERE n.recipient=?1 AND b.id=?2 AND b.review=?3 AND b.thread IS NOT NULL",
+                params![scope.author, publication_id, uid],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?,
+        _ => None,
+    };
     let header = tx
         .query_row(
             "SELECT n.number,(SELECT max(number) FROM rounds WHERE review=r.uid),
                     a.assignment_uuid,a.epoch,
                     (SELECT max(visible_at) FROM messages WHERE review=r.uid AND visible_at IS NOT NULL),
-                    coalesce(?4,(SELECT count(*) FROM decisions WHERE review=r.uid)),
+                    CASE WHEN ?4 IS NOT NULL THEN ?4
+                    WHEN ?5 IS NULL THEN (SELECT count(*) FROM decisions WHERE review=r.uid)
+                    ELSE (SELECT coalesce(max(version),0) FROM decisions WHERE review=r.uid AND thread=?5) END,
                     n.pair
                FROM public_reviews n JOIN reviews r ON r.uid=n.review
                LEFT JOIN review_assignments a ON a.review=n.review
@@ -71,7 +88,8 @@ pub(super) fn read(
                 scope.target.resource.workspace,
                 scope.source,
                 uid,
-                ask.until.map(|mark| mark.decision)
+                ask.until.map(|mark| mark.decision),
+                linked_thread
             ],
             |row| {
                 let assignment_uuid = row.get(2)?;
@@ -97,10 +115,14 @@ pub(super) fn read(
     let Some((number, home, assignment, now)) = header else {
         return Ok(Facts::Missing);
     };
+    let asked_thread = linked_thread
+        .clone()
+        .map(|thread_id| Slice::Thread { thread_id });
+    let slice = asked_thread.as_ref().unwrap_or(ask.slice);
     let mut linked_round = None;
     // Where the only thread of this reading starts.
     let mut root = None;
-    let (messages, filter, name, mark) = match ask.slice {
+    let (messages, filter, name, mark) = match slice {
         Slice::Publication { publication_id } => {
             // Possessing a link does not grant access. Match the exact recipient
             // and review on every page. Only the server's cursor supplies an
@@ -191,18 +213,24 @@ pub(super) fn read(
             now,
         ),
     };
-    let until = ask.until.unwrap_or(match ask.slice {
+    let until = ask.until.unwrap_or(match slice {
         Slice::Publication { .. } => mark,
         _ => now,
     });
+    // An asked thread is shown on every page as it stood when the link was
+    // opened. What came later is read by opening it again.
     let current = ReviewRound {
         review_uid: uid.into(),
-        number: now.round,
+        number: match linked_thread {
+            Some(_) => until.round,
+            None => now.round,
+        },
     };
     let mut talk = Talk {
         number,
-        round: now.round,
+        round: current.number,
         linked_round,
+        linked_thread,
         assignment_epoch: presenter
             .filter(|who| who.is_implementer(assignment.as_ref()))
             .and(assignment)
@@ -237,7 +265,7 @@ pub(super) fn read(
         ask.after.message,
         until.message,
         name,
-        matches!(ask.slice, Slice::Publication { .. }) && linked_round.is_none(),
+        matches!(slice, Slice::Publication { .. }) && linked_round.is_none(),
     ])?;
     let mut visible = Vec::new();
     while let Some(row) = rows.next()? {
@@ -264,7 +292,7 @@ pub(super) fn read(
     if !visible.is_empty() {
         // The notice mark stays at its publication so later replies are
         // available through updates. Its count describes the thread now.
-        let replies_through = match ask.slice {
+        let replies_through = match slice {
             Slice::Publication { .. } => now.message,
             _ => until.message,
         };
@@ -279,16 +307,25 @@ pub(super) fn read(
         let earlier = (replies_through < now.message).then_some(replies_through);
         let mut threads = threads::listed(tx, &home, uid, &asked, earlier)?;
         count_seen(tx, counts, uid, &mut threads)?;
+        let opened = match &talk.linked_thread {
+            Some(thread) => {
+                let last = last_through(tx, uid, thread, until.decision)?;
+                Some((status(last.as_ref(), &current), until.decision))
+            }
+            None => None,
+        };
         for row in visible {
             let thread = threads
                 .get(&row.message.revision.thread_id)
                 .ok_or(rusqlite::Error::InvalidQuery)?;
+            let (status, version) =
+                opened.unwrap_or((thread.standing.status(current.number), thread.version));
             talk.messages.push(Said {
                 at: row.at,
                 quoted: row.quoted,
                 placed: row.placed,
-                status: thread.standing.status(current.number),
-                version: thread.version,
+                status,
+                version,
                 replies: thread.replies,
                 message: row.message,
             });
@@ -300,7 +337,7 @@ pub(super) fn read(
 
     // A decision has no time of its own. Within one review the rows keep the
     // order in which they were made, also after VACUUM, and none is removed.
-    let (numbered, name) = match ask.slice {
+    let (numbered, name) = match slice {
         Slice::Publication { .. } => return Ok(Facts::Talk(talk)),
         Slice::Thread { thread_id } => (
             "SELECT *,version AS place FROM decisions WHERE review=?1 AND thread=?4",

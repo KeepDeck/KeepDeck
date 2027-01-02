@@ -37,7 +37,7 @@ const TABLES: &[(&str, &str, &str)] = &[
     ("published_versions", "publication message", BATCH),
     (
         "notice_batches",
-        "id review author request_key publication message",
+        "id review author request_key publication message thread",
         REVIEW,
     ),
     (

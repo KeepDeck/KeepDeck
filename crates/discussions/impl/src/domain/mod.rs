@@ -585,12 +585,15 @@ fn valid(operation: &Operation) -> bool {
             }
             Request::Notify {
                 current,
+                thread_id,
                 recipients,
                 key,
                 message,
             } => {
                 matches!(target.presentation, Presentation::Unavailable)
                     && valid_round(current)
+                    // A question about one thread is for one agent.
+                    && thread_id.as_ref().is_none_or(|id| !id.is_empty() && recipients.len() == 1)
                     && !key.is_empty()
                     && !recipients.is_empty()
                     && storage::bounded(request)

@@ -298,6 +298,7 @@ async fn the_pinned_user_can_delegate_ready_and_present_only_to_the_live_checkou
             review_uid: uid.clone(),
             number: 1,
         },
+        thread_id: None,
         recipients: vec![Author::Agent {
             assignment_uuid: FIRST.into(),
         }],
