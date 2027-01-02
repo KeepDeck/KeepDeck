@@ -1213,6 +1213,43 @@ fn project_close_cannot_waive_other_cleanup_alongside_a_git_refusal() {
 }
 
 #[test]
+fn project_close_replays_only_unpaid_board_and_mail_cleanup_before_allowing_a_git_choice() {
+    let mut sim = Sim::booted();
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: consent_for_team_1() });
+    let board = Cmd::ForgetBoards { workspace: ws() };
+    let mail = Cmd::ForgetPaneMail { workspace: ws(), pane: PaneId(1) };
+    let unpaid = |cmd: &Cmd| *cmd == board || *cmd == mail;
+    let refused = Outcome::Rejected { why: why("failed") };
+    let fail_git = failing(|how| matches!(how, Clean::Checkout { .. }));
+    for _ in 0..100 {
+        if !sim.round_answering(&fail_git, &|cmd| !unpaid(cmd)) { break }
+    }
+    sim.reply(unpaid, refused.clone());
+    sim.drive_with(&fail_git);
+    let failure = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    assert!(!failure.can_resolve);
+    let boot = |sim: Sim| {
+        let mut next = Sim::booted_with(DeckFacts { workspaces: vec![] }, sim.disk.into_values().collect());
+        next.drive_leaving(&|cmd| matches!(cmd, Cmd::ForgetPaneMail { .. } | Cmd::ForgetBoards { .. }));
+        assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
+        let ask = next.intent(resolve_close(&failure, CloseAction::Keep));
+        assert_eq!(next.refusal(ask), Some(Refusal::Changed));
+        next
+    };
+    let mut next = boot(sim);
+    assert_eq!(next.pending_matching(unpaid).len(), 2);
+    assert!(!next.pending().iter().any(|due| matches!(due.cmd, Cmd::ForgetPaneMail { .. }) && due.cmd != mail));
+    next.reply(|cmd| *cmd == board, refused);
+    next.drive();
+    assert!(!snapshot(&next.state).close_failures.unwrap()[0].can_resolve);
+    let mut last = boot(next);
+    assert_eq!(last.pending_matching(unpaid).len(), 1);
+    assert!(last.pending().iter().any(|due| due.cmd == board));
+    last.drive();
+    assert_eq!(snapshot(&last.state).close_failures, Some(vec![snapshot::CloseFailure { can_resolve: true, ..failure }]));
+}
+
+#[test]
 fn a_failed_cleanup_step_keeps_the_entry_and_the_place_and_says_the_worktree_was_not_deleted() {
     let mut sim = Sim::booted();
     sim.close(disband("1", consent_for_team_1()));

@@ -267,7 +267,16 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 && still_needed(&sent.command.cmd)
                 && !entry.commands[index + 1..].iter().any(|later| later.command.cmd == sent.command.cmd
                     || matches!((&sent.command.cmd, &later.command.cmd), (Cmd::SettleArchive { .. }, Cmd::SettleArchive { .. })));
+            // A project waiting on a Git choice still needs a successful
+            // receipt for its own idempotent board and mail cleanup. Ask
+            // the new launch's owners again under the original ids.
+            let retry_cleanup = matches!(&entry.work,
+                Work::Close { target: Target::Workspace, progress, .. } if !progress.failures.is_empty()
+            ) && matches!(&sent.command.cmd,
+                Cmd::ForgetBoards { workspace } | Cmd::ForgetPaneMail { workspace, .. } if workspace == &entry.workspace
+            );
             let outcome = match (&sent.rejected, sent.settled && !repeat) {
+                (Some(_), _) if retry_cleanup => None,
                 (Some(why), _) => Some(Outcome::Rejected { why: why.clone() }),
                 (None, true) => Some(Outcome::Unchanged { revision: None }),
                 (None, false) => None,
