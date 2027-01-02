@@ -269,6 +269,11 @@ pub enum Request {
         /// Private text for the recipients of this publication.
         message: Option<String>,
     },
+    /// The author's committed publication, even when its response was lost.
+    PublicationReceipt {
+        review_uid: String,
+        lookup: PublicationLookup,
+    },
     /// Notify exact recipients about an existing public round.
     Notify {
         current: ReviewRound,
@@ -333,6 +338,35 @@ pub struct Publication {
     pub round: u32,
     /// Permanent within the workspace.
     pub number: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PublicationLookup {
+    Key(String),
+    Id { id: String, after: Option<String> },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct PublicationNotices {
+    /// The status of the whole publication, at the time of its first page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<DeliveryCounts>,
+    pub items: Vec<DeliveryReceipt>,
+    pub next: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct DeliveryCounts {
+    pub pending: u64,
+    pub stopped: u64,
+    pub refused: u64,
+    pub delivered: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DeliveryReceipt {
+    pub recipient: Author,
+    pub status: DeliveryStatus,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
@@ -436,7 +470,10 @@ pub enum Reply {
         before: Option<u32>,
     },
     DraftDiscarded,
-    Publication(Publication),
+    Publication {
+        receipt: Publication,
+        notices: PublicationNotices,
+    },
     Notification {
         id: String,
     },

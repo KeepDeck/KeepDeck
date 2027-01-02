@@ -6,7 +6,7 @@ use crate::{
     discussions::mcp::Seat,
     mcp::{bridge::McpBridge, git::Intent},
 };
-use keepdeck_discussions_api::Slice;
+use keepdeck_discussions_api::{PublicationLookup, Slice};
 use serde_json::{json, Value};
 
 const LATER: &str = "33333333-3333-4333-8333-333333333333";
@@ -89,7 +89,28 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     let root = call(&bridge, "create", with(&file, root))["result"]["draft"].clone();
     let uid = &root["message"]["reviewUid"];
     let first = json!({"review":uid,"round":1,"selected":one(&root["message"]),"key":"first"});
-    call(&bridge, "publish", with(&file, first));
+    let silent = call(&bridge, "publish", with(&file, first));
+    let silent_id = &silent["result"]["publication"]["id"];
+    let silent_report = call(
+        &bridge,
+        "deliveries",
+        json!({"review":uid,"publication":silent_id}),
+    );
+    assert_eq!(silent_report["notices"], silent["notices"]);
+    assert_eq!(
+        silent_report["notices"],
+        json!({
+            "counts":{"pending":0,"stopped":0,"refused":0,"delivered":0}, "items":[], "next":null
+        })
+    );
+    assert_eq!(
+        code(
+            &bridge,
+            "deliveries",
+            json!({"review":uid,"publication":"unknown"})
+        ),
+        "missing"
+    );
     assert_eq!(inbox(&host, OTHER), Vec::<Value>::new());
 
     let draft = |body: &str| {
@@ -103,8 +124,18 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     };
     let holder = json!({"kind":"agent","role":"impl-1"});
     let asked = publish(&draft("Please look"), holder.clone(), "ask");
-    let receipt = call(&bridge, "publish", asked.clone());
+    // Discard the first response as if it were lost after commit.
+    call(&bridge, "publish", asked.clone());
+    let lookup = json!({"review":uid,"key":"ask"});
+    let receipt = call(&bridge, "deliveries", lookup.clone());
     assert_eq!(call(&bridge, "publish", asked.clone()), receipt);
+    assert_eq!(receipt["notices"]["counts"]["pending"], 1);
+    assert_eq!(
+        receipt["notices"]["items"],
+        json!([{
+            "recipient":{"kind":"agent","assignmentUuid":OTHER}, "status":"pending"
+        }])
+    );
     assert_eq!(inbox(&host, OTHER), [receipt["publication"].clone()]);
     let read = opened(&bridge, uid, &receipt["publication"]);
     assert_eq!(
@@ -118,6 +149,7 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     (host.sessions).send_modify(|at| stopped = at.value.rows.remove(&8));
     let waiting = publish(&draft("When you are back"), holder.clone(), "waiting");
     let waiting = call(&bridge, "publish", waiting);
+    assert_eq!(waiting["notices"]["counts"]["stopped"], 1);
     let status = json!({"publication":waiting["publication"]});
     let status = call(&bridge, "deliveries", with(&file, status));
     assert!(status.to_string().contains(r#""stopped""#), "{status}");
@@ -139,6 +171,19 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
         assert_eq!(answer["error"]["message"], "denied", "{answer}");
     };
     refused(vec![reviewer()], &holder);
+    assert_eq!(call(&bridge, "deliveries", lookup.clone()), receipt);
+    assert_eq!(
+        code(&bridge, "deliveries", json!({"review":uid,"key":"again"})),
+        "missing"
+    );
+    assert_eq!(
+        code(
+            &bridge,
+            "deliveries",
+            json!({"review":"another","key":"ask"})
+        ),
+        "missing"
+    );
     let stranger = seat(3, 9, "team-x", "impl-1", LATER);
     refused(vec![reviewer(), stranger], &holder);
     let second = seat(3, 9, "team-r", "impl-1", LATER);
@@ -164,6 +209,36 @@ fn a_role_notifies_its_holder_of_the_moment_and_never_a_later_one() {
     let (host, bridge) = setup(temp.path(), &repo, LATER);
     assert_eq!(code(&bridge, "publish", asked), "conflict");
     assert_eq!(inbox(&host, LATER), Vec::<Value>::new());
-    let receipt = call(&bridge, "publish", again);
-    assert_eq!(inbox(&host, LATER), [receipt["publication"].clone()]);
+    assert_eq!(call(&bridge, "deliveries", lookup), receipt);
+    assert_eq!(inbox(&host, LATER), Vec::<Value>::new());
+    let later = call(&bridge, "publish", again);
+    assert_eq!(inbox(&host, LATER), [later["publication"].clone()]);
+
+    let request = || {
+        Intent::Stored(Request::PublicationReceipt {
+            review_uid: uid.as_str().unwrap().into(),
+            lookup: PublicationLookup::Key("ask".into()),
+        })
+    };
+    let owner = &bridge.native.owner;
+    let other = owner
+        .begin("pane-2", Some(8), true, request(), deadline())
+        .unwrap();
+    assert!(other.run(
+        "live",
+        &Default::default(),
+        |result| {
+            assert_eq!(result, Err(Failure::Missing));
+            String::new()
+        },
+        |_| true
+    ));
+
+    let unrelated = tempfile::tempdir().unwrap();
+    let repo = Repo::new(unrelated.path(), 0);
+    let (_host, bridge) = setup(temp.path(), &repo, LATER);
+    assert_eq!(
+        code(&bridge, "deliveries", json!({"review":uid,"key":"ask"})),
+        "missing"
+    );
 }

@@ -1,7 +1,9 @@
 use super::super::notices;
 use super::{damaged, draft, uuid, Facts, EDITING, LATEST, OWNED, PRIVATE};
 use crate::domain::{Candidate, PublicationReplay};
-use keepdeck_discussions_api::{Presentation, Publication, PublishedMessage, Revision, Target};
+use keepdeck_discussions_api::{
+    Presentation, Publication, PublicationLookup, PublishedMessage, Revision, Target,
+};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 pub(super) struct Scope<'a> {
@@ -132,6 +134,41 @@ impl Scope<'_> {
             found: found.into_iter().flatten().collect(),
         })
     }
+}
+
+pub(super) fn receipt(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    author: &str,
+    review: &str,
+    lookup: &PublicationLookup,
+) -> Result<Facts> {
+    let (column, value) = match lookup {
+        PublicationLookup::Key(key) => ("request_key", key),
+        PublicationLookup::Id { id, .. } => ("id", id),
+    };
+    tx.query_row(
+        &format!(
+            "SELECT p.id, p.round, n.number
+             FROM publications p
+             JOIN reviews r ON r.uid=p.review
+             JOIN public_reviews n ON n.review=p.review
+             WHERE p.author=?1 AND p.{column}=?2 AND p.review=?3
+               AND r.workspace=?4 AND r.source=?5"
+        ),
+        params![author, value, review, workspace, source],
+        |row| {
+            Ok(Facts::PublicationReceipt(Publication {
+                id: row.get(0)?,
+                review_uid: review.into(),
+                round: row.get(1)?,
+                number: row.get(2)?,
+            }))
+        },
+    )
+    .optional()
+    .map(|found| found.unwrap_or(Facts::Missing))
 }
 
 pub(super) fn publish(

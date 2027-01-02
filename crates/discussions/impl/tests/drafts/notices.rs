@@ -1,6 +1,8 @@
 use super::*;
 use keepdeck_discussions::{Ack, Presence};
-use keepdeck_discussions_api::{Author, Delivery, DeliveryStatus, Notice, Revision};
+use keepdeck_discussions_api::{
+    Author, Delivery, DeliveryStatus, Notice, PublicationLookup, Revision,
+};
 use std::collections::BTreeSet;
 
 #[derive(Default)]
@@ -209,7 +211,9 @@ fn only_the_author_can_distinguish_an_empty_recipient_list_from_a_missing_public
     let mut store = Store::open(&dir.path().join("db"), owner.clone()).unwrap();
     let mut run = |who, req| owner.run(&mut store, who, on(&target(), req));
     let first = draft(run(Subject::User, create(None, "draft", "visible")));
-    let Reply::Publication(batch) = run(Subject::User, send(&first, vec![])).unwrap() else {
+    let Reply::Publication { receipt: batch, .. } =
+        run(Subject::User, send(&first, vec![])).unwrap()
+    else {
         panic!()
     };
     let report = Request::Deliveries {
@@ -238,6 +242,77 @@ fn only_the_author_can_distinguish_an_empty_recipient_list_from_a_missing_public
 }
 
 #[test]
+fn the_author_pages_original_recipients_without_repeating_the_summary() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::default();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let first = draft(owner.run(
+        &mut store,
+        Subject::User,
+        on(&target(), create(None, "draft", "visible")),
+    ));
+    let Reply::Publication { receipt, .. } = owner
+        .run(
+            &mut store,
+            Subject::User,
+            on(&target(), send(&first, vec![Author::User])),
+        )
+        .unwrap()
+    else {
+        panic!()
+    };
+    // Persist an existing batch with more agents than fit on two pages.
+    let db = Connection::open(path).unwrap();
+    let ids: Vec<_> = (1..=16)
+        .map(|i| format!("00000000-0000-4000-8000-{i:012x}"))
+        .collect();
+    for assignment in ids.iter().rev() {
+        db.execute(
+            "INSERT INTO notices(id, publication, recipient, status) VALUES (?1, ?2, ?3, 'pending')",
+            rusqlite::params![assignment, receipt.id, format!("agent:{assignment}")],
+        ).unwrap();
+    }
+
+    let mut run = |who, request| owner.run(&mut store, who, on(&target(), request));
+    let lookup = |after| Request::PublicationReceipt {
+        review_uid: receipt.review_uid.clone(),
+        lookup: PublicationLookup::Id {
+            id: receipt.id.clone(),
+            after,
+        },
+    };
+    let mut after = None;
+    let mut seen = Vec::new();
+    for size in [8, 8, 1] {
+        let start = after.is_none();
+        let Reply::Publication { notices, .. } = run(Subject::User, lookup(after.take())).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            notices.counts.map(|counts| counts.pending),
+            start.then_some(17)
+        );
+        assert_eq!(notices.items.len(), size);
+        seen.extend(notices.items.into_iter().map(|row| row.recipient));
+        after = notices.next;
+    }
+    assert_eq!(after, None);
+    assert_eq!(
+        seen,
+        ids.iter()
+            .map(|id| member(id))
+            .chain([Author::User])
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        run(Subject::User, lookup(Some(format!("other/{}", ids[7])))),
+        Err(Failure::Invalid)
+    );
+}
+
+#[test]
 fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_key() {
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -248,7 +323,7 @@ fn refusal_is_retryable_and_lost_acknowledgement_reuses_the_receiving_channels_k
         Subject::User,
         on(&target(), create(None, "draft", "visible")),
     ));
-    let Reply::Publication(batch) = owner
+    let Reply::Publication { receipt: batch, .. } = owner
         .run(
             &mut store,
             Subject::User,
@@ -569,7 +644,11 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
         owner.run(&mut store, Subject::User, on(&stored, next)),
         Err(Failure::Missing)
     );
-    let Reply::Publication(publication) = publication else {
+    let Reply::Publication {
+        receipt: publication,
+        ..
+    } = publication
+    else {
         panic!()
     };
     let receipts = inbox(user(

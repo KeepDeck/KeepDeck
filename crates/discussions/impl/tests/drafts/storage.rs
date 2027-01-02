@@ -317,7 +317,8 @@ fn the_notice_that_crosses_the_limit_rolls_back_the_whole_publication() {
         panic!()
     };
     assert_eq!(list.len(), 2);
-    let Reply::Publication(batch) = run(notices::send(&saved, vec![])).unwrap() else {
+    let Reply::Publication { receipt: batch, .. } = run(notices::send(&saved, vec![])).unwrap()
+    else {
         panic!()
     };
     assert_eq!(batch.number, 1);

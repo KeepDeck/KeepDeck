@@ -1,5 +1,5 @@
 use super::*;
-use keepdeck_discussions_api::{DeliveryStatus, Revision as Selected};
+use keepdeck_discussions_api::{DeliveryStatus, PublicationLookup, Revision as Selected};
 
 fn run(
     host: &Host,
@@ -105,10 +105,11 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         member(FIRST),
         member(second),
     ]);
-    let Reply::Publication(batch) = save(request.clone()).unwrap() else {
+    let published = save(request.clone());
+    let Ok(Reply::Publication { receipt: batch, .. }) = &published else {
         panic!()
     };
-    assert_eq!(save(request), Ok(Reply::Publication(batch.clone())));
+    assert_eq!(save(request), published);
     let report = Request::Deliveries {
         publication_id: batch.id.clone(),
     };
@@ -267,6 +268,30 @@ fn a_restarted_agent_collects_the_original_link_without_a_diff_and_only_a_receiv
         panic!()
     };
     assert_eq!(refused.status, DeliveryStatus::Refused);
+    let lookup = Request::PublicationReceipt {
+        review_uid: batch.review_uid.clone(),
+        lookup: PublicationLookup::Id {
+            id: batch.id.clone(),
+            after: None,
+        },
+    };
+    let Reply::Publication { receipt, notices } =
+        run(&host, &repo, user(&host, lookup), None).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(&receipt, batch);
+    let counts = notices.counts.unwrap();
+    assert_eq!(
+        (
+            counts.pending,
+            counts.stopped,
+            counts.refused,
+            counts.delivered
+        ),
+        (1, 0, 1, 1)
+    );
+
     // The main page can neither mint a route nor switch it to the next
     // grant. The owner approves inbox and receipt independently.
     use mail::{Action, Response};

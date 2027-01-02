@@ -40,6 +40,11 @@ fn unavailable<T>(_: T) -> Failure {
     Failure::Unavailable
 }
 
+fn count(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
+    let n: i64 = row.get(index)?;
+    u64::try_from(n).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, n))
+}
+
 impl<A: Authority> Store<A> {
     /// Open under exclusive ownership of the KeepDeck home. The profile is
     /// minted only with the first schema, never to repair missing identity.
@@ -298,6 +303,12 @@ impl<A: Authority> Store<A> {
                             return reply;
                         }
                         let (result, retry) = match plan {
+                            Some(Effect::ReportPublication { receipt, after }) => {
+                                drop(guard);
+                                let notices = notices::publication_report(&tx, &receipt.id, after.as_deref())?;
+                                tx.rollback().map_err(unavailable)?;
+                                return Ok(Reply::Publication { receipt, notices });
+                            }
                             Some(Effect::Notify(item)) => {
                                 drop(guard);
                                 let (now, send_guard) = lock(&tx)?;
@@ -325,7 +336,7 @@ impl<A: Authority> Store<A> {
                         {
                             return Err(Failure::Denied);
                         }
-                        let result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
+                        let mut result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
                             let presence = self.authority
                                 .recipient_presence(&commit_guard, target, std::slice::from_ref(&item.recipient));
                             match presence.as_slice() {
@@ -341,7 +352,7 @@ impl<A: Authority> Store<A> {
                             let batch = match (request, &result) {
                                 (
                                     Request::Publish { recipients, message, .. },
-                                    Reply::Publication(batch),
+                                    Reply::Publication { receipt: batch, .. },
                                 ) if !recipients.is_empty() => {
                                     tx.execute(
                                         "INSERT INTO notice_batches(id,review,round,author,publication,message)
@@ -364,6 +375,9 @@ impl<A: Authority> Store<A> {
                                     .recipient_presence(&commit_guard, target, recipients);
                                 notices::enqueue(&tx, id, recipients, &self.profile, &presence)?;
                             }
+                        }
+                        if let Reply::Publication { receipt, notices } = &mut result {
+                            *notices = notices::publication_report(&tx, &receipt.id, None)?;
                         }
                         let growth = storage::measure(&tx, operation).map_err(unavailable)?;
                         match step(&mut state, Event::Commit(now, operation, growth), update).pop()

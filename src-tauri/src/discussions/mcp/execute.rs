@@ -757,9 +757,10 @@ impl Work<'_> {
             Intent::PastDrafts { review_uid } => self.past_drafts(review_uid, None, None),
             Intent::Stored(request) => match self.stored(request)? {
                 Reply::Draft(draft) => Ok(receipt(draft)),
-                Reply::Publication(sent) => {
-                    Ok(json!({"publication":sent.id,"number":sent.number,"round":sent.round}))
-                }
+                Reply::Publication { receipt, notices } => Ok(json!({
+                    "publication":receipt.id, "number":receipt.number, "round":receipt.round,
+                    "notices":notices,
+                })),
                 Reply::DraftDiscarded => Ok(json!({"discarded":true})),
                 Reply::Decision(decision) => Ok(json!({"decision":decision})),
                 _ => Err(Failure::Unavailable),
@@ -786,7 +787,14 @@ impl Work<'_> {
                 let opened = Some(file.clone());
                 self.service
                     .execute_git(ticket, checkout, selection, opened, |answer| reply = answer)?;
-                match reply? {
+                let mut reply = reply?;
+                if let Reply::Publication { notices, .. } = &mut reply {
+                    let notices = std::mem::take(notices);
+                    let mut answer = json!(file.answer(reply, &self.reader())?);
+                    answer["notices"] = json!(notices);
+                    return Ok(answer);
+                }
+                match reply {
                     Reply::Draft(draft) if replying => Ok(receipt(draft)),
                     reply => Ok(json!(file.answer(reply, &self.reader())?)),
                 }

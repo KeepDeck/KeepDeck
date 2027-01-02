@@ -1,10 +1,10 @@
 //! The publication transaction creates the entire outbox. Only a separate
 //! transaction by its intended recipient can dispatch or acknowledge a row.
-use super::{rows::publication, unavailable, uuid, valid_uuid};
-use crate::domain::{Facts, Presence};
+use super::{count, rows::publication, unavailable, uuid, valid_uuid};
+use crate::domain::{publication as report, Facts, Presence};
 use keepdeck_discussions_api::{
-    Author, Delivery, DeliveryStatus, Failure, Notice, Reply, Request, ReviewLink, ReviewRound,
-    Target,
+    Author, Delivery, DeliveryCounts, DeliveryReceipt, DeliveryStatus, Failure, Notice,
+    PublicationNotices, Reply, Request, ReviewLink, ReviewRound, Target,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 use std::collections::HashSet;
@@ -31,6 +31,75 @@ pub(super) fn recipients(tx: &Transaction<'_>, publication: &str) -> Result<Vec<
     }
     found.sort_unstable();
     Ok(found)
+}
+
+fn status(value: &str) -> Result<DeliveryStatus> {
+    match value {
+        "pending" => Ok(DeliveryStatus::Pending),
+        "stopped" => Ok(DeliveryStatus::Stopped),
+        "refused" => Ok(DeliveryStatus::Refused),
+        "delivered" => Ok(DeliveryStatus::Delivered),
+        _ => Err(rusqlite::Error::InvalidQuery),
+    }
+}
+
+/// Read the outbox for an already authorized publication. A publication
+/// batch uses the same ID as its publication; a silent one has no rows.
+pub(super) fn publication_report(
+    tx: &Transaction<'_>,
+    publication: &str,
+    after: Option<&str>,
+) -> std::result::Result<PublicationNotices, Failure> {
+    let (counts, boundary) = match after {
+        Some(cursor) => {
+            let assignment = report::after(publication, cursor)
+                .filter(|value| valid_uuid(value))
+                .ok_or(Failure::Invalid)?;
+            (None, format!("agent:{assignment}"))
+        }
+        None => {
+            let counts = tx
+                .query_row(
+                    "SELECT count(CASE WHEN status='pending' THEN 1 END),
+                            count(CASE WHEN status='stopped' THEN 1 END),
+                            count(CASE WHEN status='refused' THEN 1 END),
+                            count(CASE WHEN status='delivered' THEN 1 END)
+                     FROM notices WHERE publication=?1",
+                    [publication],
+                    |row| {
+                        Ok(DeliveryCounts {
+                            pending: count(row, 0)?,
+                            stopped: count(row, 1)?,
+                            refused: count(row, 2)?,
+                            delivered: count(row, 3)?,
+                        })
+                    },
+                )
+                .map_err(unavailable)?;
+            (Some(counts), String::new())
+        }
+    };
+    let mut query = tx
+        .prepare(
+            "SELECT recipient,status FROM notices
+             WHERE publication=?1 AND recipient>?2 ORDER BY recipient LIMIT ?3",
+        )
+        .map_err(unavailable)?;
+    let items = query
+        .query_map(
+            params![publication, boundary, (report::PAGE_SIZE + 1) as i64],
+            |row| {
+                Ok(DeliveryReceipt {
+                    recipient: author(&row.get::<_, String>(0)?)
+                        .ok_or(rusqlite::Error::InvalidQuery)?,
+                    status: status(&row.get::<_, String>(1)?)?,
+                })
+            },
+        )
+        .map_err(unavailable)?
+        .collect::<Result<Vec<_>>>()
+        .map_err(unavailable)?;
+    Ok(report::page(publication, counts, items))
 }
 
 pub(super) fn enqueue(
@@ -328,13 +397,7 @@ pub(super) fn inspect(
     };
     let mut items = Vec::new();
     while let Some(row) = rows.next()? {
-        let status = match row.get::<_, String>(6)?.as_str() {
-            "pending" => DeliveryStatus::Pending,
-            "stopped" => DeliveryStatus::Stopped,
-            "refused" => DeliveryStatus::Refused,
-            "delivered" => DeliveryStatus::Delivered,
-            _ => return Err(rusqlite::Error::InvalidQuery),
-        };
+        let status = status(&row.get::<_, String>(6)?)?;
         items.push(Delivery {
             notice: Notice {
                 id: row.get(0)?,

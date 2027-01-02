@@ -694,7 +694,7 @@ fn a_git_change_before_commit_rejects_the_batch_and_after_commit_only_blocks_del
                 receipt = Some(reply.unwrap())
             })
             .unwrap();
-        let Some(Reply::Publication(receipt)) = receipt else {
+        let Some(Reply::Publication { receipt, .. }) = receipt else {
             panic!()
         };
         let (ticket, _held) = read();
