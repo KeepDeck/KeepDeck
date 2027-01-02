@@ -248,7 +248,12 @@ impl Graph {
         }
         if let Listing::Search(query) = &listing {
             if open {
-                self.query = Some(query.clone());
+                let mut query = query.clone();
+                // The receipt opens the walk. Its token identifies later pages.
+                if let GitSearch::BranchSolo { after, .. } = &mut query {
+                    *after = None;
+                }
+                self.query = Some(query);
             }
         }
         if open && stream == Stream::Changes {

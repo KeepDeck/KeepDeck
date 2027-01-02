@@ -283,6 +283,46 @@ fn solo_remembers_only_accepted_page_ends_and_retires_old_continuations() {
             ..
         },]
     ));
+    let mut confirmation = page(5, 2, "resumed");
+    if let Event::Page {
+        stream,
+        result: Ok(Observed::Page(page)),
+        ..
+    } = &mut confirmation
+    {
+        *stream = Stream::Search;
+        page.version = "w".into();
+    }
+    assert!(matches!(
+        step(&mut state, confirmation).as_slice(),
+        [Effect::Answer(5, Ok(Observed::Page(_)))]
+    ));
+    for (ask, name, oid) in [
+        (6, "refs/heads/other", "a".repeat(40)),
+        (7, "refs/heads/solo", "d".repeat(40)),
+    ] {
+        let mut mismatched = solo(ask, 2, "w", Some("resumed"), None);
+        if let Event::Graph { listing, .. } = &mut mismatched {
+            *listing = Listing::Search(wire::GitSearch::BranchSolo {
+                name: wire::GitName::Text(name.into()),
+                oid,
+                after: None,
+            });
+        }
+        assert_eq!(step(&mut state, mismatched), [stale(ask)]);
+    }
+    assert_eq!(
+        step(&mut state, solo(8, 2, "w", Some("old"), None)),
+        [stale(8)]
+    );
+    assert!(matches!(
+        step(&mut state, solo(9, 2, "w", Some("resumed"), None)).as_slice(),
+        [Effect::ReadPage { ask: 9, open: false, .. }]
+    ));
+    assert_eq!(
+        step(&mut state, solo(10, 2, "w", Some("resumed"), None)),
+        [stale(10)]
+    );
 }
 
 #[test]

@@ -650,7 +650,7 @@ mod tests {
                 matches!(&*resumed.shared.slot.lock().unwrap(), Slot::BetweenBatches(parent) if parent == &first)
             );
             assert_eq!(pin.solo.lock().unwrap().pages.len(), 1);
-            let continued = request(&resumed, &current, Some(&merge)).unwrap();
+            let continued = page(&resumed, &current).unwrap();
             assert_eq!(continued.rows, end.rows);
             assert!(continued.next.is_none());
         }
