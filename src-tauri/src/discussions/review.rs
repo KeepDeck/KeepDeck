@@ -11,7 +11,6 @@ use keepdeck_git_operations::{
     },
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::rc::Rc;
 
 #[derive(Serialize)]
@@ -48,44 +47,12 @@ pub(super) fn candidates<'a>(
             ))
         })
         .collect();
-    let holders = assignment_holders(state, candidates.iter().map(|&(_, _, uuid)| uuid));
+    let holders = state.assignment_panes(candidates.iter().map(|&(_, _, uuid)| uuid));
     candidates
         .into_iter()
         .filter_map(move |(pane, generation, uuid)| {
             (holders.get(uuid) == Some(&Some(pane))).then_some((pane, uuid, generation))
         })
-}
-
-/// Find the requested identities in one pass over the deck. A missing identity,
-/// or one that two panes record, even invalidly, has no holder.
-pub(super) fn assignment_holders<'a>(
-    state: &State,
-    identities: impl IntoIterator<Item = &'a str>,
-) -> HashMap<&'a str, Option<PaneId>> {
-    let mut requested: HashMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
-    if requested.is_empty() {
-        return requested;
-    }
-    let mut repeated = HashSet::new();
-    for (&pane, fact) in state.starts.facts.iter().flat_map(|facts| &facts.panes) {
-        let Some(uuid) = fact.assignment_uuid.as_deref() else {
-            continue;
-        };
-        let Some(holder) = requested.get_mut(uuid) else {
-            continue;
-        };
-        if holder.replace(pane).is_some() {
-            repeated.insert(uuid);
-        }
-    }
-    for (&uuid, holder) in &mut requested {
-        if repeated.contains(uuid)
-            || holder.is_some_and(|pane| state.assignment_identity(pane) != Some(uuid))
-        {
-            *holder = None;
-        }
-    }
-    requested
 }
 
 fn candidate_generation(scope: &ReviewAccess, state: &State, pane: PaneId) -> Option<u64> {
@@ -116,7 +83,7 @@ pub(super) fn membership(
 ) -> Option<Membership> {
     let requested = recipients.iter().filter_map(recipient_uuid);
     let mut members = HashMap::new();
-    for (id, pane) in assignment_holders(state, requested) {
+    for (id, pane) in state.assignment_panes(requested) {
         let member = pane.and_then(|pane| Some((pane, candidate_generation(scope, state, pane)?)));
         if let Some(member) = member {
             members.insert(id.to_owned(), member);

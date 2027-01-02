@@ -483,7 +483,7 @@ impl Authority for Access {
         let machine = &live.state.value;
         let workspace = WorkspaceId(target.resource.workspace.clone());
         let unscoped = live.recipients.is_none().then(|| {
-            review::assignment_holders(machine, recipients.iter().filter_map(review::recipient_uuid))
+            machine.assignment_panes(recipients.iter().filter_map(review::recipient_uuid))
         });
         let resolve = |recipient: &Author| {
             let Some(uuid) = review::recipient_uuid(recipient) else {

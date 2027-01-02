@@ -30,6 +30,32 @@ fn valid(uuid: &str) -> bool {
         })
 }
 
+/// Who records one identity. One that two panes record, even invalidly, is
+/// nobody's.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Claimants {
+    #[default]
+    Nobody,
+    One(PaneId),
+    Many,
+}
+
+impl Claimants {
+    pub(crate) fn add(&mut self, pane: PaneId) {
+        *self = match self {
+            Self::Nobody => Self::One(pane),
+            Self::One(_) | Self::Many => Self::Many,
+        };
+    }
+
+    fn sole(self) -> Option<PaneId> {
+        match self {
+            Self::One(pane) => Some(pane),
+            Self::Nobody | Self::Many => None,
+        }
+    }
+}
+
 impl Assignments {
     pub(super) fn restore(
         &mut self,
@@ -147,16 +173,21 @@ impl State {
     pub fn assignment_uuid(&self, pane: PaneId) -> Option<&str> {
         let uuid = self.assignment_identity(pane)?;
         let facts = self.starts.facts.as_ref()?;
-        (!facts
-            .panes
-            .iter()
-            .any(|(&id, other)| id != pane && other.assignment_uuid.as_deref() == Some(uuid)))
-        .then_some(uuid)
+        let mut claimants = Claimants::default();
+        for (&id, fact) in &facts.panes {
+            if fact.assignment_uuid.as_deref() == Some(uuid) {
+                claimants.add(id);
+            }
+        }
+        (claimants.sole() == Some(pane)).then_some(uuid)
     }
 
-    /// The identity this pane may hold, without looking for other claimants:
-    /// a batch caller must give one that any two panes record to nobody.
-    pub fn assignment_identity(&self, pane: PaneId) -> Option<&str> {
+    /// The pane that holds this identity, given everyone who records it.
+    pub(crate) fn assignment_holder(&self, uuid: &str, claimants: Claimants) -> Option<PaneId> {
+        claimants.sole().filter(|&pane| self.assignment_identity(pane) == Some(uuid))
+    }
+
+    fn assignment_identity(&self, pane: PaneId) -> Option<&str> {
         if self.page != self.facts_page || self.forgotten.pane(&self.world, &pane) {
             return None;
         }
