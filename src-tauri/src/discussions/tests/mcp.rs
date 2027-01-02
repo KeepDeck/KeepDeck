@@ -290,7 +290,8 @@ fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
         fs::remove_file(repo.join(format!("new-{n:03}-{}", "x".repeat(180)))).unwrap();
     }
     let mut version = Value::Null;
-    for _ in 0..64 {
+    for observation in 0..64 {
+        fs::write(repo.join("a"), format!("observation {observation}\n")).unwrap();
         let fresh = call(&bridge, "changes", json!({}));
         assert_eq!(fresh["total"], 6);
         assert_eq!(fresh["next"], Value::Null);

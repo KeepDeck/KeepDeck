@@ -2,6 +2,7 @@
 //! number, without those before it.
 use super::{each, parent_raw, range::Error, raw, record, room::Held, Change, ReadError, COPIES};
 use crate::{checkout::Checkout, head::is_commit_sha};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::fs::FileExt;
@@ -22,6 +23,53 @@ pub struct LocalChange {
     pub path: Vec<u8>,
     pub staged: char,
     pub unstaged: char,
+}
+
+/// A borrowed status projection, measured before reserving space for a copy.
+pub struct StatusListing<I> {
+    rows: I,
+    key: [u8; 32],
+    size: usize,
+}
+
+impl<'a, I: Iterator<Item = (&'a [u8], char, char)> + Clone> StatusListing<I> {
+    pub fn measure(version: &str, rows: I, stop: &dyn Fn() -> bool) -> Result<Self, Error> {
+        // The checkout version still guards the cursor. Include the exact
+        // ordered projection as well so a version is never the sole list key.
+        let mut hash = Sha256::new();
+        hash.update((version.len() as u64).to_le_bytes());
+        hash.update(version.as_bytes());
+        let mut size = PLACE;
+        for (path, staged, unstaged) in rows.clone() {
+            if stop() {
+                return Err(Error::Stale);
+            }
+            if !staged.is_ascii() || !unstaged.is_ascii() {
+                return Err(Error::Unavailable);
+            }
+            size += path.len() + 2 + PLACE;
+            hash.update((path.len() as u64).to_le_bytes());
+            hash.update([staged as u8, unstaged as u8]);
+            hash.update(path);
+        }
+        Ok(Self {
+            rows,
+            key: hash.finalize().into(),
+            size,
+        })
+    }
+
+    pub fn key(&self) -> [u8; 32] {
+        self.key
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
+    pub(super) fn pack(self, stop: &dyn Fn() -> bool) -> Result<Listing, Error> {
+        Listing::status(self.rows, stop)
+    }
 }
 
 /// What Git answered, before it is known where that is kept.
@@ -61,7 +109,7 @@ impl Listing {
 
     /// The ordered projection of a local status observation. Names and the
     /// two ASCII porcelain codes are all a list page needs.
-    pub fn status<'a>(
+    fn status<'a>(
         rows: impl IntoIterator<Item = (&'a [u8], char, char)>,
         stop: &dyn Fn() -> bool,
     ) -> Result<Self, Error> {

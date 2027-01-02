@@ -5,9 +5,8 @@ use super::*;
 use crate::mcp::git::Origin;
 use keepdeck_discussions_api::{Draft, Given, Mark, Revision, Slice};
 use keepdeck_git::compare::{
-    list::{List, Listing},
+    list::{List, StatusListing},
     range::Error as ListError,
-    shelf::Key,
 };
 use keepdeck_git_operations::{
     domain::{
@@ -78,11 +77,7 @@ fn recorded(pair: &Pair, file: Option<Arc<Listed>>) -> Selection {
 /// so the parts never mix two.
 #[derive(Clone)]
 pub(super) enum More {
-    Changes {
-        list: u128,
-        version: String,
-        from: usize,
-    },
+    Changes(LocalPage),
     Files {
         comparison: String,
         pair: Arc<Pair>,
@@ -113,22 +108,25 @@ pub(super) enum More {
     },
 }
 
-struct ListFailure {
-    code: Failure,
+#[derive(Clone)]
+pub(super) struct LocalPage {
+    key: [u8; 32],
+    version: String,
+    from: usize,
 }
 
-impl From<Failure> for ListFailure {
-    fn from(code: Failure) -> Self {
-        Self { code }
-    }
+fn change_row(index: usize, path: &GitName, staged: char, unstaged: char) -> Value {
+    let mut row = json!(Name::from(path));
+    row["index"] = json!(index);
+    row["staged"] = json!(staged);
+    row["unstaged"] = json!(unstaged);
+    row
 }
 
-impl From<ListError> for ListFailure {
-    fn from(error: ListError) -> Self {
-        Self::from(match error {
-            ListError::Stale => Failure::Conflict,
-            _ => Failure::Unavailable,
-        })
+fn local_failure(error: ListError) -> Failure {
+    match error {
+        ListError::Stale => Failure::Conflict,
+        _ => Failure::Unavailable,
     }
 }
 
@@ -454,60 +452,97 @@ impl Work<'_> {
         Ok(head)
     }
 
-    /// Take a full observation once, or recover an evicted list only if
-    /// the checkout still gives the cursor's version.
-    fn list(&self, key: u128, mut version: Option<String>) -> Result<(String, Arc<List>), Failure> {
+    /// Opening observes the checkout again. Reading on can use the list the
+    /// cursor names, or recover it only from the same observation.
+    fn changes(&self, next: Option<LocalPage>) -> Result<Value, Failure> {
         let stop =
             || self.cancel.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline;
-        let list = self
-            .lease
-            .shelf
-            .read(Key::Local(key), &stop, || {
-                let checkout = self.mount.checkout()?;
-                let state = changes(checkout).map_err(failure)?;
-                if version
-                    .as_ref()
-                    .is_some_and(|expected| expected != &state.version)
-                {
-                    return Err(Failure::Conflict.into());
-                }
-                version = Some(state.version);
-                let rows = state.changes.iter().map(|change| {
-                    let path = match &change.path {
-                        GitName::Text(text) => text.as_bytes(),
-                        GitName::Raw { bytes } => bytes.as_slice(),
-                    };
-                    (path, change.staged, change.unstaged)
-                });
-                Listing::status(rows, &stop).map_err(ListFailure::from)
-            })
-            .map_err(|error: ListFailure| error.code)?;
-        Ok((version.ok_or(Failure::Unavailable)?, list))
+        let shelf = &self.lease.shelf;
+        let kept = || {
+            let page = next.as_ref()?;
+            let list = shelf.local(page.key)?;
+            Some(self.local_page(page.clone(), &list))
+        };
+        if let Some(answer) = kept() {
+            return answer;
+        }
+        let observation = shelf.observe_local(&stop).map_err(local_failure)?;
+        // A concurrent request may have made this list while we waited.
+        if let Some(answer) = kept() {
+            return answer;
+        }
+        let state = changes(self.mount.checkout()?).map_err(failure)?;
+        if next
+            .as_ref()
+            .is_some_and(|page| page.version != state.version)
+        {
+            return Err(Failure::Conflict);
+        }
+        let rows = state.changes.iter().map(|change| {
+            let path = match &change.path {
+                GitName::Text(text) => text.as_bytes(),
+                GitName::Raw { bytes } => bytes.as_slice(),
+            };
+            (path, change.staged, change.unstaged)
+        });
+        let status = StatusListing::measure(&state.version, rows, &stop).map_err(local_failure)?;
+        let key = status.key();
+        if next.as_ref().is_some_and(|page| page.key != key) {
+            return Err(Failure::Conflict);
+        }
+        let page = LocalPage {
+            key,
+            version: state.version,
+            from: next.map_or(0, |page| page.from),
+        };
+        let list = observation.save(status, &stop).map_err(local_failure)?;
+        if let Some(list) = list {
+            return self.local_page(page, &list);
+        }
+        // The observation is already available. Only project the rows this
+        // answer can use, and leave the cursor independent of storage.
+        let rows = state
+            .changes
+            .iter()
+            .enumerate()
+            .skip(page.from)
+            .take(CHANGES);
+        self.changes_page(
+            page,
+            state.changes.len(),
+            rows.map(|(index, row)| Ok(change_row(index, &row.path, row.staged, row.unstaged))),
+        )
     }
 
-    fn changes(&self, key: u128, version: Option<String>, from: usize) -> Result<Value, Failure> {
-        let (version, list) = self.list(key, version)?;
-        let head = json!({"version":version,"total":list.len()});
+    fn local_page(&self, page: LocalPage, list: &List) -> Result<Value, Failure> {
+        let rows = (page.from..).zip(list.local_rows(page.from, CHANGES));
+        self.changes_page(
+            page,
+            list.len(),
+            rows.map(|(index, row)| {
+                let row = row.map_err(local_failure)?;
+                Ok(change_row(
+                    index,
+                    &GitName::from(row.path),
+                    row.staged,
+                    row.unstaged,
+                ))
+            }),
+        )
+    }
+
+    fn changes_page(
+        &self,
+        mut page: LocalPage,
+        total: usize,
+        rows: impl Iterator<Item = Result<Value, Failure>>,
+    ) -> Result<Value, Failure> {
+        let head = json!({"version":page.version,"total":total});
         self.answer(head, |head, room| {
-            let rows = (from..).zip(list.local_rows(from, CHANGES));
-            let rows = fill(
-                room,
-                rows.map(|(index, row)| {
-                    let change = row.map_err(|why| ListFailure::from(why).code)?;
-                    let mut row = json!(Name::from(&GitName::from(change.path)));
-                    row["index"] = json!(index);
-                    row["staged"] = json!(change.staged);
-                    row["unstaged"] = json!(change.unstaged);
-                    Ok(row)
-                }),
-            )?;
-            let end = from + rows.len();
+            let rows = fill(room, rows)?;
+            page.from += rows.len();
             head["changes"] = json!(rows);
-            Ok((end < list.len()).then_some(More::Changes {
-                list: key,
-                version,
-                from: end,
-            }))
+            Ok((page.from < total).then_some(More::Changes(page)))
         })
     }
 
@@ -662,7 +697,7 @@ impl Work<'_> {
             return Err(Failure::Denied);
         }
         match intent {
-            Intent::Changes => self.changes(uuid::Uuid::new_v4().as_u128(), None, 0),
+            Intent::Changes => self.changes(None),
             Intent::Diff(req) => {
                 let selection = Selection::Local(req);
                 let file = self.file(&selection)?;
@@ -696,11 +731,7 @@ impl Work<'_> {
             } => self.lines(file, side, first..end, None),
             Intent::More { cursor } => {
                 match self.lease.cursors.find(&cursor)?.ok_or(Failure::Denied)? {
-                    More::Changes {
-                        list: key,
-                        version,
-                        from,
-                    } => self.changes(key, Some(version), from),
+                    More::Changes(page) => self.changes(Some(page)),
                     More::Files {
                         comparison,
                         pair,
