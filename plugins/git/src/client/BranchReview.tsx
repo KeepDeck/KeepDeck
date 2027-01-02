@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExterna
 import type { GitHead, GitName, GitReference, GitSnapshot, PaneSnapshot, ReviewProvenance, TeamSnapshot } from "@keepdeck/plugin-api";
 import { BackIcon, Button } from "@keepdeck/ui-kit";
 import { BaseButton } from "./BranchRange";
-import { BranchReviewStream, type ReviewView } from "./BranchReviewStream";
+import { BranchReviewStream, type Arrival, type ReviewView } from "./BranchReviewStream";
 import type { CopyReviewText } from "./BranchReviewNotes";
 import type { BranchHistoryState } from "./branchHistory";
 import { createBranchReviewFiles, type BranchComparison } from "./branchReviewFiles";
@@ -16,7 +16,9 @@ import { NextReviewRound } from "./NextReviewRound";
 
 type Pair = { choice: BranchComparison; label: string; branch: string;
   /** As Git names it. Null with a detached HEAD. */
-  ref: GitName | null };
+  ref: GitName | null;
+  /** The comparison left for a round of this one, and the place in it. */
+  from?: { pair: Pair; arrive: Arrival } };
 type Reading = { inputs: BranchReviewInputs; attempts: ReviewAttempts; view: ReviewView };
 const recentComparisons = 32;
 
@@ -174,18 +176,27 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
       memory.pairs.set(identity, live);
       setPinned(live);
     }}>Review latest</Button>}
+    {pair?.from && <Button size="sm" title={pair.from.pair.label + " → " + pair.from.pair.choice.right.slice(0, 8)}
+      onClick={() => {
+        if (!pair.from) return;
+        const { pair: previous, arrive } = pair.from;
+        memory.reading(comparisonKey(identity, previous.choice)).view.arrive = arrive;
+        memory.pairs.set(identity, previous);
+        setPinned(previous);
+      }}>Back to previous comparison</Button>}
   </>;
   function openRound(round: ReviewProvenance) {
     const found = pairOf(round, snapshot.head, refNamed);
     const wanted = found && comparisonKey(identity, found.choice);
-    if (!wanted || wanted === key) return;
-    return (arrive: NonNullable<ReviewView["arrive"]>) => {
+    if (!pair || !wanted || wanted === key) return;
+    return (arrive: Arrival, left: Arrival) => {
       const next = memory.reading(wanted).view;
       next.arrive = arrive;
       next.current = arrive.item.review.current;
-      const pair = live && wanted === latest ? live : found;
-      memory.pairs.set(identity, pair);
-      setPinned(pair);
+      // One step back, or going to and fro would keep every one of them.
+      const opened: Pair = { ...live && wanted === latest ? live : found, from: { pair: { ...pair, from: undefined }, arrive: left } };
+      memory.pairs.set(identity, opened);
+      setPinned(opened);
     };
   }
   const version = snapshot.repository?.graphVersion;
