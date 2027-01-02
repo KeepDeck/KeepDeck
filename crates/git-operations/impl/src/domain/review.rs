@@ -241,6 +241,7 @@ impl Action {
         let reads = matches!(
             self,
             Self::Discussions { .. }
+                | Self::DiscussionsAt { .. }
                 | Self::OpenDiscussions { .. }
                 | Self::DiscussedReviews { .. }
                 | Self::Review {

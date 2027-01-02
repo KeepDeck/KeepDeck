@@ -7,7 +7,7 @@ use keepdeck_discussions_api::{
     anchor::{Anchor, Side},
     Closure, Decision, DiscussionSpan,
 };
-use rusqlite::{params, OptionalExtension, Result, Transaction};
+use rusqlite::{params, OptionalExtension, Result, Row, Transaction};
 
 use super::totals::Home;
 
@@ -108,6 +108,18 @@ fn answered(
             thread
         ],
     )?)
+}
+
+pub(super) fn standing(row: &Row<'_>) -> Result<Standing> {
+    Ok(Standing {
+        closure: match row.get::<_, Option<String>>("closure")?.as_deref() {
+            None => None,
+            Some("resolved") => Some(Closure::Resolved),
+            Some("accepted") => Some(Closure::Accepted),
+            Some(_) => return Err(damaged(0)),
+        },
+        ready: row.get("ready")?,
+    })
 }
 
 /// How many threads more are open now. None for a decision on a closed thread

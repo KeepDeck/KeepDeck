@@ -38,6 +38,14 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
             ..
         })
     ));
+    // Opening a few of them asks no pane who could be told.
+    let named = json!({"kind":"discussionsAt","threads":[{"reviewUid":"r","at":5}]});
+    let named: Action = serde_json::from_value(named).unwrap();
+    assert!(!named.needs_recipients(false));
+    assert!(matches!(
+        named.for_checkout(),
+        Ok(Request::DiscussionsAt { .. })
+    ));
     assert!(matches!(
         read(json!({"kind":"discussedReviews","of":{"kind":"unrecorded"}})),
         Ok(Request::DiscussedReviews {

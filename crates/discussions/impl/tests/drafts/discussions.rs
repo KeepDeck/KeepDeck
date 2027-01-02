@@ -339,6 +339,34 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         run(Subject::User, &stored(), all(&one(&elsewhere), None)),
         Err(Failure::Missing)
     );
+    // A place in the other review of the pair is none in this one, even at the
+    // same revision.
+    let own = page(run(Subject::User, &stored(), all(&one(&root), None)));
+    let foreign = DiscussionPlace {
+        revision: own.totals.revision,
+        review: 3,
+        message: 0,
+    };
+    for open_only in [false, true] {
+        for page in [
+            DiscussionPage::After(foreign),
+            DiscussionPage::Before(DiscussionPlace {
+                message: 99,
+                ..foreign
+            }),
+        ] {
+            let of = one(&root);
+            let request = Request::Discussions {
+                of,
+                open_only,
+                page,
+            };
+            assert_eq!(
+                run(Subject::User, &stored(), request),
+                Err(Failure::Conflict)
+            );
+        }
+    }
 
     for request in [
         all(&pair, None),

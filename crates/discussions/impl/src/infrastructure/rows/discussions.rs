@@ -4,17 +4,18 @@ use super::{
     damaged,
     history::{presentation, PAGE},
     publication::published,
-    talk::thread_facts,
+    threads::standing,
     totals, Facts,
 };
 use crate::domain::thread::{describe, Role, Standing};
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
-    Assignment, Closure, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
-    DiscussionAt, DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions,
-    DiscussionsAt, ListedDiscussion, ReviewRound, ReviewSummary,
+    Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion, DiscussionAt,
+    DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, DiscussionsAt,
+    ListedDiscussion, ReviewRound, ReviewSummary,
 };
 use rusqlite::{params, Result, Row, Transaction};
+use std::collections::BTreeSet;
 
 /// The part of the lists a scope names.
 struct Found {
@@ -171,15 +172,7 @@ struct Pending {
 }
 
 fn listed(row: &Row<'_>) -> Result<Pending> {
-    let standing = Standing {
-        closure: match row.get::<_, Option<String>>("closure")?.as_deref() {
-            None => None,
-            Some("resolved") => Some(Closure::Resolved),
-            Some("accepted") => Some(Closure::Accepted),
-            Some(_) => return Err(damaged(0)),
-        },
-        ready: row.get("ready")?,
-    };
+    let standing = standing(row)?;
     Ok(Pending {
         rank: row.get("rank")?,
         standing,
@@ -228,6 +221,11 @@ pub(super) fn page(
     let (rank, at) = from.map_or((found.only.unwrap_or(i64::MIN), 0), |place| {
         (-i64::from(place.review), place.message)
     });
+    // A place in another review of the pair says nothing about this one, though
+    // both may have the same revision.
+    if found.only.is_some_and(|only| only != rank) {
+        return Ok(Facts::DiscussionsMoved);
+    }
     // Within one review its rank has to be an equality, or a page would pass
     // over all the threads before it.
     let range = match (found.only, back) {
@@ -307,7 +305,8 @@ pub(super) fn page(
     }))
 }
 
-/// Each is sought by itself: they stand anywhere in the list.
+/// Each is sought by itself: they stand anywhere in the list. Everything about
+/// all of them comes with two statements, however many reviews they are of.
 pub(super) fn at(
     tx: &Transaction<'_>,
     workspace: &str,
@@ -321,12 +320,14 @@ pub(super) fn at(
     let mut query = tx.prepare(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                n.number
+                t.closure,t.ready,t.version AS decided,t.replies
            FROM json_each(?3) named
           CROSS JOIN public_reviews n ON n.review=json_extract(named.value,'$[0]')
           CROSS JOIN reviews r ON r.uid=n.review
           CROSS JOIN messages m INDEXED BY review_roots ON m.review=n.review AND m.is_reply=0
                  AND m.visible_at=json_extract(named.value,'$[1]')
+          CROSS JOIN discussion_threads t ON t.workspace=n.workspace AND t.pair=n.pair
+                 AND t.closed IN (0,1) AND t.rank=-n.number AND t.at=m.visible_at
           CROSS JOIN published_versions v ON v.message=m.id
           CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
           WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
@@ -337,51 +338,46 @@ pub(super) fn at(
     while let Some(row) = rows.next()? {
         let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
             .map_err(|_| damaged(12))?;
-        roots.push((row.get::<_, i64>("visible_at")?, original, published(row)?));
+        roots.push((
+            published(row)?,
+            standing(row)?,
+            row.get::<_, u32>("decided")?,
+            row.get::<_, i64>("visible_at")?,
+            row.get::<_, u32>("replies")?,
+            original,
+        ));
     }
-    let mut card = tx.prepare(&format!(
-        "SELECT {REVIEW} FROM discussion_reviews
-          WHERE workspace=?1 AND pair=?2 AND done IN (0,1) AND rank=?3"
-    ))?;
-    let mut reviews: Vec<DiscussedReview> = Vec::new();
-    for (_, _, root) in &roots {
-        let uid = &root.revision.message.review_uid;
-        if reviews.last().map(|known| &known.review.current.review_uid) == Some(uid) {
-            continue;
-        }
-        let (home, _) =
-            totals::of_review(tx, workspace, source, uid)?.ok_or(rusqlite::Error::InvalidQuery)?;
-        reviews.push(card.query_row(params![workspace, home.pair, home.rank], discussed)?);
-    }
-    let asked: Vec<_> = roots
+    let of: BTreeSet<_> = roots
         .iter()
-        .map(|(_, _, root)| {
-            let revision = &root.revision;
-            (
-                revision.message.review_uid.as_str(),
-                revision.thread_id.as_str(),
-            )
-        })
+        .map(|(root, ..)| &root.revision.message.review_uid)
         .collect();
-    let mut facts = thread_facts(tx, i64::MAX, &asked)?;
-    let mut of = reviews.iter();
-    let mut review = of.next();
+    let of = serde_json::to_string(&of).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let mut query = tx.prepare(
+        "SELECT k.* FROM json_each(?3) named
+          CROSS JOIN public_reviews n ON n.review=named.value
+          CROSS JOIN reviews r ON r.uid=n.review
+          CROSS JOIN discussion_reviews k ON k.workspace=n.workspace AND k.pair=n.pair
+                 AND k.done IN (0,1) AND k.rank=-n.number
+          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          ORDER BY k.rank",
+    )?;
+    let reviews = query
+        .query_map(params![workspace, source, of], discussed)?
+        .collect::<Result<Vec<_>>>()?;
+    let mut of = reviews.iter().map(|review| &review.review.current);
+    let mut current = of.next();
     let threads = roots
         .into_iter()
-        .map(|(at, presentation, root)| {
-            let key = (
-                root.revision.message.review_uid.clone(),
-                root.revision.thread_id.clone(),
-            );
-            let facts = facts.remove(&key).ok_or(rusqlite::Error::InvalidQuery)?;
-            while review.is_some_and(|review| review.review.current.review_uid != key.0) {
-                review = of.next();
+        .map(|(root, standing, version, at, replies, presentation)| {
+            let uid = &root.revision.message.review_uid;
+            while current.is_some_and(|current| current.review_uid != *uid) {
+                current = of.next();
             }
-            let current = &review.ok_or(rusqlite::Error::InvalidQuery)?.review.current;
+            let round = current.ok_or(rusqlite::Error::InvalidQuery)?.number;
             Ok(Discussion {
-                thread: describe(root, current, facts.last, Role::Reader, false),
+                thread: describe(root, round, standing, version, Role::Reader, false),
                 at,
-                replies: facts.replies,
+                replies,
                 presentation,
             })
         })

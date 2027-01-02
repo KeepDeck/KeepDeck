@@ -47,10 +47,6 @@ impl Standing {
     }
 }
 
-pub(crate) fn closure(last: &Decision) -> Option<Closure> {
-    Standing::of(last).closure
-}
-
 pub(crate) fn status(previous: Option<&Decision>, current: &ReviewRound) -> ThreadStatus {
     previous
         .map(Standing::of)
@@ -122,18 +118,19 @@ impl Role {
 
 pub(crate) fn describe(
     root: PublishedMessage,
-    current: &ReviewRound,
-    last: Option<Decision>,
+    round: u32,
+    standing: Standing,
+    version: u32,
     role: Role,
     presenter: bool,
 ) -> Thread {
-    let status = status(last.as_ref(), current);
+    let status = standing.status(round);
     let allows = |action| role.allows(&action) && starts_from(&action) == status;
     Thread {
         root,
         status,
-        closure: last.as_ref().and_then(closure),
-        version: last.map_or(0, |d| d.version),
+        closure: standing.closure,
+        version,
         can_mark_ready: presenter && allows(ThreadAction::Ready),
         can_decide: allows(ThreadAction::Accept),
         can_resolve: allows(ThreadAction::Resolve),

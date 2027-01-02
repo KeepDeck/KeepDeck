@@ -2,7 +2,7 @@ use super::super::notices::author;
 use super::publication::{published, Scope};
 use super::thread::{decision, last_decision};
 use super::{damaged, Facts};
-use crate::domain::thread::{describe, Role};
+use crate::domain::thread::{describe, Role, Standing};
 use keepdeck_discussions_api::{
     Presentation, ReplySpan, Review, ReviewItems, ReviewPage, ReviewRound,
 };
@@ -370,10 +370,12 @@ pub(super) fn read(
                     } else {
                         Role::Reader
                     };
+                    let last = last_decision(row)?;
                     roots.push(describe(
                         message,
-                        &current,
-                        last_decision(row)?,
+                        current.number,
+                        last.as_ref().map(Standing::of).unwrap_or_default(),
+                        last.map_or(0, |last| last.version),
                         role,
                         can_present && exact,
                     ));
