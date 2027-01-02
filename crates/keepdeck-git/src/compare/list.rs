@@ -1,7 +1,8 @@
-//! The changed files of two commits as Git wrote them, with the place of
-//! each. Any of them is read by its number, without those before it.
+//! Changed files with the place of each record. Any of them is read by its
+//! number, without those before it.
 use super::{each, parent_raw, range::Error, raw, record, room::Held, Change, ReadError, COPIES};
 use crate::{checkout::Checkout, head::is_commit_sha};
+use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::fs::FileExt;
@@ -12,13 +13,71 @@ const PLACE: usize = size_of::<u32>();
 /// Bytes of the changes that are read from a file at once.
 const BATCH: usize = 16 * 1024;
 
+#[derive(Clone, Copy, Debug)]
+enum Format {
+    Pair { width: usize },
+    Status,
+}
+
+pub struct LocalChange {
+    pub path: Vec<u8>,
+    pub staged: char,
+    pub unstaged: char,
+}
+
+/// A borrowed status projection, measured before reserving space for a copy.
+pub struct StatusListing<I> {
+    rows: I,
+    key: [u8; 32],
+    size: usize,
+}
+
+impl<'a, I: Iterator<Item = (&'a [u8], char, char)> + Clone> StatusListing<I> {
+    pub fn measure(version: &str, rows: I, stop: &dyn Fn() -> bool) -> Result<Self, Error> {
+        // The checkout version still guards the cursor. Include the exact
+        // ordered projection as well so a version is never the sole list key.
+        let mut hash = Sha256::new();
+        hash.update((version.len() as u64).to_le_bytes());
+        hash.update(version.as_bytes());
+        let mut size = PLACE;
+        for (path, staged, unstaged) in rows.clone() {
+            if stop() {
+                return Err(Error::Stale);
+            }
+            if !staged.is_ascii() || !unstaged.is_ascii() {
+                return Err(Error::Unavailable);
+            }
+            size += path.len() + 2 + PLACE;
+            hash.update((path.len() as u64).to_le_bytes());
+            hash.update([staged as u8, unstaged as u8]);
+            hash.update(path);
+        }
+        Ok(Self {
+            rows,
+            key: hash.finalize().into(),
+            size,
+        })
+    }
+
+    pub fn key(&self) -> [u8; 32] {
+        self.key
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.size
+    }
+
+    pub(super) fn pack(self, stop: &dyn Fn() -> bool) -> Result<Listing, Error> {
+        Listing::status(self.rows, stop)
+    }
+}
+
 /// What Git answered, before it is known where that is kept.
 pub struct Listing {
     bytes: Vec<u8>,
     /// Where each change starts, and where the last one ends.
     places: Vec<u32>,
-    /// Characters of an object ID in this repository.
-    width: usize,
+    format: Format,
 }
 
 impl Listing {
@@ -48,6 +107,34 @@ impl Listing {
         Ok(Self::new(bytes, commit.len(), cancel)?)
     }
 
+    /// The ordered projection of a local status observation. Names and the
+    /// two ASCII porcelain codes are all a list page needs.
+    fn status<'a>(
+        rows: impl IntoIterator<Item = (&'a [u8], char, char)>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Self, Error> {
+        let rows = rows.into_iter();
+        let mut places = Vec::with_capacity(rows.size_hint().0 + 1);
+        let mut bytes = Vec::new();
+        for (path, staged, unstaged) in rows {
+            if stop() {
+                return Err(Error::Stale);
+            }
+            if !staged.is_ascii() || !unstaged.is_ascii() {
+                return Err(Error::Unavailable);
+            }
+            places.push(u32::try_from(bytes.len()).map_err(|_| Error::TooLarge)?);
+            bytes.extend_from_slice(&[staged as u8, unstaged as u8]);
+            bytes.extend_from_slice(path);
+        }
+        places.push(u32::try_from(bytes.len()).map_err(|_| Error::TooLarge)?);
+        Ok(Self {
+            bytes,
+            places,
+            format: Format::Status,
+        })
+    }
+
     /// Every change is checked here, so none is found malformed later.
     pub(super) fn new(
         bytes: Vec<u8>,
@@ -61,7 +148,7 @@ impl Listing {
         Ok(Self {
             bytes,
             places,
-            width,
+            format: Format::Pair { width },
         })
     }
 
@@ -77,7 +164,7 @@ impl Listing {
             bytes: self.bytes.into(),
             places: self.places.into(),
         };
-        List::new(body, len, end, self.width, vec![held])
+        List::new(body, len, end, self.format, vec![held])
     }
 
     /// The file has no name, so it is gone with its last reader, or with the
@@ -88,7 +175,7 @@ impl Listing {
         let places: Vec<u8> = self.places.iter().flat_map(|at| at.to_le_bytes()).collect();
         file.write_all(&places)?;
         let (len, end) = (self.places.len() - 1, self.bytes.len());
-        Ok(List::new(Body::File(file), len, end, self.width, held))
+        Ok(List::new(Body::File(file), len, end, self.format, held))
     }
 }
 
@@ -107,18 +194,18 @@ pub struct List {
     pub(super) body: Body,
     len: usize,
     end: usize,
-    width: usize,
+    format: Format,
     broken: AtomicBool,
     _held: Vec<Held>,
 }
 
 impl List {
-    fn new(body: Body, len: usize, end: usize, width: usize, held: Vec<Held>) -> Self {
+    fn new(body: Body, len: usize, end: usize, format: Format, held: Vec<Held>) -> Self {
         Self {
             body,
             len,
             end,
-            width,
+            format,
             broken: AtomicBool::new(false),
             _held: held,
         }
@@ -139,9 +226,26 @@ impl List {
 
     /// At most `count` changes from this number on. They are read as they are
     /// asked for, so one that stops early leaves the rest where it is.
-    pub fn rows(&self, from: usize, count: usize) -> Rows<'_> {
+    pub fn rows(
+        &self,
+        from: usize,
+        count: usize,
+    ) -> impl Iterator<Item = Result<Change, Error>> + '_ {
+        self.rows_with(from, count, whole)
+    }
+
+    pub fn local_rows(
+        &self,
+        from: usize,
+        count: usize,
+    ) -> impl Iterator<Item = Result<LocalChange, Error>> + '_ {
+        self.rows_with(from, count, status)
+    }
+
+    fn rows_with<T>(&self, from: usize, count: usize, decode: Decode<T>) -> Rows<'_, T> {
         Rows {
             list: self,
+            decode,
             next: from,
             end: self.len.min(from.saturating_add(count)),
             first: from,
@@ -181,8 +285,11 @@ impl List {
 
 /// Changes in their order. From a file it takes the places of all of them in
 /// one read, and the changes themselves in batches.
-pub struct Rows<'a> {
+type Decode<T> = fn(&[u8], Format) -> io::Result<T>;
+
+struct Rows<'a, T> {
     list: &'a List,
+    decode: Decode<T>,
     next: usize,
     end: usize,
     /// The number of the change that `places` starts with.
@@ -193,13 +300,13 @@ pub struct Rows<'a> {
     bytes: Vec<u8>,
 }
 
-impl Rows<'_> {
-    fn read(&mut self) -> io::Result<Change> {
-        let width = self.list.width;
+impl<T> Rows<'_, T> {
+    fn read(&mut self) -> io::Result<T> {
+        let (decode, format) = (self.decode, self.list.format);
         let file = match &self.list.body {
             Body::Memory { bytes, places } => {
                 let [start, end] = [0, 1].map(|n| places[self.next + n] as usize);
-                return whole(&bytes[start..end], width);
+                return decode(&bytes[start..end], format);
             }
             Body::File(file) => file,
         };
@@ -216,12 +323,12 @@ impl Rows<'_> {
             read(file, &mut self.bytes, start)?;
             self.at = start;
         }
-        whole(&self.bytes[start - self.at..end - self.at], width)
+        decode(&self.bytes[start - self.at..end - self.at], format)
     }
 }
 
-impl Iterator for Rows<'_> {
-    type Item = Result<Change, Error>;
+impl<T> Iterator for Rows<'_, T> {
+    type Item = Result<T, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         if self.next >= self.end {
@@ -242,9 +349,23 @@ fn read(file: &File, into: &mut [u8], at: usize) -> io::Result<()> {
 }
 
 /// One change that takes up all of `bytes`.
-fn whole(bytes: &[u8], width: usize) -> io::Result<Change> {
+fn whole(bytes: &[u8], format: Format) -> io::Result<Change> {
+    let Format::Pair { width } = format else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
     match record(bytes, width) {
         Ok((change, len)) if len == bytes.len() => Ok(change),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
+}
+
+fn status(bytes: &[u8], format: Format) -> io::Result<LocalChange> {
+    let (Format::Status, [staged, unstaged, path @ ..]) = (format, bytes) else {
+        return Err(io::ErrorKind::InvalidData.into());
+    };
+    Ok(LocalChange {
+        path: path.to_vec(),
+        staged: char::from(*staged),
+        unstaged: char::from(*unstaged),
+    })
 }
