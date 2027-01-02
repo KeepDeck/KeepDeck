@@ -657,6 +657,7 @@ fn create(
 /// Delete only the direct, unoccupied tip observed before checkout removal.
 /// A conditional ref transaction cannot also remove a config section. Keep
 /// configured branches intact rather than leaving settings for a future ref.
+/// `false` means the observed branch is no longer there to delete.
 pub fn delete_observed(checkout: &Checkout, name: &str, observation: &str) -> Result<bool, Error> {
     let root = checkout.selected();
     check_name(root, name)?;
@@ -686,7 +687,8 @@ pub fn delete_observed(checkout: &Checkout, name: &str, observation: &str) -> Re
     let edits = format!("delete {full} {expected}\n");
     let deadline = std::time::Instant::now() + cmd::GIT_TIMEOUT;
     match verify().and_then(|_| transaction::write_checked(checkout, edits, deadline, verify)) {
-        Err(Changed | Occupied(_) | Active | Unsupported | Busy) => Ok(false),
+        // Every other refusal keeps its reason for the caller to report.
+        Err(Changed) => Ok(false),
         Ok(false) => Err(Unavailable),
         result => result,
     }

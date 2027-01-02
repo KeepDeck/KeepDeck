@@ -402,10 +402,10 @@ fn cleanup_compares_the_observed_branch_tip_and_keeps_reused_or_attached_names()
     assert!(!delete_observed(&checkout, "topic", &first).unwrap());
     assert_eq!(git(root, &["rev-parse", TOPIC], b""), tip);
     let main = observation(&checkout, "main", &tip).unwrap();
-    assert!(!delete_observed(&checkout, "main", &main).unwrap());
+    assert_eq!(delete_observed(&checkout, "main", &main), Err(Error::Active));
     let direct = observation(&checkout, "topic", &tip).unwrap();
     git(root, &["symbolic-ref", TOPIC, MAIN], b"");
-    assert!(!delete_observed(&checkout, "topic", &direct).unwrap());
+    assert_eq!(delete_observed(&checkout, "topic", &direct), Err(Error::Unsupported));
     assert_eq!(git(root, &["symbolic-ref", TOPIC], b""), MAIN);
     git(root, &["symbolic-ref", "--delete", TOPIC], b"");
     git(root, &["branch", "topic"], b"");
@@ -430,6 +430,21 @@ fn cleanup_compares_the_observed_branch_tip_and_keeps_reused_or_attached_names()
     let checkout = Checkout::open(root).unwrap();
     assert!(!delete_observed(&checkout, "topic", &other_repo).unwrap());
     let current = observation(&checkout, "topic", &tip).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let linked = holder.path().join("linked");
+    let linked = linked.to_str().unwrap();
+    git(root, &["worktree", "add", "-q", linked, "topic"], b"");
+    assert!(matches!(
+        delete_observed(&checkout, "topic", &current),
+        Err(Error::Occupied(_))
+    ));
+    git(root, &["worktree", "remove", linked], b"");
+    // A rebase that does not say which branch it holds.
+    let rebase = root.join(".git/rebase-merge");
+    fs::create_dir(&rebase).unwrap();
+    assert_eq!(delete_observed(&checkout, "topic", &current), Err(Error::Busy));
+    fs::remove_dir(&rebase).unwrap();
+    assert_eq!(git(root, &["rev-parse", TOPIC], b""), tip);
     git(root, &["config", "branch.topic.description", "retain"], b"");
     assert!(!delete_observed(&checkout, "topic", &current).unwrap());
     git(root, &["config", "--remove-section", "branch.topic"], b"");
