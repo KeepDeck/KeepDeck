@@ -57,7 +57,9 @@ export function WorkspaceForm({
         />
       </fieldset>
 
-      {view.status && <p className="workspace-form__status" role="status">{view.status}</p>}
+      {/* The button's spinner says it to the eye. Mounted from the start, so
+          a reader hears the words that arrive in it. */}
+      <span className="kd-sr" role="status">{view.status}</span>
       {view.error && <p className="form__error" role="alert">{view.error}</p>}
       <div className="form__actions">
         {leave && (
@@ -70,8 +72,13 @@ export function WorkspaceForm({
             Retry save
           </button>
         ) : (
-          <button type="submit" className="form__create" disabled={!view.canCreate}>
+          <button
+            type="submit"
+            className={`form__create${view.status ? " workspace-form__busy" : ""}`}
+            disabled={!view.canCreate}
+          >
             Create project
+            {view.status && <span className="workspace-form__spinner" aria-hidden />}
           </button>
         )}
       </div>

@@ -14,8 +14,29 @@
   border: 0;
 }
 
-.workspace-form__status {
-  margin: 0 0 16px;
-  font-size: var(--kd-font-small);
-  color: var(--kd-text-3);
+/* Progress lies over the button's own words, which keep its size and its
+ * name, so nothing in the form moves. Named with the button's class, so the
+ * button's own colour cannot win. */
+.form__create.workspace-form__busy {
+  position: relative;
+  color: transparent;
+}
+
+.workspace-form__spinner {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 13px;
+  height: 13px;
+  margin: auto;
+  border: 2px solid var(--kd-seam-strong);
+  border-top-color: var(--kd-text);
+  border-radius: 50%;
+  animation: browser-spin 0.7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-form__spinner {
+    animation: none;
+  }
 }
