@@ -96,7 +96,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...open } };
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", ...open, items: [], next: null } };
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", ...open, next: null,
-        reviews: [{ ...summary, author: { kind: "user" }, assignment, open: 1, provenance: null }], items: [{ snapshot: "tip", replies: 2, thread }] } };
+        reviews: [{ ...summary, author: { kind: "user" }, assignment, open: 1, provenance: null }], items: [{ snapshot: "tip", at: 1, replies: 2, thread }] } };
       if (action.kind === "review") {
         const first = action.page.kind === "earlierReplies" ? 1 : 2;
         return { ...ok, result: { kind: "review", review: summary, assignment, next: null,
@@ -925,7 +925,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   // Two reviews may give their threads the same id.
   const post = (reviewUid: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid, messageId }, threadId: "thread", anchor: null, version: 1, round: 1, body: `${reviewUid} ${messageId}` } });
-  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, review: { number, snapshot: "tip", current: { reviewUid, number: 1 } },
+  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, snapshot: "tip", review: { number, snapshot: "tip", current: { reviewUid, number: 1 } },
     thread: { root: post(reviewUid, "root"), status: "open", version: 1,
       canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } });
   const threads = new Map([1, 2].map(number => [threadKey(`review-${number}`, "thread"), discussed(`review-${number}`, number)]));
@@ -1070,9 +1070,9 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", open: 2, revision, next: null,
         items: action.of.kind === "branch" ? reviews : [] } };
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", open: 2, revision, next: null, reviews,
-        items: [...reviews.map(({ number, snapshot }) => ({ snapshot, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open" as const, version: 1,
+        items: [...reviews.map(({ number, snapshot }) => ({ snapshot, at: 1, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open" as const, version: 1,
           canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
-          { snapshot: "before", replies: 0, thread: decided(false) }] } };
+          { snapshot: "before", at: 2, replies: 0, thread: decided(false) }] } };
       if (action.kind === "review" && action.page.kind !== "rounds") {
         const review = present(reviews.find(item => item.current.reviewUid === action.reviewUid), "review");
         const rows = Array.from({ length: published.get(review.number) ?? 0 }, (_, index) => post(review.number, index ? "answer" : "reply"));

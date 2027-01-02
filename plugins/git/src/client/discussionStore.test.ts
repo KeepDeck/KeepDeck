@@ -28,7 +28,7 @@ function host(threads: number, replies: number) {
       const numbers = Array.from({ length: Math.min(16, state.threads - from) }, (_, index) => from + index + 1);
       return { ...ok, result: { kind: "discussions", ...totals,
         reviews: [{ ...review, author: { kind: "user" }, assignment: null, open: state.threads, provenance: null }],
-        items: numbers.map(number => ({ snapshot: "tip", replies: state.replies, thread: { root: post(`thread-${number}`, `root-${number}`), status: "open",
+        items: numbers.map(number => ({ snapshot: "tip", at: number, replies: state.replies, thread: { root: post(`thread-${number}`, `root-${number}`), status: "open",
           version: 1, canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
         next: from + 16 < state.threads ? { revision: state.revision, review: 1, message: from + 16 } : null } };
     }
@@ -63,6 +63,21 @@ it("starts over when something changed between pages, and forgets everything wit
   state.asked = [];
   await store.refresh();
   expect(state.asked.map(action => action.kind)).toEqual(["openDiscussions", "openDiscussions"]);
+
+  // Another comparison of the branch holds a thread far down its list, which
+  // has been answered since.
+  const other = createBranchDiscussions(access, branch);
+  const stopOther = other.start();
+  const item = present(store.getSnapshot().thread(key(30)), "thread");
+  state.replies = 2;
+  state.asked = [];
+  other.bring?.(key(30), item);
+  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 1 });
+  await Promise.all([other.refresh(), settle()]);
+  expect(other.getSnapshot().items).toHaveLength(16);
+  expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 2 });
+  expect(state.asked.filter(action => action.kind === "discussions")).toHaveLength(2);
+  stopOther();
 
   store.openReplies(key(1));
   state.denied = true;

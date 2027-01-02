@@ -16,6 +16,9 @@ export type ThreadPlace = {
 };
 export type DiscussedThread = {
   thread: ReviewThread;
+  /** The comparison it was started on. On another one its lines are only a
+   * quotation. */
+  snapshot: string;
   /** All published replies, read or not. */
   replies: number;
   /** Read with the page of threads, once for all those of one review. The
