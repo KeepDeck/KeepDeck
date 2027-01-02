@@ -188,7 +188,7 @@ describe("team.create", () => {
       PERSON,
     );
     expect(result.ok).toBe(false);
-    expect(message(result)).toContain("workspace “site”");
+    expect(message(result)).toContain("project “site”");
     expect(message(result)).not.toContain("team.add");
     // It still says the way to mean it.
     expect(message(result)).toContain("shared: true");

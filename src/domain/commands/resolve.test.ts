@@ -33,12 +33,12 @@ describe("resolveWorkspaceRef", () => {
 
   it("refuses an ambiguous name instead of guessing", () => {
     const r = resolveWorkspaceRef(workspaces, "WEB");
-    expect(r).toEqual({ ok: false, message: 'workspace name "WEB" is ambiguous' });
+    expect(r).toEqual({ ok: false, message: 'project name "WEB" is ambiguous' });
   });
 
   it("refuses an unknown reference", () => {
     const r = resolveWorkspaceRef(workspaces, "nope");
-    expect(r).toEqual({ ok: false, message: 'no workspace "nope"' });
+    expect(r).toEqual({ ok: false, message: 'no project "nope"' });
   });
 });
 
@@ -70,7 +70,7 @@ describe("resolvePaneRef", () => {
     const r = resolvePaneRef(workspace, AGENTS, "ghost");
     expect(r).toEqual({
       ok: false,
-      message: 'no agent "ghost" in workspace "KeepDeck"',
+      message: 'no agent "ghost" in project "KeepDeck"',
     });
   });
 

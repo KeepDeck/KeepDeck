@@ -236,7 +236,7 @@ describe("registerArtifactCommands", () => {
   });
 
   it.each([
-    ["artifact-missing", /^Artifact not found in this workspace\./],
+    ["artifact-missing", /^Artifact not found in this project\./],
     ["version-missing", /^This artifact has no such version\./],
     ["version-file-missing", /its stored file is missing\.$/],
     ["constructor", /^Could not read this version/],

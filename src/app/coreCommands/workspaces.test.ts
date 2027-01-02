@@ -371,7 +371,7 @@ describe("workspace commands", () => {
       ok: false,
       error: {
         code: "failed",
-        message: 'no agent selected in workspace "web"',
+        message: 'no agent selected in project "web"',
       },
     });
   });
@@ -387,7 +387,7 @@ describe("workspace commands", () => {
 
     const bad = await registry.execute("workspace.switch", { workspace: "nope" }, PERSON);
     expect(bad.ok).toBe(false);
-    if (!bad.ok) expect(bad.error.message).toBe('no workspace "nope"');
+    if (!bad.ok) expect(bad.error.message).toBe('no project "nope"');
   });
 
   it("refuses a blank workspace instead of reporting a switch that never happened", async () => {
