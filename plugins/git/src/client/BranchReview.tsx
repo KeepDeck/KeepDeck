@@ -26,7 +26,6 @@ const recentComparisons = 32;
 
 export class BranchReviewMemory {
   readonly inputs = new BranchReviewInputs();
-  readonly pairs = new Map<string, Pair>();
   private readonly comparisons = new Map<string, Reading>();
   private readonly pendingDrafts: ReviewAttempts["drafts"] = new Map();
   readonly notifications = new ReviewNotificationMemory();
@@ -58,7 +57,8 @@ export class BranchReviewMemory {
 function pairFor(branch: BranchHistoryState, snapshot: GitSnapshot): Pair | undefined {
   const { target, summary, label } = branch;
   const merge = summary?.mergeBase;
-  if (!target || merge?.kind !== "unique" || snapshot.head.kind === "unborn" || target.head !== snapshot.head.oid) return;
+  if (!target || !summary || summary.scope !== snapshot.scope || summary.version !== snapshot.repository?.graphVersion ||
+      merge?.kind !== "unique" || snapshot.head.kind === "unborn" || target.head !== snapshot.head.oid) return;
   return {
     choice: { kind: "branch", left: merge.oid, right: target.head, base: target.base },
     label: label ?? "Comparison base",
@@ -79,6 +79,10 @@ function nameOf(bytes: number[]): GitName {
 
 /** No name of Git's holds a NUL, so text and bytes never meet. */
 const nameKey = (name: GitName) => typeof name === "string" ? name : "\0" + name.bytes.join();
+
+function branchKey(ref: GitName | null) {
+  return ref === null ? null : nameKey(ref);
+}
 
 /** Refs by name. The list is gone through once, when first asked. */
 function refLookup(refs: readonly GitReference[] = []) {
@@ -106,12 +110,12 @@ function pairOf({ kind, before, after, base, branch }: ReviewProvenance): Pair |
  * open its comparison as the branch's own. */
 function stands({ choice: { right, base }, ref }: Pair, head: GitHead, refNamed: ReturnType<typeof refLookup>) {
   if (head.kind === "unborn" || head.oid !== right) return false;
-  if (head.kind === "branch" ? !ref || nameKey(head.branch) !== nameKey(ref) : ref) return false;
+  if (branchKey(ref) !== branchKey(head.kind === "branch" ? head.branch : null)) return false;
   return base.kind === "commit" || refNamed(base.name)?.oid === base.oid;
 }
 
-function comparisonKey(identity: string, { choice, recorded }: Pair) {
-  const key = [identity, choice.left, choice.right, choice.base];
+function comparisonKey(identity: string, { choice, ref, recorded }: Pair) {
+  const key = [identity, branchKey(ref), choice.left, choice.right, choice.base];
   return JSON.stringify(recorded ? [...key, recorded.reviewUid, recorded.number] : key);
 }
 
@@ -120,7 +124,7 @@ function baseStatus(branch: BranchHistoryState) {
   if (branch.missing === "default") return "Choose a base to review this branch.";
   if (branch.missing) return "This base is unavailable. Choose a review base.";
   const base = branch.summary?.mergeBase;
-  if (!base || branch.loading) return "Finding merge base…";
+  if (!base || branch.loading || base.kind === "unique") return "Finding merge base…";
   if (base.kind === "multiple") return "Multiple merge bases. Choose a review base.";
   return branch.summary?.shallow ? "No local merge base." : "No common ancestor.";
 }
@@ -143,7 +147,9 @@ type Props = {
 
 export function BranchReview({ identity, checkout, memory, git, graph, snapshot, branch, panes, teams, changes, copy, invalidate, back }: Props) {
   const live = pairFor(branch, snapshot);
-  const [pinned, setPinned] = useState(() => memory.pairs.get(identity));
+  // The pane holds its comparison through Git updates. Each new opening
+  // starts with the live comparison, while readings keep their own state.
+  const [pinned, setPinned] = useState<Pair>();
   const [reload, setReload] = useState(0);
   const pair = pinned ?? live;
   // Each discussion drawn asks whether its round can be opened.
@@ -152,20 +158,21 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
   const backButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => { backButton.current?.focus({ preventScroll: true }); }, []);
   useLayoutEffect(() => {
-    if (!pair || pinned) return;
-    memory.pairs.set(identity, pair);
-    setPinned(pair);
-  }, [identity, memory, pair, pinned]);
+    if (pair && !pinned) setPinned(pair);
+  }, [pair, pinned]);
 
   const key = pair && comparisonKey(identity, pair);
   const latest = live && comparisonKey(identity, live);
+  const currentRef = snapshot.head.kind === "branch" ? snapshot.head.branch : null;
+  const previousBranch = pinned && branchKey(pinned.ref) !== branchKey(currentRef);
+  const previousComparison = !!pinned && (live ? latest !== key
+    : !!pinned.recorded || !stands(pinned, snapshot.head, refNamed));
   const header = <>
     <Button ref={backButton} size="sm" variant="ghost" title="Back to graph" onClick={back}><BackIcon /></Button>
     <BaseButton purpose="review" graph={graph} snapshot={snapshot} state={branch}
       label={pair?.label ?? branch.label ?? "Choose base"} title="Change review base"
       choose={choice => {
         if (JSON.stringify(choice) === JSON.stringify(branch.choice) && key === latest) return;
-        memory.pairs.delete(identity);
         graph.branch.choose(choice);
         setPinned(undefined);
       }} />
@@ -176,19 +183,18 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
         <dt>Tip</dt><dd><code>{pair.choice.right}</code></dd>
       </dl>
     </details>}
-    {pinned && live && latest && key && latest !== key && <Button size="sm" onClick={() => {
-      const current = memory.reading(key).view.published;
-      const next = memory.reading(latest).view;
-      next.current ??= current;
-      memory.pairs.set(identity, live);
+    {previousComparison && <Button size="sm" onClick={() => {
+      if (!previousBranch && latest && key) {
+        const current = memory.reading(key).view.published;
+        memory.reading(latest).view.current ??= current;
+      }
       setPinned(live);
-    }}>Review latest</Button>}
+    }}>Review latest{(previousBranch || !live) && <> · <bdi dir="ltr">{currentRef === null ? "HEAD" : gitName(currentRef)}</bdi></>}</Button>}
     {pair?.from && <Button size="sm" title={pair.from.pair.label + " → " + pair.from.pair.choice.right.slice(0, 8)}
       onClick={() => {
         if (!pair.from) return;
         const { pair: previous, arrive } = pair.from;
         memory.reading(comparisonKey(identity, previous)).view.arrive = arrive;
-        memory.pairs.set(identity, previous);
         setPinned(previous);
       }}>Back to previous comparison</Button>}
   </>;
@@ -207,7 +213,6 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
       next.current = current;
       // One step back, or going to and fro would keep every one of them.
       const opened: Pair = { ...live && wanted === latest ? live : found, from: { pair: { ...pair, from: undefined }, arrive: left } };
-      memory.pairs.set(identity, opened);
       setPinned(opened);
     };
   }
@@ -225,13 +230,15 @@ export function BranchReview({ identity, checkout, memory, git, graph, snapshot,
   return <ReviewPair key={JSON.stringify([key, checkout, snapshot.scope, reload])} reading={memory.reading(key)}
     notifications={memory.notifications} checkout={checkout} comparison={key} choice={pair.choice} branch={pair.ref} recorded={pair.recorded}
     scope={snapshot.scope} version={version} git={git} invalidate={invalidate} panes={panes} teams={teams} changes={changes}
-    comparisonLabel={pair.label + " → " + pair.branch} copy={copy} back={back} header={header} openRound={openRound} restart={() => setReload(value => value + 1)} />;
+    comparisonLabel={pair.label + " → " + pair.branch} previousComparison={previousComparison}
+    copy={copy} back={back} header={header} openRound={openRound} restart={() => setReload(value => value + 1)} />;
 }
 
-function ReviewPair({ reading, notifications, checkout, comparison, choice, branch, recorded, scope, version, git, invalidate, panes, teams, changes, comparisonLabel, copy, back, header, openRound, restart }: {
+function ReviewPair({ reading, notifications, checkout, comparison, choice, branch, recorded, scope, version, git, invalidate, panes, teams, changes, comparisonLabel, previousComparison, copy, back, header, openRound, restart }: {
   reading: Reading; notifications: ReviewNotificationMemory; checkout: string; comparison: string; choice: BranchComparison; branch: GitName | null; recorded?: ReviewRound;
   scope: string; version: string; git: Props["git"]; invalidate: Props["invalidate"];
   panes: PaneSnapshot[]; teams?: TeamSnapshot[]; changes?: AssignmentChanges; comparisonLabel: string; copy: CopyReviewText; back(): void; header: ReactNode; restart(): void;
+  previousComparison: boolean;
   openRound: ComponentProps<typeof BranchReviewStream>["openRound"];
 }) {
   const [files] = useState(() => {
@@ -272,7 +279,7 @@ function ReviewPair({ reading, notifications, checkout, comparison, choice, bran
   }, [failure, model, discussions]);
   return <BranchReviewStream comparison={comparison} files={files} model={model} inputs={inputs} discussions={discussions}
     related={related}
-    view={reading.view} panes={panes} teams={teams} changes={assignmentChanges} comparisonLabel={comparisonLabel} copy={copy} restart={restart}
+    view={reading.view} panes={panes} teams={teams} changes={assignmentChanges} comparisonLabel={comparisonLabel} previousComparison={previousComparison} copy={copy} restart={restart}
     nextRound={review.snapshot && review.current && <NextReviewRound snapshot={review.snapshot} current={review.current} requestVersion={version}
       request={(snapshot, action) => files.review(undefined, snapshot, action)}
       disabled={!review.ready || review.loading || !!review.publication || !!failure}
