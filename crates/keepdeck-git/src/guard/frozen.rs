@@ -274,16 +274,32 @@ fn project<'a>(
             // Only command()'s fixed overrides, applied again on execution.
             continue;
         }
-        if !matches!(scope, b"local" | b"worktree" | b"system" | b"global") {
+        if !matches!(
+            scope,
+            b"local" | b"worktree" | b"system" | b"global" | b"unknown"
+        ) {
             return Err(invalid());
         }
-        let file = root.join(OsStr::from_bytes(
+        let origin = Path::new(OsStr::from_bytes(
             origin.strip_prefix(b"file:").ok_or_else(invalid)?,
         ));
+        let file = root.join(origin);
         sources.watch(file.clone())?;
         let mut pair = record.splitn(2, |b| *b == b'\n');
         let key = pair.next().ok_or_else(invalid)?;
         let value = pair.next();
+        // Apple Git also reads a file from its developer directory and gives
+        // it no scope, even with GIT_CONFIG_SYSTEM=/dev/null. Accept only what
+        // Apple ships there, which none of the frozen commands reads.
+        if scope == b"unknown" {
+            if !origin.is_absolute()
+                || !origin.ends_with("usr/share/git-core/gitconfig")
+                || !matches!(key, b"credential.helper" | b"init.defaultbranch")
+            {
+                return Err(invalid());
+            }
+            continue;
+        }
         let first = key.iter().position(|b| *b == b'.').ok_or_else(invalid)?;
         let last = key.iter().rposition(|b| *b == b'.').ok_or_else(invalid)?;
         let section = &key[..first];
@@ -416,4 +432,34 @@ fn write_entry(
     }
     out.push(b'\n');
     Ok(())
+}
+
+#[test]
+fn settings_without_a_scope_are_accepted_only_as_apple_git_ships_them() {
+    fn accepted(origin: &str, record: &str) -> bool {
+        let dump = format!("unknown\0file:{origin}\0{record}\0");
+        let mut sources = Sources::default();
+        let projected = project(
+            Path::new("/repo"),
+            dump.as_bytes(),
+            &mut sources,
+            Use::UpdateRef,
+        )
+        .map(|(config, _)| config);
+        projected.is_ok_and(|config| config.is_empty()) && sources.0.contains_key(Path::new(origin))
+    }
+    const XCODE: &str = "/Applications/Xcode.app/Contents/Developer/usr/share/git-core/gitconfig";
+    const TOOLS: &str = "/Library/Developer/CommandLineTools/usr/share/git-core/gitconfig";
+    assert!(accepted(XCODE, "credential.helper\nosxkeychain"));
+    assert!(accepted(TOOLS, "init.defaultbranch\nmain"));
+    assert!(!accepted(
+        "/opt/git/etc/gitconfig",
+        "init.defaultbranch\nmain"
+    ));
+    assert!(!accepted(
+        "usr/share/git-core/gitconfig",
+        "init.defaultbranch\nmain"
+    ));
+    assert!(!accepted(XCODE, "core.autocrlf\ninput"));
+    assert!(!accepted(XCODE, "include.path\n/tmp/more"));
 }
