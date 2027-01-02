@@ -10,9 +10,9 @@ const key = (thread: number) => threadKey("review", `thread-${thread}`);
 
 /** A review with so many threads, the newest last, each with so many replies. */
 function host(threads: number, replies: number) {
-  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), deleted: new Set<string>(), denied: false, asked: [] as GitReviewAccessAction[] };
+  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), deleted: new Set<string>(), denied: false, down: false, asked: [] as GitReviewAccessAction[] };
   const post = (thread: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
-    message: { reviewUid: "review", messageId }, threadId: thread, anchor: null, version: 1, round: 1, body: state.deleted.has(messageId) ? "" : messageId },
+    message: { reviewUid: "review", messageId }, threadId: thread, isReply: messageId.startsWith("reply-"), anchor: null, version: 1, round: 1, body: state.deleted.has(messageId) ? "" : messageId },
     ...(state.deleted.has(messageId) && { deleted: true }) });
   const live = () => state.replies - [...state.deleted].filter(id => id.startsWith("reply-")).length;
   const review = { number: 1, snapshot: "tip", current: { reviewUid: "review", number: 1 } };
@@ -20,6 +20,7 @@ function host(threads: number, replies: number) {
     state.asked.push(action);
     await Promise.resolve();
     if (state.denied) return { ok: false, error: "denied" };
+    if (state.down && action.kind !== "deleteComment") return { ok: false, error: "unavailable" };
     const ok = { ok: true as const, recipients: [] };
     const totals = { open: Math.min(state.threads, state.closedAfter), revision: state.revision };
     if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...totals } };
@@ -38,7 +39,7 @@ function host(threads: number, replies: number) {
       const edge = before ? numbers[0] : numbers[numbers.length - 1];
       return { ...ok, result: { kind: "discussions", ...totals, reviews,
         items: numbers.map(at => ({ reviewUid: "review", threadId: `thread-${at}`, snapshot: "tip", at, author: { kind: "user" }, round: 1, status: status(at),
-          version: 1, replies: live(), lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: `root-${at}`, cut: false })),
+          version: 1, replies: live(), lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: state.deleted.has(`root-${at}`) ? "" : `root-${at}`, cut: false })),
         next: left.length > 16 && edge ? { revision: state.revision, review: 1, message: edge } : null } };
     }
     if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews,
@@ -256,6 +257,44 @@ it("keeps every other reply in its place when one is deleted, here or in another
   expect(texts()).toEqual(without(12, 29));
   expect(shown()).toMatchObject({ first: 9, more: false });
   expect(store.getSnapshot().thread(key(1))?.thread.root).toMatchObject({ deleted: true, revision: { body: "" } });
+  stop();
+});
+
+it("brings no deleted text back from what it held or had asked for", async () => {
+  const { state, access } = host(40, 3);
+  const store = createBranchDiscussions(access, branch);
+  const stop = store.start();
+  await store.refresh();
+  store.drawThreads?.([key(2)]);
+  await settle();
+  const second = () => present(store.getSnapshot().items.find(item => item.key === key(2)), "second");
+  const root = present(store.getSnapshot().thread(key(2)), "text").thread.root;
+
+  // The page asked for before comes after, and nothing can be read since.
+  const page = store.turn("more");
+  const deleted = present(store.remove, "remove")(root);
+  await page;
+  state.down = true;
+  expect(await deleted).toBeUndefined();
+  await settle();
+  expect(second()).toMatchObject({ deleted: true, preview: "" });
+  expect(store.getSnapshot().thread(key(2))?.thread.root.revision.body).toBe("");
+  state.down = false;
+
+  // Folded, and far from the part of the list that is held: nothing here
+  // tells that another window deleted one of its replies.
+  store.drawThreads?.([]);
+  await store.refresh();
+  store.openReplies(key(40));
+  await settle();
+  expect(store.getSnapshot().replies(key(40))?.rows).toHaveLength(3);
+  state.deleted.add("reply-2");
+  state.revision++;
+  await store.refresh();
+  expect(store.getSnapshot().replies(key(40))).toBeUndefined();
+  store.openReplies(key(40));
+  await settle();
+  expect(store.getSnapshot().replies(key(40))?.rows.map(post => post.revision.body)).toEqual(["reply-1", "", "reply-3"]);
   stop();
 });
 
