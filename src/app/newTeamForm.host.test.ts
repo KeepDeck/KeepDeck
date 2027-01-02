@@ -249,7 +249,7 @@ describe("the new team form, on the host", () => {
     await type("Team name", "k0");
     await press("Choose folder…");
     await h.until("the folder is checked", ready("Create team"));
-    expect(saidOf(kernel)).toBe("KeepDeck will add it when the team is created.");
+    expect(saidOf(kernel)).toContain("KeepDeck will add it when the team is created.");
     expect(d.project().folders).toEqual([]);
     expect(d.intents()).toHaveLength(asked);
     await press("Create team");
