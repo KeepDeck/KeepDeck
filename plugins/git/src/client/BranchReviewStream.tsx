@@ -10,6 +10,8 @@ import { BranchReviewFinish, type ReviewProblem } from "./BranchReviewFinish";
 import { BranchReviewNotify } from "./BranchReviewNotify";
 import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
+import { DiscussionList } from "./DiscussionList";
+import type { BranchDiscussions } from "./discussionStore";
 import { BranchReviewThread } from "./BranchReviewThread";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
@@ -80,7 +82,7 @@ type Props = {
   files: BranchReviewFiles;
   model: BranchReviewModel;
   inputs: BranchReviewInputs;
-  discussions?: InlineDiscussions;
+  discussions?: InlineDiscussions | BranchDiscussions;
   related(input: BranchInput): boolean;
   view: ReviewView;
   panes: PaneSnapshot[];
@@ -118,6 +120,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const [drafts, setDrafts] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [discussions, setDiscussions] = useState(false);
+  // All discussions of this branch and base, not those of the chosen review.
+  const all = "readReviews" in published ? { store: published, view: published.getSnapshot() } : undefined;
+  const [chosenOnly, setChosenOnly] = useState(false);
+  const [quoted, setQuoted] = useState<{ open?: ThreadKey; last?: ThreadKey }>({});
   const [assignment] = useState(() => createBranchReviewAssignment(files, changes));
   const assignId = useId();
   const [assigning, setAssigning] = useState<{
@@ -171,7 +177,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     (!!review.snapshot && input.snapshot !== review.snapshot) ||
     (input.round && input.round.reviewUid === round?.reviewUid && input.round.number < round.number)).length;
   const anotherSnapshot = !!currentReview && !!review.snapshot && currentReview.snapshot !== review.snapshot;
-  const showDiscussions = !!currentReview && discussions;
+  const showDiscussions = (!!all || !!currentReview) && discussions;
+  const list = showDiscussions && !chosenOnly ? all : undefined;
   const choosing = transfer && sameRound(transfer.current, round) && (transfer.source.kind === "saved"
     ? review.past.includes(transfer.source.draft) : entries.includes(transfer.source.input)) ? transfer : undefined;
   const choosingReply = choosing && transferThread(choosing.source);
@@ -382,6 +389,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (!node) return;
     const bottom = node.scrollTop + node.clientHeight;
     const keys = new Set(answers.keys());
+    if (list && quoted.open) keys.add(quoted.open);
     for (const item of window.items) {
       const key = placed.threads.get(rows[item.index].key)?.key;
       if (!key || !openThreads.has(key)) continue;
@@ -708,6 +716,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       }
       closeDrawer(false);
       setFocusReply(input.id);
+      setChosenOnly(true);
       setDiscussions(true);
       void model.openInputThread(input);
       return;
@@ -760,7 +769,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     closeDrawer(false);
     setFocusReply(undefined);
     setDiscussions(true);
+    setChosenOnly(true);
     void model.openThread(thread);
+  }
+
+  function openList({ store }: NonNullable<typeof all>) {
+    closeDrawer(false);
+    setChosenOnly(false);
+    setDiscussions(true);
+    void store.refresh();
+    void store.readReviews();
   }
 
   function closeDiscussions() {
@@ -905,9 +923,10 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         setDrafts(false);
         setRevealFile(returnPlace.file);
       }}>Back to reading</Button>}
-      {currentReview && review.snapshot && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
-        disabled={!showDiscussions && review.loading} onClick={() => showDiscussions ? closeDiscussions() : openDiscussion()}>
-        {showDiscussions ? "Back to changes" : "Discussions"}
+      {(all || (currentReview && review.snapshot)) && <Button size="sm" ref={discussionsButton} expanded={showDiscussions}
+        disabled={!all && !showDiscussions && review.loading}
+        onClick={() => showDiscussions ? closeDiscussions() : all ? openList(all) : openDiscussion()}>
+        {showDiscussions ? "Back to changes" : all?.view.open === undefined ? "Discussions" : `Discussions · ${all.view.open}`}
       </Button>}
       {currentReview && assignButton(currentReview.current.reviewUid, "toolbar")}
       <BranchReviewNotify key={round && JSON.stringify([round.reviewUid, round.number])} round={round}
@@ -1027,7 +1046,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           })}
         </div>
       </div>
-      {showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy}
+      {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
+        picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
+        openThread={key => {
+          if (!openThread(key)) return false;
+          setQuoted({ last: key });
+          return true;
+        }} /> : showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy}
         assign={assignButton} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
