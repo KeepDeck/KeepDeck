@@ -39,7 +39,7 @@ describe("the model fields", () => {
   it("leave the remembered pair and the CLI's own settings where the list could not be read", () => {
     const failed = state({ id: "big", effort: "team" }, FAILED);
     const { model, effort, blocked } = shown(failed);
-    expect(model).toMatchObject({ value: "big", idle: false, hint: words.failed });
+    expect(model).toMatchObject({ value: "big", idle: false, status: words.failed, hint: null });
     expect(values(model)).toEqual(["", "big"]);
     expect(values(effort)).toEqual(["", "team"]);
     expect(blocked).toBe(false);

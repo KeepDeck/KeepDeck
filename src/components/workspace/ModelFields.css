@@ -1,13 +1,28 @@
-/* The read's word stands on the label's line, so the fields below stay put. */
+/* What is said about the list stands on the label's line, which has room for
+ * the longest of it: one line in a wide form, more in a narrow one. No answer
+ * moves the fields below. */
 .model-fields__head {
   display: flex;
   justify-content: space-between;
   gap: 8px;
 }
 
-.model-fields__reading {
+.model-fields__head > .form__label {
+  flex: none;
+}
+
+.model-fields__status {
+  flex: 1;
+  min-width: 0;
   margin-bottom: 8px;
   font-size: var(--kd-font-small);
   color: var(--kd-text-3);
-  white-space: nowrap;
+  text-align: right;
+}
+
+/* The shared label is a button's: here it is a line of words, read from the
+ * right end of the row. */
+.model-fields__status > .kd-btn-label {
+  display: grid;
+  justify-items: end;
 }

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ButtonLabel } from "@keepdeck/ui-kit/Button";
 import { Dropdown } from "../../ui/Dropdown";
 import { MODEL_PICK_WORDS, rowsFound, type PickField, type PickRow } from "../../presentation/modelPickView";
 import type { ModelPicking } from "./useModelPick";
@@ -21,7 +22,9 @@ function Field({ label, field, onPick, searched = false }: { label: string; fiel
     <>
       <span className="model-fields__head">
         <span className="form__label">{label}</span>
-        <span className="model-fields__reading" role="status">{field.reading}</span>
+        <span className="model-fields__status" role="status">
+          <ButtonLabel text={field.status ?? ""} alternatives={field.statuses} />
+        </span>
       </span>
       <Dropdown
         className="form__model-pick"

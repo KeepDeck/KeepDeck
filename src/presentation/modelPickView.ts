@@ -49,9 +49,11 @@ export interface PickField {
   value: string;
   /** Shows its value and opens nothing. */
   idle: boolean;
-  /** Said beside the label while the list is read: it comes and goes, so it
-   * takes no line of its own. */
-  reading: string | null;
+  /** Said on the label's line about the list: being read, unread or old. */
+  status: string | null;
+  /** All that line may come to say: it holds room for the longest, so no
+   * answer moves the fields. */
+  statuses: readonly string[];
   /** Said under the field. */
   hint: string | null;
 }
@@ -106,8 +108,9 @@ export function modelPickView({ remembered, pick, answer }: ModelPick): ModelPic
       rows: modelRows(remembered, pick, answer, gap === "model"),
       value: pick?.id ?? NOT_CHOSEN,
       idle,
-      reading: idle ? MODEL_PICK_WORDS.reading : null,
-      hint: hintOf(answer),
+      status: statusOf(answer),
+      statuses: [MODEL_PICK_WORDS.reading, MODEL_PICK_WORDS.failed, MODEL_PICK_WORDS.stale],
+      hint: null,
     },
     effort: gap === "model" || !pick ? null : effortField(remembered, pick, rowOf(answer, pick.id), idle, gap === "effort"),
     blocked: gap !== null,
@@ -124,9 +127,10 @@ export function rowsFound(rows: readonly PickRow[], text: string): PickRow[] {
   return rows.filter(({ name, aside, value }) => found(value === NOT_CHOSEN ? { name } : { name, also: `${aside ?? ""}\n${value}` }));
 }
 
-function hintOf(answer: ModelsAnswer | null): string | null {
-  if (answer?.kind === "failed") return MODEL_PICK_WORDS.failed;
-  return answer?.kind === "ready" && answer.age === "stale" ? MODEL_PICK_WORDS.stale : null;
+function statusOf(answer: ModelsAnswer | null): string | null {
+  if (answer === null) return MODEL_PICK_WORDS.reading;
+  if (answer.kind === "failed") return MODEL_PICK_WORDS.failed;
+  return answer.kind === "ready" && answer.age === "stale" ? MODEL_PICK_WORDS.stale : null;
 }
 
 function modelRows(remembered: ModelChoice | null, pick: ModelChoice | null, answer: ModelsAnswer | null, gone: boolean): PickRow[] {
@@ -166,7 +170,8 @@ function effortField(
     rows: [{ value: NOT_CHOSEN, name: MODEL_PICK_WORDS.own }, ...levels],
     value,
     idle,
-    reading: null,
+    status: null,
+    statuses: [],
     hint: levels.find((level) => level.value === value)?.description ?? null,
   };
 }
