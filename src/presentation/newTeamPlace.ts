@@ -454,6 +454,8 @@ export interface PlaceView {
   repositoryId: string | null;
   tree: NewTreeView | null;
   submit: string;
+  /** Every label the action can read in this form, to size it. */
+  submits: readonly string[];
   /** What to send. Null while there is nothing to send. */
   location: AgentLocation | null;
 }
@@ -593,6 +595,9 @@ export function placeView(
 
   const repositories = folders.filter((folder) => factsOf(folder)?.repo?.isRepo)
     .map((folder) => ({ id: folder.id, name: nameOf(folder.path), path: folder.path, current: alone(folder) }));
+  const words = moving
+    ? { picked: PLACE_WORDS.save, tree: PLACE_WORDS.saveTree, out: PLACE_WORDS.saving }
+    : { picked: PLACE_WORDS.create, tree: PLACE_WORDS.createTree, out: PLACE_WORDS.checking };
   const view: PlaceView = {
     groups,
     note: null,
@@ -606,7 +611,8 @@ export function placeView(
     making: picked?.kind === "new",
     repositoryId: null,
     tree: null,
-    submit: moving ? PLACE_WORDS.save : PLACE_WORDS.create,
+    submit: sending ? words.out : picked?.kind === "new" ? words.tree : words.picked,
+    submits: [words.picked, words.tree, words.out],
     location: null,
   };
   if (picked === null) {
@@ -670,19 +676,18 @@ export function placeView(
       };
     }
     case "new": {
-      const shown = { ...view, submit: moving ? PLACE_WORDS.saveTree : PLACE_WORDS.createTree };
-      if (making.folderId === null) return { ...shown, note: said(PLACE_WORDS.unpickedRepository) };
+      if (making.folderId === null) return { ...view, note: said(PLACE_WORDS.unpickedRepository) };
       const source = folders.find(({ id }) => id === making.folderId);
-      if (!source) return { ...shown, note: said(PLACE_WORDS.folderGone, true) };
+      if (!source) return { ...view, note: said(PLACE_WORDS.folderGone, true) };
       const repo = factsOf(source)?.repo;
       // No other repository takes its place.
-      if (repo === undefined) return { ...shown, note: said(PLACE_WORDS.readingRepository(alone(source))) };
-      if (!repo?.isRepo) return { ...shown, note: said(PLACE_WORDS.notRepository(alone(source)), true) };
+      if (repo === undefined) return { ...view, note: said(PLACE_WORDS.readingRepository(alone(source))) };
+      if (!repo?.isRepo) return { ...view, note: said(PLACE_WORDS.notRepository(alone(source)), true) };
       const facts = read.source?.selection === making.selection ? read.source : { selection: making.selection };
       const tree = newTreeView(making, repo.branch, facts, read.check);
       const sendable = tree.source && !tree.placeError && !tree.branchError && !tree.baseError;
       return {
-        ...shown,
+        ...view,
         repositoryId: source.id,
         tree,
         location: sendable && tree.source

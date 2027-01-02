@@ -37,7 +37,7 @@ import { useFolderInquiry, type FolderInquiryDoors } from "../workspaces/useFold
 import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
-import { forkPickLine, resumeBlockReason } from "../../presentation/sessionResumeView";
+import { forkPickLine, resumePickView } from "../../presentation/sessionResumeView";
 import { memberStartView } from "../../presentation/sessionStartView";
 import { agentPickView, agentStartsBy, sourceAgentBlock } from "../../presentation/agentPickView";
 import {
@@ -49,6 +49,8 @@ import {
 } from "../../presentation/sessionPickView";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
 import { Segmented } from "@keepdeck/ui-kit/Segmented";
+import { ButtonLabel } from "@keepdeck/ui-kit/Button";
+import "./AgentDialog.css";
 
 export type { AgentDialogResult } from "../../presentation/agentDialog";
 
@@ -352,6 +354,7 @@ export function AgentDialog({
   const validPick =
     picked && picked.handle.agent === agentType ? picked : null;
   const pickedBlock = validPick ? resumeBlockOf(validPick) : null;
+  const resume = startMode === "resume" && validPick ? resumePickView(pickedBlock, validPick.handle.cwd) : null;
   const yolo = flippedYolo ?? dialogStartingYolo(defaultYolo, startMode, validPick);
   // The sessions' ages read the app's one wall clock — a clock read in
   // render re-worded every row on every keystroke. Memoized: a keystroke
@@ -623,18 +626,16 @@ export function AgentDialog({
                 );
               }}
             />
-            {startMode === "resume" && validPick && (
-              pickedBlock === null ? (
-                agentBlock === null && (
-                  <span className="form__git">
-                    ✓ Resumes in {validPick.handle.cwd}
-                  </span>
-                )
-              ) : (
-                <span className="form__error">
-                  Can't resume: {resumeBlockReason(pickedBlock)}
-                </span>
-              )
+            {/* One line from the check to its answer. A CLI that cannot start
+                says so by itself, and then nothing claims a resume. */}
+            {resume && (resume.kind !== "ready" || agentBlock === null) && (
+              <span
+                className={`agent-dialog__resume agent-dialog__resume--${resume.kind} ${resume.kind === "refused" ? "form__error" : "form__git"}`}
+                role="status"
+                title={resume.text}
+              >
+                <ButtonLabel text={resume.text} alternatives={resume.alternatives} />
+              </span>
             )}
             {startMode === "fork" && validPick && agentBlock === null && (
               <span className="form__git">{forkPickLine(validPick.handle)}</span>
@@ -668,7 +669,7 @@ export function AgentDialog({
           </button>
           <button type="submit" className="form__create" disabled={!valid}>
             {forTeam
-              ? newTeam?.sending ? (target.kind === "team-place" ? PLACE_WORDS.saving : PLACE_WORDS.checking) : place.view.submit
+              ? <ButtonLabel text={place.view.submit} alternatives={place.view.submits} />
               : startMode === "resume" && !remote
                 ? "Resume session"
                 : startMode === "fork" && !remote

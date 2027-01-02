@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Dropdown } from "../../ui/Dropdown";
 import { MODEL_PICK_WORDS, rowsFound, type PickField, type PickRow } from "../../presentation/modelPickView";
 import type { ModelPicking } from "./useModelPick";
+import "./ModelFields.css";
 
 /** The model of a fresh member, and its effort where the model has levels. */
 export function ModelFields({ view, pickModel, pickEffort }: ModelPicking) {
@@ -18,7 +19,10 @@ function Field({ label, field, onPick, searched = false }: { label: string; fiel
   const [text, setText] = useState("");
   return (
     <>
-      <span className="form__label">{label}</span>
+      <span className="model-fields__head">
+        <span className="form__label">{label}</span>
+        <span className="model-fields__reading" role="status">{field.reading}</span>
+      </span>
       <Dropdown
         className="form__model-pick"
         ariaLabel={label}

@@ -3,27 +3,40 @@ import type { ResumeIssue } from "../ipc/generated/lifecycle/ResumeIssue";
 /** The lifecycle answer, or a request still pending on the page. */
 export type ResumeBlock = ResumeIssue | "checking" | null;
 
+const ISSUE_WORDS: Record<ResumeIssue, string> = {
+  unavailable: "resume is unavailable for this team",
+  "no-cwd": "no recorded directory — fork instead",
+  claimed: "already in a pane",
+  "busy-outside": "running in the background — fork a copy to continue here",
+  "dir-gone": "directory is gone — fork instead",
+  elsewhere: "recorded in another directory — fork a copy into this team",
+};
+
 /** Why a session cannot be resumed here, in the words every surface that
  * offers a resume uses — null when it can. */
 export function resumeBlockReason(block: ResumeBlock): string | null {
-  switch (block) {
-    case "checking":
-      return "checking whether this session can resume…";
-    case "unavailable":
-      return "resume is unavailable for this team";
-    case "no-cwd":
-      return "no recorded directory — fork instead";
-    case "claimed":
-      return "already in a pane";
-    case "busy-outside":
-      return "running in the background — fork a copy to continue here";
-    case "dir-gone":
-      return "directory is gone — fork instead";
-    case "elsewhere":
-      return "recorded in another directory — fork a copy into this team";
-    case null:
-      return null;
-  }
+  if (block === null) return null;
+  return block === "checking" ? "checking whether this session can resume…" : ISSUE_WORDS[block];
+}
+
+const PICK_CHECKING = "Checking whether this session can resume…";
+const pickRefused = (reason: string) => `Can't resume: ${reason}`;
+
+/** Under the member dialog's list, about the picked session: the check, then
+ * what it answered. */
+export interface ResumePickView {
+  kind: "checking" | "ready" | "refused";
+  text: string;
+  /** What else may stand there: the line is as tall as the tallest of them.
+   * A ready line stays one line, whatever its path. */
+  alternatives: readonly string[];
+}
+
+export function resumePickView(block: ResumeBlock, cwd: string): ResumePickView {
+  const alternatives = [PICK_CHECKING, ...Object.values(ISSUE_WORDS).map(pickRefused)];
+  if (block === null) return { kind: "ready", text: `✓ Resumes in ${cwd}`, alternatives };
+  if (block === "checking") return { kind: "checking", text: PICK_CHECKING, alternatives };
+  return { kind: "refused", text: pickRefused(ISSUE_WORDS[block]), alternatives };
 }
 
 export interface ResumeActionView {

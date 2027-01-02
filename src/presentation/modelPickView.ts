@@ -49,6 +49,9 @@ export interface PickField {
   value: string;
   /** Shows its value and opens nothing. */
   idle: boolean;
+  /** Said beside the label while the list is read: it comes and goes, so it
+   * takes no line of its own. */
+  reading: string | null;
   /** Said under the field. */
   hint: string | null;
 }
@@ -103,6 +106,7 @@ export function modelPickView({ remembered, pick, answer }: ModelPick): ModelPic
       rows: modelRows(remembered, pick, answer, gap === "model"),
       value: pick?.id ?? NOT_CHOSEN,
       idle,
+      reading: idle ? MODEL_PICK_WORDS.reading : null,
       hint: hintOf(answer),
     },
     effort: gap === "model" || !pick ? null : effortField(remembered, pick, rowOf(answer, pick.id), idle, gap === "effort"),
@@ -121,9 +125,8 @@ export function rowsFound(rows: readonly PickRow[], text: string): PickRow[] {
 }
 
 function hintOf(answer: ModelsAnswer | null): string | null {
-  if (answer === null) return MODEL_PICK_WORDS.reading;
-  if (answer.kind === "failed") return MODEL_PICK_WORDS.failed;
-  return answer.kind === "ready" && answer.age === "stale" ? MODEL_PICK_WORDS.stale : null;
+  if (answer?.kind === "failed") return MODEL_PICK_WORDS.failed;
+  return answer?.kind === "ready" && answer.age === "stale" ? MODEL_PICK_WORDS.stale : null;
 }
 
 function modelRows(remembered: ModelChoice | null, pick: ModelChoice | null, answer: ModelsAnswer | null, gone: boolean): PickRow[] {
@@ -163,6 +166,7 @@ function effortField(
     rows: [{ value: NOT_CHOSEN, name: MODEL_PICK_WORDS.own }, ...levels],
     value,
     idle,
+    reading: null,
     hint: levels.find((level) => level.value === value)?.description ?? null,
   };
 }

@@ -117,7 +117,10 @@ export function sessionPickItems(
 ): SessionPickItem[] {
   const items: SessionPickItem[] = rows.map((row, index) => {
     const block = facts.blockOf ? facts.blockOf(row) : null;
-    const reason = resumeBlockReason(block);
+    const active = facts.pickedId === row.handle.sessionId;
+    // Nothing is said against a row until the check has answered.
+    const checking = block === "checking";
+    const reason = checking ? (active ? "checking…" : null) : resumeBlockReason(block);
     const where = baseName(row.handle.cwd) || "no directory";
     return {
       kind: "session",
@@ -125,8 +128,8 @@ export function sessionPickItems(
       row,
       name: row.handle.title ?? row.handle.sessionId,
       meta: `${where} · ${formatAge(row.mtime, facts.now)}${reason === null ? "" : ` · ${reason}`}`,
-      active: facts.pickedId === row.handle.sessionId,
-      blocked: block !== null,
+      active,
+      blocked: block !== null && !checking,
       busy: block === "busy-outside",
       seam: index < rows.length - 1 || facts.loadingMore,
     };

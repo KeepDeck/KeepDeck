@@ -1,0 +1,13 @@
+/* The read's word stands on the label's line, so the fields below stay put. */
+.model-fields__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.model-fields__reading {
+  margin-bottom: 8px;
+  font-size: var(--kd-font-small);
+  color: var(--kd-text-3);
+  white-space: nowrap;
+}

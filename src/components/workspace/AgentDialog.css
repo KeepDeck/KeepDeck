@@ -1,0 +1,24 @@
+/* The picked session's word on resuming keeps one place and one height from
+ * the check to its answer. The shared label gives the room; here its words are
+ * read from the left, wrapping over the note's own one line, and only a ready
+ * line's path is cut. */
+.agent-dialog__resume.form__git {
+  white-space: normal;
+}
+
+.agent-dialog__resume--checking.form__git {
+  color: var(--kd-text-3);
+}
+
+.agent-dialog__resume > .kd-btn-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+}
+
+.agent-dialog__resume--ready > .kd-btn-label > span:first-child {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
