@@ -341,9 +341,11 @@ pub enum Request {
         review_uid: String,
         lookup: PublicationLookup,
     },
-    /// Notify exact recipients about an existing public round.
+    /// Notify exact recipients about an existing public round, or ask them
+    /// about one published thread of it.
     Notify {
         current: ReviewRound,
+        thread_id: Option<String>,
         recipients: Vec<Author>,
         key: String,
         message: Option<String>,
@@ -464,6 +466,8 @@ pub struct Notice {
     pub number: u32,
     pub round: u32,
     pub review_link_only: bool,
+    /// The only thread this link opens.
+    pub thread_id: Option<String>,
     pub message: Option<String>,
 }
 

@@ -422,10 +422,9 @@ pub(super) fn inspect(
             tx, &publication::Scope { target, source: &source, presentation: &presentation, author },
             link, thread_id, *after,
         ).map_err(unavailable),
-        Request::Notify { current, key, .. } => {
-            super::notices::notify_request(tx, &resource.workspace, &source, author, current, key)
-                .map_err(unavailable)
-        }
+        Request::Notify { current, thread_id, key, .. } => super::notices::notify_request(
+            tx, &resource.workspace, &source, author, current, thread_id.as_deref(), key,
+        ).map_err(unavailable),
         Request::Inbox
         | Request::MailInbox
         | Request::DeliveredNoticeIds
@@ -618,6 +617,7 @@ pub(super) fn apply(
                 request:
                     Request::Notify {
                         current,
+                        thread_id,
                         key,
                         message,
                         ..
@@ -625,7 +625,14 @@ pub(super) fn apply(
                 ..
             },
             Some(Effect::EnqueueNotification),
-        ) => super::notices::create_notification(tx, author, current, key, message.as_deref()),
+        ) => super::notices::create_notification(
+            tx,
+            author,
+            current,
+            thread_id.as_deref(),
+            key,
+            message.as_deref(),
+        ),
         (
             Operation::Draft {
                 target,

@@ -154,11 +154,13 @@ pub(super) fn notify_request(
     source: &str,
     sender: &str,
     current: &ReviewRound,
+    thread: Option<&str>,
     key: &str,
 ) -> Result<Facts> {
     let saved = tx
         .query_row(
             "SELECT b.id, b.message, b.review=?3 AND b.round=?4 AND r.workspace=?5 AND r.source=?6
+                    AND b.thread IS ?7
            FROM notice_batches b JOIN reviews r ON r.uid=b.review
           WHERE b.author=?1 AND b.request_key=?2",
             params![
@@ -167,7 +169,8 @@ pub(super) fn notify_request(
                 current.review_uid,
                 current.number,
                 workspace,
-                source
+                source,
+                thread
             ],
             |row| {
                 Ok((
@@ -188,8 +191,17 @@ pub(super) fn notify_request(
     let public = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM public_reviews p
            JOIN reviews r ON r.uid=p.review JOIN rounds s ON s.review=r.uid
-          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4)",
-        params![workspace, source, current.review_uid, current.number],
+          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4
+            AND (?5 IS NULL OR EXISTS(SELECT 1 FROM messages m
+                  WHERE m.review=r.uid AND m.thread=?5 AND m.is_reply=0
+                    AND m.visible_at IS NOT NULL AND m.round<=s.number)))",
+        params![
+            workspace,
+            source,
+            current.review_uid,
+            current.number,
+            thread
+        ],
         |row| row.get::<_, bool>(0),
     )?;
     Ok(if public {
@@ -203,14 +215,23 @@ pub(super) fn create_notification(
     tx: &Transaction<'_>,
     author: &str,
     current: &ReviewRound,
+    thread: Option<&str>,
     key: &str,
     message: Option<&str>,
 ) -> std::result::Result<Reply, Failure> {
     let id = uuid();
     tx.execute(
-        "INSERT INTO notice_batches(id,review,round,author,request_key,message)
-         VALUES(?1,?2,?3,?4,?5,?6)",
-        params![id, current.review_uid, current.number, author, key, message],
+        "INSERT INTO notice_batches(id,review,round,author,request_key,message,thread)
+         VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            id,
+            current.review_uid,
+            current.number,
+            author,
+            key,
+            message,
+            thread
+        ],
     )
     .map_err(unavailable)?;
     Ok(Reply::Notification { id })
@@ -377,7 +398,7 @@ pub(super) fn inspect(
     };
     let mut query = tx.prepare(&format!(
         "SELECT n.id,b.review,b.id,a.number,b.round,n.recipient,n.status,s.presentation,
-                b.publication IS NULL,{message}
+                b.publication IS NULL,{message},b.thread
          FROM {from} ON n.publication=b.id
          JOIN public_reviews a ON a.review=b.review
          JOIN reviews r ON r.uid=b.review
@@ -405,6 +426,7 @@ pub(super) fn inspect(
                 round: row.get(4)?,
                 review_link_only: row.get(8)?,
                 message: row.get(9)?,
+                thread_id: row.get(10)?,
                 link: ReviewLink {
                     workspace: workspace.clone(),
                     review_uid: row.get(1)?,

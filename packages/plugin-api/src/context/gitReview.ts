@@ -180,7 +180,8 @@ export type GitReviewAction =
   | { kind: "publish"; key: string; reviewUid: string; round: number; selected: { messageId: string; version: number }[];
     recipients: ReviewAuthor[]; notificationMessage?: string }
   | { kind: "deliveries"; publicationId: string }
-  | { kind: "notify"; current: ReviewRound; key: string; recipients: ReviewAuthor[]; notificationMessage?: string }
+  /** With a thread, the recipients are asked about it alone. */
+  | { kind: "notify"; current: ReviewRound; threadId?: string; key: string; recipients: ReviewAuthor[]; notificationMessage?: string }
   | { kind: "notificationDeliveries"; notificationId: string }
   | { kind: "retryNotification"; notificationId: string; recipient: ReviewAuthor };
 

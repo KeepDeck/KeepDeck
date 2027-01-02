@@ -16,6 +16,8 @@ export interface ReviewNotice extends ReviewLink {
   id: string;
   number: number;
   round?: number;
+  /** The only discussion the link opens. */
+  thread?: string;
   message?: string;
 }
 

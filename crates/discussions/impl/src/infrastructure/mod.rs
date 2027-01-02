@@ -69,7 +69,7 @@ impl<A: Authority> Store<A> {
                 tx.execute("INSERT INTO profile VALUES (1, ?1)", [uuid()])
                     .map_err(unavailable)?;
             }
-            1..=20 => {}
+            1..=21 => {}
             _ => return Err(Failure::Unavailable),
         }
         if version < 2 {
@@ -142,10 +142,15 @@ impl<A: Authority> Store<A> {
             tx.execute_batch(include_str!("deleted.sql"))
                 .map_err(unavailable)?;
         }
+        if version < 21 {
+            // Older notices are about a round or a publication, never a thread.
+            tx.execute_batch("ALTER TABLE notice_batches ADD COLUMN thread TEXT;")
+                .map_err(unavailable)?;
+        }
         input::install(&tx).map_err(unavailable)?;
         storage::install(&tx, version < 5).map_err(unavailable)?;
-        if version < 20 {
-            tx.pragma_update(None, "user_version", 20)
+        if version < 21 {
+            tx.pragma_update(None, "user_version", 21)
                 .map_err(unavailable)?;
         }
         let profile: String = tx

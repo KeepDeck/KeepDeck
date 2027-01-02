@@ -53,6 +53,8 @@ pub(crate) struct Item {
     #[serde(skip_serializing_if = "Option::is_none")]
     round: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    thread: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
 }
 
@@ -64,6 +66,7 @@ impl From<Notice> for Item {
             review: notice.link.review_uid,
             number: notice.number,
             round: notice.review_link_only.then_some(notice.round),
+            thread: notice.thread_id,
             message: notice.message,
         }
     }

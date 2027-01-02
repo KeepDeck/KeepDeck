@@ -585,12 +585,14 @@ fn valid(operation: &Operation) -> bool {
             }
             Request::Notify {
                 current,
+                thread_id,
                 recipients,
                 key,
                 message,
             } => {
                 matches!(target.presentation, Presentation::Unavailable)
                     && valid_round(current)
+                    && thread_id.as_ref().is_none_or(|id| !id.is_empty())
                     && !key.is_empty()
                     && !recipients.is_empty()
                     && storage::bounded(request)

@@ -435,6 +435,7 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
     };
     let mut request = Request::Notify {
         current: current.clone(),
+        thread_id: None,
         key: "send-link".into(),
         recipients: vec![member(FIRST), member(SECOND)],
         message: Some("Please look at this change.".into()),
@@ -471,6 +472,8 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
         panic!()
     };
     drop(store);
+    // A notice saved before a link could name a thread still opens its round.
+    restore_v20(&Connection::open(&path).unwrap());
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert_eq!(
         user(&mut store, request.clone()),
