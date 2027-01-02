@@ -8,7 +8,7 @@ use crate::domain::command::{Cmd, Outcome, Revision};
 use crate::domain::ids::PaneId;
 use crate::domain::world::World;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct Assignments(BTreeMap<PaneId, Expected>);
@@ -148,15 +148,15 @@ impl State {
     pub fn assignment_panes<'a>(
         &self,
         identities: impl IntoIterator<Item = &'a str>,
-    ) -> HashMap<&'a str, Option<PaneId>> {
-        let mut requested: HashMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
+    ) -> BTreeMap<&'a str, Option<PaneId>> {
+        let mut requested: BTreeMap<_, _> = identities.into_iter().map(|id| (id, None)).collect();
         let Some(facts) = self.starts.facts.as_ref() else {
             return requested;
         };
         if requested.is_empty() {
             return requested;
         }
-        let mut repeated = HashSet::new();
+        let mut repeated = BTreeSet::new();
         for (&pane, fact) in &facts.panes {
             let Some(uuid) = fact.assignment_uuid.as_deref() else {
                 continue;
