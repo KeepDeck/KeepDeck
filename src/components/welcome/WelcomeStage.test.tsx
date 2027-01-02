@@ -41,14 +41,14 @@ const agents: AgentInfo[] = [
 describe("WelcomeStage", () => {
   let host: HTMLDivElement;
   let root: Root;
-  const pickFolder = vi.fn(async () => null);
+  const onCreate = vi.fn<Parameters<typeof WelcomeStage>[0]["onCreate"]>(async () => ({ kind: "unanswered", reply: { kind: "unavailable" } }));
   let unpin: () => void;
   beforeEach(() => {
     installResizeObserver();
     unpin = pinListViewport("welcome__projects", 400, 600, 52);
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
-    pickFolder.mockClear();
+    onCreate.mockClear();
     index.needs = 0;
     projects.current = [];
   });
@@ -63,7 +63,7 @@ describe("WelcomeStage", () => {
     const props: Parameters<typeof WelcomeStage>[0] = {
       flow,
       agents,
-      onCreate: async () => ({ kind: "unanswered", reply: { kind: "unavailable" } }),
+      onCreate,
       save: {
         getSnapshot: () => ({ restoring: false, waitingForHost: false, frozen: null, load: "loaded", failedRevision: null }),
         subscribe: () => () => {},
@@ -71,8 +71,6 @@ describe("WelcomeStage", () => {
         subscribeSaved: () => () => {},
         retrySave: () => {},
       },
-      pickFolder,
-      inspectDir: () => Promise.resolve({ isRepo: false, branch: null }),
     };
     return createElement(WelcomeStage, props);
   }
@@ -93,6 +91,9 @@ describe("WelcomeStage", () => {
     await mount();
     await act(async () => present(host.querySelector<HTMLButtonElement>(".welcome__project"), "the .welcome__project element").click());
     expect(host.querySelector<HTMLInputElement>('fieldset > input')?.value).toBe("KeepDeck");
+    // The recent folder names the project and is not attached to it.
+    await act(async () => present(host.querySelector<HTMLButtonElement>(".form__create"), "Create project").click());
+    expect(onCreate).toHaveBeenCalledExactlyOnceWith({ name: "KeepDeck", folders: [] }, expect.anything());
   });
 
   it("opens a blank first-run draft directly and returns focus to Welcome on cancel", async () => {
@@ -102,7 +103,6 @@ describe("WelcomeStage", () => {
     const input = present(host.querySelector<HTMLInputElement>("fieldset > input"), "project name");
     expect(input.value).toBe("");
     expect(document.activeElement).toBe(input);
-    expect(pickFolder).not.toHaveBeenCalled();
     const cancel = present([...host.querySelectorAll("button")].find((button) => button.textContent === "Cancel"), "Cancel");
     await act(async () => cancel.click());
     expect(host.querySelector(".welcome")).not.toBeNull();

@@ -20,13 +20,12 @@ export const WELCOME_WORDS = {
   backTitle: "Welcome back",
   pitch: "Run teams of coding agents on your projects — side by side, with a shared board of tasks.",
   open: "New project…",
-  hint: "Folders are optional.",
   /** The New Workspace command's key, beside the way in it opens. */
   shortcut: "⌘N",
   agentsFound: "Agents found:",
   noAgents: "No coding agents found on this machine yet.",
   recentHeading: "Recent projects",
-  recentCaption: "where your agents worked",
+  recentCaption: "where your agents worked · picking one only names the new project",
   showAll: "Show all…",
 } as const;
 
@@ -52,7 +51,6 @@ export interface WelcomeView {
   title: string;
   pitch: string;
   open: string;
-  hint: string;
   shortcut: string;
   steps: readonly { title: string; text: string }[];
   /** Every agent KeepDeck knows, found on this machine or not. */
@@ -84,7 +82,6 @@ export function welcomeView(input: {
     title: projects.length > 0 ? WELCOME_WORDS.backTitle : WELCOME_WORDS.firstTitle,
     pitch: WELCOME_WORDS.pitch,
     open: WELCOME_WORDS.open,
-    hint: WELCOME_WORDS.hint,
     shortcut: WELCOME_WORDS.shortcut,
     steps: WELCOME_STEPS,
     agents: {

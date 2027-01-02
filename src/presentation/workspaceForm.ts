@@ -4,10 +4,9 @@ import { intentOutcomeText } from "./lifecycleWords";
 
 export function workspaceFormStart(chosenDir: string | null) {
   return chosenDir === null
-    ? { name: "", folders: [], leave: "Cancel", className: "workspace-form form" }
+    ? { name: "", leave: "Cancel", className: "workspace-form form" }
     : {
         name: baseName(chosenDir),
-        folders: [chosenDir],
         leave: "Back",
         className: "workspace-form form form--confirm",
       };
@@ -39,12 +38,6 @@ const workspaceProgressText = {
   saving: "Waiting for the project to save…",
   confirming: "Waiting for confirmation…",
 };
-
-export const PROJECT_FOLDERS_FIELD_WORDS = {
-  label: "Project folders · Optional",
-  emptyHint: "You can add folders when you create a team.",
-  hint: "Teams can start in these folders or their Git worktrees.",
-} as const;
 
 export function workspaceFormView(state: WorkspaceCreationState, name: string) {
   const waiting = state.kind === "waiting";

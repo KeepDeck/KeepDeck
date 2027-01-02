@@ -14,10 +14,6 @@
   border: 0;
 }
 
-.workspace-form__fields > .project-folders {
-  margin-bottom: 20px;
-}
-
 .workspace-form__status {
   margin: 0 0 16px;
   font-size: var(--kd-font-small);

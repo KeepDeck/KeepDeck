@@ -187,8 +187,6 @@ describe("WorkspaceStrip", () => {
                 onCreated={unused}
                 onCancel={modal.workspaceCreationOpen ? modal.cancelWorkspaceCreation : () => setCreating(false)}
                 focusName={modal.workspaceCreationOpen}
-                pickFolder={unused}
-                inspectDir={unused}
               />
             </ModalOverlay>
           )}

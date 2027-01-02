@@ -40,7 +40,7 @@ export function WelcomeScreen({
           {view.open}
         </button>
         <p className="welcome__hint">
-          {view.hint} <kbd className="welcome__kbd">{view.shortcut}</kbd>
+          <kbd className="welcome__kbd">{view.shortcut}</kbd>
         </p>
         <ol className="welcome__steps">
           {view.steps.map((step) => (

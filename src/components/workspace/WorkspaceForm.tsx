@@ -3,7 +3,6 @@ import { useWorkspaceCreation, type WorkspaceCreate, type WorkspaceSave } from "
 import { useEscape } from "../../ui/useEscape";
 import { noAutoCorrect } from "../../ui/inputProps";
 import { workspaceFormStart, workspaceFormView } from "../../presentation/workspaceForm";
-import { ProjectFoldersField } from "./ProjectFoldersField";
 import "./WorkspaceForm.css";
 
 interface WorkspaceFormProps {
@@ -12,8 +11,6 @@ interface WorkspaceFormProps {
   onCreated(): void;
   onCancel?(): void;
   focusName?: boolean;
-  pickFolder(title: string): Promise<string | null>;
-  inspectDir(path: string): Promise<{ isRepo: boolean; branch: string | null }>;
   confirm?: { dir: string; onBack(): void };
 }
 
@@ -23,14 +20,11 @@ export function WorkspaceForm({
   onCreated,
   onCancel,
   focusName,
-  pickFolder,
-  inspectDir,
   confirm,
 }: WorkspaceFormProps) {
   const [start] = useState(() => workspaceFormStart(confirm?.dir ?? null));
   const nameId = useId();
   const [name, setName] = useState(start.name);
-  const [folders, setFolders] = useState(start.folders);
   const creation = useWorkspaceCreation(onCreate, save, onCreated);
   const view = workspaceFormView(creation.state, name);
   const surface = useRef<HTMLFormElement>(null);
@@ -47,7 +41,7 @@ export function WorkspaceForm({
       className={start.className}
       onSubmit={(e) => {
         e.preventDefault();
-        if (view.canCreate) creation.submit({ name, folders });
+        if (view.canCreate) creation.submit({ name, folders: [] });
       }}
     >
       <h2 className="form__title">New project</h2>
@@ -60,12 +54,6 @@ export function WorkspaceForm({
           autoFocus={focusName}
           value={name}
           onChange={(e) => setName(e.target.value)}
-        />
-        <ProjectFoldersField
-          paths={folders}
-          onChange={setFolders}
-          pickFolder={pickFolder}
-          inspectDir={inspectDir}
         />
       </fieldset>
 

@@ -161,14 +161,12 @@ describe("project creation", () => {
   let host: HTMLDivElement;
   let root: Root;
   let project: ReturnType<typeof projectCreation>;
-  let foldersToPick: string[];
   beforeEach(() => {
     installResizeObserver();
     host = document.body.appendChild(document.createElement("div"));
     root = createRoot(host);
     ipc.save.mockReset().mockResolvedValue(undefined);
     project = projectCreation();
-    foldersToPick = [];
   });
   afterEach(() => {
     act(() => root.unmount());
@@ -185,8 +183,6 @@ describe("project creation", () => {
     const formProps = {
       onCreate: project.createWorkspace,
       save: project.save,
-      pickFolder: async () => foldersToPick.shift() ?? null,
-      inspectDir,
     };
     if (presence.welcome) return createElement(WelcomeStage, { flow, agents: [], ...formProps });
     if (presence.formOpen) return createElement(WorkspaceForm, {
@@ -196,7 +192,6 @@ describe("project creation", () => {
     });
     return createElement("button", { onClick: () => setCreating(true) }, "+");
   }
-  const inspectDir = async () => ({ isRepo: false, branch: null });
   const mount = () => act(async () => root.render(createElement(Harness)));
   const nameInput = () => present(host.querySelector<HTMLInputElement>("fieldset > input"), "project name");
   const button = (text: string) => present([...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text), text);
@@ -210,24 +205,21 @@ describe("project creation", () => {
     nameInput().dispatchEvent(new Event("input", { bubbles: true }));
   });
 
-  it("keeps the edited Welcome draft through refusal and saves every selected folder under one ID", async () => {
-    const paths = ["/repo/kernel", "/repo/k0", "/notes"];
+  it("keeps the edited Welcome draft through refusal and saves the project without folders under one ID", async () => {
     await mount();
     await open();
     typeName("Mi Pad");
-    foldersToPick.push(...paths);
-    while (foldersToPick.length) await click("Add folder…");
     await click("Create project");
     await act(async () => project.attempt(0).reply.resolve({
-      kind: "answered", answer: { kind: "refused", refusal: { kind: "folderUnavailable", path: paths[2] } },
+      kind: "answered", answer: { kind: "refused", refusal: { kind: "journalUnavailable" } },
     }));
-    expect(alert()?.textContent).toContain(paths[2]);
+    expect(alert()).not.toBeNull();
     expect(nameInput().value).toBe("Mi Pad");
     expect(project.deck.getSnapshot().workspaces).toHaveLength(0);
 
     await click("Create project");
     const { intent } = project.attempt(1);
-    expect(intent).toMatchObject({ name: "Mi Pad", folders: paths });
+    expect(intent).toMatchObject({ name: "Mi Pad", folders: [] });
     ipc.save.mockRejectedValueOnce(new Error("disk full"));
     await act(async () => project.apply(1));
     expect(alert()).not.toBeNull();
@@ -240,7 +232,7 @@ describe("project creation", () => {
     if (saved.kind !== "ok") throw new Error(`Could not read the saved project: ${saved.kind}`);
     expect(saved.deck.state.activeId).toBe(intent.workspace);
     expect(saved.deck.state.workspaces).toMatchObject([{
-      id: intent.workspace, name: "Mi Pad", folders: paths.map((path) => ({ path })), panes: [],
+      id: intent.workspace, name: "Mi Pad", folders: [], panes: [],
     }]);
     expect(saved.deck.state.workspaces).toHaveLength(1);
     expect(saved.deck.state.workspaces[0].teams ?? []).toHaveLength(0);
@@ -269,8 +261,6 @@ describe("project creation", () => {
     await click("Cancel");
     await click("+");
     typeName("Mi Pad");
-    foldersToPick.push("/repo/k0");
-    await click("Add folder…");
     await click("Create project");
     const secondId = project.attempt(1).intent.workspace;
     expect(secondId).not.toBe(firstId);

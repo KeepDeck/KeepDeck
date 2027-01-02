@@ -383,8 +383,6 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 onCreate={handleCreateWorkspace}
                 save={runtime.deckPersistence}
                 {...workspaceForm}
-                pickFolder={pickFolder}
-                inspectDir={inspectRepo}
               />
             </ModalOverlay>
           )}
@@ -400,8 +398,6 @@ function App({ runtime }: { runtime: AppRuntime }) {
                 agents={agents}
                 onCreate={handleCreateWorkspace}
                 save={runtime.deckPersistence}
-                pickFolder={pickFolder}
-                inspectDir={inspectRepo}
               />
             </div>
           )}

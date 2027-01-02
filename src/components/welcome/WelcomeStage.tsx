@@ -20,15 +20,11 @@ export function WelcomeStage({
   agents,
   onCreate,
   save,
-  pickFolder,
-  inspectDir,
 }: {
   flow: WelcomeFlow;
   agents: readonly AgentInfo[];
   onCreate: WorkspaceCreate;
   save: WorkspaceSave;
-  pickFolder(title: string): Promise<string | null>;
-  inspectDir(path: string): Promise<{ isRepo: boolean; branch: string | null }>;
 }) {
   const { home, projects } = useRecentProjects();
   const now = useWallClock(0, true);
@@ -58,8 +54,6 @@ export function WelcomeStage({
         onCreate={onCreate}
         save={save}
         onCreated={flow.reset}
-        pickFolder={pickFolder}
-        inspectDir={inspectDir}
       />
     );
   }
