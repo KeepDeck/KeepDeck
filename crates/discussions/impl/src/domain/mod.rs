@@ -188,6 +188,7 @@ pub(crate) enum Facts {
     Storage(storage::Usage),
     Catalog(Vec<keepdeck_discussions_api::ReviewSummary>, Option<u32>),
     Discussions(keepdeck_discussions_api::Discussions),
+    DiscussionsAt(keepdeck_discussions_api::DiscussionsAt),
     /// The page before was read from another state.
     DiscussionsMoved,
     OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
@@ -312,6 +313,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                     request,
                     Request::Input(_)
                         | Request::Discussions { .. }
+                        | Request::DiscussionsAt { .. }
                         | Request::OpenDiscussions { .. }
                         | Request::DiscussedReviews { .. }
                         | Request::Assign { .. }
@@ -396,8 +398,6 @@ fn valid_scope(of: &DiscussionScope) -> bool {
         DiscussionScope::Branch(source) => pair::pair(source).is_some(),
         DiscussionScope::Unrecorded => true,
         DiscussionScope::Review(uid) => !uid.is_empty(),
-        // They have no totals and no order of their own to read on in.
-        DiscussionScope::Threads(_) => false,
     }
 }
 
@@ -446,6 +446,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::LinkTask { .. }
             | Request::Reviews { .. }
             | Request::Discussions { .. }
+            | Request::DiscussionsAt { .. }
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
@@ -617,21 +618,18 @@ fn valid(operation: &Operation) -> bool {
                     }
             }
             Request::Reviews { before } => before.is_none_or(|n| n > 0),
-            Request::Discussions {
-                of,
-                open_only,
-                page,
-            } => {
+            Request::Discussions { of, page, .. } => {
                 target.presentation == Presentation::Unavailable
-                    && match (of, page) {
-                        (DiscussionScope::Threads(threads), DiscussionPage::First) => {
-                            !open_only && valid_threads(threads)
-                        }
-                        (_, DiscussionPage::First) => valid_scope(of),
-                        (_, DiscussionPage::After(place) | DiscussionPage::Before(place)) => {
-                            valid_scope(of) && place.review > 0 && place.message >= 0
+                    && valid_scope(of)
+                    && match page {
+                        DiscussionPage::First => true,
+                        DiscussionPage::After(place) | DiscussionPage::Before(place) => {
+                            place.review > 0 && place.message >= 0
                         }
                     }
+            }
+            Request::DiscussionsAt { threads } => {
+                target.presentation == Presentation::Unavailable && valid_threads(threads)
             }
             Request::OpenDiscussions { of } => {
                 target.presentation == Presentation::Unavailable && valid_scope(of)
@@ -731,6 +729,9 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (Request::Discussions { .. }, Facts::Discussions(page)) => {
             Answer(Ok(Reply::Discussions(page)))
+        }
+        (Request::DiscussionsAt { .. }, Facts::DiscussionsAt(found)) => {
+            Answer(Ok(Reply::DiscussionsAt(found)))
         }
         (Request::DiscussedReviews { .. }, Facts::DiscussedReviews(page)) => {
             Answer(Ok(Reply::DiscussedReviews(page)))

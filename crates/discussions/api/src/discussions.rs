@@ -1,8 +1,12 @@
 //! Published threads of one comparison or one review, for the work's own
 //! reader. None needs its comparison open, so nothing here says what may be
 //! done to a thread.
-use crate::{Assignment, Author, GitProvenance, Presentation, ReviewSummary, Thread};
+use crate::{
+    anchor::Side, Assignment, Author, Closure, GitProvenance, Presentation, ReviewSummary, Thread,
+    ThreadStatus,
+};
 use serde::{Deserialize, Serialize};
+use std::ops::Range;
 
 /// Whose threads to read. It only narrows what the reader may see already.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -14,9 +18,6 @@ pub enum DiscussionScope {
     /// to no branch, and nobody guesses one.
     Unrecorded,
     Review(String),
-    /// A few threads the reader has met before, each by its place. One that
-    /// is not there is left out.
-    Threads(Vec<DiscussionAt>),
 }
 
 /// A thread's root by its review and its place there.
@@ -66,6 +67,40 @@ pub struct DiscussionTotals {
     pub revision: i64,
 }
 
+/// The lines a thread was started on, in the comparison it was started on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscussionSpan {
+    pub path: Vec<u8>,
+    pub side: Side,
+    /// Zero-based, with an exclusive end.
+    pub lines: Range<u32>,
+}
+
+/// What a list shows of a thread. Its comment and quotation are read apart.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListedDiscussion {
+    pub review_uid: String,
+    pub thread_id: String,
+    /// As in `Discussion`.
+    pub at: i64,
+    pub author: Author,
+    /// The round it was started in.
+    pub round: u32,
+    pub status: ThreadStatus,
+    /// Present exactly while the thread is closed.
+    pub closure: Option<Closure>,
+    pub version: u32,
+    pub replies: u32,
+    /// The number of its last reply. Numbers stay when a reply is deleted.
+    pub last_reply: u32,
+    pub presentation: Presentation,
+    /// None for a thread on the whole review.
+    pub span: Option<DiscussionSpan>,
+    /// Where the comment begins, and never all of it unless `cut` is false.
+    pub preview: String,
+    pub cut: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discussion {
     pub thread: Thread,
@@ -95,13 +130,21 @@ pub struct DiscussedReview {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discussions {
-    /// Of everything asked for, not of this page. Zero for named threads.
+    /// Of everything asked for, not of this page.
     pub totals: DiscussionTotals,
     /// Each review that has a thread on this page, in the page's order.
     pub reviews: Vec<DiscussedReview>,
-    pub threads: Vec<Discussion>,
+    pub threads: Vec<ListedDiscussion>,
     /// Where to read on in the same direction.
     pub next: Option<DiscussionPlace>,
+}
+
+/// Threads asked for by their places, in full and in the order of the list.
+/// Those that are not there are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscussionsAt {
+    pub reviews: Vec<DiscussedReview>,
+    pub threads: Vec<Discussion>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

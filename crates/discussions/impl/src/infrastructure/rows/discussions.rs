@@ -1,104 +1,86 @@
 //! One bounded page of published threads. Each starts from its place in the
 //! indexes, past no review or thread that the answer leaves out.
-use super::history::{presentation, PAGE};
-use super::publication::published;
-use super::talk::thread_facts;
-use super::{damaged, totals, Facts};
-use crate::domain::thread::{describe, Role};
+use super::{
+    damaged,
+    history::{presentation, PAGE},
+    publication::published,
+    talk::thread_facts,
+    totals, Facts,
+};
+use crate::domain::thread::{describe, Role, Standing};
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
-    Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
-    DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, ReviewRound,
-    ReviewSummary,
+    Assignment, Closure, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
+    DiscussionAt, DiscussionPage, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions,
+    DiscussionsAt, ListedDiscussion, ReviewRound, ReviewSummary,
 };
-use rusqlite::{params, types::Value, Result, Row, Transaction};
+use rusqlite::{params, Result, Row, Transaction};
 
-/// How to find the reviews: the table with its index, the condition on ?6
-/// and the value for it.
+/// The part of the lists a scope names.
 struct Found {
-    reviews: &'static str,
-    when: &'static str,
-    roots: &'static str,
-    by: Value,
+    pair: totals::Key,
+    /// One review of the pair, by its rank.
+    only: Option<i64>,
     totals: DiscussionTotals,
 }
 
+/// None for a review that is not public in this work.
 fn find(
     tx: &Transaction<'_>,
     workspace: &str,
     source: &str,
     of: &DiscussionScope,
-    open_only: bool,
 ) -> Result<Option<Found>> {
-    let roots = if open_only {
-        "messages m INDEXED BY open_roots ON m.closed=0 AND"
-    } else {
-        "messages m INDEXED BY review_roots ON"
-    };
     let pair = match of {
         DiscussionScope::Branch(provenance) => totals::key(source, provenance),
         DiscussionScope::Unrecorded => Some(totals::unrecorded(source)),
         DiscussionScope::Review(uid) => {
             return Ok(
-                totals::of_review(tx, workspace, source, uid)?.map(|totals| Found {
-                    reviews: "public_reviews n",
-                    when: "n.review=?6",
-                    roots,
-                    by: Value::Text(uid.clone()),
+                totals::of_review(tx, workspace, source, uid)?.map(|(home, totals)| Found {
+                    pair: home.pair,
+                    only: Some(home.rank),
                     totals,
                 }),
             )
-        }
-        DiscussionScope::Threads(threads) => {
-            let named: Vec<_> = threads.iter().map(|t| (&t.review_uid, t.at)).collect();
-            return Ok(Some(Found {
-                reviews: "json_each(?6) named CROSS JOIN public_reviews n",
-                when: "n.review=json_extract(named.value,'$[0]')",
-                roots: "messages m INDEXED BY review_roots
-                        ON m.visible_at=json_extract(named.value,'$[1]') AND",
-                by: Value::Text(
-                    serde_json::to_string(&named).map_err(|_| rusqlite::Error::InvalidQuery)?,
-                ),
-                totals: DiscussionTotals::default(),
-            }));
         }
     };
     let Some(pair) = pair else {
         return Ok(None);
     };
     Ok(Some(Found {
-        reviews: if open_only {
-            "public_reviews n INDEXED BY open_reviews_by_pair"
-        } else {
-            "public_reviews n INDEXED BY reviews_by_pair"
-        },
-        when: if open_only {
-            "n.pair=?6 AND n.open>0"
-        } else {
-            "n.pair=?6"
-        },
-        roots,
-        by: Value::Blob(pair.to_vec()),
+        pair,
+        only: None,
         totals: totals::of_pair(tx, workspace, source, &pair)?,
     }))
 }
 
-/// What `discussed` reads, beside the review `n`, its latest round `c` and its
-/// assignment `a`.
-/// Its first publication is the one that gave it a number.
-const DISCUSSED: &str =
-    "n.number AS review_number,n.open AS review_open,n.review AS review_uid,
-     c.number AS current_round,c.presentation,c.provenance,a.assignment_uuid,a.epoch,
-     (SELECT author FROM publications WHERE review=n.review ORDER BY round,rowid LIMIT 1) AS review_author";
+/// Both parts of a table that keeps what is done apart, merged in one order.
+/// Each part is a range of its key, so nothing is sorted or passed over.
+fn merged(columns: &str, table: &str, apart: &str, range: &str, order: &str, open: bool) -> String {
+    let part = |done: u8| {
+        format!(
+            "SELECT {columns} FROM {table}
+              WHERE workspace=?1 AND pair=?2 AND {apart}={done} AND {range}"
+        )
+    };
+    let all = if open {
+        part(0)
+    } else {
+        format!("{} UNION ALL {}", part(0), part(1))
+    };
+    format!("{all} ORDER BY {order}")
+}
+
+const REVIEW: &str = "rank,review,round,presentation,provenance,author,assignment_uuid,epoch,open";
 
 fn discussed(row: &Row<'_>) -> Result<DiscussedReview> {
-    let opener: String = row.get("review_author")?;
+    let opener: String = row.get("author")?;
     Ok(DiscussedReview {
         review: ReviewSummary {
-            number: row.get("review_number")?,
+            number: number(row.get("rank")?)?,
             current: ReviewRound {
-                review_uid: row.get("review_uid")?,
-                number: row.get("current_round")?,
+                review_uid: row.get("review")?,
+                number: row.get("round")?,
             },
             presentation: presentation(row)?,
         },
@@ -110,12 +92,16 @@ fn discussed(row: &Row<'_>) -> Result<DiscussedReview> {
             }),
             None => None,
         },
-        open: row.get("review_open")?,
+        open: row.get("open")?,
         // One unreadable record does not hide the reviews around it.
         provenance: row
             .get::<_, Option<String>>("provenance")?
             .and_then(|value| serde_json::from_str(&value).ok()),
     })
+}
+
+fn number(rank: i64) -> Result<u32> {
+    u32::try_from(-rank).map_err(|_| damaged(0))
 }
 
 pub(super) fn reviews(
@@ -125,26 +111,29 @@ pub(super) fn reviews(
     of: &DiscussionScope,
     after: Option<DiscussedReviewPlace>,
 ) -> Result<Facts> {
-    let Some(found) = find(tx, workspace, source, of, false)? else {
+    let Some(found) = find(tx, workspace, source, of)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
     if after.is_some_and(|place| place.revision != revision) {
         return Ok(Facts::DiscussionsMoved);
     }
+    let after = after.map_or(i64::MIN, |place| -i64::from(place.review));
+    let (from, to) = found
+        .only
+        .map_or((after, 0), |rank| (after.max(rank - 1), rank + 1));
     let mut query = tx.prepare(&format!(
-        "SELECT {DISCUSSED} FROM {}
-          CROSS JOIN reviews r ON r.uid=n.review
-          CROSS JOIN rounds c ON c.review=n.review
-                 AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
-          LEFT JOIN review_assignments a ON a.review=n.review
-          WHERE {} AND n.workspace=?1 AND n.number<?3 AND r.workspace=n.workspace AND r.source=?2
-          ORDER BY n.number DESC LIMIT ?4",
-        found.reviews,
-        found.when.replace("?6", "?5")
+        "{} LIMIT ?5",
+        merged(
+            REVIEW,
+            "discussion_reviews",
+            "done",
+            "rank>?3 AND rank<?4",
+            "rank",
+            false
+        )
     ))?;
-    let before = after.map_or(i64::MAX, |place| i64::from(place.review));
-    let mut rows = query.query(params![workspace, source, before, PAGE + 1, found.by])?;
+    let mut rows = query.query(params![workspace, found.pair, from, to, PAGE + 1])?;
     let mut reviews: Vec<DiscussedReview> = Vec::new();
     let mut next = None;
     while let Some(row) = rows.next()? {
@@ -170,8 +159,50 @@ pub(super) fn open(
     source: &str,
     of: &DiscussionScope,
 ) -> Result<Facts> {
-    Ok(find(tx, workspace, source, of, false)?
+    Ok(find(tx, workspace, source, of)?
         .map_or(Facts::Missing, |found| Facts::OpenDiscussions(found.totals)))
+}
+
+/// A thread whose status still waits for the round its review has come to.
+struct Pending {
+    rank: i64,
+    standing: Standing,
+    thread: ListedDiscussion,
+}
+
+fn listed(row: &Row<'_>) -> Result<Pending> {
+    let standing = Standing {
+        closure: match row.get::<_, Option<String>>("closure")?.as_deref() {
+            None => None,
+            Some("resolved") => Some(Closure::Resolved),
+            Some("accepted") => Some(Closure::Accepted),
+            Some(_) => return Err(damaged(0)),
+        },
+        ready: row.get("ready")?,
+    };
+    Ok(Pending {
+        rank: row.get("rank")?,
+        standing,
+        thread: ListedDiscussion {
+            review_uid: row.get("review")?,
+            thread_id: row.get("thread")?,
+            at: row.get("at")?,
+            author: author(&row.get::<_, String>("author")?).ok_or_else(|| damaged(0))?,
+            round: row.get("round")?,
+            status: standing.status(0),
+            closure: standing.closure,
+            version: row.get("version")?,
+            replies: row.get("replies")?,
+            last_reply: row.get("last_reply")?,
+            presentation: presentation(row)?,
+            span: row
+                .get::<_, Option<String>>("place")?
+                .map(|value| serde_json::from_str(&value).map_err(|_| damaged(0)))
+                .transpose()?,
+            preview: row.get("preview")?,
+            cut: row.get("cut")?,
+        },
+    })
 }
 
 pub(super) fn page(
@@ -182,7 +213,7 @@ pub(super) fn page(
     open_only: bool,
     page: DiscussionPage,
 ) -> Result<Facts> {
-    let Some(found) = find(tx, workspace, source, of, open_only)? else {
+    let Some(found) = find(tx, workspace, source, of)? else {
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
@@ -194,106 +225,78 @@ pub(super) fn page(
     if from.is_some_and(|place| place.revision != revision) {
         return Ok(Facts::DiscussionsMoved);
     }
-    // Backwards the same indexes are walked from the other side.
-    let (reviews, threads, order) = if back {
-        (
-            "n.number>=?3",
-            "m.visible_at<CASE WHEN n.number=?3 THEN ?4 ELSE 9223372036854775807 END",
-            "n.number,m.visible_at DESC",
-        )
-    } else {
-        (
-            "n.number<=?3",
-            "m.visible_at>CASE WHEN n.number=?3 THEN ?4 ELSE 0 END",
-            "n.number DESC,m.visible_at",
-        )
-    };
-    // The join order is the order of the answer. Left to itself SQLite may
-    // start from the messages and sort them all. The review's own workspace
-    // and source are checked on every page, whatever found it.
-    let mut query = tx.prepare(&format!(
-        "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                {DISCUSSED}
-           FROM {}
-          CROSS JOIN reviews r ON r.uid=n.review
-          CROSS JOIN {} m.review=n.review AND m.is_reply=0 AND {threads}
-          CROSS JOIN rounds c ON c.review=n.review
-                 AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
-          LEFT JOIN review_assignments a ON a.review=n.review
-          CROSS JOIN published_versions v ON v.message=m.id
-          CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-          WHERE {} AND n.workspace=?1 AND {reviews} AND r.workspace=n.workspace AND r.source=?2
-          ORDER BY {order} LIMIT ?5",
-        found.reviews, found.roots, found.when
-    ))?;
-    let (review, message) = from.map_or((i64::MAX, 0), |place| {
-        (i64::from(place.review), place.message)
+    let (rank, at) = from.map_or((found.only.unwrap_or(i64::MIN), 0), |place| {
+        (-i64::from(place.review), place.message)
     });
-    let mut rows = query.query(params![
-        workspace,
-        source,
-        review,
-        message,
-        PAGE + 1,
-        found.by
-    ])?;
-    let mut reviews: Vec<DiscussedReview> = Vec::new();
-    let mut roots = Vec::new();
-    let mut last = None;
-    let mut next = None;
-    while let Some(row) = rows.next()? {
-        if roots.len() == PAGE as usize {
-            next = last;
-            break;
-        }
-        let at = DiscussionPlace {
+    // Within one review its rank has to be an equality, or a page would pass
+    // over all the threads before it.
+    let range = match (found.only, back) {
+        (Some(_), false) => "rank=?3 AND at>?4",
+        (Some(_), true) => "rank=?3 AND at<?4",
+        (None, false) => "(rank,at)>(?3,?4)",
+        (None, true) => "(rank,at)<(?3,?4)",
+    };
+    let mut query = tx.prepare(&format!(
+        "{} LIMIT ?5",
+        merged(
+            "rank,at,review,thread,author,round,presentation,place,version,closure,ready,
+             replies,last_reply,preview,cut",
+            "discussion_threads",
+            "closed",
+            range,
+            if back { "rank DESC,at DESC" } else { "rank,at" },
+            open_only,
+        )
+    ))?;
+    let mut threads = query
+        .query_map(params![workspace, found.pair, rank, at, PAGE + 1], listed)?
+        .collect::<Result<Vec<_>>>()?;
+    let more = threads.len() > PAGE as usize;
+    threads.truncate(PAGE as usize);
+    let next = match threads.last() {
+        Some(last) if more => Some(DiscussionPlace {
             revision,
-            review: row.get("review_number")?,
-            message: row.get("visible_at")?,
-        };
-        last = Some(at);
-        let root = published(row)?;
-        if reviews.last().map(|known| known.review.number) != Some(at.review) {
-            reviews.push(discussed(row)?);
-        }
-        let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
-            .map_err(|_| damaged(12))?;
-        roots.push((reviews.len() - 1, at.message, original, root));
-    }
+            review: number(last.rank)?,
+            message: last.thread.at,
+        }),
+        _ => None,
+    };
     if back {
-        reviews.reverse();
-        roots.reverse();
-        for (review, ..) in &mut roots {
-            *review = reviews.len() - 1 - *review;
-        }
+        threads.reverse();
     }
-    let asked: Vec<_> = roots
-        .iter()
-        .map(|(_, _, _, root)| {
-            let revision = &root.revision;
-            (
-                revision.message.review_uid.as_str(),
-                revision.thread_id.as_str(),
-            )
-        })
-        .collect();
-    let mut facts = thread_facts(tx, i64::MAX, &asked)?;
-    let threads = roots
+    let reviews = match (threads.first(), threads.last()) {
+        (Some(first), Some(last)) => {
+            // Each review between them has a thread between them.
+            let mut query = tx.prepare(&merged(
+                REVIEW,
+                "discussion_reviews",
+                "done",
+                "rank BETWEEN ?3 AND ?4",
+                "rank",
+                open_only,
+            ))?;
+            let found = query
+                .query_map(
+                    params![workspace, found.pair, first.rank, last.rank],
+                    discussed,
+                )?
+                .collect::<Result<Vec<_>>>()?;
+            found
+        }
+        _ => Vec::new(),
+    };
+    let mut of = reviews.iter();
+    let mut review = of.next();
+    let threads = threads
         .into_iter()
-        .map(|(review, at, presentation, root)| {
-            let key = (
-                root.revision.message.review_uid.clone(),
-                root.revision.thread_id.clone(),
-            );
-            let facts = facts.remove(&key).ok_or(rusqlite::Error::InvalidQuery)?;
-            let current = &reviews[review].review.current;
-            Ok(Discussion {
-                thread: describe(root, current, facts.last, Role::Reader, false),
-                at,
-                replies: facts.replies,
-                presentation,
-            })
+        .map(|mut pending| {
+            let number = number(pending.rank)?;
+            while review.is_some_and(|review| review.review.number != number) {
+                review = of.next();
+            }
+            let current = &review.ok_or_else(|| damaged(0))?.review.current;
+            pending.thread.status = pending.standing.status(current.number);
+            Ok(pending.thread)
         })
         .collect::<Result<_>>()?;
     Ok(Facts::Discussions(Discussions {
@@ -302,4 +305,86 @@ pub(super) fn page(
         threads,
         next,
     }))
+}
+
+/// Each is sought by itself: they stand anywhere in the list.
+pub(super) fn at(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    threads: &[DiscussionAt],
+) -> Result<Facts> {
+    let named: Vec<_> = threads.iter().map(|t| (&t.review_uid, t.at)).collect();
+    let named = serde_json::to_string(&named).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    // The first columns are those a published message is read from. The
+    // review's own workspace and source are checked for each.
+    let mut query = tx.prepare(
+        "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
+                n.number
+           FROM json_each(?3) named
+          CROSS JOIN public_reviews n ON n.review=json_extract(named.value,'$[0]')
+          CROSS JOIN reviews r ON r.uid=n.review
+          CROSS JOIN messages m INDEXED BY review_roots ON m.review=n.review AND m.is_reply=0
+                 AND m.visible_at=json_extract(named.value,'$[1]')
+          CROSS JOIN published_versions v ON v.message=m.id
+          CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
+          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          ORDER BY n.number DESC,m.visible_at",
+    )?;
+    let mut rows = query.query(params![workspace, source, named])?;
+    let mut roots = Vec::new();
+    while let Some(row) = rows.next()? {
+        let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
+            .map_err(|_| damaged(12))?;
+        roots.push((row.get::<_, i64>("visible_at")?, original, published(row)?));
+    }
+    let mut card = tx.prepare(&format!(
+        "SELECT {REVIEW} FROM discussion_reviews
+          WHERE workspace=?1 AND pair=?2 AND done IN (0,1) AND rank=?3"
+    ))?;
+    let mut reviews: Vec<DiscussedReview> = Vec::new();
+    for (_, _, root) in &roots {
+        let uid = &root.revision.message.review_uid;
+        if reviews.last().map(|known| &known.review.current.review_uid) == Some(uid) {
+            continue;
+        }
+        let (home, _) =
+            totals::of_review(tx, workspace, source, uid)?.ok_or(rusqlite::Error::InvalidQuery)?;
+        reviews.push(card.query_row(params![workspace, home.pair, home.rank], discussed)?);
+    }
+    let asked: Vec<_> = roots
+        .iter()
+        .map(|(_, _, root)| {
+            let revision = &root.revision;
+            (
+                revision.message.review_uid.as_str(),
+                revision.thread_id.as_str(),
+            )
+        })
+        .collect();
+    let mut facts = thread_facts(tx, i64::MAX, &asked)?;
+    let mut of = reviews.iter();
+    let mut review = of.next();
+    let threads = roots
+        .into_iter()
+        .map(|(at, presentation, root)| {
+            let key = (
+                root.revision.message.review_uid.clone(),
+                root.revision.thread_id.clone(),
+            );
+            let facts = facts.remove(&key).ok_or(rusqlite::Error::InvalidQuery)?;
+            while review.is_some_and(|review| review.review.current.review_uid != key.0) {
+                review = of.next();
+            }
+            let current = &review.ok_or(rusqlite::Error::InvalidQuery)?.review.current;
+            Ok(Discussion {
+                thread: describe(root, current, facts.last, Role::Reader, false),
+                at,
+                replies: facts.replies,
+                presentation,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(Facts::DiscussionsAt(DiscussionsAt { reviews, threads }))
 }

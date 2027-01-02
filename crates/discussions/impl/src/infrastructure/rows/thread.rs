@@ -67,13 +67,7 @@ pub(super) fn inspect(
     let Some((round, root_key)) = root else {
         return Ok(Facts::Missing);
     };
-    let last = tx
-        .query_row(
-            "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1",
-            params![review, thread],
-            decision,
-        )
-        .optional()?;
+    let last = last_of(tx, review, thread)?;
     let actor = author(scope.author).ok_or(Error::InvalidQuery)?;
     let root_author = author(&root_key).ok_or(Error::InvalidQuery)?;
     let role = Role::for_thread(
@@ -88,6 +82,19 @@ pub(super) fn inspect(
         round,
         last,
     }))
+}
+
+pub(super) fn last_of(
+    tx: &Transaction<'_>,
+    review: &str,
+    thread: &str,
+) -> Result<Option<Decision>> {
+    tx.query_row(
+        "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1",
+        params![review, thread],
+        decision,
+    )
+    .optional()
 }
 
 pub(super) fn record(tx: &Transaction<'_>, d: &Decision, actor: &str, key: &str) -> Result<()> {

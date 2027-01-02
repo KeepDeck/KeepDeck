@@ -56,6 +56,10 @@ pub enum Action {
         open_only: bool,
         from: Option<Beside>,
     },
+    /// A few of them in full, each by its place.
+    DiscussionsAt {
+        threads: Vec<DiscussionAt>,
+    },
     OpenDiscussions {
         of: Reviews,
     },
@@ -159,9 +163,6 @@ pub enum Reviews {
     Review {
         review_uid: String,
     },
-    Threads {
-        threads: Vec<DiscussionAt>,
-    },
 }
 
 /// The side of a known thread to read on.
@@ -184,7 +185,6 @@ impl From<Reviews> for DiscussionScope {
             })),
             Reviews::Unrecorded => Self::Unrecorded,
             Reviews::Review { review_uid } => Self::Review(review_uid),
-            Reviews::Threads { threads } => Self::Threads(threads),
         }
     }
 }
@@ -257,6 +257,7 @@ impl Action {
         match self.prepare().request {
             request @ (Request::Reviews { .. }
             | Request::Discussions { .. }
+            | Request::DiscussionsAt { .. }
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::PastDrafts { .. }
@@ -306,6 +307,7 @@ impl Action {
                     Some(Beside::Before(place)) => DiscussionPage::Before(place),
                 },
             },
+            Self::DiscussionsAt { threads } => Request::DiscussionsAt { threads },
             Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
             Self::DiscussedReviews { of, after } => Request::DiscussedReviews {
                 of: of.into(),
@@ -465,6 +467,10 @@ enum Output {
         items: Vec<Listed>,
         next: Option<DiscussionPlace>,
     },
+    DiscussionsAt {
+        reviews: Vec<Discussed>,
+        items: Vec<Whole>,
+    },
     OpenDiscussions {
         open: u32,
         revision: i64,
@@ -526,12 +532,41 @@ struct Discussed {
     provenance: Option<GitProvenance>,
 }
 
+/// What a list shows of a thread, without its comment and quotation.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Listed {
+    review_uid: String,
+    thread_id: String,
+    at: i64,
+    author: Author,
+    round: u32,
+    status: ThreadStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closure: Option<Closure>,
+    version: u32,
+    replies: u32,
+    last_reply: u32,
+    /// The comparison the thread was started on, not the review's latest.
+    snapshot: String,
+    span: Option<Lines>,
+    preview: String,
+    cut: bool,
+}
+
+#[derive(Serialize)]
+struct Lines {
+    path: GitName,
+    side: Pane,
+    lines: Range<u32>,
+}
+
+#[derive(Serialize)]
+struct Whole {
     thread: Discussion,
     at: i64,
     replies: u32,
-    /// The comparison the thread was started on, not the review's latest.
+    /// As in `Listed`.
     snapshot: String,
 }
 
@@ -601,6 +636,7 @@ impl Answer {
             &reply,
             Reply::Reviews { .. }
                 | Reply::Discussions(_)
+                | Reply::DiscussionsAt(_)
                 | Reply::OpenDiscussions { .. }
                 | Reply::DiscussedReviews(_)
                 | Reply::Drafts { .. }
@@ -716,6 +752,43 @@ impl Answer {
                     .into_iter()
                     .map(|t| {
                         Ok(Listed {
+                            review_uid: t.review_uid,
+                            thread_id: t.thread_id,
+                            at: t.at,
+                            author: t.author,
+                            round: t.round,
+                            status: t.status,
+                            closure: t.closure,
+                            version: t.version,
+                            replies: t.replies,
+                            last_reply: t.last_reply,
+                            snapshot: git(t.presentation)?,
+                            span: t.span.map(|span| Lines {
+                                path: span.path.into(),
+                                side: match span.side {
+                                    Side::Before => Pane::Before,
+                                    Side::After => Pane::After,
+                                },
+                                lines: span.lines,
+                            }),
+                            preview: t.preview,
+                            cut: t.cut,
+                        })
+                    })
+                    .collect::<Result<_, Failure>>()?,
+                next: page.next,
+            },
+            Reply::DiscussionsAt(found) => Output::DiscussionsAt {
+                reviews: found
+                    .reviews
+                    .into_iter()
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
+                items: found
+                    .threads
+                    .into_iter()
+                    .map(|t| {
+                        Ok(Whole {
                             thread: discussion(t.thread)?,
                             at: t.at,
                             replies: t.replies,
@@ -723,7 +796,6 @@ impl Answer {
                         })
                     })
                     .collect::<Result<_, Failure>>()?,
-                next: page.next,
             },
             Reply::OpenDiscussions(totals) => Output::OpenDiscussions {
                 open: totals.open,

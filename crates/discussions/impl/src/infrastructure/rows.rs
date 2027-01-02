@@ -13,6 +13,7 @@ pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod talk;
 mod thread;
+mod threads;
 mod totals;
 pub(super) use totals::index_pairs;
 
@@ -26,8 +27,7 @@ const OWNED: &str =
 const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
-const EDITING: &str =
-    "EXISTS(SELECT 1 FROM review_inputs i
+const EDITING: &str = "EXISTS(SELECT 1 FROM review_inputs i
      WHERE i.workspace=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
 
 fn damaged(column: usize) -> rusqlite::Error {
@@ -129,11 +129,19 @@ pub(super) fn inspect(
     if let (
         Presentation::Unavailable,
         Request::ReplyDraft {
-            current: ReviewRound { review_uid, number: round },
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
             ..
         }
         | Request::Transition {
-            current: ReviewRound { review_uid, number: round },
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
             ..
         }
         | Request::Publish {
@@ -190,6 +198,9 @@ pub(super) fn inspect(
         Request::Discussions { of, open_only, page } => {
             discussions::page(tx, &resource.workspace, &source, of, *open_only, *page)
                 .map_err(unavailable)
+        }
+        Request::DiscussionsAt { threads } => {
+            discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
         }
         Request::OpenDiscussions { of } => {
             discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
@@ -612,8 +623,13 @@ pub(super) fn apply(
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
-            tx.execute("DELETE FROM review_pairs WHERE workspace=?1", [workspace])
+            for table in ["review_pairs", "discussion_reviews", "discussion_threads"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE workspace=?1"),
+                    [workspace],
+                )
                 .map_err(unavailable)?;
+            }
             Ok(Reply::Forgotten)
         }
         (
@@ -640,8 +656,7 @@ pub(super) fn apply(
                     version,
                 } => {
                     let source = serialized(serde_json::to_string(&target.resource.source))?;
-                    let mut presentation =
-                        serialized(serde_json::to_string(&target.presentation))?;
+                    let mut presentation = serialized(serde_json::to_string(&target.presentation))?;
                     let review_uid = if let Some(existing) = review_uid {
                         // The checks above have matched this round already.
                         presentation = tx

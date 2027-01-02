@@ -237,7 +237,8 @@ pub(super) fn publish(
         [&id],
         |row| row.get(0),
     )?;
-    super::totals::changed(tx, review, roots)?;
+    let home = super::totals::changed(tx, review, roots)?;
+    super::threads::published(tx, &home, &id)?;
     Ok(Publication {
         id,
         review_uid: review.into(),

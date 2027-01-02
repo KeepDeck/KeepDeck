@@ -215,6 +215,10 @@ pub enum Request {
         open_only: bool,
         page: DiscussionPage,
     },
+    /// A few threads met before.
+    DiscussionsAt {
+        threads: Vec<DiscussionAt>,
+    },
     OpenDiscussions {
         of: DiscussionScope,
     },
@@ -504,6 +508,7 @@ pub enum Reply {
         before: Option<u32>,
     },
     Discussions(Discussions),
+    DiscussionsAt(DiscussionsAt),
     OpenDiscussions(DiscussionTotals),
     DiscussedReviews(DiscussedReviews),
     Review(Review),

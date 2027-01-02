@@ -4,8 +4,9 @@ use super::rounds::{assign, assigned, history, present, reply, revised, transiti
 use super::*;
 use keepdeck_discussions_api::{
     DiscussedReviewPlace, DiscussedReviews, DiscussionAt, DiscussionPage, DiscussionPlace,
-    DiscussionScope, DiscussionTotals, Discussions, GitComparisonKind, GitReviewBase, ReplySpan,
-    Review, ReviewItems, ReviewPage, ReviewRound, ThreadAction, ThreadStatus,
+    DiscussionScope, DiscussionTotals, Discussions, DiscussionsAt, GitComparisonKind,
+    GitReviewBase, ListedDiscussion, ReplySpan, Review, ReviewItems, ReviewPage, ReviewRound,
+    ThreadAction, ThreadStatus,
 };
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
@@ -30,6 +31,14 @@ fn stored() -> Target {
         presentation: Presentation::Unavailable,
         ..git()
     }
+}
+
+fn draft_id(draft: &Draft) -> (&str, &str) {
+    (&draft.message.review_uid, &draft.thread_id)
+}
+
+fn id(listed: &ListedDiscussion) -> (&str, &str) {
+    (&listed.review_uid, &listed.thread_id)
 }
 
 fn all(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
@@ -114,7 +123,11 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         &foreign,
         publish(&elsewhere.message.review_uid, "other", &[&elsewhere]),
     ));
-    let newest = draft(run(Subject::User, &git(), create(None, "newest", "newest")));
+    let newest = draft(run(
+        Subject::User,
+        &git(),
+        create(None, "newest", &format!(" {}", "й".repeat(400))),
+    ));
     receipt(run(
         Subject::User,
         &git(),
@@ -166,17 +179,20 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     assert_eq!(first.reviews[1].review.presentation, revised().presentation);
     assert_eq!(first.totals.open, 17);
     assert_eq!(first.threads.len(), 16);
-    assert_eq!(first.threads[0].thread.root.revision, newest);
-    assert_eq!(first.threads[0].thread.status, ThreadStatus::Closed);
+    assert_eq!(id(&first.threads[0]), draft_id(&newest));
+    assert_eq!(first.threads[0].status, ThreadStatus::Closed);
+    // Only where the comment begins, whole letters of it.
+    assert_eq!(first.threads[0].preview, "й".repeat(256));
+    assert!(first.threads[0].cut);
+    assert_eq!(first.threads[0].span, None);
     let old = &first.threads[1];
-    assert_eq!(old.thread.root.revision, root);
-    assert_eq!(old.thread.status, ThreadStatus::Ready);
-    assert_eq!(old.replies, 1);
+    assert_eq!(id(old), draft_id(&root));
+    assert_eq!(old.status, ThreadStatus::Ready);
+    assert_eq!((old.replies, old.last_reply), (1, 1));
     assert_eq!(old.presentation, git().presentation);
-    assert!(first.threads.iter().all(|t| !(t.thread.can_mark_ready
-        || t.thread.can_decide
-        || t.thread.can_resolve
-        || t.thread.can_reopen)));
+    assert_eq!(old.preview, root.body);
+    assert!(!old.cut);
+    assert_eq!(old.span.as_ref().unwrap().path, b"old.rs");
 
     let next = first.next.unwrap();
     let rest = page(run(Subject::User, &stored(), all(&pair, Some(next))));
@@ -185,9 +201,9 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     let read: Vec<_> = first.threads[1..]
         .iter()
         .chain(&rest.threads)
-        .map(|t| &t.thread.root.revision)
+        .map(id)
         .collect();
-    assert_eq!(read, batch.iter().collect::<Vec<_>>());
+    assert_eq!(read, batch.iter().map(draft_id).collect::<Vec<_>>());
     assert_eq!(rest.next, None);
 
     // One page reaches the steps of a thread, however many stand before it.
@@ -207,7 +223,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     else {
         panic!()
     };
-    assert_eq!(steps[0].root, rest.threads[0].thread.root);
+    assert_eq!(steps[0].root.revision, batch[15]);
 
     // Back over the same border, the page before is the same one.
     let back = |place| Request::Discussions {
@@ -237,13 +253,12 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         review_uid: root.message.review_uid.clone(),
         at,
     };
-    let named = |threads| Request::Discussions {
-        of: DiscussionScope::Threads(threads),
-        open_only: false,
-        page: DiscussionPage::First,
-    };
+    let named = |threads| Request::DiscussionsAt { threads };
     let last = at(&root, rest.threads[0].at);
-    let met = page(run(
+    let Ok(Reply::DiscussionsAt(DiscussionsAt {
+        reviews: of,
+        threads,
+    })) = run(
         Subject::User,
         &stored(),
         named(vec![
@@ -252,13 +267,18 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
             at(&elsewhere, 1),
             at(&root, 99),
         ]),
-    ));
-    assert_eq!(
-        met.threads,
-        [first.threads[0].clone(), rest.threads[0].clone()]
-    );
-    assert_eq!(met.reviews, first.reviews);
-    for wrong in [vec![], vec![last.clone(), last]] {
+    )
+    else {
+        panic!()
+    };
+    let whole: Vec<_> = threads.iter().map(|t| &t.thread.root.revision).collect();
+    assert_eq!(whole, [&newest, &batch[15]]);
+    assert_eq!(of, first.reviews);
+    assert!(threads.iter().all(|t| !(t.thread.can_mark_ready
+        || t.thread.can_decide
+        || t.thread.can_resolve
+        || t.thread.can_reopen)));
+    for wrong in [vec![], vec![last.clone(), last.clone()]] {
         assert_eq!(
             run(Subject::User, &stored(), named(wrong)),
             Err(Failure::Invalid)
@@ -268,10 +288,10 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     // No closed thread, and a ready one is open. The review it was in is gone.
     let unresolved = page(run(Subject::User, &stored(), open(&pair, None)));
     assert_eq!(numbers(&unresolved), [(1, 2)]);
-    assert_eq!(unresolved.threads[0].thread.root.revision, root);
+    assert_eq!(id(&unresolved.threads[0]), draft_id(&root));
     assert_eq!(unresolved.threads.len(), 16);
-    let last = page(run(Subject::User, &stored(), open(&pair, unresolved.next)));
-    assert_eq!(last.threads.len(), 1);
+    let ending = page(run(Subject::User, &stored(), open(&pair, unresolved.next)));
+    assert_eq!(ending.threads.len(), 1);
 
     // What to choose a review by, without reading its threads.
     let known = listed(run(Subject::User, &stored(), reviews(&pair, None)));
@@ -283,7 +303,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
             .collect::<Vec<_>>(),
         [
             (3, Author::User, 0),
-            (1, first.threads[1].thread.root.author.clone(), 17)
+            (1, first.threads[1].author.clone(), 17)
         ]
     );
     assert_eq!(known.reviews, first.reviews);
@@ -313,7 +333,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     // A review outside the pair is found only by itself, in its own checkout.
     let one = |root: &Draft| DiscussionScope::Review(root.message.review_uid.clone());
     let alone = page(run(Subject::User, &stored(), open(&one(&working), None)));
-    assert_eq!(alone.threads[0].thread.root.revision, working);
+    assert_eq!(id(&alone.threads[0]), draft_id(&working));
     assert_eq!(alone.totals.open, 1);
     assert_eq!(
         run(Subject::User, &stored(), all(&one(&elsewhere), None)),
@@ -323,6 +343,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     for request in [
         all(&pair, None),
         all(&one(&root), None),
+        named(vec![last]),
         reviews(&pair, None),
         Request::OpenDiscussions { of: pair.clone() },
     ] {
@@ -492,16 +513,45 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
     };
     unrecorded(&mut store);
 
+    // Built anew from what was there before them, the lists are the same.
+    let answer = draft(run(&mut store, &revised(), reply(&one, 2, "answer")));
+    receipt(run(
+        &mut store,
+        &revised(),
+        publish(&uid, "answer", &[&answer]),
+    ));
     drop(store);
+    let lists = || {
+        let db = Connection::open(&path).unwrap();
+        ["discussion_reviews", "discussion_threads", "review_pairs"].map(|table| {
+            // A pair its last review has left keeps an empty total.
+            let listed = "pair IN (SELECT pair FROM discussion_reviews)";
+            let mut query = db
+                .prepare(&format!(
+                    "SELECT * FROM {table} WHERE {listed} ORDER BY 1,2,3,4,5"
+                ))
+                .unwrap();
+            let names: Vec<_> = query.column_names().iter().map(|n| n.to_string()).collect();
+            let rows = query.query_map([], |row| {
+                (0..names.len())
+                    .filter(|&n| names[n] != "revision")
+                    .map(|n| row.get::<_, rusqlite::types::Value>(n))
+                    .collect::<Result<Vec<_>, _>>()
+            });
+            rows.unwrap().map(Result::unwrap).collect::<Vec<_>>()
+        })
+    };
+    let kept = lists();
     restore_v18(&Connection::open(&path).unwrap());
     let mut store = Store::open(&path, owner.clone()).unwrap();
+    assert_eq!(lists(), kept);
     assert_eq!(totals(&mut store, next()).open, 1);
     unrecorded(&mut store);
     let Ok(Reply::Discussions(left)) = run(&mut store, &stored(), open(&next(), None)) else {
         panic!()
     };
     assert_eq!(left.threads.len(), 1);
-    assert_eq!(left.threads[0].thread.root.revision, one);
+    assert_eq!(id(&left.threads[0]), draft_id(&one));
 
     let forget = Operation::ForgetWorkspace {
         workspace: git().resource.workspace,

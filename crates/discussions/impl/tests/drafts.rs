@@ -230,14 +230,10 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
 
 fn restore_v18(db: &Connection) {
     db.execute_batch(
-        "DROP INDEX open_roots;
-         DROP INDEX reviews_by_pair;
-         DROP INDEX open_reviews_by_pair;
+        "DROP TABLE discussion_threads;
+         DROP TABLE discussion_reviews;
          DROP TABLE review_pairs;
-         ALTER TABLE messages DROP COLUMN closed;
          ALTER TABLE public_reviews DROP COLUMN pair;
-         ALTER TABLE public_reviews DROP COLUMN open;
-         ALTER TABLE public_reviews DROP COLUMN revision;
          PRAGMA user_version=18;",
     )
     .unwrap();

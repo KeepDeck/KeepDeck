@@ -1,14 +1,11 @@
-//! How many threads are open, kept beside each review and each pair. Every
-//! write to what a reader of discussions sees passes through `changed`, in
+//! What a list of discussions says of each review, and how many threads are
+//! open in it and in its pair. Every write to what a reader of discussions sees passes through `changed`, in
 //! its own transaction, so a replay or a rollback counts nothing twice.
 use super::history::digest;
-use super::thread::decision;
-use crate::domain::{
-    pair::{pair, Side},
-    thread::closure,
-};
+use super::threads;
+use crate::domain::pair::{pair, Side};
 use keepdeck_discussions_api::{Decision, DiscussionTotals, GitProvenance};
-use rusqlite::{params, OptionalExtension, Result, Transaction};
+use rusqlite::{params, OptionalExtension, Result, Row, Transaction};
 
 pub(super) type Key = [u8; 32];
 
@@ -52,22 +49,41 @@ pub(super) fn of_pair(
     Ok(totals.unwrap_or_default())
 }
 
+/// Where a public review and its threads are listed.
+pub(super) struct Home {
+    pub workspace: String,
+    pub pair: Key,
+    /// Its number below zero, so that the newest comes first.
+    pub rank: i64,
+}
+
+/// None for a review that is not public in this work.
 pub(super) fn of_review(
     tx: &Transaction<'_>,
     workspace: &str,
     source: &str,
     review: &str,
-) -> Result<Option<DiscussionTotals>> {
+) -> Result<Option<(Home, DiscussionTotals)>> {
     tx.query_row(
-        "SELECT n.open,n.revision FROM public_reviews n JOIN reviews r ON r.uid=n.review
+        "SELECT k.open,k.revision,n.pair,-n.number
+           FROM public_reviews n JOIN reviews r ON r.uid=n.review
+           JOIN discussion_reviews k ON k.workspace=n.workspace AND k.pair=n.pair
+                AND k.done IN (0,1) AND k.rank=-n.number
           WHERE n.review=?3 AND n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2",
         params![workspace, source, review],
-        totals,
+        |row| {
+            let home = Home {
+                workspace: workspace.into(),
+                pair: row.get(2)?,
+                rank: row.get(3)?,
+            };
+            Ok((home, totals(row)?))
+        },
     )
     .optional()
 }
 
-fn totals(row: &rusqlite::Row<'_>) -> Result<DiscussionTotals> {
+fn totals(row: &Row<'_>) -> Result<DiscussionTotals> {
     Ok(DiscussionTotals {
         open: row.get(0)?,
         revision: row.get(1)?,
@@ -75,10 +91,10 @@ fn totals(row: &rusqlite::Row<'_>) -> Result<DiscussionTotals> {
 }
 
 /// A public review has something new, and so many more open threads. Its
-/// latest round says which pair counts them from now on.
-pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result<()> {
-    let (workspace, source, old, open, provenance) = tx.query_row(
-        "SELECT n.workspace,r.source,n.pair,n.open,c.provenance
+/// latest round says which pair lists them from now on.
+pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result<Home> {
+    let (workspace, source, old, rank, provenance) = tx.query_row(
+        "SELECT n.workspace,r.source,n.pair,-n.number,c.provenance
            FROM public_reviews n JOIN reviews r ON r.uid=n.review
            JOIN rounds c ON c.review=n.review
                 AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
@@ -96,87 +112,98 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
     )?;
     // Unreadable inputs are no worse than missing ones: the review stays
     // within reach, and the store open.
-    let new = match provenance.and_then(|value| serde_json::from_str(&value).ok()) {
-        Some(provenance) => key(&source, &provenance),
-        None => Some(unrecorded(&source)),
+    let pair = match provenance.and_then(|value| serde_json::from_str(&value).ok()) {
+        Some(provenance) => key(&source, &provenance)
+            .unwrap_or_else(|| digest(&[source.as_bytes(), b"review", review.as_bytes()])),
+        None => unrecorded(&source),
     };
-    if old == new {
-        if let Some(pair) = &new {
-            shift(tx, &workspace, pair, opened)?;
-        }
-    } else {
-        if let Some(pair) = &old {
-            shift(tx, &workspace, pair, -open)?;
-        }
-        if let Some(pair) = &new {
-            tx.execute(
-                "INSERT INTO review_pairs(workspace,pair,source,open,revision) VALUES(?1,?2,?3,?4,1)
-                 ON CONFLICT(workspace,pair) DO UPDATE SET open=open+excluded.open,revision=revision+1",
-                params![workspace, pair, source, open + opened],
-            )?;
+    let home = Home {
+        workspace,
+        pair,
+        rank,
+    };
+    let mut before = DiscussionTotals::default();
+    let mut entered = true;
+    if let Some(old) = old {
+        let old = Home {
+            workspace: home.workspace.clone(),
+            pair: old,
+            rank,
+        };
+        before = tx.query_row(
+            "DELETE FROM discussion_reviews
+              WHERE workspace=?1 AND pair=?2 AND done IN (0,1) AND rank=?3 RETURNING open,revision",
+            params![old.workspace, old.pair, rank],
+            totals,
+        )?;
+        entered = old.pair != pair;
+        if entered {
+            shift(tx, &old, &source, -i64::from(before.open))?;
+            threads::moved(tx, &old, &pair)?;
         }
     }
+    let open = i64::from(before.open) + opened;
+    shift(tx, &home, &source, if entered { open } else { opened })?;
     tx.execute(
-        "UPDATE public_reviews SET pair=?2,open=open+?3,revision=revision+1 WHERE review=?1",
-        params![review, new, opened],
+        "INSERT INTO discussion_reviews(workspace,pair,done,rank,review,round,presentation,provenance,
+                                        author,assignment_uuid,epoch,open,revision)
+         SELECT ?2,?3,?5=0,?4,?1,c.number,c.presentation,c.provenance,
+                (SELECT author FROM publications WHERE review=?1 ORDER BY round,rowid LIMIT 1),
+                a.assignment_uuid,a.epoch,?5,?6
+           FROM rounds c LEFT JOIN review_assignments a ON a.review=c.review
+          WHERE c.review=?1 ORDER BY c.number DESC LIMIT 1",
+        params![
+            review,
+            home.workspace,
+            home.pair,
+            home.rank,
+            open,
+            before.revision + 1
+        ],
     )?;
+    tx.execute(
+        "UPDATE public_reviews SET pair=?2 WHERE review=?1 AND pair IS NOT ?2",
+        params![review, home.pair],
+    )?;
+    Ok(home)
+}
+
+fn shift(tx: &Transaction<'_>, home: &Home, source: &str, opened: i64) -> Result<()> {
+    let known = tx.execute(
+        "UPDATE review_pairs SET open=open+?3,revision=revision+1 WHERE workspace=?1 AND pair=?2",
+        params![home.workspace, home.pair, opened],
+    )?;
+    if known == 0 {
+        tx.execute(
+            "INSERT INTO review_pairs(workspace,pair,source,open,revision) VALUES(?1,?2,?3,?4,1)",
+            params![home.workspace, home.pair, source, opened],
+        )?;
+    }
     Ok(())
 }
 
-fn shift(tx: &Transaction<'_>, workspace: &str, pair: &Key, opened: i64) -> Result<()> {
-    let found = tx.execute(
-        "UPDATE review_pairs SET open=open+?3,revision=revision+1 WHERE workspace=?1 AND pair=?2",
-        params![workspace, pair, opened],
-    )?;
-    if found == 1 {
-        Ok(())
-    } else {
-        Err(rusqlite::Error::InvalidQuery)
-    }
-}
-
-/// Count what the decision did to its root, not what it asked for: a root
-/// that is closed already moves no total.
 pub(super) fn decided(tx: &Transaction<'_>, last: &Decision) -> Result<()> {
-    let closed = closure(last).is_some();
-    let moved = mark(tx, last, closed)?;
-    let opened = match (moved, closed) {
-        (false, _) => 0,
-        (true, true) => -1,
-        (true, false) => 1,
-    };
-    changed(tx, &last.current.review_uid, opened)
-}
-
-fn mark(tx: &Transaction<'_>, last: &Decision, closed: bool) -> Result<bool> {
-    let marked = tx.execute(
-        "UPDATE messages SET closed=?3 WHERE review=?1 AND thread=?2 AND is_reply=0 AND closed<>?3",
-        params![last.current.review_uid, last.thread_id, closed],
+    let review = &last.current.review_uid;
+    let home = tx.query_row(
+        "SELECT workspace,pair,-number FROM public_reviews WHERE review=?1",
+        [review],
+        |row| {
+            Ok(Home {
+                workspace: row.get(0)?,
+                pair: row.get(1)?,
+                rank: row.get(2)?,
+            })
+        },
     )?;
-    Ok(marked == 1)
+    let opened = threads::decided(tx, &home, last)?;
+    changed(tx, review, opened)?;
+    Ok(())
 }
 
-/// Schema 19. Old decisions are read through the same rule as new ones. One
-/// pass over the last decision of each thread and one over the roots of each
-/// review, every step a seek in an index.
+/// Schema 19. What was published before is listed by the same rules as what
+/// comes after. One pass over the roots of each review.
 pub(in crate::infrastructure) fn index_pairs(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(include_str!("../pairs.sql"))?;
-    let mut last = tx.prepare(
-        "SELECT d.* FROM decisions d
-          WHERE NOT EXISTS(SELECT 1 FROM decisions later
-                            WHERE later.review=d.review AND later.thread=d.thread AND later.version>d.version)",
-    )?;
-    let mut rows = last.query([])?;
-    while let Some(row) = rows.next()? {
-        let last = decision(row)?;
-        if closure(&last).is_some() {
-            mark(tx, &last, true)?;
-        }
-    }
-    let mut open = tx.prepare(
-        "SELECT count(*) FROM messages INDEXED BY open_roots
-          WHERE review=?1 AND is_reply=0 AND closed=0 AND visible_at IS NOT NULL",
-    )?;
     // The loop writes to the table it reads. Step by the key, which no write
     // changes, and hold one review at a time.
     let mut next =
@@ -186,8 +213,9 @@ pub(in crate::infrastructure) fn index_pairs(tx: &Transaction<'_>) -> Result<()>
         .query_row([&review], |row| row.get::<_, String>(0))
         .optional()?
     {
-        let opened = open.query_row([&found], |row| row.get(0))?;
-        changed(tx, &found, opened)?;
+        let home = changed(tx, &found, 0)?;
+        let open = threads::build(tx, &home, &found)?;
+        changed(tx, &found, open)?;
         review = found;
     }
     Ok(())
