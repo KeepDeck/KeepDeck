@@ -1046,13 +1046,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     quoteReturn.current = undefined;
   }} onKeyDownCapture={() => {
     reading.hold();
-    stepping.current = undefined;
     quoteReturn.current = undefined;
+    stepping.current = undefined;
     view.arrive = undefined;
   }} onPointerDownCapture={event => {
     reading.hold();
-    stepping.current = undefined;
     quoteReturn.current = undefined;
+    stepping.current = undefined;
     view.arrive = undefined;
     const target = event.target;
     const Element = event.currentTarget.ownerDocument.defaultView?.Element;
@@ -1108,7 +1108,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         onClick={() => showDiscussions ? closeDiscussions() : all ? openList(all) : openDiscussion()}>
         {showDiscussions ? "Back to changes" : all?.view.open === undefined ? "Discussions" : `Discussions · ${all.view.open}`}
       </Button>}
-      {all && (!!all.view.items.length || standing !== undefined) && <span className="kdg-thread-steps" role="group" aria-label="Go through discussions">
+      {all && (!!all.view.items.length || standing !== undefined) && <span className="kdg-discussion-steps" role="group" aria-label="Go through discussions">
         <Button size="sm" label="Previous discussion" title="Previous discussion (⌥↑)"
           disabled={all.view.loading || !listing.complete || !standing || position?.first}
           onClick={() => void stepThread("newer")}><ChevronUpIcon /></Button>

@@ -170,7 +170,7 @@ export function useHeldReply(input: Input) {
       return;
     }
     const field = node.ownerDocument.activeElement;
-    const target = point.at === "field" ? (field?.matches("textarea") && thread.contains(field) ? field as HTMLElement : undefined)
+    const target = point.at === "field" ? [...thread.querySelectorAll<HTMLElement>("textarea")].find(node => node === field)
       : point.at === undefined ? thread : thread.querySelector<HTMLElement>(`[data-reply="${point.at}"]`);
     if (!target) return hold();
     const box = target.getBoundingClientRect();

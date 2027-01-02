@@ -123,8 +123,8 @@ export type GitReviewAction =
   | { kind: "discardDraft"; message: ReviewMessage; expectedVersion: number }
   | { kind: "reviews"; before?: number }
   | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean;
-    /** At most one of them. The items come in the same order either way. */
-    after?: ReviewDiscussionPlace; before?: ReviewDiscussionPlace }
+    /** The items come in the same order either way. */
+    from?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace } }
   | { kind: "openDiscussions"; of: ReviewDiscussionScope }
   | { kind: "discussedReviews"; of: ReviewDiscussionScope; after?: DiscussedReviewPlace }
   | { kind: "review"; reviewUid: string; page: ReviewPage }

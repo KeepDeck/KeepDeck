@@ -960,7 +960,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   const run = (first: number, last: number): ThreadReplies => ({ first, more: last < 40,
     rows: Array.from({ length: last - first + 1 }, (_, index) => post("review-2", `reply-${first + index}`)) });
   let replies = new Map<string, ThreadReplies>();
-  const view = (): DiscussionsView => ({ places, thread: key => threads.get(key), replies: key => replies.get(key) });
+  const view = (): DiscussionsView => ({ places, complete: true, thread: key => threads.get(key), replies: key => replies.get(key) });
   const places = [...threads.keys()].map(key => ({ key, path, side: "after" as const, first: 20, end: 21, snapshot: "tip" }));
   let current = view();
   const listeners = new Set<() => void>();
@@ -1123,6 +1123,7 @@ it("leads from the list to either of two discussions of one line, whichever vers
   const discussions = createBranchDiscussions(files.reviewAccess, { kind: "branch", head: "tip", branch: "topic", base });
   installResizeObserver();
   const restore = pinListViewport("kdg-stream-scroll", 300, 800, 28);
+  const restoreFiles = pinListViewport("kdg-stream-file-list", 300, 200, 28);
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const stop = [files.start(), model.start(), discussions.start()];
@@ -1199,6 +1200,7 @@ it("leads from the list to either of two discussions of one line, whichever vers
   } finally {
     act(() => root.unmount());
     host.remove();
+    restoreFiles();
     restore();
     for (const end of stop) end();
   }

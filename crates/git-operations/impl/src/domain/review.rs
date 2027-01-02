@@ -54,8 +54,7 @@ pub enum Action {
         of: Reviews,
         #[serde(default)]
         open_only: bool,
-        after: Option<DiscussionPlace>,
-        before: Option<DiscussionPlace>,
+        from: Option<Beside>,
     },
     OpenDiscussions {
         of: Reviews,
@@ -163,6 +162,14 @@ pub enum Reviews {
     Threads {
         threads: Vec<DiscussionAt>,
     },
+}
+
+/// The side of a known thread to read on.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Beside {
+    After(DiscussionPlace),
+    Before(DiscussionPlace),
 }
 
 impl From<Reviews> for DiscussionScope {
@@ -305,16 +312,14 @@ impl Action {
             Self::Discussions {
                 of,
                 open_only,
-                after,
-                before,
+                from,
             } => Request::Discussions {
                 of: of.into(),
                 open_only,
-                page: match (after, before) {
-                    (None, None) => DiscussionPage::First,
-                    (Some(place), None) => DiscussionPage::After(place),
-                    (None, Some(place)) => DiscussionPage::Before(place),
-                    (Some(_), Some(_)) => return Err(Failure::Invalid),
+                page: match from {
+                    None => DiscussionPage::First,
+                    Some(Beside::After(place)) => DiscussionPage::After(place),
+                    Some(Beside::Before(place)) => DiscussionPage::Before(place),
                 },
             },
             Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },

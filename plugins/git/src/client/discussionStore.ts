@@ -270,8 +270,8 @@ export function createBranchDiscussions(
     kept = next;
   }
 
-  async function read(from: Pick<List, "of" | "openOnly">, page?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace }) {
-    const answer = await ask({ kind: "discussions", of: from.of, openOnly: from.openOnly, ...page });
+  async function read({ of, openOnly }: Pick<List, "of" | "openOnly">, from?: { after: ReviewDiscussionPlace } | { before: ReviewDiscussionPlace }) {
+    const answer = await ask({ kind: "discussions", of, openOnly, from });
     if (!answer) return;
     if (!answer.ok) return { failure: answer.error };
     const { result } = answer;
@@ -370,7 +370,7 @@ export function createBranchDiscussions(
   async function turn(where: "newer" | "more", again = false): Promise<void> {
     const from = shown();
     const held = items(from);
-    const edge = where === "more" ? held.at(-1) : held[0];
+    const edge = where === "more" ? held[held.length - 1] : held[0];
     if (!epoch || from.loading || !from[where] || !edge || from.revision === undefined) return;
     replace({ ...from, loading: true, failure: undefined });
     changedView();
@@ -434,7 +434,7 @@ export function createBranchDiscussions(
       newer: back ? !!next : true, more: back ? true : !!next }, from.id);
     keep();
     changedView();
-    return page.at(back ? -1 : 0)?.key;
+    return page[back ? page.length - 1 : 0].key;
   }
 
   async function total(scope: ReviewDiscussionScope) {
