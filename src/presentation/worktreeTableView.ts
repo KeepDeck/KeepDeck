@@ -55,6 +55,8 @@ interface SourcedWorktree {
 
 export interface ListedWorktree extends SourcedWorktree {
   claims: readonly Claim[] | null;
+  /** Being read again: shown as it was, and not acted on. */
+  stale?: boolean;
 }
 
 export interface WorktreeRowView extends SourcedWorktree {
@@ -80,6 +82,8 @@ export interface WorktreeRowView extends SourcedWorktree {
   start: PickedTree | null;
   /** Offered only for a checkout nobody holds, whose folder is there. */
   removable: boolean;
+  /** Its actions wait for the read under way. */
+  stale: boolean;
 }
 
 export interface WorktreeTableView {
@@ -162,7 +166,7 @@ export function worktreeTableView(
 ): WorktreeTableView | null {
   if (listed.length === 0) return null;
   const multipleSources = workspace.folders.length > 1;
-  const rows = listed.map(({ source, checkout, claims }): WorktreeRowView => {
+  const rows = listed.map(({ source, checkout, claims, stale = false }): WorktreeRowView => {
     const holder = holderOf(checkout.path, claims, workspace, workspaces);
     const folder = worktreeFolder(checkout.path, source.path);
     const showSource = multipleSources && !sameDirectory(checkout.path, source.path);
@@ -178,6 +182,7 @@ export function worktreeTableView(
       ...stateOf(checkout),
       start: !workspace.archived && folderHolders(claims ?? [], workspace.id, workspaces).available ? pickable(checkout) : null,
       removable: holder.holderKind === "free" && !!checkout.selection && !checkout.prunable && !checkout.locked,
+      stale,
     };
   });
   return {

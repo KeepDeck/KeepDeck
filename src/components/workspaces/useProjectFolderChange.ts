@@ -52,7 +52,7 @@ export function useProjectFolderChange(
   }
 
   useLayoutEffect(() => {
-    // WorktreesSection remounts the row when a binding changes, even when
+    // The folder list mounts a new row when a binding changes, even when
     // a new folder ID has the same path. A submitted write may replace its
     // own opener while its outcome is still in flight.
     if (request && active.current === request && request.state.kind !== "saving" && !request.opener.isConnected) {

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import type { ProjectFolder, RepoCheckout, UnheldRemovalRequest, Workspace } from "../../domain/deck";
 import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import {
@@ -35,19 +35,24 @@ export interface WorktreesSectionProps {
 
 export function WorktreesSection(props: WorktreesSectionProps) {
   const { workspace } = props;
-  const sources = workspace.folders;
-  // Give the list and its confirmations one lifetime for these bindings.
-  // Switching away and back mounts a fresh list even when the paths match.
-  const key = JSON.stringify([workspace.id, workspace.instance, sources.map(({ id, path }) => [id, path])]);
-  return <WorktreesForSources key={key} {...props} sources={sources} />;
+  // One lifetime per project: switching away and back mounts a fresh list.
+  return <ProjectWorktrees key={JSON.stringify([workspace.id, workspace.instance])} {...props} />;
 }
 
-type SourceListing = ListedWorktree[] | "unavailable";
+/** What one source folder listed, and whether it is being read again. */
+interface SourceListing {
+  rows: ListedWorktree[] | "unavailable";
+  stale: boolean;
+}
 
-function WorktreesForSources({
+/** A listing belongs to a folder at a path: either one changing makes it
+ * another folder's. */
+const bindingOf = ({ id, path }: ProjectFolder) => JSON.stringify([id, path]);
+const bindingsOf = (folders: readonly ProjectFolder[]) => JSON.stringify(folders.map(bindingOf));
+
+function ProjectWorktrees({
   workspace,
   workspaces,
-  sources,
   listWorktrees,
   claimsOn,
   onRemove,
@@ -55,28 +60,38 @@ function WorktreesForSources({
   onOpenTeam,
   revision,
   renderFolders,
-}: WorktreesSectionProps & { sources: readonly ProjectFolder[] }) {
-  const [folders] = useState(sources);
+}: WorktreesSectionProps) {
+  const [folders, setFolders] = useState(workspace.folders);
   const [listings, setListings] = useState<ReadonlyMap<string, SourceListing>>(() => new Map());
   const [reads, setReads] = useState(0);
-  const [confirm, setConfirm] = useState<WorktreeRemovalConfirm | null>(null);
-  const [said, setSaid] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<(WorktreeRemovalConfirm & { binding: string }) | null>(null);
+  const [said, setSaid] = useState<{ binding: string; text: string } | null>(null);
 
-  useEffect(() => {
+  if (bindingsOf(folders) !== bindingsOf(workspace.folders)) setFolders(workspace.folders);
+  // A question or an answer about a folder that has gone goes with it.
+  const bound = new Set(folders.map(bindingOf));
+  if (confirm && !bound.has(confirm.binding)) setConfirm(null);
+  if (said && !bound.has(said.binding)) setSaid(null);
+
+  // Before paint: rows about to be read again must not be acted on.
+  useLayoutEffect(() => {
     let current = true;
-    setListings(new Map());
+    setListings((previous) => new Map(folders.map(bindingOf).flatMap((binding) => {
+      const listing = previous.get(binding);
+      return listing ? [[binding, { ...listing, stale: true }]] : [];
+    })));
     for (const source of folders) {
       void (async () => {
         const checkouts = await listWorktrees(source.path).catch(() => null);
         if (!current) return;
-        const listing = checkouts === null ? "unavailable" : await Promise.all(
+        const rows = checkouts === null ? "unavailable" : await Promise.all(
           checkouts.map(async (checkout) => ({
             source,
             checkout,
             claims: await claimsOn(checkout.path).catch(() => null),
           })),
         );
-        if (current) setListings((previous) => new Map(previous).set(source.id, listing));
+        if (current) setListings((previous) => new Map(previous).set(bindingOf(source), { rows, stale: false }));
       })();
     }
     return () => {
@@ -84,8 +99,11 @@ function WorktreesForSources({
     };
   }, [listWorktrees, claimsOn, folders, reads, revision]);
 
-  const ready = folders.map((source) => listings.get(source.id)).filter((listing) => Array.isArray(listing));
-  const linked = ready.flat();
+  const linked = folders.flatMap((source) => {
+    const listing = listings.get(bindingOf(source));
+    return !listing || listing.rows === "unavailable" ? [] : listing.rows.map((row) => ({ ...row, stale: listing.stale }));
+  });
+  const reading = folders.some((source) => listings.get(bindingOf(source))?.stale !== false);
   const table = worktreeTableView(linked, workspace, workspaces);
 
   const section = (
@@ -93,9 +111,10 @@ function WorktreesForSources({
       <h4>
         {WORKTREE_WORDS.title}
         {table && <span className="workspaces__count">{table.rows.length}</span>}
+        {/* In the heading's own line, so a read moves nothing below it. */}
+        <span className="worktrees__reading" role="status">{reading ? WORKTREE_WORDS.loading : ""}</span>
       </h4>
-      {listings.size < folders.length && <span className="settings__hint">{WORKTREE_WORDS.loading}</span>}
-      {folders.filter((source) => listings.get(source.id) === "unavailable").map((source) => (
+      {folders.filter((source) => listings.get(bindingOf(source))?.rows === "unavailable").map((source) => (
         <div className="settings__hint" key={source.id}>{WORKTREE_WORDS.unavailable(source.path)}</div>
       ))}
       {table && (
@@ -138,6 +157,7 @@ function WorktreesForSources({
                       <Button
                         size="sm"
                         variant="ghost"
+                        disabled={row.stale}
                         label={WORKTREE_WORDS.newTeamLabel(row.checkout.path)}
                         onClick={(event) => onNewTeam({ folderId: row.source.id, tree: row.start }, event.currentTarget)}
                       >
@@ -145,12 +165,17 @@ function WorktreesForSources({
                       </Button>
                     )}
                     {row.team && (
-                      <Button size="sm" variant="ghost" onClick={() => row.team && onOpenTeam(row.team.wsId, row.team.teamId)}>
+                      <Button size="sm" variant="ghost" disabled={row.stale} onClick={() => row.team && onOpenTeam(row.team.wsId, row.team.teamId)}>
                         {WORKTREE_WORDS.openTeam}
                       </Button>
                     )}
                     {row.removable && (
-                      <Button size="sm" variant="ghost" onClick={() => setConfirm(worktreeRemovalConfirm(row, workspace, Date.now()))}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={row.stale}
+                        onClick={() => setConfirm({ ...worktreeRemovalConfirm(row, workspace, Date.now()), binding: bindingOf(row.source) })}
+                      >
                         {WORKTREE_WORDS.remove}
                       </Button>
                     )}
@@ -164,7 +189,7 @@ function WorktreesForSources({
       {table?.removable && <span className="settings__hint">{WORKTREE_WORDS.hint}</span>}
       {said && (
         <span className="settings__hint" role="status">
-          {said}
+          {said.text}
         </span>
       )}
       {confirm && (
@@ -176,10 +201,10 @@ function WorktreesForSources({
           destructive
           onCancel={() => setConfirm(null)}
           onConfirm={() => {
-            const { request } = confirm;
+            const { request, binding } = confirm;
             setConfirm(null);
             void onRemove(request).then((outcome) => {
-              setSaid(unheldRemovalWords(outcome, request.keepHeadAs));
+              setSaid({ binding, text: unheldRemovalWords(outcome, request.keepHeadAs) });
               setReads((n) => n + 1);
             });
           }}

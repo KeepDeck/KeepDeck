@@ -484,6 +484,11 @@ button.workspaces__folder-heading {
   border-top: 1px solid var(--kd-seam);
 }
 
+.worktrees__reading {
+  color: var(--kd-text-3);
+  font-weight: 400;
+}
+
 /* The Worktrees table in the page's reading size, a cell to a line but for
    the repository over a folder's name.
    Laid out by its content: the state and the act are as wide as their

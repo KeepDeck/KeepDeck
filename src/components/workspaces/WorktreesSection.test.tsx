@@ -139,10 +139,25 @@ describe("WorktreesSection", () => {
     await act(async () => button("Remove and lose the changes").click());
     // The confirm named the changes: confirming it is the leave to lose them.
     expect(onRemove).toHaveBeenCalledWith({ folderId: "root", path: "/wt/orphan", selection: "original", discardDirty: true });
-    expect(document.querySelector("[role='status']")?.textContent).toBe("Removing it.");
+    expect(document.querySelector(".settings__hint[role='status']")?.textContent).toBe("Removing it.");
     expect(listWorktrees).toHaveBeenCalledTimes(3);
     expect(document.querySelector("table")).toBeNull();
     expect(document.querySelector(".workspaces__count")).toBeNull();
+  });
+
+  it("keeps the listed rows while reading again, and acts on none of them until it has", async () => {
+    await render();
+    const again = deferred<RepoCheckout[]>();
+    listWorktrees.mockReturnValueOnce(again.pending).mockResolvedValue([]);
+    const added = { ...WEB, folders: [...WEB.folders, { id: "added", path: "/added" }] };
+    await render({ workspace: added });
+    expect(cells()).toHaveLength(2);
+    act(() => button("Remove", row("/wt/orphan")).click());
+    expect(dialog()).toBeNull();
+
+    await act(async () => again.resolve(ROWS));
+    remove("/wt/orphan");
+    expect(dialog()).not.toBeNull();
   });
 
   it("cancels without removing anything", async () => {
@@ -191,7 +206,7 @@ describe("WorktreesSection", () => {
     other = [{ ...OTHER_ROWS[0], selection: "fresh" }];
     await confirm();
     expect(onRemove).toHaveBeenNthCalledWith(1, { folderId: "second", path: "/other-wt/orphan", selection: "other", discardDirty: false });
-    expect(document.querySelector("[role='status']")?.textContent).toContain("Something holds it now");
+    expect(document.querySelector(".settings__hint[role='status']")?.textContent).toContain("Something holds it now");
 
     remove("/other-wt/orphan");
     await confirm();
@@ -254,7 +269,7 @@ describe("WorktreesSection", () => {
     await render({ workspace: only });
     remove("/wt/orphan");
     await act(async () => previous.resolve(ACCEPTED));
-    expect(document.querySelector("[role='status']")).toBeNull();
+    expect(document.querySelector(".settings__hint[role='status']")).toBeNull();
     expect(listWorktrees).toHaveBeenCalledTimes(3);
     await confirm("Remove and lose the changes");
     expect(onRemove).toHaveBeenNthCalledWith(2, { folderId: "remaining", path: "/wt/orphan", selection: "after return", discardDirty: true });
