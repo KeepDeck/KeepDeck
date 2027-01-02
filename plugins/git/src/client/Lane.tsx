@@ -1,4 +1,4 @@
-import { incomingColumns, laneStroke, laneX, nodeRadius, type LaneRow } from "./lanes";
+import { incomingColumns, laneStroke, laneX, mergeNode, nodeRadius, type LaneRow } from "./lanes";
 
 const colors = ["var(--kd-info)", "var(--kd-ok)", "var(--kd-epic)", "var(--kd-warn)", "var(--kd-err)"];
 
@@ -18,7 +18,7 @@ export function Lane({ row, width }: { row: LaneRow; width: number }) {
       : `M${x} 17C${x} 26 ${to} 25 ${to} 34`;
   }
   const color = colors[row.column % colors.length];
-  const merge = row.parents.length > 1;
+  const merge = mergeNode(row);
   return (
     <svg
       className="kdg-lane"

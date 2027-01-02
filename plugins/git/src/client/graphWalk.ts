@@ -62,9 +62,9 @@ export interface GraphPosition {
   length: number;
 }
 
-export function createGraphWalk(draw: boolean, position?: GraphPosition) {
+export function createGraphWalk(draw: boolean | "firstParent", position?: GraphPosition) {
   let chunks: Chunk[] = [];
-  let lanes = draw ? createLanes() : undefined;
+  let lanes = draw ? createLanes(draw === "firstParent") : undefined;
   let width = 0;
   let units = 0;
   let end = 0;
@@ -80,7 +80,7 @@ export function createGraphWalk(draw: boolean, position?: GraphPosition) {
   // graph version from its pinned tips reconstructs the exact lane frontier.
   function rewind() {
     chunks = [];
-    lanes = draw ? createLanes() : undefined;
+    lanes = draw ? createLanes(draw === "firstParent") : undefined;
     units = end = 0;
     next = undefined;
   }

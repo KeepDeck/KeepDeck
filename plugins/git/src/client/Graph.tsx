@@ -1,5 +1,5 @@
 import { memo, useContext, useLayoutEffect, useRef, useSyncExternalStore, type SyntheticEvent } from "react";
-import type { GitGraphRow, GitSnapshot } from "@keepdeck/plugin-api";
+import type { GitGraphRow, GitName, GitSnapshot } from "@keepdeck/plugin-api";
 import { Button, CloseIcon, noAutoCorrect } from "@keepdeck/ui-kit";
 import { FixedList } from "@keepdeck/ui-kit/VirtualList";
 import type { OpenMenu } from "./objectMenu";
@@ -10,12 +10,13 @@ import { TagRangeBar } from "./TagRangeBar";
 import type { GraphModel } from "./graphModel";
 import { commitHeight } from "./graphWalk";
 import { useGraphMotion } from "./useGraphMotion";
-import { submoduleNotice } from "./names";
+import { gitName, submoduleNotice } from "./names";
 import { laneX, nodeReach } from "./lanes";
 
 export { commitDate } from "./Commit";
 
 const keyOf = (row: GitGraphRow) => row.oid;
+const branchName = (name: GitName) => gitName(name).replace(/^refs\/(heads|remotes)\//, "");
 
 function SearchBox({ graph }: { graph: GraphModel }) {
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
@@ -74,6 +75,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
   const rows = shown?.rows ?? walk.rows;
   const tags = results?.mode === "tagRange";
   const branch = results?.query.kind === "branchRange" && !results.query.filter;
+  const solo = results?.mode === "branchSolo";
   const { loading, failure } = results ?? walk;
   const held = input.invalid || input.composing || (results ? results.revision === undefined : !!walk.replacing);
   const more = results ? graph.more : history.more;
@@ -151,7 +153,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
         {rows.length > 0 ? (
           <FixedList
             className="kdg-commits"
-            ariaLabel={tags ? "Commits between tags" : branch ? "Branch commits" : matches ? "Matching commits" : "Commit history"}
+            ariaLabel={solo ? "Solo branch history" : tags ? "Commits between tags" : branch ? "Branch commits" : matches ? "Matching commits" : "Commit history"}
             items={rows}
             itemKey={keyOf}
             listRef={list}
@@ -162,7 +164,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
             revealIndex={matches ? undefined : walk.revealIndex}
             onScrollTop={held ? undefined : position => graph.remember(matches, position)}
             render={(row, _index, tabIndex) => {
-              const line = matches && !tags && !branch ? undefined : graph.line(row);
+              const line = matches && !tags && !branch && !solo ? undefined : graph.line(row);
               return (
                 <Commit row={row} selected={row.oid === (walk.selected?.oid ?? walk.selectedOid)} tabIndex={tabIndex}
                   disabled={held} refs={refs.labels.get(row.oid)} tips={refs.tips.get(row.oid)} line={line}
@@ -170,7 +172,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
               );
             }}
           />
-        ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results ? "Searching…" : "Reading commits…"}</p>
+        ) : !failure && (loading && !shown?.revision ? <p className="kdg-loading" role="status">{results && !solo ? "Searching…" : "Reading commits…"}</p>
           : results?.more || (!results && walk.more) ? <Button size="sm" onClick={more}>Load more</Button>
           : <p className="kdg-clean" role="status">{results?.mode === "tip" ? "This reference does not point to a commit."
             : branch ? "No commits unique to this branch" : tags ? "No commits in this range" : matches ? "No matches" : "No commits yet"}</p>)}
@@ -191,19 +193,27 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
   const walk = useSyncExternalStore(graph.history.subscribe, graph.history.getSnapshot);
   const { selected, selectedOid } = walk;
   const results = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
+  const unavailable = useSyncExternalStore(graph.subscribe, graph.getSoloUnavailable);
   const query = results?.query;
   const tags = results?.tagComparison;
   const commits = results?.rows.length ?? 0;
   const more = results?.more;
   const defaultLaneWidth = useRef<number | null>(null);
   const laneWidth = (graph.displayed()?.rows ?? walk.rows).width;
-  if (defaultLaneWidth.current === null && laneWidth > 0) defaultLaneWidth.current = laneWidth;
+  if (query?.kind !== "branchSolo" && defaultLaneWidth.current === null && laneWidth > 0) defaultLaneWidth.current = laneWidth;
   const count = snapshot.changes.length;
   const files = count + (count === 1 ? " file" : " files");
   const summary = !snapshot.submodulesUnchecked ? files : count ? files + " · " + submoduleNotice : submoduleNotice;
   return (
     <div className="kdg-graph">
-      {query?.kind === "tagRange" ? (
+      {unavailable && <p className="kdg-note" role="status">Branch <bdi>{branchName(unavailable)}</bdi> is no longer available. Showing all branches.</p>}
+      {query?.kind === "branchSolo" ? (
+        <div className="kdg-solo">
+          <strong title={gitName(query.name)}>Solo <bdi>{branchName(query.name)}</bdi></strong>
+          <span>Follows the first parent of each commit.</span>
+          <Button size="sm" onClick={graph.workingTree}>Show all branches</Button>
+        </div>
+      ) : query?.kind === "tagRange" ? (
         <TagRangeBar tags={graph.referenceGroups().tags} to={query.to} from={query.from}
           range={tags?.range} loading={!!results?.loading && !tags} selected={!!selected || !!selectedOid}
           status={!tags ? results?.failure ? "Comparison unavailable" : "Comparing tags…"
@@ -220,7 +230,7 @@ export const Graph = memo(function Graph({ graph, snapshot, onMenu, onTip }: {
           </button>}
         </>
       )}
-      <ColumnTable graph={graph} laneWidth={defaultLaneWidth.current ?? 0}>
+      <ColumnTable graph={graph} laneWidth={query?.kind === "branchSolo" ? laneWidth : defaultLaneWidth.current ?? 0}>
         <Commits graph={graph} onMenu={onMenu} />
       </ColumnTable>
       {query?.kind === "branchRange" && <BranchBoundary graph={graph} />}

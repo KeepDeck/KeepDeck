@@ -1,5 +1,5 @@
-import type { GitFailure, GitGraphRow, GitOperations, GitTagFrom, GitTagRef } from "@keepdeck/plugin-api";
-import { referenceIndex } from "./navigationModel";
+import type { GitFailure, GitGraphRow, GitName, GitOperations, GitTagFrom, GitTagRef } from "@keepdeck/plugin-api";
+import { referenceIndex, referenceKey } from "./navigationModel";
 import { gitName } from "./names";
 import { commitHeight, createGraphWalk, noCommits, type GraphPosition, type GraphRows } from "./graphWalk";
 import { createHistory, type FirstPages } from "./history";
@@ -24,7 +24,24 @@ interface Results extends HistoryQuery {
 }
 
 function startMatches(query: HistoryQuery["query"], position?: GraphPosition) {
-  return createGraphWalk(query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter), position);
+  const draw = query.kind === "branchSolo" ? "firstParent" : query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter);
+  return createGraphWalk(draw, position);
+}
+
+function soloRowRefs(refs: ReturnType<typeof referenceIndex>, name: GitName): RowRefs {
+  const labels: RowRefs["labels"] = new Map();
+  const tips: RowRefs["tips"] = new Map();
+  if (refs.headOid) {
+    labels.set(refs.headOid, ["HEAD"]);
+    tips.set(refs.headOid, [{ kind: "head", label: "HEAD" }]);
+  }
+  const branch = refs.solo.get(referenceKey(name));
+  if (branch) {
+    const tip = { ...branch.tip, current: branch.tip.current && branch.oid === refs.headOid };
+    labels.set(branch.oid, [...(labels.get(branch.oid) ?? []), branch.badge]);
+    tips.set(branch.oid, [...(tips.get(branch.oid) ?? []), tip]);
+  }
+  return { labels, tips };
 }
 
 export type GraphModel = ReturnType<typeof createGraphModel>;
@@ -38,7 +55,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let results: Results | null = null;
   // Only a completed page replaces the painted results. Never chain old
   // result objects or retain their cursors while typing the next query.
-  let shown: { rows: GraphRows; revision?: number; version?: string; refs?: RowRefs } | undefined;
+  let shown: { rows: GraphRows; revision?: number; version?: string; refs?: RowRefs; solo?: boolean } | undefined;
   let revision = 0;
   let matches = createGraphWalk(false);
   let request: symbol | undefined;
@@ -53,6 +70,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let jump = 0;
   let checkout: string | undefined;
   let resume: { checkout: string; plan: HistoryQuery } | undefined;
+  let soloUnavailable: GitName | undefined;
   const branch = createBranchHistory(git, session);
   let choosing = false;
 
@@ -65,7 +83,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   });
 
   function publish(value: Results | null) {
-    if (value?.failure && value.revision === undefined && (value.mode === "branchRange" || value.mode === "tagRange")) {
+    if (value?.failure && value.revision === undefined && (value.mode === "branchRange" || value.mode === "tagRange" || value.mode === "branchSolo")) {
       shown = { rows: noCommits };
     }
     results = value;
@@ -80,6 +98,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   function search({ query, text, fallback }: HistoryQuery, position?: GraphPosition, delay = false) {
     if (!scope || !version) return;
     cancelTimer();
+    soloUnavailable = undefined;
     matchPlace = position;
     matches = startMatches(query, position);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
@@ -108,8 +127,8 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   }
 
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
-    if ((current.mode === "tagRange" || current.mode === "branchRange") && failure === "stale") {
-      // An expired range also invalidates previously confirmed pages.
+    if ((current.mode === "tagRange" || current.mode === "branchRange" || current.mode === "branchSolo") && failure === "stale") {
+      // An expired query pinned to a ref also invalidates confirmed pages.
       retire(cursor);
       history.select(null);
       publish({ mode: current.mode, query: current.query, text: current.text, rows: noCommits, loading: false, failure });
@@ -159,7 +178,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const id = results.revision ?? ++revision;
     // Search and the unfiltered walk can finish in either order. Retain
     // only the two display maps for this result, never the navigation groups.
-    shown = { rows, revision: id, version, refs: { labels: refs.labels, tips: refs.tips } };
+    const { query } = results;
+    const solo = query.kind === "branchSolo";
+    const rowRefs = solo ? soloRowRefs(refs, query.name) : { labels: refs.labels, tips: refs.tips };
+    shown = { rows, revision: id, version, refs: rowRefs, solo };
     publish({ ...results, rows, revision: id, loading: false, more: matches.more(),
       tagComparison: comparison });
   }
@@ -169,9 +191,12 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const current = snapshot?.repository?.graphVersion;
     const sameGraph = scope === snapshot?.scope && version === current;
     const sameScope = !!scope && scope === snapshot?.scope;
+    const identity = current && access?.checkoutId
+      ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
+    const changedCheckout = !!checkout && !!identity && identity !== checkout;
     const tracking = snapshot?.repository?.upstream;
     const remote = tracking ? gitName(tracking) : undefined;
-    if (!sameGraph || upstream !== remote) {
+    if (!sameGraph || changedCheckout || upstream !== remote) {
       // Refs for actions are always current. Keep the two display maps
       // with the old rows until their replacement has arrived.
       if (!current && !rechecking) painting = undefined;
@@ -182,7 +207,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     branch.sync(refs.groups);
     const target = branch.getSnapshot().target;
     if (failure || (facts.place !== "hidden" && !loading && !current)) resume = undefined;
-    if (sameGraph) {
+    if (sameGraph && !changedCheckout) {
       // Preferences can arrive after the initial snapshot.
       if (!choosing && results?.query.kind === "branchRange" && results.query.target !== target) openBranch();
       return;
@@ -190,16 +215,16 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     // A → B → A can finish before B returns. Even though the version
     // matches the painted graph again, its file selections have expired.
     generation++;
-    let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange"
+    let repeat: HistoryQuery | undefined = results?.query.kind === "tagRange" || results?.query.kind === "branchRange" || results?.query.kind === "branchSolo"
       ? { query: results.query, text: results.text }
       : input.invalid || input.composing ? undefined : historyQuery(input.text);
     if (!current && checkout && repeat && (facts.place === "hidden" || (loading && !failure))) {
       resume = { checkout, plan: repeat };
     }
-    checkout = current && access?.checkoutId
-      ? JSON.stringify([targetOf(facts, teamId), access.checkoutId]) : undefined;
-    if (!sameScope || !current) {
-      if (results?.mode === "tagRange" || results?.mode === "branchRange") history.select(null);
+    checkout = identity;
+    if (!sameScope || !current || changedCheckout) {
+      if (results?.mode === "tagRange" || results?.mode === "branchRange" || results?.mode === "branchSolo") history.select(null);
+      soloUnavailable = undefined;
       repeat = resume && checkout === resume.checkout ? resume.plan : undefined;
       input = repeat?.text ? { ...initialInput, text: repeat.text } : initialInput;
       // On resume there is no verified page to paint behind this query.
@@ -213,6 +238,15 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       else {
         history.select(null);
         input = initialInput;
+      }
+    }
+    if (current && repeat?.query.kind === "branchSolo") {
+      const { name } = repeat.query;
+      repeat = soloQuery(name);
+      if (repeat) history.requireMatch();
+      else {
+        soloUnavailable = name;
+        history.select(null);
       }
     }
     const delay = timer !== undefined;
@@ -251,13 +285,14 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     cancelTimer();
     input = initialInput;
     resume = undefined;
+    soloUnavailable = undefined;
     retire();
     shown = undefined;
     publish(null);
   }
 
   function find(text: string, when: "now" | "typing" | "composing" = "now") {
-    if (!scope || !version) return;
+    if (!scope || !version || results?.mode === "branchSolo") return;
     const range = results?.query.kind === "branchRange" ? results.query : undefined;
     if (!range && !text && when !== "composing") return clear();
     const composing = when === "composing";
@@ -294,6 +329,21 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     search({ text: "", query: { kind: "branchRange", target, filter: null } });
   }
 
+  function soloQuery(name: GitName): HistoryQuery | undefined {
+    const branch = git.supportsBranchSolo && checkout && refs.solo.get(referenceKey(name));
+    if (branch) return { text: "", query: { kind: "branchSolo", name: branch.name, oid: branch.oid } };
+  }
+
+  function openSolo(name: GitName) {
+    const plan = soloQuery(name);
+    if (!plan) return;
+    retire();
+    input = initialInput;
+    shown = { rows: noCommits };
+    history.select(null);
+    search(plan);
+  }
+
   function locate(oid: string) {
     const walk = history.getSnapshot();
     const index = walk.replacing ? undefined : walk.rows.locate(oid);
@@ -320,6 +370,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     history,
     branch,
     openBranch,
+    openSolo,
+    canSolo: (name: GitName) => !!soloQuery(name),
+    getSoloUnavailable: () => soloUnavailable,
     openMergeBase() {
       const base = branch.getSnapshot().summary?.mergeBase;
       if (base?.kind === "unique" && results?.mode === "branchRange") locate(base.oid);
@@ -329,7 +382,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     saveWidths: session.setGraphWidths,
     line: (row: GitGraphRow) => (shown?.rows ?? history.getSnapshot().rows).line(row),
     labels: (oid: string) => refs.labels.get(oid),
-    rowRefs: () => shown?.refs ? shown.version === version ? refs : shown.refs : painting ?? refs,
+    rowRefs: () => shown?.refs ? shown.solo || shown.version !== version ? shown.refs : refs : painting ?? refs,
     referenceGroups: () => refs.groups,
     place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
     remember(matching: boolean, place: number) {
@@ -372,7 +425,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       if (refs.labels.has(oid)) locate(oid);
     },
     workingTree() {
-      if (results && ["tip", "sha", "tagRange", "branchRange"].includes(results.mode)) clear();
+      if (results && ["tip", "sha", "tagRange", "branchRange", "branchSolo"].includes(results.mode)) clear();
       history.select(null);
     },
     dispose() {
@@ -384,6 +437,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       history.dispose();
       listeners.clear();
       shown = resume = undefined;
+      soloUnavailable = undefined;
       results = null;
       request = clearing = undefined;
       matches = createGraphWalk(false);

@@ -3,7 +3,8 @@ import type { GitGraphRow } from "@keepdeck/plugin-api";
 const inset = 10;
 export const laneX = (column: number) => inset + column * 14;
 export const laneStroke = 2;
-export const nodeRadius = (row: LaneRow) => row.parents.length > 1 ? 5 : 4.5;
+export const mergeNode = (row: LaneRow) => row.merge || row.parents.length > 1;
+export const nodeRadius = (row: LaneRow) => mergeNode(row) ? 5 : 4.5;
 /** How far a commit's node paints from its lane, its stroke included. */
 export const nodeReach = (row: LaneRow) => nodeRadius(row) + laneStroke / 2;
 
@@ -14,6 +15,7 @@ export interface LaneRow {
   readonly incoming: readonly number[];
   /** Destinations at the bottom edge in Git parent order. */
   readonly parents: readonly number[];
+  readonly merge?: true;
 }
 
 /** Only mounted rows need to expand the incoming lines. */
@@ -30,7 +32,7 @@ export function* incomingColumns(row: LaneRow): Generator<number> {
 
 /** Consume one topological stream across pages. Each parent owns a column
  * until its commit arrives, even if several children converge on it. */
-export function createLanes() {
+export function createLanes(firstParent = false) {
   const waiting = new Map<string, number>();
   const holes = new Set<number>();
   let columns = 0;
@@ -60,7 +62,8 @@ export function createLanes() {
 
     const destinations: number[] = [];
     let continued = false;
-    for (const parent of parents.length > 1 ? new Set(parents) : parents) {
+    const visible = firstParent ? parents.slice(0, 1) : parents.length > 1 ? new Set(parents) : parents;
+    for (const parent of visible) {
       let target = waiting.get(parent);
       if (target === undefined) {
         target = continued ? reserve() : column;
@@ -80,7 +83,7 @@ export function createLanes() {
       while (holes.delete(columns - 1)) columns--;
       if (current !== undefined) occupied.length = Math.ceil(columns / 32);
     }
-    return { width, column, incoming, parents: destinations };
+    return { width, column, incoming, parents: destinations, ...(firstParent && parents.length > 1 && { merge: true }) };
   }
 
   return { append };

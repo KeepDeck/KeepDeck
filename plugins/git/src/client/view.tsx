@@ -148,8 +148,9 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   const search = useSyncExternalStore(graph.subscribe, graph.getSnapshot);
   const branch = useSyncExternalStore(graph.branch.subscribe, graph.branch.getSnapshot);
   const range = search?.mode === "tagRange" || search?.mode === "branchRange" ? search : undefined;
+  const solo = search?.mode === "branchSolo";
   const locating = search?.mode === "tip" || search?.mode === "sha";
-  const holdingDetails = (!!range && range.loading && range.revision === undefined)
+  const holdingDetails = ((!!range || solo) && !!search?.loading && search.revision === undefined)
     || (!range && !!replacing && !!selectedOid && !selected)
     || (locating && search.loading && search.revision === undefined);
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
@@ -305,6 +306,17 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
   function inspect(row: GitGraphRow) {
     leaveComparison();
     graph.history.select(row);
+  }
+  function soloAction(item: GitItem) {
+    if (!("oid" in item && "name" in item) || !canBrowse || navigationBusy || preview.hasDrafts() || !graph.canSolo(item.name)) return;
+    const { name } = item;
+    return () => {
+      enterBody();
+      setBranchReview(undefined);
+      integration.close();
+      leaveComparison();
+      graph.openSolo(name);
+    };
   }
   function activate(item: NavigationItem, targetOnly = false) {
     integration.close();
@@ -555,11 +567,11 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             integration.close();
             return;
           }
-          if (!drawer && !file && !rebinding && !selected && !range && !locating) return;
+          if (!drawer && !file && !rebinding && !selected && !range && !solo && !locating) return;
           event.stopPropagation();
           if (drawer) dismissDrawer();
           else if (file || rebinding) preview.close();
-          else if (range && selected) graph.history.select(null);
+          else if ((range || solo) && selected) graph.history.select(null);
           else if (range?.mode === "branchRange" && graph.getInput().text) graph.find("");
           else graph.workingTree();
         }
@@ -946,6 +958,7 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
             left, version: snapshot.version,
             base: head && head.kind !== "unborn" && scope?.extent === "checkout" && !reviewing
               ? oid => showBranch({ kind: "commit", oid }) : undefined,
+            solo: soloAction(menu.item),
             pin: oid => setPinned({ key: graphKey, oid }),
             show: choice => {
               enterBody();

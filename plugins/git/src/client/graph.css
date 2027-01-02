@@ -1,3 +1,17 @@
+.kdg-solo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--kd-seam);
+  flex: none;
+}
+.kdg-solo > strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.kdg-solo > strong bdi { color: var(--kd-info); }
+.kdg-solo > span { color: var(--kd-text-2); font-size: var(--kd-font-small); }
+.kdg-solo > button { grid-column: 2; grid-row: 1 / span 2; }
+
 .kdg-table {
   display: flex;
   flex-direction: column;
