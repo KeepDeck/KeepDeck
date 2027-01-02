@@ -568,7 +568,8 @@ describe("WorkspaceStrip «+»", () => {
         inDrags(createElement(WorkspaceStrip, { view: VIEW, version: null, ...callbacks })),
       ),
     );
-    const tile = present(document.querySelector('button[aria-label="New project"] .strip__tile'), "element 'button[aria-label=\"New workspace\"] .strip__tile'");
+    const selector = 'button[aria-label="New project"] .strip__tile';
+    const tile = present(document.querySelector(selector), `element '${selector}'`);
     expect(tile.querySelector("svg")).not.toBeNull();
     expect(tile.textContent).toBe("");
     act(() => root.unmount());
