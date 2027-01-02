@@ -6,6 +6,7 @@ import { reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import { sameRound, type BranchReplyInput, type BranchReviewModel } from "./branchReviewModel";
 import type { DiscussedThread, ThreadLayout, ThreadReplies } from "./branchReviewThreads";
+import { repliesLayout } from "./useHeldReply";
 
 type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[]; copy: CopyReviewText };
 
@@ -52,11 +53,59 @@ export function ThreadAnswer({ input, review, model, copy, focusInput, focused, 
     node.scrollIntoView({ block: "nearest" });
     request.current();
   }, [focusInput]);
-  return <div ref={editor}>
+  return <div ref={editor} data-answer>
     {!sameRound(input.round, review.current) && <div role="alert">This review has moved to round {review.current.number}. {" "}
       {input.posting ? `It isn’t known whether your reply was posted in round ${input.round.number}. Try again to find out. It will not go to the new round.`
         : "Your reply was not sent and is kept here."}</div>}
     <BranchEditor input={input} model={model} copy={copy} done={() => {}} post={{ latest: review.current, done: posted }} />
+  </div>;
+}
+
+/** The replies of a thread that are read, and the ways to the others. Under a
+ * line and beside a quotation it is marked alike, for the one hold on it. */
+export function ThreadRun({ total, replies, seen, layout, room, keepLayout, load, ...people }: People & {
+  total: number;
+  replies?: ThreadReplies;
+  seen: number;
+  layout?: ThreadLayout;
+  /** Keep the height it had: not all that was in view is read again. */
+  room?: boolean;
+  keepLayout(layout: ThreadLayout): void;
+  load(where: "open" | "earlier" | "later"): void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const loaded = !!replies?.rows.length;
+  const last = replies ? replies.first + replies.rows.length - 1 : 0;
+  const remember = useRef(keepLayout);
+  remember.current = keepLayout;
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!loaded || !node) return;
+    // The list lets the row go. Its replies may be let go after it.
+    return () => {
+      const layout = node.isConnected && repliesLayout(node);
+      if (layout) remember.current(layout);
+    };
+  }, [loaded]);
+
+  function loading(where: "open" | "earlier" | "later", text: string) {
+    // Stays enabled while it reads, or the keyboard would lose its place.
+    return <Button size="sm" variant="ghost" data-thread-load={where} onClick={() => { if (!replies?.reading) load(where); }}>
+      {replies?.reading ? "Loading replies…" : text}
+    </Button>;
+  }
+  // No room beside those in view: the others can only come in their place.
+  const beside = (where: "earlier" | "later", count: number) =>
+    loading(where, replies?.full === where ? `Go to ${where} replies` : `Load ${where} replies · ${count}`);
+
+  return <div ref={list} className="kdg-thread-replies" data-replies={loaded ? "" : "away"}
+    style={loaded && !room ? undefined : { minHeight: layout?.height }}>
+    {replies && loaded ? <>
+      {replies.first > 1 && beside("earlier", replies.first - 1)}
+      <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
+      {replies.more && beside("later", Math.max(total - last, 1))}
+    </> : loading("open", "Load replies")}
+    {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
   </div>;
 }
 
@@ -87,32 +136,10 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
 }) {
   const { thread, review } = item;
   const total = item.replies;
-  const list = useRef<HTMLDivElement>(null);
   const loaded = !!replies?.rows.length;
   const status = threadStatus(thread);
   const fresh = total - seen;
-  const last = replies ? replies.first + replies.rows.length - 1 : 0;
   const label = counted(total, "reply", "replies");
-  const remember = useRef(keepLayout);
-  remember.current = keepLayout;
-  useLayoutEffect(() => {
-    const node = list.current;
-    if (!loaded || !node) return;
-    // The list lets the row go. Its replies may be let go after it.
-    return () => {
-      const replies = node.isConnected ? [...node.querySelectorAll<HTMLElement>("[data-reply]")] : [];
-      if (!replies.length) return;
-      const { top, height } = node.getBoundingClientRect();
-      remember.current({ height, first: Number(replies[0].dataset.reply), tops: replies.map(reply => reply.getBoundingClientRect().top - top) });
-    };
-  }, [loaded, open]);
-
-  function loading(where: "open" | "earlier" | "later", text: string) {
-    // Stays enabled while it reads, or the keyboard would lose its place.
-    return <Button size="sm" variant="ghost" data-thread-load={where} onClick={() => { if (!replies?.reading) load(where); }}>
-      {replies?.reading ? "Loading replies…" : text}
-    </Button>;
-  }
   const answer = !model.recorded && !input && thread.status !== "closed" &&
     <Button size="sm" disabled={!model.canReply()} onClick={reply}>Reply</Button>;
 
@@ -136,14 +163,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
     <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
     {steps}
     {open && <>
-      {total > 0 && <div ref={list} className="kdg-thread-replies" data-replies={loaded ? "" : "away"} style={loaded ? undefined : { minHeight: layout?.height }}>
-        {loaded ? <>
-          {replies.first > 1 && loading("earlier", `${replies.full === "earlier" ? "Go to" : "Load"} earlier replies · ${replies.first - 1}`)}
-          <Replies rows={replies.rows} first={replies.first} total={Math.max(total, last)} seen={seen} {...people} />
-          {replies.more && loading("later", `${replies.full === "later" ? "Go to" : "Load"} later replies · ${Math.max(total - last, 1)}`)}
-        </> : loading("open", "Load replies")}
-        {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
-      </div>}
+      {total > 0 && <ThreadRun total={total} replies={replies} seen={seen} layout={layout} keepLayout={keepLayout} load={load} {...people} />}
       {input ? <ThreadAnswer input={input} review={review} model={model} copy={people.copy}
         focusInput={focusInput} focused={focused} posted={posted} /> : loaded && answer}
     </>}

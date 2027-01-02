@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import type { PaneSnapshot, ReviewRecipient } from "@keepdeck/plugin-api";
 import { Button, Checkbox, Dropdown } from "@keepdeck/ui-kit";
 import { BranchPost, reviewLineLabel, type CopyReviewText } from "./BranchReviewNotes";
@@ -6,10 +6,21 @@ import { authorName, reviewErrors } from "./ReviewPanel";
 import { threadStatus } from "./ReviewThreadActions";
 import type { BranchDiscussions, DiscussionListView, ListedThread, ReviewChoice } from "./discussionStore";
 import { gitName } from "./names";
-import type { ThreadKey } from "./branchReviewThreads";
+import { ThreadRun } from "./BranchReviewThread";
+import type { ThreadKey, ThreadLayout } from "./branchReviewThreads";
 
 type People = { seats: ReviewRecipient[]; panes: PaneSnapshot[] };
+/** What holds the thread read here in its place, as in the diff. */
+type Quotation = {
+  panel: RefObject<HTMLElement | null>;
+  onScroll(): void;
+  layout?: ThreadLayout;
+  room?: boolean;
+  keepLayout(key: ThreadKey, layout: ThreadLayout): void;
+  load(key: ThreadKey, where: "open" | "earlier" | "later"): void;
+};
 type Props = People & {
+  quotation: Quotation;
   store: BranchDiscussions;
   view: DiscussionListView;
   /** The comparison in the diff. */
@@ -51,7 +62,7 @@ function Place({ item: { thread, snapshot }, current }: { item: ListedThread; cu
 
 /** Published discussions of this branch and base, whichever review and
  * version they were started in. */
-export function DiscussionList({ store, view, snapshot, copy, picked, last, pick, openThread, actions, answer, ...people }: Props) {
+export function DiscussionList({ store, view, snapshot, copy, picked, last, pick, openThread, actions, answer, quotation, ...people }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const thread = picked && view.thread(picked);
@@ -65,12 +76,13 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
     (row ?? heading.current)?.focus();
   }, [reading, picked]);
 
-  if (picked && thread) return <section className="kdg-stream-discussions" aria-label="Published discussions">
+  const { panel, onScroll, ...quoting } = quotation;
+  if (picked && thread) return <section ref={panel} onScroll={onScroll} className="kdg-stream-discussions" aria-label="Published discussions">
     <div className="kdg-review-row">
       <h2 ref={heading} tabIndex={-1}>Discussion</h2>
       <Button size="sm" onClick={() => pick()}>All discussions</Button>
     </div>
-    <QuotedThread {...people} copy={copy} store={store} view={view} item={thread} snapshot={snapshot} actions={actions} answer={answer} />
+    <QuotedThread key={picked} {...people} {...quoting} copy={copy} view={view} item={thread} snapshot={snapshot} actions={actions} answer={answer} />
   </section>;
 
   const { filter, items, reviews } = view;
@@ -129,19 +141,13 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
 
 /** A thread with no line in the diff: its own lines stand as a quotation, and
  * nothing here points at the code of another version. */
-function QuotedThread({ store, view, item, snapshot, copy, actions, answer, seats, panes }: People & Pick<Props, "store" | "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ListedThread }) {
+function QuotedThread({ view, item, snapshot, copy, actions, answer, layout, room, keepLayout, load, seats, panes }: People & Omit<Quotation, "panel" | "onScroll"> &
+  Pick<Props, "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ListedThread }) {
   const picked = item.key;
   const replies = view.replies(picked);
   const { root } = item.thread;
   const { anchor } = root.revision;
-  const shown = replies ? replies.first + replies.rows.length - 1 : 0;
-  // No room beside what the diff shows: these replies can only be replaced.
-  const load = (side: "earlier" | "later", count: number) => replies?.full === side
-    ? press(`Go to ${side} replies`, () => store.openReplies(picked, side === "earlier" ? replies.first - 1 : shown + 1))
-    : press(`Load ${side} replies · ${count}`, () => store.moreReplies(picked, side));
-  const press = (text: string, read: () => void) => <Button size="sm" variant="ghost" onClick={() => { if (!replies?.reading) read(); }}>
-    {replies?.reading ? "Loading replies…" : text}</Button>;
-  return <article className="kdg-stream-discussion">
+  return <article className="kdg-stream-discussion" data-thread={picked}>
     <div className="kdg-review-row">
       <strong>Review #{item.review.number} · Round {root.revision.round} · {threadStatus(item.thread)}</strong>
     </div>
@@ -152,12 +158,8 @@ function QuotedThread({ store, view, item, snapshot, copy, actions, answer, seat
     </div>}
     <BranchPost post={root} seats={seats} panes={panes} copy={copy} />
     <div className="kdg-review-row">{actions(item)}</div>
-    {replies?.rows.length ? <>
-      {replies.first > 1 && load("earlier", replies.first - 1)}
-      {replies.rows.map(post => <BranchPost key={post.revision.message.messageId} post={post} seats={seats} panes={panes} copy={copy} />)}
-      {replies.more && load("later", Math.max(item.replies - shown, 1))}
-    </> : item.replies > 0 && press("Load replies", () => store.openReplies(picked))}
-    {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
+    {item.replies > 0 && <ThreadRun total={item.replies} replies={replies} seen={Infinity} layout={layout} room={room}
+      keepLayout={layout => keepLayout(picked, layout)} load={where => load(picked, where)} seats={seats} panes={panes} copy={copy} />}
     {answer(item)}
   </article>;
 }

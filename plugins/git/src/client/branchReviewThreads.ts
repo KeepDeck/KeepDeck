@@ -45,6 +45,8 @@ export type ThreadReplies = {
 };
 /** An open thread, and the numbers of its replies in view, when there are any. */
 export type ShownThread = { key: ThreadKey; first?: number; last?: number };
+/** Where a page of replies begins, by which it is read again at once. */
+export type ReplyStart = { first: number; start: number; count: number };
 export type DiscussionsView = {
   /** The same array until a thread comes, goes or moves. */
   places: readonly ThreadPlace[];
@@ -68,8 +70,10 @@ export type InlineDiscussions = {
   retainReplies(shown: readonly ShownThread[]): void;
   /** Read the run with reply number `near`, or the one just beside the run
    * held, in its place. The end of the thread when that is not asked for or
-   * cannot be found. */
-  openReplies(key: ThreadKey, near?: number): void;
+   * cannot be found. `page` is where it begins, if this was read elsewhere. */
+  openReplies(key: ThreadKey, near?: number, page?: ReplyStart): void;
+  /** The page a reply was read with, to open it there again later. */
+  replyPage?(key: ThreadKey, number: number): ReplyStart | undefined;
   moreReplies(key: ThreadKey, where: "earlier" | "later"): void;
   /** Read the end of a thread alone. Absent while the host cannot. */
   latestReplies?(key: ThreadKey): void;
