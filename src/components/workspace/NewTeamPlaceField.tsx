@@ -30,7 +30,7 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
   return (
     <div className="team-place">
       <span className="form__label">{PLACE_WORDS.directory}</span>
-      {(view.groups.length > 0 || view.chosen) && (
+      {view.groups.length > 0 && (
         <div className="team-place__list" role="group" aria-label={PLACE_WORDS.directory}>
           {view.groups.map(({ folder, trees, note }) => (
             <div className="team-place__group" key={folder.key}>
@@ -39,7 +39,6 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
               {note && <Note note={note} />}
             </div>
           ))}
-          {view.chosen && choice(view.chosen)}
         </div>
       )}
       {view.note && <Note note={view.note} />}

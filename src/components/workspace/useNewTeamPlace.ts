@@ -114,7 +114,7 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
     };
   }, [listed, revision]);
 
-  const view = placeView(folders, draft, { folders: known, source, check, chosen }, moving);
+  const view = placeView(folders, draft, { folders: known, source, check, chosen }, moving, sending);
 
   // The repository of the new worktree, while one is being filled in.
   const { selection } = making;

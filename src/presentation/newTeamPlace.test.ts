@@ -20,7 +20,8 @@ const read = (folders: Record<string, Partial<FolderFacts>>, over: Partial<Place
   folders: new Map(FOLDERS.map(({ id, path }) => [id, { path, repo: { isRepo: true, branch: "main" }, trees: [], ...folders[id] }])),
   source: null, check: null, chosen: null, ...over,
 });
-const note = (view: ReturnType<typeof placeView>, id: string) => view.groups.find(({ folder }) => folder.key === id)?.note?.text;
+const note = (view: ReturnType<typeof placeView>, id: string) =>
+  view.groups.find(({ folder: { pick } }) => pick?.kind === "folder" && pick.folderId === id)?.note?.text;
 const checked = (cwd: string, over: Partial<CheckedTeamTarget>): CheckedTeamTarget => ({
   request: { workspace: "ws-1", instance: "i", team: null, folderId: "new", target: { kind: "attach", path: cwd } },
   previous: null, folder: cwd, resolvedFolder: cwd, folderKey: "1:2", folderIdentity: null,
@@ -104,13 +105,14 @@ it("sends a chosen folder as it was checked, says what it adds to the project, a
   const answer: TeamTargetPreview = { kind: "ready", checked: attach, users: [], requiresShare: false };
   const view = (ask: number) => placeView([], draft(ask), read({}, { chosen: { ask: 1, answer } }));
   expect(view(1)).toMatchObject({
-    chosen: { path: "/work/notes", picked: true }, note: { text: PLACE_WORDS.attaches }, location: { kind: "checked", checked: attach, users: [] },
+    groups: [{ folder: { path: "/work/notes", picked: true } }], note: { text: PLACE_WORDS.attaches }, location: { kind: "checked", checked: attach, users: [] },
   });
-  expect(view(2)).toMatchObject({ chosen: null, location: null });
+  expect(view(2)).toMatchObject({ groups: [], location: null });
 
   // One the project lists already is that row, and adds nothing.
   const held = checked(UART, { source: { folderId: "k0", registration: KEY } });
   const listed = placeView(FOLDERS, draft(1), read({ k0: { trees: [tree(UART)] } }, { chosen: { ask: 1, answer: { ...answer, checked: held } } }));
-  expect(listed).toMatchObject({ chosen: null, note: null, location: { kind: "checked", checked: held } });
+  expect(listed).toMatchObject({ note: null, location: { kind: "checked", checked: held } });
+  expect(listed.groups).toHaveLength(FOLDERS.length);
   expect(listed.groups[1].trees[0].picked).toBe(true);
 });

@@ -408,8 +408,6 @@ export interface PlaceGroup {
 
 export interface PlaceView {
   groups: PlaceGroup[];
-  /** A folder from the system's dialog that no row stands for. */
-  chosen: PlaceRow | null;
   /** About the choice as a whole. */
   note: PlaceNote | null;
   /** The project folder the picked directory belongs to. */
@@ -427,6 +425,7 @@ export interface PlaceView {
 
 const said = (text: string, alert = false): PlaceNote => ({ text, alert });
 const nameOf = (path: string) => baseName(path) || path;
+const folderRowKey = ({ id, path }: ProjectFolder) => JSON.stringify([id, normalizePath(path)]);
 
 /** A standing team's directory, for the form that changes it. */
 export interface MovingFrom {
@@ -448,31 +447,49 @@ export function placeView(
   { picked, making }: PlaceDraft,
   read: PlaceFacts,
   moving: MovingFrom | null = null,
+  sending = false,
 ): PlaceView {
   // A directory the team is tied to already is no change to save. One that was
   // never confirmed is: the lifecycle then says whether it can be.
   const stays = (path: string) => moving !== null && moving.confirmed && moving.from !== null && sameDirectory(path, moving.from);
   const answer = picked?.kind === "chosen" && read.chosen?.ask === picked.ask ? read.chosen.answer : null;
   const ready = answer?.kind === "ready" ? answer : null;
-  // A chosen directory the project has already is picked on its own row.
-  const found = ready && !ready.checked.attach ? ready.checked.source : null;
+  // The attach preview gives the folder the id it will have in the project.
+  const attach = ready?.checked.attach;
+  const addedFolder = attach && folders.find(({ id, path }) => id === attach.id && sameDirectory(path, attach.path));
+  const found = ready && (!attach || addedFolder) ? ready.checked.source : null;
+  const head = ready?.checked.git?.head;
+  const chosenBranch = head ? (head.kind === "branch" ? head.name : PLACE_WORDS.detached(head.commit)) : null;
   const factsOf = (folder: ProjectFolder) => {
     const facts = read.folders.get(folder.id);
     return facts?.path === folder.path ? facts : undefined;
   };
+  const names = new Map<string, number>();
+  const paths = new Set<string>();
+  for (const { path } of folders) {
+    const name = nameOf(path);
+    names.set(name, (names.get(name) ?? 0) + 1);
+    paths.add(normalizePath(path));
+  }
   /** A folder named by itself: by its path when another has its name. */
-  const alone = ({ path }: ProjectFolder) => folders.filter((other) => nameOf(other.path) === nameOf(path)).length > 1 ? path : nameOf(path);
+  const alone = ({ path }: ProjectFolder) => {
+    const name = nameOf(path);
+    return (names.get(name) ?? 0) > 1 ? path : name;
+  };
 
-  const groups = folders.map((folder): PlaceGroup => {
+  const groups: PlaceGroup[] = [];
+  let pendingGroup: PlaceGroup | undefined;
+  for (const folder of folders) {
     const facts = factsOf(folder);
     const repo = facts?.repo;
+    const isAdded = folder === addedFolder;
     const row: PlaceRow = {
-      key: folder.id,
+      key: folderRowKey(folder),
       name: nameOf(folder.path),
       path: folder.path,
       of: null,
-      branch: repo?.branch ?? null,
-      holders: facts?.holders?.words ?? null,
+      branch: repo?.branch ?? (isAdded && (sending || repo === undefined) ? chosenBranch : null),
+      holders: facts?.holders?.words ?? (isAdded && sending ? PLACE_WORDS.checking : null),
       available: repo !== null && (facts?.holders?.available ?? true),
       picked: picked?.kind === "folder" ? picked.folderId === folder.id : found?.folderId === folder.id && !found.registration,
       pick: { kind: "folder", folderId: folder.id },
@@ -483,7 +500,7 @@ export function placeView(
     const listed = (repo?.isRepo && facts?.trees) || [];
     const trees = listed
       .filter(({ checkout }) => !checkout.prunable
-        && (sameTree(pickable(checkout), wanted) || !folders.some(({ path }) => sameDirectory(path, checkout.path))))
+        && (sameTree(pickable(checkout), wanted) || !paths.has(normalizePath(checkout.path))))
       .map(({ checkout, holders }): PlaceRow => {
         const tree = pickable(checkout);
         return {
@@ -507,14 +524,17 @@ export function placeView(
     else if (repo.isRepo && facts?.trees === undefined) note = said(PLACE_WORDS.readingTrees);
     else if (repo.isRepo && facts?.trees === null) note = said(PLACE_WORDS.treesUnavailable, true);
     else if (gone) note = said(PLACE_WORDS.treeGone, true);
-    return { folder: row, trees, note };
-  });
+    const group = { folder: row, trees, note };
+    if (isAdded && sending) pendingGroup = group;
+    else groups.push(group);
+  }
+  // Keep the new folder in the slot where Choose folder put it as the project arrives.
+  if (pendingGroup) groups.push(pendingGroup);
 
   const repositories = folders.filter((folder) => factsOf(folder)?.repo?.isRepo)
     .map((folder) => ({ id: folder.id, name: nameOf(folder.path), path: folder.path, current: alone(folder) }));
   const view: PlaceView = {
     groups,
-    chosen: null,
     note: null,
     pickedIn: picked && "folderId" in picked ? picked.folderId : found?.folderId ?? null,
     repositories,
@@ -546,22 +566,27 @@ export function placeView(
       if (!answer) return { ...view, note: said(PLACE_WORDS.checkingFolder(picked.path)) };
       if (answer.kind !== "ready") return { ...view, note: said(chosenRefusal(picked.path, answer, moving !== null), true) };
       const { checked, users } = answer;
-      const head = checked.git?.head;
       const listed = groups.some(({ folder, trees }) => folder.picked || trees.some((row) => row.picked));
+      if (!listed) {
+        groups.push({
+          folder: {
+            key: attach ? folderRowKey(attach) : "chosen",
+            name: nameOf(checked.cwd),
+            path: checked.cwd,
+            of: null,
+            branch: chosenBranch,
+            holders: sending && attach ? PLACE_WORDS.checking : users.length ? "In use" : null,
+            available: true,
+            picked: true,
+            pick: picked,
+          },
+          trees: [],
+          note: null,
+        });
+      }
       return {
         ...view,
-        chosen: listed ? null : {
-          key: "chosen",
-          name: nameOf(checked.cwd),
-          path: checked.cwd,
-          of: null,
-          branch: head ? (head.kind === "branch" ? head.name : PLACE_WORDS.detached(head.commit)) : null,
-          holders: users.length ? "In use" : null,
-          available: true,
-          picked: true,
-          pick: picked,
-        },
-        note: checked.attach ? said(PLACE_WORDS.attaches) : null,
+        note: attach && !addedFolder && !sending ? said(PLACE_WORDS.attaches) : null,
         location: stays(checked.cwd) ? null : { kind: "checked", checked, users },
       };
     }
