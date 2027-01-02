@@ -233,7 +233,7 @@ pub(super) fn transition(
 }
 
 #[test]
-fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_it() {
+fn the_user_and_author_decide_on_the_same_ready_version() {
     use ThreadAction::*;
     let dir = tempdir().unwrap();
     let path = dir.path().join("db");
@@ -278,9 +278,30 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
         &revised(),
         publish(uid, "answer", &[&response]),
     ));
+    let threads = history(&root, ReviewPage::Threads { after: 0 });
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(rows),
+        ..
+    })) = run(Subject::User, &revised(), threads.clone())
+    else {
+        panic!()
+    };
     assert_eq!(
-        run(Subject::User, &revised(), step(2, 2, "accept", Accept)),
-        Err(Failure::Denied)
+        rows[0].root.author,
+        Author::Agent {
+            assignment_uuid: FIRST.into()
+        }
+    );
+    assert!(rows[0].can_decide);
+    assert_eq!(rows[0].version, 2);
+    let mut other = revised();
+    other.resource.source = Source::Git {
+        repository: "repo".into(),
+        worktree: "other".into(),
+    };
+    assert_eq!(
+        run(Subject::User, &other, step(2, 2, "accept", Accept)),
+        Err(Failure::Missing)
     );
     assert_eq!(
         run(agent(SECOND), &revised(), step(2, 2, "accept", Accept)),
@@ -309,21 +330,31 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
             explanation: "still fails".into(),
         },
     );
-    owner.change(3, None);
+    owner.change(2, None);
+    let revoked = step(
+        2,
+        2,
+        "revoked",
+        Return {
+            explanation: "access was revoked".into(),
+        },
+    );
     assert_eq!(
-        run(agent(FIRST), &revised(), back.clone()),
+        run(Subject::User, &revised(), revoked),
         Err(Failure::Denied)
     );
     drop(store);
     let mut store = Store::open(&path, owner.clone()).unwrap();
     let mut run = |who, r| owner.run(&mut store, who, on(&revised(), r));
-    let Ok(Reply::Decision(d)) = run(agent(FIRST), back) else {
+    let Ok(Reply::Decision(d)) = run(Subject::User, back.clone()) else {
         panic!()
     };
+    assert_eq!(d.author, Author::User);
     assert_eq!(d.version, 3);
     assert_eq!(d.current, round(&root, 2));
+    assert_eq!(run(Subject::User, back), Ok(Reply::Decision(d)));
     assert_eq!(
-        run(agent(FIRST), step(2, 2, "return", Accept)),
+        run(Subject::User, step(2, 2, "return", Accept)),
         Err(Failure::Conflict)
     );
     assert_eq!(
@@ -332,21 +363,44 @@ fn only_the_author_decides_on_the_ready_round_and_racing_replies_do_not_change_i
     );
     assert_eq!(run(agent(SECOND), step(2, 1, "ready2", Ready)), Ok(ready));
     run(agent(SECOND), step(2, 3, "ready3", Ready)).unwrap();
-    run(agent(FIRST), step(2, 4, "accept", Accept)).unwrap();
+    run(
+        Subject::User,
+        Request::Assign {
+            current: round(&root, 2),
+            expected_epoch: Some(epoch.clone()),
+            assignment_uuid: Some(FIRST.into()),
+        },
+    )
+    .unwrap();
+    let accepted = run(Subject::User, step(2, 4, "accept", Accept)).unwrap();
+    assert!(matches!(accepted, Reply::Decision(d) if d.author == Author::User && d.version == 5));
     assert_eq!(
         run(agent(SECOND), step(2, 5, "ready4", Ready)),
-        Err(Failure::Conflict)
-    );
-    assert_eq!(
-        run(Subject::User, step(2, 5, "reopen", Reopen)),
         Err(Failure::Denied)
     );
+    assert_eq!(
+        run(agent(SECOND), step(2, 5, "reopen", Reopen)),
+        Err(Failure::Denied)
+    );
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(rows),
+        ..
+    })) = run(Subject::User, threads)
+    else {
+        panic!()
+    };
+    assert_eq!(rows[0].closure, Some(Closure::Accepted));
+    assert!(rows[0].can_reopen);
     run(agent(FIRST), step(2, 5, "reopen", Reopen)).unwrap();
+    assert_eq!(
+        run(Subject::User, step(2, 5, "reopen", Reopen)),
+        Err(Failure::Conflict)
+    );
     super::storage::checked(&Connection::open(path).unwrap());
 }
 
 #[test]
-fn the_author_closes_an_open_thread_without_a_fix_check_and_reopens_it() {
+fn the_author_resolves_an_open_thread_and_the_user_can_reopen_it_without_code() {
     use ThreadAction::*;
     let dir = tempdir().unwrap();
     let owner = Owner::working_rounds();
@@ -419,8 +473,9 @@ fn the_author_closes_an_open_thread_without_a_fix_check_and_reopens_it() {
         ]
     );
 
-    // Neither step judges the code. Accepting a fix does, so it needs it open.
-    let reopened = run(agent(FIRST), &stored, step(1, 1, "reopen", Reopen)).unwrap();
+    // Reopening judges no code and requires only the authorized checkout.
+    let reopened = run(Subject::User, &stored, step(1, 1, "reopen", Reopen)).unwrap();
+    assert!(matches!(&reopened, Reply::Decision(d) if d.author == Author::User && d.version == 2));
     assert_eq!(
         run(agent(FIRST), &stored, step(1, 2, "accept", Accept)),
         Err(Failure::Invalid)
@@ -439,7 +494,7 @@ fn the_author_closes_an_open_thread_without_a_fix_check_and_reopens_it() {
         Err(Failure::Conflict)
     );
     assert_eq!(
-        run(agent(FIRST), &stored, step(1, 1, "reopen", Reopen)),
+        run(Subject::User, &stored, step(1, 1, "reopen", Reopen)),
         Ok(reopened)
     );
     run(agent(FIRST), &stored, step(2, 3, "late", Resolve)).unwrap();

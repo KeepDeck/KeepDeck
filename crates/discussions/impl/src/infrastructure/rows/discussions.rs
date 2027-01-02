@@ -4,7 +4,7 @@ use super::history::{presentation, PAGE};
 use super::publication::published;
 use super::talk::thread_facts;
 use super::{damaged, totals, Facts};
-use crate::domain::thread::describe;
+use crate::domain::thread::{describe, Role};
 use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
     Assignment, DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion,
@@ -247,7 +247,7 @@ pub(super) fn page(
             let facts = facts.remove(&key).ok_or(rusqlite::Error::InvalidQuery)?;
             let current = &reviews[review].review.current;
             Ok(Discussion {
-                thread: describe(root, current, facts.last, false, false),
+                thread: describe(root, current, facts.last, Role::Reader, false),
                 replies: facts.replies,
                 presentation,
             })

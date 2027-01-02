@@ -1,7 +1,7 @@
 use super::{Effect, Facts};
 use keepdeck_discussions_api::{
-    Author, Closure, Decision, Failure, PublishedMessage, Reply, ReviewPage, ReviewRound, Thread,
-    ThreadAction, ThreadStatus,
+    Author, Closure, Decision, Failure, PublishedMessage, Reply, ReviewPage, ReviewRound, Source,
+    Thread, ThreadAction, ThreadStatus,
 };
 
 pub(crate) fn valid_page(page: &ReviewPage) -> bool {
@@ -49,30 +49,67 @@ pub(super) fn needs_no_code(action: &ThreadAction) -> bool {
     matches!(action, ThreadAction::Resolve | ThreadAction::Reopen)
 }
 
+pub(crate) enum Role {
+    Author,
+    UserOnAgentThread,
+    Reader,
+}
+
+impl Role {
+    pub(crate) fn for_thread(
+        source: &Source,
+        actor: &Author,
+        root: &Author,
+        owns_root: bool,
+    ) -> Self {
+        if owns_root {
+            Self::Author
+        } else if matches!(
+            (source, actor, root),
+            (Source::Git { .. }, Author::User, Author::Agent { .. })
+        ) {
+            Self::UserOnAgentThread
+        } else {
+            Self::Reader
+        }
+    }
+
+    fn allows(&self, action: &ThreadAction) -> bool {
+        match action {
+            // The assignment gate checks Ready independently of authorship.
+            ThreadAction::Ready => true,
+            ThreadAction::Accept | ThreadAction::Return { .. } | ThreadAction::Reopen => {
+                matches!(self, Self::Author | Self::UserOnAgentThread)
+            }
+            ThreadAction::Resolve => matches!(self, Self::Author),
+        }
+    }
+}
+
 pub(crate) fn describe(
     root: PublishedMessage,
     current: &ReviewRound,
     last: Option<Decision>,
-    owns: bool,
+    role: Role,
     presenter: bool,
 ) -> Thread {
     let status = status(last.as_ref(), current);
-    let fits = |action| starts_from(&action) == status;
+    let allows = |action| role.allows(&action) && starts_from(&action) == status;
     Thread {
         root,
         status,
         closure: last.as_ref().and_then(closure),
         version: last.map_or(0, |d| d.version),
-        can_mark_ready: presenter && fits(ThreadAction::Ready),
-        can_decide: owns && fits(ThreadAction::Accept),
-        can_resolve: owns && fits(ThreadAction::Resolve),
-        can_reopen: owns && fits(ThreadAction::Reopen),
+        can_mark_ready: presenter && allows(ThreadAction::Ready),
+        can_decide: allows(ThreadAction::Accept),
+        can_resolve: allows(ThreadAction::Resolve),
+        can_reopen: allows(ThreadAction::Reopen),
     }
 }
 
 pub(crate) struct Current {
     pub actor: Author,
-    pub owns_root: bool,
+    pub role: Role,
     pub round: u32,
     pub last: Option<Decision>,
 }
@@ -107,7 +144,7 @@ pub(super) fn decide(
         Facts::Missing => return Answer(Err(Failure::Missing)),
         _ => return Answer(Err(Failure::Unavailable)),
     };
-    if *action != ThreadAction::Ready && !thread.owns_root {
+    if !thread.role.allows(action) {
         return Answer(Err(Failure::Denied));
     }
     let previous = thread.last.as_ref();

@@ -1,6 +1,6 @@
 use super::super::notices::author;
 use super::{publication::Scope, Facts};
-use crate::domain::thread::Current;
+use crate::domain::thread::{Current, Role};
 use keepdeck_discussions_api::{Decision, Presentation, ReviewRound, ThreadAction};
 use rusqlite::{params, Error, OptionalExtension, Result, Row, Transaction};
 
@@ -56,15 +56,15 @@ pub(super) fn inspect(
     // With no code open there is none to match, only the round's number.
     let no_code = scope.target.presentation == Presentation::Unavailable;
     let root=tx.query_row(
-        "SELECT t.number, m.author=?6
+        "SELECT t.number, m.author
            FROM messages m JOIN reviews r ON r.uid=m.review
            JOIN published_versions v ON v.message=m.id
            JOIN rounds t ON t.review=r.uid AND t.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
-          WHERE r.workspace=?1 AND r.source=?2 AND (?7 OR t.presentation=?3) AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
-        params![workspace,scope.source,scope.presentation,review,thread,scope.author,no_code],
-        |row|Ok((row.get(0)?,row.get(1)?))
+          WHERE r.workspace=?1 AND r.source=?2 AND (?6 OR t.presentation=?3) AND m.review=?4 AND m.thread=?5 AND m.is_reply=0",
+        params![workspace,scope.source,scope.presentation,review,thread,no_code],
+        |row|Ok((row.get(0)?,row.get::<_, String>(1)?))
     ).optional()?;
-    let Some((round, owns_root)) = root else {
+    let Some((round, root_key)) = root else {
         return Ok(Facts::Missing);
     };
     let last = tx
@@ -74,9 +74,17 @@ pub(super) fn inspect(
             decision,
         )
         .optional()?;
+    let actor = author(scope.author).ok_or(Error::InvalidQuery)?;
+    let root_author = author(&root_key).ok_or(Error::InvalidQuery)?;
+    let role = Role::for_thread(
+        &scope.target.resource.source,
+        &actor,
+        &root_author,
+        root_key == scope.author,
+    );
     Ok(Facts::Thread(Current {
-        actor: author(scope.author).ok_or(Error::InvalidQuery)?,
-        owns_root,
+        actor,
+        role,
         round,
         last,
     }))
