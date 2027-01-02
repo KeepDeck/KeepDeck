@@ -4,4 +4,4 @@ import type { GitName } from "./GitName";
 import type { GitTagFrom } from "./GitTagFrom";
 import type { GitTagRef } from "./GitTagRef";
 
-export type GitSearch = { "kind": "text", text: string, } | { "kind": "message", text: string, } | { "kind": "author", text: string, } | { "kind": "sha", text: string, } | { "kind": "tip", oid: string, } | { "kind": "tagRange", to: GitTagRef, from: GitTagFrom, } | { "kind": "branchRange", target: GitBranchTarget, filter: string | null, } | { "kind": "path", path: GitName, } | { "kind": "clear" };
+export type GitSearch = { "kind": "text", text: string, } | { "kind": "message", text: string, } | { "kind": "author", text: string, } | { "kind": "sha", text: string, } | { "kind": "tip", oid: string, } | { "kind": "tagRange", to: GitTagRef, from: GitTagFrom, } | { "kind": "branchRange", target: GitBranchTarget, filter: string | null, } | { "kind": "branchSolo", name: GitName, oid: string, after?: string, } | { "kind": "path", path: GitName, } | { "kind": "clear" };

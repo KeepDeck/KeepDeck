@@ -10,7 +10,7 @@ mod text;
 #[cfg(unix)]
 pub mod trace;
 
-use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
+use crate::{cmd, guard, head::is_commit_sha, snapshot::Shallow, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
@@ -21,6 +21,7 @@ pub(crate) use summary::{all_reachable, counts, merge_base};
 pub use summary::{branch_summary, contains_commit, BranchSummary, MergeBase};
 
 pub const MAX_ROWS: usize = 256;
+pub const FIRST_PARENT_BATCH: usize = 512;
 const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
@@ -269,6 +270,32 @@ impl Cursor {
             return Self::open(repo, [to], None);
         };
         Self::range_with_text(repo, to, from, None)
+    }
+
+    /// Walk one bounded block of the first-parent chain, retaining the
+    /// complete parent list in each row. Resume at the last row's first parent.
+    pub fn first_parent(repo: &Path, tip: &str, shallow: Shallow) -> Result<Self, Error> {
+        if !is_commit_sha(tip) {
+            return Err(Error::InvalidRecord);
+        }
+        // Git rereads the shallow file for each block. Allow at least as
+        // many commits as shallow entries, using the accepted file's size
+        // and the OID width. The queue and page limits still apply.
+        let boundaries = shallow.file_len().div_ceil((tip.len() + 1) as u64);
+        let batch =
+            i32::try_from(boundaries.max(FIRST_PARENT_BATCH as u64)).map_err(|_| Error::Limit)?;
+        let args = ARGS
+            .iter()
+            .copied()
+            .filter(|&arg| arg != "--topo-order")
+            .map(OsString::from)
+            .chain([
+                OsString::from("--first-parent"),
+                format!("--max-count={batch}").into(),
+                OsString::from("--stdin"),
+            ])
+            .collect();
+        Self::start(repo, args, format!("{tip}\n").into_bytes(), tip.len(), None)
     }
 
     /// Apply the regular text matcher to the fixed walk. Even a query

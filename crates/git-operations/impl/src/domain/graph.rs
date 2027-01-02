@@ -248,7 +248,12 @@ impl Graph {
         }
         if let Listing::Search(query) = &listing {
             if open {
-                self.query = Some(query.clone());
+                let mut query = query.clone();
+                // The receipt opens the walk. Its token identifies later pages.
+                if let GitSearch::BranchSolo { after, .. } = &mut query {
+                    *after = None;
+                }
+                self.query = Some(query);
             }
         }
         if open && stream == Stream::Changes {
@@ -278,6 +283,26 @@ impl Graph {
         result: Reply,
         effects: &mut Vec<Effect>,
     ) {
+        if let (
+            Stream::Search,
+            Some(GitSearch::BranchSolo { name, oid, .. }),
+            Ok(Observed::Page(page)),
+        ) = (stream, &self.query, &result)
+        {
+            if let Some(last) = page.rows.last() {
+                effects.push(Effect::RememberSoloPage {
+                    key: page.scope.clone(),
+                    name: name.clone(),
+                    tip: oid.clone(),
+                    end: last.oid.clone(),
+                    parent: page
+                        .next
+                        .as_ref()
+                        .and_then(|_| last.parents.first())
+                        .cloned(),
+                });
+            }
+        }
         if let Ok(Observed::Changes(page)) = &result {
             self.selection = Some((
                 page.selection.clone(),

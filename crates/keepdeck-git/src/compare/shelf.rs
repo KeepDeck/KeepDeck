@@ -1,7 +1,7 @@
-//! Lists of changed files that can be read on without asking Git again. Git
-//! lists two commits once: a list that memory has no room for goes to a file,
-//! and never pushes out another one that is being read.
-use super::list::{List, Listing};
+//! Lists of changed files that can be read on without asking Git again. A
+//! list that memory has no room for goes to a file, and never pushes out
+//! another one that is being read.
+use super::list::{List, Listing, StatusListing};
 use super::range::Error;
 use super::room::{Held, Room};
 use std::collections::VecDeque;
@@ -20,8 +20,12 @@ const ALL_FILES: usize = 64;
 /// answer of Git until it is put away.
 const PASSES: usize = 4;
 
-/// What a comparison is known by. The same two commits have the same one.
-pub type Key = [u8; 32];
+/// A session keeps one list for each comparison or local observation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    Pair([u8; 32]),
+    Local([u8; 32]),
+}
 
 /// What all shelves of the process share.
 #[derive(Debug)]
@@ -105,19 +109,40 @@ impl Shelf {
         let mut kept = self.kept();
         let at = kept.lists.iter().position(|(k, _)| k == key)?;
         let entry = kept.lists.remove(at)?;
+        if matches!(key, Key::Local(_)) && entry.1.is_broken() {
+            drop(kept);
+            return None;
+        }
         let list = entry.1.clone();
         kept.lists.push_back(entry);
         Some(list)
+    }
+
+    pub fn local(&self, key: [u8; 32]) -> Option<Arc<List>> {
+        self.find(&Key::Local(key))
+    }
+
+    /// Limit full status observations even when there is no place to keep one.
+    pub fn observe_local(&self, stop: &dyn Fn() -> bool) -> Result<LocalObservation<'_>, Error> {
+        let stop = || stop() || self.kept().closed;
+        let turn = self.pass.wait(&stop).ok_or(Error::Stale)?;
+        let pass = self.shared.passes.wait(&stop).ok_or(Error::Stale)?;
+        Ok(LocalObservation {
+            shelf: self,
+            _turn: turn,
+            _pass: pass,
+        })
     }
 
     /// The list under this key, or the one that `make` gets from Git. Waits
     /// without any lock for a turn to make it, until `stop` says so.
     pub fn read<E: From<Error>>(
         &self,
-        key: Key,
+        key: [u8; 32],
         stop: &dyn Fn() -> bool,
         make: impl FnOnce() -> Result<Listing, E>,
     ) -> Result<Arc<List>, E> {
+        let key = Key::Pair(key);
         if let Some(list) = self.find(&key) {
             return Ok(list);
         }
@@ -149,11 +174,12 @@ impl Shelf {
 
     /// Try again what the disk has failed to write or to give back. Only for a
     /// caller that starts anew: reading on must not ask Git each time.
-    pub fn start_anew(&self, key: &Key) {
+    pub fn start_anew(&self, snapshot: &[u8; 32]) {
+        let key = Key::Pair(*snapshot);
         let mut kept = self.kept();
         kept.refused
-            .retain(|(k, why)| k != key || !matches!(why, Refused::Disk));
-        let broken = |(k, list): &(Key, Arc<List>)| k == key && list.is_broken();
+            .retain(|(k, why)| *k != key || !matches!(why, Refused::Disk));
+        let broken = |(k, list): &(Key, Arc<List>)| *k == key && list.is_broken();
         let at = kept.lists.iter().position(broken);
         let gone = at.and_then(|at| kept.lists.remove(at));
         drop(kept);
@@ -188,24 +214,13 @@ impl Shelf {
     fn put(&self, key: Key, listing: Listing, spot: Option<(usize, Spot)>) -> Result<List, Error> {
         let size = listing.size();
         let spot = spot.filter(|(taken, _)| *taken == size);
-        let mut spot = match spot {
-            Some((_, spot)) => Some(spot),
-            None => self.reserve(size, true),
+        let spot = spot
+            .map(|(_, spot)| spot)
+            .or_else(|| self.reserve(size, true));
+        let why = match self.place(listing, spot) {
+            Ok(list) => return Ok(list),
+            Err(why) => why,
         };
-        let mut why = Refused::Room(size);
-        if let Some(Spot::File(held)) = spot {
-            match listing.in_file(&self.shared.dir, held) {
-                Ok(list) => return Ok(list),
-                // The disk can be full. Memory may still have room.
-                Err(_) => {
-                    why = Refused::Disk;
-                    spot = self.reserve(size, false);
-                }
-            }
-        }
-        if let Some(Spot::Memory(held)) = spot {
-            return Ok(listing.in_memory(held));
-        }
         let mut kept = self.kept();
         kept.refused.retain(|(k, _)| *k != key);
         if kept.refused.len() == LISTS {
@@ -213,6 +228,21 @@ impl Shelf {
         }
         kept.refused.push_back((key, why));
         Err(Error::Unavailable)
+    }
+
+    fn place(&self, listing: Listing, spot: Option<Spot>) -> Result<List, Refused> {
+        match spot {
+            Some(Spot::Memory(held)) => Ok(listing.in_memory(held)),
+            Some(Spot::File(held)) => match listing.in_file(&self.shared.dir, held) {
+                Ok(list) => Ok(list),
+                // The disk can be full. Memory may still have room.
+                Err(_) => match self.reserve(listing.size(), false) {
+                    Some(Spot::Memory(held)) => Ok(listing.in_memory(held)),
+                    _ => Err(Refused::Disk),
+                },
+            },
+            None => Err(Refused::Room(listing.size())),
+        }
     }
 
     /// Memory first, then the disk, then the place of a cold list.
@@ -257,6 +287,45 @@ impl Shelf {
         let gone = at.and_then(|at| kept.lists.remove(at));
         drop(kept);
         gone.is_some()
+    }
+}
+
+/// The caller can use the observed rows once while holding its turn, even
+/// when the shelf has nowhere to keep a copy for later.
+pub struct LocalObservation<'a> {
+    shelf: &'a Shelf,
+    _turn: Held,
+    _pass: Held,
+}
+
+impl LocalObservation<'_> {
+    pub fn save<'a>(
+        &self,
+        status: StatusListing<impl Iterator<Item = (&'a [u8], char, char)> + Clone>,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Option<Arc<List>>, Error> {
+        let shelf = self.shelf;
+        if stop() || shelf.kept().closed {
+            return Err(Error::Stale);
+        }
+        let key = Key::Local(status.key());
+        if let Some(list) = shelf.find(&key) {
+            return Ok(Some(list));
+        }
+        let size = status.size();
+        let Some(spot) = shelf.reserve(size, true) else {
+            return Ok(None);
+        };
+        let listing = status.pack(stop)?;
+        if listing.size() != size {
+            return Err(Error::Unavailable);
+        }
+        let Ok(list) = shelf.place(listing, Some(spot)) else {
+            return Ok(None);
+        };
+        let list = Arc::new(list);
+        shelf.keep(key, list.clone())?;
+        Ok(Some(list))
     }
 }
 

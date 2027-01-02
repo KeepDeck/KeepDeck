@@ -109,6 +109,7 @@ struct Pin {
     sync_source: Mutex<Option<Arc<sync::Source>>>,
     submodule: Mutex<Option<(String, submodule::Held)>>,
     prepared: Mutex<Option<Arc<graph::Tips>>>,
+    solo: Mutex<graph::SoloReceipts>,
     local: Mutex<Option<Arc<comparison::Local>>>,
     /// The comparison the page has listed last. Its handler owns it, so a
     /// review opens files from it only while the page still can.
@@ -839,6 +840,20 @@ impl Effects<Effect, Event> for Handler {
                     .as_ref()
                     .filter(|(active, _)| *active == key)
                     .and_then(|(_, pin)| pin.prepared.lock().unwrap().clone());
+            }
+            Effect::RememberSoloPage {
+                key,
+                name,
+                tip,
+                end,
+                parent,
+            } => {
+                if let (Some(pin), Some(tips)) = (self.checkout_pin(&key), self.tips.as_ref()) {
+                    pin.solo
+                        .lock()
+                        .unwrap()
+                        .remember(tips, name, tip, end, parent);
+                }
             }
             Effect::StopWalk(Stream::History) => self.walk = None,
             Effect::StopWalk(Stream::Search) => self.search = None,

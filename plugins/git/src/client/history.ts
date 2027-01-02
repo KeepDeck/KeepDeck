@@ -65,7 +65,8 @@ const prependPages = 8;
 
 const empty: HistoryState = { rows: noCommits, loading: false, more: false, selected: null };
 
-export function createHistory(git: GitOperations, session: Session, pages: FirstPages, isNewTip?: (oid: string) => boolean) {
+export function createHistory(git: GitOperations, session: Session, pages: FirstPages,
+  isNewTip?: (oid: string) => boolean, retainMatch?: () => boolean) {
   const key = Symbol();
   const listeners = new Set<() => void>();
   const selections = new Map<string, string>();
@@ -116,10 +117,11 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     return active?.anchor ?? { top, oid: top ? state.rows.at(Math.floor(top / commitHeight))?.oid : undefined };
   }
 
-  function holdRows() {
+  function holdRows(keepSelected = false) {
     if (!state.replacing || (!active && state.selected)) publish({
       ...empty, rows: state.rows, rowsVersion: state.rowsVersion,
-      loading: true, replacing: true, selectedOid: state.selected?.oid,
+      loading: true, replacing: true,
+      selected: keepSelected ? state.selected : null, selectedOid: keepSelected ? undefined : state.selected?.oid,
     });
   }
 
@@ -285,7 +287,8 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     if (refreshing && (refreshing.starting || loading)) return;
     const sameGraph = active?.scope === scope.scope && active.version === version && active.target === target;
     if (!refreshing && sameGraph) return;
-    if (!sameGraph) explicitSelection = false;
+    const keepMatch = active?.scope === scope.scope && active.target === target && explicitSelection && retainMatch?.();
+    if (!sameGraph) explicitSelection = !!keepMatch;
     let anchor: Anchor | undefined;
     if (interrupted?.target === target && interrupted.checkoutId === scope.checkoutId) {
       anchor = interrupted.anchor;
@@ -303,6 +306,7 @@ export function createHistory(git: GitOperations, session: Session, pages: First
       pages: 0, restartAfter: refreshing?.pages ?? -1, replaying: !!position,
     };
     refreshing = undefined;
+    if (anchor && keepMatch) holdRows(true);
     read(active, preview);
   }
 

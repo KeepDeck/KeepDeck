@@ -6,7 +6,6 @@
 use super::review::Pane;
 use super::wire::{GitComparison, GitContent, GitFileVersion, GitLineEdit, GitName};
 use serde::Serialize;
-use std::mem::size_of;
 use std::ops::Range;
 
 const CONTEXT: usize = 3;
@@ -144,21 +143,25 @@ struct Run {
 /// One comparison, ready to be read from any place without a second look at
 /// the lines before it. It owns its text, so what it gives never changes.
 pub struct Reading {
-    before: Option<GitFileVersion>,
-    after: Option<GitFileVersion>,
+    sides: [Option<Box<str>>; 2],
     outcome: Outcome,
-    runs: Vec<Run>,
+    runs: Box<[Run]>,
 }
 
-fn text(side: Option<&GitFileVersion>) -> Option<&str> {
-    match side.map(|file| &file.content) {
-        None => Some(""),
-        Some(GitContent::Text { text }) => Some(text),
+fn text(side: Option<GitFileVersion>) -> Option<Box<str>> {
+    match side.map(|file| file.content) {
+        None => Some(Box::default()),
+        Some(GitContent::Text { text }) => Some(text.into_boxed_str()),
         Some(_) => None,
     }
 }
 
 impl Reading {
+    /// Only the opening page needs names, modes and file kinds.
+    pub fn facts(pair: &GitComparison) -> [Option<Facts>; 2] {
+        [&pair.before, &pair.after].map(|side| side.as_ref().map(GitFileVersion::facts))
+    }
+
     pub fn new(pair: GitComparison) -> Self {
         let GitComparison {
             before,
@@ -166,9 +169,10 @@ impl Reading {
             edits,
             ..
         } = pair;
-        let (outcome, runs) = match (text(before.as_ref()), text(after.as_ref())) {
-            (Some(a), Some(b)) if a == b => (Outcome::Same, Vec::new()),
-            (Some(a), Some(b)) => {
+        let sides = [text(before), text(after)];
+        let (outcome, runs) = match sides.each_ref().map(Option::as_deref) {
+            [Some(a), Some(b)] if a == b => (Outcome::Same, Vec::new()),
+            [Some(a), Some(b)] => {
                 let a: Vec<_> = a.split_inclusive('\n').collect();
                 let b: Vec<_> = b.split_inclusive('\n').collect();
                 match edits {
@@ -179,37 +183,28 @@ impl Reading {
             _ => (Outcome::NotText, Vec::new()),
         };
         Self {
-            before,
-            after,
+            sides,
             outcome,
-            runs,
+            runs: runs.into_boxed_slice(),
         }
     }
 
-    /// The bytes it keeps in memory.
-    pub fn size(&self) -> usize {
-        let text = |side: &Option<GitFileVersion>| match side.as_ref().map(|file| &file.content) {
-            Some(GitContent::Text { text }) => text.capacity(),
-            _ => 0,
-        };
-        size_of::<Self>()
-            + text(&self.before)
-            + text(&self.after)
-            + self.runs.capacity() * size_of::<Run>()
+    /// Boxed text has no spare capacity from the Git command's buffers.
+    pub fn text_bytes(&self) -> usize {
+        self.sides.iter().flatten().map(|side| side.len()).sum()
     }
 
-    pub fn before(&self) -> Option<Facts> {
-        self.before.as_ref().map(GitFileVersion::facts)
-    }
-
-    pub fn after(&self) -> Option<Facts> {
-        self.after.as_ref().map(GitFileVersion::facts)
+    pub fn run_bytes(&self) -> usize {
+        std::mem::size_of_val(self.runs.as_ref())
     }
 
     /// The changed blocks from `at`, or from the first one, in at most
     /// `room` bytes of JSON.
     pub fn blocks(&self, at: Option<At>, room: usize) -> (Outcome, Vec<Block>, Option<At>) {
-        let sides = [&self.before, &self.after].map(|side| text(side.as_ref()).unwrap_or(""));
+        let sides = self
+            .sides
+            .each_ref()
+            .map(|side| side.as_deref().unwrap_or(""));
         let (blocks, next) = part(sides, &self.runs, at, room);
         (self.outcome, blocks, next)
     }
@@ -223,10 +218,11 @@ impl Reading {
         at: Option<At>,
         room: usize,
     ) -> Option<(Passage, Option<At>)> {
-        let text = text(match side {
-            Pane::Before => self.before.as_ref(),
-            Pane::After => self.after.as_ref(),
-        })?;
+        let side = match side {
+            Pane::Before => &self.sides[0],
+            Pane::After => &self.sides[1],
+        };
+        let text = side.as_deref()?;
         let start = match at {
             Some(_) => 0,
             None => {
@@ -324,7 +320,6 @@ fn runs(edits: &[GitLineEdit], a: &[&str], b: &[&str]) -> Vec<Run> {
         new += bytes(&b[after..y]);
     }
     push(block, ' ', x, y, near(a[x..].iter()), old);
-    runs.shrink_to_fit();
     runs
 }
 

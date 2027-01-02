@@ -69,6 +69,55 @@ fn two_lists_that_fit_only_one_at_a_time_are_each_made_once() {
 }
 
 #[test]
+fn one_list_serves_two_openings_and_a_full_shelf_accepts_an_observation_without_a_copy() {
+    let rows = [
+        (b"dir/\xff\n".as_slice(), 'R', 'M'),
+        (b"a".as_slice(), 'M', '.'),
+    ];
+    let status = |version| StatusListing::measure(version, rows.into_iter(), GO).unwrap();
+    let size = status("a").size();
+    let shared = Arc::new(Shared::new(std::env::temp_dir(), size));
+    let [shelf, other] = [0, 1].map(|_| Shelf::with(shared.clone(), 0));
+    let open = |shelf: &Shelf, version| {
+        shelf
+            .observe_local(GO)
+            .unwrap()
+            .save(status(version), GO)
+            .unwrap()
+    };
+    let a = open(&shelf, "a").unwrap();
+    let b = open(&shelf, "a").unwrap();
+    assert!(Arc::ptr_eq(&a, &b) && a.is_file());
+    let key = status("a").key();
+    for (index, (path, staged, unstaged)) in rows.into_iter().enumerate().cycle().take(6) {
+        let list = shelf.local(key).unwrap();
+        assert!(Arc::ptr_eq(&list, &a));
+        let row = list.local_rows(index, 1).next().unwrap().unwrap();
+        assert_eq!(
+            (row.path.as_slice(), row.staged, row.unstaged),
+            (path, staged, unstaged)
+        );
+    }
+    assert!(open(&other, "a").is_none());
+    assert_eq!(shared.disk.free().0, 0);
+    assert!(other.local(key).is_none());
+
+    drop((a, b));
+    let active = open(&shelf, "another version").unwrap();
+    assert!(shelf.local(key).is_none());
+    // A continuation can obtain the same observation after eviction. An
+    // active file has the entire budget, and there is no second reservation.
+    assert!(open(&shelf, "a").is_none());
+    assert_eq!(shared.disk.free().0, 0);
+    drop(active);
+    assert!(open(&shelf, "a").is_some());
+
+    shelf.close();
+    other.close();
+    assert!(free(&shelf.memory) && free(&shelf.disk) && free(&shared.disk));
+}
+
+#[test]
 fn git_is_asked_once_for_each_loss_and_never_without_room() {
     // No list of 300 fits in memory. One fits on the disk of all shelves.
     let shared = Arc::new(Shared::new(std::env::temp_dir(), size(300)));

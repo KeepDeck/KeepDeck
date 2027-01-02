@@ -842,6 +842,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
         (key, attempt) => ipc.branchSummary(key, scope, { version, attempt, next: null }, target)),
       search: (scope, version, query, next) => page("search", scope, version, next,
         (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
+      supportsBranchSolo: true,
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),
       changes: (scope, version, range, next) => page("changes", scope, version, next,

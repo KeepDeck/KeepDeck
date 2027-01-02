@@ -84,52 +84,91 @@ struct Lease {
     opening: Mutex<()>,
     files: Keys<execute::Known>,
     cursors: Keys<execute::More>,
-    readings: Keys<Arc<Reading>>,
-    lists: Keys<Arc<execute::List>>,
+    readings: Keys<Reading, 2>,
     comparisons: Keys<Arc<Pair>>,
-    /// The changed files of the comparisons, each listed by Git once.
+    /// The changed files of local observations and commit comparisons.
     shelf: Shelf,
 }
+
+const MAX_KEYS: usize = 64;
+
+type Entry<T, const LIMITS: usize> = (String, [usize; LIMITS], T);
 
 /// What an agent can name again in this session, in a bounded number and
 /// size. The key unused for the longest time goes first, so a lost answer
 /// can still be asked for again.
-struct Keys<T> {
-    entries: Mutex<VecDeque<(String, usize, T)>>,
-    bytes: usize,
+struct Keys<T, const LIMITS: usize = 1> {
+    entries: Mutex<VecDeque<Entry<T, LIMITS>>>,
+    bytes: [usize; LIMITS],
+    closed: AtomicBool,
 }
 
-impl<T: Clone> Keys<T> {
+impl<T> Keys<T> {
     fn new(bytes: usize) -> Self {
-        Self {
-            entries: Mutex::default(),
-            bytes,
-        }
+        Self::bounded([bytes])
     }
 
     fn keep(&self, key: String, size: usize, value: T) -> Result<(), Failure> {
+        self.keep_sized(key, [size], value)
+    }
+
+    fn find(&self, key: &str) -> Result<Option<T>, Failure>
+    where
+        T: Clone,
+    {
+        self.visit(key, T::clone)
+    }
+}
+
+impl<T, const LIMITS: usize> Keys<T, LIMITS> {
+    fn bounded(bytes: [usize; LIMITS]) -> Self {
+        Self {
+            entries: Mutex::default(),
+            bytes,
+            closed: AtomicBool::new(false),
+        }
+    }
+
+    fn keep_sized(&self, key: String, size: [usize; LIMITS], value: T) -> Result<(), Failure> {
         let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::Denied);
+        }
+        let exceeds = |size: &[usize; LIMITS]| size.iter().zip(self.bytes).any(|(&n, cap)| n > cap);
         entries.retain(|(k, ..)| k != &key);
-        let mut total = size + entries.iter().map(|(_, size, _)| size).sum::<usize>();
-        while entries.len() == 64 || total > self.bytes {
-            let Some((_, size, _)) = entries.pop_front() else {
-                break;
-            };
-            total -= size;
+        if exceeds(&size) {
+            return Ok(());
+        }
+        let mut total = std::array::from_fn(|i| {
+            size[i] + entries.iter().map(|(_, size, _)| size[i]).sum::<usize>()
+        });
+        while entries.len() == MAX_KEYS || exceeds(&total) {
+            let (_, size, _) = entries.pop_front().ok_or(Failure::Unavailable)?;
+            for (total, size) in total.iter_mut().zip(size) {
+                *total -= size;
+            }
         }
         entries.push_back((key, size, value));
         Ok(())
     }
 
-    fn find(&self, key: &str) -> Result<Option<T>, Failure> {
+    /// Keep a borrowed value charged to its budget until the caller has used it.
+    fn visit<U>(&self, key: &str, read: impl FnOnce(&T) -> U) -> Result<Option<U>, Failure> {
         let mut entries = self.entries.lock().map_err(|_| Failure::Unavailable)?;
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::Denied);
+        }
         let at = entries.iter().position(|(k, ..)| k == key);
         let Some(entry) = at.and_then(|at| entries.remove(at)) else {
             return Ok(None);
         };
-        let value = entry.2.clone();
         entries.push_back(entry);
-        Ok(Some(value))
+        Ok(entries.back().map(|(_, _, value)| read(value)))
+    }
+
+    fn close(&self) {
+        self.closed.store(true, Ordering::Release);
+        self.clear();
     }
 
     fn clear(&self) {
@@ -193,8 +232,10 @@ impl Lease {
             opening: Mutex::new(()),
             files: Keys::new(execute::RECORDS),
             cursors: Keys::new(0),
-            readings: Keys::new(execute::READINGS),
-            lists: Keys::new(execute::LISTS),
+            readings: Keys::bounded([
+                4 * 1024 * 1024,
+                1024 * 1024 - MAX_KEYS * size_of::<Entry<Reading, 2>>(),
+            ]),
             comparisons: Keys::new(0),
             shelf: Shelf::new(shared),
         })
@@ -222,10 +263,9 @@ impl Lease {
     /// closes files and frees megabytes.
     fn close(&self) {
         self.shelf.close();
+        self.readings.close();
         self.files.clear();
         self.cursors.clear();
-        self.readings.clear();
-        self.lists.clear();
         self.comparisons.clear();
     }
 
