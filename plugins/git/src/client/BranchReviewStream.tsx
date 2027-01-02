@@ -139,13 +139,13 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const [drafts, setDrafts] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [discussions, setDiscussions] = useState(false);
-  // All discussions of this branch and base, not those of the chosen review.
   const { remove: removeComment } = published;
   const remove = useMemo<DeleteComment | undefined>(() => removeComment && (async post => {
     const failure = await removeComment(post);
     if (!failure) model.commentDeleted(post.revision.message);
     return failure;
   }), [removeComment, model]);
+  // All discussions of this branch and base, not those of the chosen review.
   const all = "readReviews" in published ? { store: published, view: published.getSnapshot() } : undefined;
   const [chosenOnly, setChosenOnly] = useState(false);
   const [quoted, setQuoted] = useState<{ open?: ThreadKey; last?: ThreadKey }>({});
