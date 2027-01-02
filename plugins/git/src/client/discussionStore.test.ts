@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { GitReviewAccessAction, GitReviewAccessAnswer, ReviewPost } from "@keepdeck/plugin-api";
 import { present } from "@keepdeck/plugin-api/testing";
 import { threadKey } from "./branchReviewThreads";
@@ -10,13 +10,13 @@ const key = (thread: number) => threadKey("review", `thread-${thread}`);
 
 /** A review with so many threads, the newest last, each with so many replies. */
 function host(threads: number, replies: number) {
-  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), deleted: new Set<string>(), denied: false, down: false, asked: [] as GitReviewAccessAction[] };
+  const state = { threads, replies, closedAfter: Infinity, revision: 1, changed: new Map<number, number>(), deleted: new Set<string>(), denied: false, down: false, late: undefined as Promise<void> | undefined, asked: [] as GitReviewAccessAction[] };
   const post = (thread: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid: "review", messageId }, threadId: thread, isReply: messageId.startsWith("reply-"), anchor: null, version: 1, round: 1, body: state.deleted.has(messageId) ? "" : messageId },
     ...(state.deleted.has(messageId) && { deleted: true }) });
   const live = () => state.replies - [...state.deleted].filter(id => id.startsWith("reply-")).length;
   const review = { number: 1, snapshot: "tip", current: { reviewUid: "review", number: 1 } };
-  const access = async (action: GitReviewAccessAction): Promise<GitReviewAccessAnswer> => {
+  const answer = async (action: GitReviewAccessAction): Promise<GitReviewAccessAnswer> => {
     state.asked.push(action);
     await Promise.resolve();
     if (state.denied) return { ok: false, error: "denied" };
@@ -39,7 +39,8 @@ function host(threads: number, replies: number) {
       const edge = before ? numbers[0] : numbers[numbers.length - 1];
       return { ...ok, result: { kind: "discussions", ...totals, reviews,
         items: numbers.map(at => ({ reviewUid: "review", threadId: `thread-${at}`, snapshot: "tip", at, author: { kind: "user" }, round: 1, status: status(at),
-          version: 1, replies: live(), lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, preview: state.deleted.has(`root-${at}`) ? "" : `root-${at}`, cut: false })),
+          version: 1, replies: live(), lastReply: state.replies, span: { path: "a.ts", side: "after", lines }, cut: false,
+          ...(state.deleted.has(`root-${at}`) ? { preview: "", deleted: true } : { preview: `root-${at}` }) })),
         next: left.length > 16 && edge ? { revision: state.revision, review: 1, message: edge } : null } };
     }
     if (action.kind === "discussionsAt") return { ...ok, result: { kind: "discussionsAt", reviews,
@@ -66,7 +67,13 @@ function host(threads: number, replies: number) {
       next: page.kind === "replies" && last < state.replies ? { kind: "replies", threadId: page.threadId, after: last } : null,
       items: { kind: "replies", rows: Array.from({ length: last - first + 1 }, (_, index) => post(page.threadId, `reply-${first + index}`)) } } };
   };
-  return { state, access };
+  const access = async (action: GitReviewAccessAction) => {
+    const { late } = state;
+    const answered = await answer(action);
+    if (action.kind !== "deleteComment") await late;
+    return answered;
+  };
+  return { state, access, post };
 }
 
 it("reaches every thread both ways in a bounded window, and forgets everything with the access", async () => {
@@ -261,24 +268,51 @@ it("keeps every other reply in its place when one is deleted, here or in another
 });
 
 it("brings no deleted text back from what it held or had asked for", async () => {
-  const { state, access } = host(40, 3);
+  const { state, access, post } = host(40, 3);
   const store = createBranchDiscussions(access, branch);
   const stop = store.start();
   await store.refresh();
-  store.drawThreads?.([key(2)]);
-  await settle();
-  const second = () => present(store.getSnapshot().items.find(item => item.key === key(2)), "second");
-  const root = present(store.getSnapshot().thread(key(2)), "text").thread.root;
+  const remove = present(store.remove, "remove");
+  const row = (at: number) => store.getSnapshot().items.find(item => item.key === key(at));
+  const bodies = () => store.getSnapshot().replies(key(2))?.rows.map(post => post.revision.body);
 
-  // The page asked for before comes after, and nothing can be read since.
+  // A page of each list, a text and replies are on their way with what is
+  // deleted before they come.
+  let arrive = () => {};
+  state.late = new Promise(resolve => { arrive = resolve; });
+  state.asked = [];
   const page = store.turn("more");
-  const deleted = present(store.remove, "remove")(root);
+  store.setFilter({ openOnly: true });
+  store.drawThreads?.([key(2)]);
+  store.retainReplies([{ key: key(2) }]);
+  store.openReplies(key(2));
+  await vi.waitFor(() => expect(state.asked.map(({ kind }) => kind).sort()).toEqual(["discussions", "discussions", "discussionsAt", "review"]));
+  await remove(post("thread-2", "root-2"));
+  await remove(post("thread-2", "reply-3"));
+  const returned: unknown[] = [];
+  const unsubscribe = store.subscribe(() => {
+    const shown = [row(2)?.preview, store.getSnapshot().thread(key(2))?.thread.root.revision.body, bodies()?.[2]].filter(Boolean);
+    if (shown.length) returned.push(shown);
+  });
+  state.late = undefined;
+  arrive();
   await page;
+  await vi.waitFor(() => {
+    expect(row(2)).toMatchObject({ deleted: true });
+    expect(store.getSnapshot().thread(key(2))?.thread.root).toMatchObject({ deleted: true });
+    expect(bodies()).toEqual(["reply-1", "reply-2", ""]);
+  });
+  store.setFilter({ openOnly: false });
+  expect(row(2)).toMatchObject({ deleted: true });
+  await store.refresh();
+  expect(returned).toEqual([]);
+  unsubscribe();
+
+  // Nothing can be read after this one.
   state.down = true;
-  expect(await deleted).toBeUndefined();
-  await settle();
-  expect(second()).toMatchObject({ deleted: true, preview: "" });
-  expect(store.getSnapshot().thread(key(2))?.thread.root.revision.body).toBe("");
+  await remove(post("thread-3", "root-3"));
+  await store.refresh();
+  expect(row(3)).toMatchObject({ deleted: true, preview: "" });
   state.down = false;
 
   // Folded, and far from the part of the list that is held: nothing here
@@ -294,7 +328,7 @@ it("brings no deleted text back from what it held or had asked for", async () =>
   expect(store.getSnapshot().replies(key(40))).toBeUndefined();
   store.openReplies(key(40));
   await settle();
-  expect(store.getSnapshot().replies(key(40))?.rows.map(post => post.revision.body)).toEqual(["reply-1", "", "reply-3"]);
+  expect(store.getSnapshot().replies(key(40))?.rows.map(post => post.revision.body)).toEqual(["reply-1", "", ""]);
   stop();
 });
 
