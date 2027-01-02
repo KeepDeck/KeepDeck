@@ -648,7 +648,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
         onKeyDown={event => { if (destination && scrollKeys.has(event.key)) jump(undefined); }}>
         {!rows.length && <p className="kdg-stream-empty" role="status">{listing.failure ? "Comparison unavailable."
           : !listing.complete ? "Reading branch changes…" : listing.files.length ? "No matching files." : "No file changes."}</p>}
-        <div className="kdg-stream-content" style={{ height: window.totalSize }}>
+        {/* The mounted slice is contiguous. Position its start, then let each
+            row's actual height place the next one while measurements settle. */}
+        <div className="kdg-stream-content" style={{ height: window.totalSize, paddingTop: window.items[0]?.start }}>
           {[...groups].map(([key, items]) => {
             const file = rows[items[0].index].file;
             const source = items.map(item => rows[item.index]).find(row => row.kind === "line");
@@ -719,8 +721,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, related, 
                   </div>
                 </div>;
               }
-              return <div className="kdg-stream-row" ref={window.measure} key={item.key} data-index={item.index}
-                style={{ top: item.start }}>{content}</div>;
+              return <div className="kdg-stream-row" ref={window.measure} key={item.key} data-index={item.index}>{content}</div>;
             })} />;
           })}
         </div>

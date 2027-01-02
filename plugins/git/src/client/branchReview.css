@@ -102,8 +102,8 @@
 }
 .kdg-stream-discussion > button { justify-self: start; }
 .kdg-branch-review .kdg-thread-closing { margin-inline-start: auto; }
-.kdg-stream-content { position: relative; min-width: 0; }
-.kdg-stream-row { position: absolute; width: 100%; min-width: 0; }
+.kdg-stream-content { position: relative; box-sizing: border-box; min-width: 0; }
+.kdg-stream-row { position: relative; display: flow-root; }
 .kdg-stream-row > .kd-code { border: 0; overflow: visible; }
 .kdg-stream-row .kd-code__row { position: relative; }
 .kdg-stream-gap {
