@@ -26,6 +26,7 @@ const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
 const FORMAT: &str = "--format=%H%x00%P%x00%an%x00%at%x00%s";
+const METADATA_FORMAT: &str = "--format=%H%x00%x00%an%x00%at%x00%s";
 const ARGS: &[&str] = &[
     "--literal-pathspecs",
     "log",
@@ -263,9 +264,9 @@ impl Cursor {
         Self::start(repo, args, input, width, selection)
     }
 
-    /// Read one previously observed page, in the supplied order. This does
-    /// not traverse ancestors or accept revision expressions.
-    pub fn ordered<'a>(
+    /// Read only metadata for previously observed commits, in their supplied
+    /// order. The caller verifies the boundary and supplies the saved parents.
+    pub fn ordered_metadata<'a>(
         repo: &Path,
         ids: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, Error> {
@@ -282,11 +283,21 @@ impl Cursor {
             input.push(b'\n');
         }
         let width = width.ok_or(Error::InvalidRecord)?;
-        let args = ARGS
-            .iter()
-            .copied()
-            .filter(|&arg| arg != "--topo-order")
-            .chain(["--no-walk=unsorted", "--no-mailmap", "--stdin"])
+        // The archived page already owns its topology. Bypass the repository
+        // shallow file so this exact-object read stays bounded by the page.
+        let args = ["--shallow-file", ""]
+            .into_iter()
+            .chain(
+                ARGS.iter()
+                    .copied()
+                    .filter(|&arg| arg != "--topo-order" && arg != FORMAT),
+            )
+            .chain([
+                "--no-walk=unsorted",
+                "--no-mailmap",
+                "--stdin",
+                METADATA_FORMAT,
+            ])
             .map(OsString::from)
             .collect();
         Self::start(repo, args, input, width, None)

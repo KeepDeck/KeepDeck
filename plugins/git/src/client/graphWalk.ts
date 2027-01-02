@@ -79,6 +79,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
   let end = 0;
   let length = position?.length ?? 0;
   let goal = 0;
+  let visibleEnd = 0;
   let until = 0;
   let next: string | undefined;
   let publishedSolo: Chunk[] | undefined;
@@ -96,16 +97,21 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
     readingWindow = [];
   }
 
-  function seek(index: number, reading: boolean): boolean | GraphRows | WindowRead {
+  function seek(index: number, reading: boolean, viewportEnd = index + 1): boolean | GraphRows | WindowRead {
     if (!length) return false;
     goal = Math.max(0, Math.min(index, length - 1));
-    until = Math.min(length, goal + 128);
+    visibleEnd = Math.min(length, Math.max(goal + 1, viewportEnd));
+    until = Math.min(length, Math.max(visibleEnd, goal + 128));
     if (reading) return false; // retarget the one in-flight request
     const first = chunks[0]?.start ?? 0;
     if (archived) {
       if (goal < first) {
         const last = displayed[displayed.length - 1];
-        if (showingArchive && last && displayed[0].start <= goal && goal < chunkEnd(last)) return false;
+        if (showingArchive && last && displayed[0].start <= goal && goal < chunkEnd(last)) {
+          if (visibleEnd <= chunkEnd(last)) return false;
+          readingWindow = displayed.filter(chunk => chunkEnd(chunk) > goal);
+          return extendArchive();
+        }
         readingWindow = [];
         return { index: goal };
       }
@@ -114,7 +120,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
       rewind();
       return true;
     }
-    return end !== length && goal + 2 * margin >= end;
+    return end !== length && Math.max(visibleEnd, goal + 2 * margin) >= end;
   }
 
   function makeChunk(start: number, rows: GitGraphRow[], frontier: typeof lanes): Chunk | undefined {
@@ -164,14 +170,22 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
     const frontier = draw ? createLanes(draw === "firstParent", page.lanes ?? undefined) : undefined;
     const chunk = makeChunk(page.start, page.rows, frontier);
     if (!chunk) return "limit";
-    let size = readingWindow.reduce((sum, item) => sum + item.units, 0);
+    const size = readingWindow.reduce((sum, item) => sum + item.units, 0);
     if (size + chunk.units > maxUnits) return paintArchive();
     readingWindow.push(chunk);
-    size += chunk.units;
-    let after = last;
-    while (after < Math.min(length, goal + 2 * margin) && readingWindow.length < maxPages && size <= maxUnits - maxPageUnits) {
+    return extendArchive();
+  }
+
+  function extendArchive() {
+    let size = readingWindow.reduce((sum, item) => sum + item.units, 0);
+    let after = chunkEnd(readingWindow[readingWindow.length - 1]);
+    const target = Math.min(length, Math.max(visibleEnd, goal + 2 * margin));
+    while (after < target && readingWindow.length < maxPages) {
       const following = displayed.find(item => item.start === after) ?? chunks.find(item => item.start === after);
-      if (!following) return { index: after };
+      if (!following) {
+        if (after < visibleEnd || size <= maxUnits - maxPageUnits) return { index: after };
+        break;
+      }
       if (size + following.units > maxUnits) break;
       readingWindow.push(following);
       size += following.units;
@@ -186,7 +200,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
       return paintForward();
     }
     const last = readingWindow[readingWindow.length - 1];
-    if (last && goal >= readingWindow[0].start && goal < chunkEnd(last)) return paintArchive();
+    if (last && goal >= readingWindow[0].start && visibleEnd <= chunkEnd(last)) return paintArchive();
     rewind();
     return null;
   }
@@ -233,7 +247,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
   function advance() {
     if (!next) return false;
     goal = length;
-    until = length + 1;
+    visibleEnd = until = length + 1;
     return true;
   }
 

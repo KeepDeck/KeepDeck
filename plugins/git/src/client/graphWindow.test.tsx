@@ -255,6 +255,15 @@ it("restores absolute scroll, selection and a merge crossing an evicted page in 
     expect(Array.from({ length: 6 }, (_, i) => back.at(127 + i)?.oid))
       .toEqual(Array.from({ length: 6 }, (_, i) => oid(127 + i)));
     expect(history.getSnapshot().selected?.oid).toBe(oid(129));
+    expect(back.end).toBe(256);
+    graphWindow.mockClear();
+    await scroll(253 * commitHeight);
+    expect(list.scrollTop).toBe(253 * commitHeight);
+    expect(Array.from({ length: 6 }, (_, i) =>
+      list.querySelector(`[data-index="${253 + i}"] .kdg-subject`)?.textContent,
+    )).toEqual(Array.from({ length: 6 }, (_, i) => `commit ${253 + i}`));
+    expect(history.getSnapshot().selected?.oid).toBe(oid(129));
+    expect(graphWindow.mock.calls.map(call => call[3])).toEqual([256]);
     await scroll(deep * commitHeight);
     expect(list.querySelector(`[data-index="${deep}"] .kdg-subject`)?.textContent).toBe(`commit ${deep}`);
     const boundary = history.getSnapshot().rows.first;

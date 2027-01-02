@@ -162,7 +162,7 @@ function Commits({ graph, onMenu }: { graph: GraphModel; onMenu: OpenMenu }) {
             onReachEnd={held || loading || failure ? undefined : more}
             initialTop={graph.place(matches)}
             revealIndex={matches ? undefined : walk.revealIndex}
-            onScrollTop={held ? undefined : position => graph.remember(matches, position)}
+            onScrollTop={held ? undefined : (top, height) => graph.remember(matches, top, height)}
             render={(row, _index, tabIndex) => {
               const line = matches && !tags && !branch && !solo ? undefined : graph.line(row);
               return (

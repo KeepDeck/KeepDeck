@@ -483,13 +483,13 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     rowRefs: () => shown?.refs ? shown.solo || shown.version !== version ? shown.refs : refs : painting ?? refs,
     referenceGroups: () => refs.groups,
     place: (matching: boolean) => matching ? matchPlace?.top : history.place(),
-    remember(matching: boolean, place: number) {
-      if (!matching) return history.scrolled(place);
+    remember(matching: boolean, place: number, height = 0) {
+      if (!matching) return history.scrolled(place, height);
       const index = Math.floor(place / commitHeight);
       if (results?.revision === undefined || !(index >= 0 && index < results.rows.length)) return;
       matchPlace = { top: place, length: results.rows.length };
       if (results.failure) return;
-      const move = matches.seek(index, results.loading);
+      const move = matches.seek(index, results.loading, Math.ceil((place + height) / commitHeight));
       if (move === true) read(results);
       else if (move && "index" in move) readWindow(results, move.index);
       else if (move) publishWindow(move);

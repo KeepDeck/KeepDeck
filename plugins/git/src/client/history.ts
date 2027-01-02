@@ -387,14 +387,14 @@ export function createHistory(git: GitOperations, session: Session, pages: First
     },
     select,
     place: () => active?.anchor?.top ?? interrupted?.anchor.top ?? (active && position?.top),
-    scrolled(top: number) {
+    scrolled(top: number, height = 0) {
       const index = Math.floor(top / commitHeight);
       if (!active || state.replacing || !(index >= 0 && index < state.rows.length)) return;
       position = { target: active.target, version: active.version, top, length: state.rows.length };
       if (top) active.prependCandidate = undefined;
       if (state.revealIndex !== undefined) publish({ ...state, revealIndex: undefined });
       if (state.failure || state.preview || refreshing) return;
-      const move = active.cursor.seek(index, state.loading || !!active.pending);
+      const move = active.cursor.seek(index, state.loading || !!active.pending, Math.ceil((top + height) / commitHeight));
       if (move === true) read(active);
       else if (move && "index" in move) readWindow(active, move.index);
       else if (move) publish({ ...state, rows: move, more: active.cursor.more() });

@@ -549,7 +549,7 @@ pub(super) fn read_window(
     };
     let read = || {
         let ids = stored.rows.iter().map(|row| row.oid.as_str());
-        let mut cursor = Cursor::ordered(checkout.selected(), ids).map_err(failure)?;
+        let mut cursor = Cursor::ordered_metadata(checkout.selected(), ids).map_err(failure)?;
         archive.start_replay(cursor.cancel_handle())?;
         let rows = cursor.next_page(stored.rows.len()).map_err(failure);
         archive.finish_replay();
