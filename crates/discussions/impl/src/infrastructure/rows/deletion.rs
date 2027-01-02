@@ -20,7 +20,7 @@ pub(super) fn inspect(tx: &Transaction<'_>, scope: &Scope<'_>, message: &Message
         "SELECT m.author=?3,m.discarded
            FROM messages m JOIN reviews r ON r.uid=m.review
            JOIN published_versions v ON v.message=m.id
-          WHERE r.workspace=?1 AND r.source=?2 AND m.review=?4 AND m.id=?5",
+          WHERE r.project=?1 AND r.source=?2 AND m.review=?4 AND m.id=?5",
         params![
             scope.project,
             scope.source,

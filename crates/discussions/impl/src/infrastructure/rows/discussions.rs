@@ -62,7 +62,7 @@ fn merged(columns: &str, table: &str, apart: &str, range: &str, order: &str, ope
     let part = |done: u8| {
         format!(
             "SELECT {columns} FROM {table}
-              WHERE workspace=?1 AND pair=?2 AND {apart}={done} AND {range}"
+              WHERE project=?1 AND pair=?2 AND {apart}={done} AND {range}"
         )
     };
     let all = if open {
@@ -334,7 +334,7 @@ pub(super) fn places(
         if after.is_none() {
             let mut query = tx.prepare(
                 "SELECT rank FROM discussion_departures
-                  WHERE workspace=?1 AND pair=?2 AND revision>?3 ORDER BY revision LIMIT ?4",
+                  WHERE project=?1 AND pair=?2 AND revision>?3 ORDER BY revision LIMIT ?4",
             )?;
             left = query
                 .query_map(
@@ -365,7 +365,7 @@ pub(super) fn places(
         Some(_) => (
             format!(
                 "SELECT {columns} FROM discussion_threads INDEXED BY discussion_places
-                  WHERE workspace=?1 AND pair=?2 AND place IS NOT NULL AND (placed,rank,at)>(?5,?3,?4)
+                  WHERE project=?1 AND pair=?2 AND place IS NOT NULL AND (placed,rank,at)>(?5,?3,?4)
                   ORDER BY placed,rank,at"
             ),
             CHANGES,
@@ -464,11 +464,11 @@ pub(super) fn at(
           CROSS JOIN reviews r ON r.uid=n.review
           CROSS JOIN messages m INDEXED BY review_roots ON m.review=n.review AND m.is_reply=0
                  AND m.visible_at=json_extract(named.value,'$[1]')
-          CROSS JOIN discussion_threads t ON t.workspace=n.workspace AND t.pair=n.pair
+          CROSS JOIN discussion_threads t ON t.project=n.project AND t.pair=n.pair
                  AND t.closed IN (0,1) AND t.rank=-n.number AND t.at=m.visible_at
           CROSS JOIN published_versions v ON v.message=m.id
           CROSS JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2
           ORDER BY n.number DESC,m.visible_at",
     )?;
     let mut rows = query.query(params![project, source, named])?;
@@ -497,9 +497,9 @@ pub(super) fn at(
         "SELECT k.* FROM json_each(?3) named
           CROSS JOIN public_reviews n ON n.review=named.value
           CROSS JOIN reviews r ON r.uid=n.review
-          CROSS JOIN discussion_reviews k ON k.workspace=n.workspace AND k.pair=n.pair
+          CROSS JOIN discussion_reviews k ON k.project=n.project AND k.pair=n.pair
                  AND k.done IN (0,1) AND k.rank=-n.number
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2
           ORDER BY k.rank",
     )?;
     let reviews = query

@@ -10,7 +10,7 @@ use rusqlite::{params, Result, Transaction};
 const REVIEW: &str = "JOIN reviews r ON r.uid=t.review";
 const BATCH: &str = "JOIN publications p ON p.id=t.publication JOIN reviews r ON r.uid=p.review";
 const TABLES: &[(&str, &str, &str)] = &[
-    ("reviews", "uid workspace source", ""),
+    ("reviews", "uid project source", ""),
     (
         "decisions",
         "review thread author request_key action explanation",
@@ -29,10 +29,10 @@ const TABLES: &[(&str, &str, &str)] = &[
         "JOIN messages m ON m.id=t.message JOIN reviews r ON r.uid=m.review",
     ),
     ("anchors", "review thread payload", REVIEW),
-    ("review_counters", "workspace", ""),
+    ("review_counters", "project", ""),
     ("thread_tasks", "review thread task_uid", REVIEW),
     ("review_assignments", "review assignment_uuid epoch", REVIEW),
-    ("public_reviews", "review workspace", ""),
+    ("public_reviews", "review project", ""),
     ("publications", "id review author request_key", REVIEW),
     ("published_versions", "publication message", BATCH),
     (
@@ -47,7 +47,7 @@ const TABLES: &[(&str, &str, &str)] = &[
     ),
     (
         "review_inputs",
-        "workspace source author id snapshot message payload",
+        "project source author id snapshot message payload",
         "",
     ),
 ];
@@ -77,12 +77,12 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
             "CREATE TABLE storage_policy (
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1),
                 version INTEGER NOT NULL CHECK(version>0),
-                workspace_mib INTEGER NOT NULL CHECK(workspace_mib>0),
+                project_mib INTEGER NOT NULL CHECK(project_mib>0),
                 profile_mib INTEGER NOT NULL CHECK(profile_mib>0),
                 used INTEGER NOT NULL CHECK(used>=0)
              ) STRICT;
-             CREATE TABLE workspace_usage (
-                workspace TEXT PRIMARY KEY,
+             CREATE TABLE project_usage (
+                project TEXT PRIMARY KEY,
                 used INTEGER NOT NULL CHECK(used>=0)
              ) STRICT;
              PRAGMA user_version=5;",
@@ -103,15 +103,15 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
     for &(table, columns, join) in TABLES {
         if migrate {
             let project = if join.is_empty() {
-                "t.workspace"
+                "t.project"
             } else {
-                "r.workspace"
+                "r.project"
             };
             let size = charge(table, columns, "t");
             tx.execute_batch(&format!(
-                "INSERT INTO workspace_usage
+                "INSERT INTO project_usage
                  SELECT {project},sum({size}) FROM {table} t {join} GROUP BY {project}
-                 ON CONFLICT(workspace) DO UPDATE SET used=used+excluded.used;"
+                 ON CONFLICT(project) DO UPDATE SET used=used+excluded.used;"
             ))?;
         }
         let new = charge(table, columns, "NEW");
@@ -127,7 +127,7 @@ pub(super) fn install(tx: &Transaction<'_>, migrate: bool) -> Result<()> {
     }
     if migrate {
         tx.execute(
-            "UPDATE storage_policy SET used=(SELECT coalesce(sum(used),0) FROM workspace_usage)",
+            "UPDATE storage_policy SET used=(SELECT coalesce(sum(used),0) FROM project_usage)",
             [],
         )?;
     }
@@ -146,23 +146,23 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
     };
     tx.execute("UPDATE byte_delta SET value=0", [])?;
     tx.execute(
-        "INSERT OR IGNORE INTO workspace_usage VALUES(?1,0)",
+        "INSERT OR IGNORE INTO project_usage VALUES(?1,0)",
         [project],
     )?;
     let used = tx.query_row(
-        "UPDATE workspace_usage SET used=used+?2 WHERE workspace=?1 RETURNING used",
+        "UPDATE project_usage SET used=used+?2 WHERE project=?1 RETURNING used",
         params![project, delta],
         |row| count(row, 0),
     )?;
     if used == 0 {
         tx.execute(
-            "DELETE FROM workspace_usage WHERE workspace=?1",
+            "DELETE FROM project_usage WHERE project=?1",
             [project],
         )?;
     }
     let growth = tx.query_row(
         "UPDATE storage_policy SET used=used+?1 WHERE singleton=1
-         RETURNING used,workspace_mib,profile_mib",
+         RETURNING used,project_mib,profile_mib",
         [delta],
         |row| {
             Ok(Growth {
@@ -180,7 +180,7 @@ pub(super) fn measure(tx: &Transaction<'_>, op: &Operation) -> Result<Option<Gro
 
 pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
     let (version, limits, profile) = tx.query_row(
-        "SELECT version,workspace_mib,profile_mib,used FROM storage_policy WHERE singleton=1",
+        "SELECT version,project_mib,profile_mib,used FROM storage_policy WHERE singleton=1",
         [],
         |row| {
             Ok((
@@ -197,10 +197,10 @@ pub(super) fn inspect(tx: &Transaction<'_>) -> Result<Usage> {
     // Never bring its identity back to the page for a breakdown. Private
     // input takes space before the first draft makes a review.
     let mut statement = tx.prepare(
-        "SELECT w.workspace,w.used FROM workspace_usage w
-         WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.workspace=w.workspace)
-            OR EXISTS(SELECT 1 FROM review_inputs i WHERE i.workspace=w.workspace)
-         ORDER BY w.used DESC,w.workspace",
+        "SELECT w.project,w.used FROM project_usage w
+         WHERE EXISTS(SELECT 1 FROM reviews r WHERE r.project=w.project)
+            OR EXISTS(SELECT 1 FROM review_inputs i WHERE i.project=w.project)
+         ORDER BY w.used DESC,w.project",
     )?;
     let projects = statement
         .query_map([], |row| Ok((row.get(0)?, count(row, 1)?)))?
@@ -228,7 +228,7 @@ pub(super) fn configure(
 ) -> std::result::Result<(), Failure> {
     let affected = tx
         .execute(
-            "UPDATE storage_policy SET version=?1,workspace_mib=?2,profile_mib=?3
+            "UPDATE storage_policy SET version=?1,project_mib=?2,profile_mib=?3
          WHERE singleton=1 AND version=?4",
             params![
                 report.version,

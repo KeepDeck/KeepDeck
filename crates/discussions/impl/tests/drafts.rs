@@ -230,7 +230,26 @@ fn draft(reply: Result<Reply, Failure>) -> Draft {
     found
 }
 
+fn restore_v21(db: &Connection) {
+    db.execute_batch(
+        "ALTER TABLE reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE review_counters RENAME COLUMN project TO workspace;
+         ALTER TABLE public_reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE review_inputs RENAME COLUMN project TO workspace;
+         ALTER TABLE review_pairs RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_reviews RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_threads RENAME COLUMN project TO workspace;
+         ALTER TABLE discussion_departures RENAME COLUMN project TO workspace;
+         ALTER TABLE project_usage RENAME TO workspace_usage;
+         ALTER TABLE workspace_usage RENAME COLUMN project TO workspace;
+         ALTER TABLE storage_policy RENAME COLUMN project_mib TO workspace_mib;
+         PRAGMA user_version=21;",
+    )
+    .unwrap();
+}
+
 fn restore_v20(db: &Connection) {
+    restore_v21(db);
     db.execute_batch(
         "ALTER TABLE notice_batches DROP COLUMN thread;
          PRAGMA user_version=20;",

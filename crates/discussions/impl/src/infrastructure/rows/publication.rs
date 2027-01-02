@@ -28,7 +28,7 @@ impl Scope<'_> {
         // from another target, even to the same author.
         let prior = tx
             .query_row(
-                "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.workspace=?5
+                "SELECT p.id, n.number, p.review=?3 AND p.round=?4 AND r.project=?5
                 AND r.source=?6 AND s.presentation=?7, b.message
              FROM publications p JOIN public_reviews n ON n.review=p.review
              JOIN reviews r ON r.uid=p.review
@@ -124,7 +124,7 @@ impl Scope<'_> {
         }
         let current = tx.query_row(
             "SELECT max(p.number) FROM rounds p JOIN reviews r ON r.uid=p.review
-             WHERE p.review=?1 AND r.workspace=?2 AND r.source=?3",
+             WHERE p.review=?1 AND r.project=?2 AND r.source=?3",
             params![review, project, self.source],
             |row| row.get(0),
         )?;
@@ -155,7 +155,7 @@ pub(super) fn receipt(
              JOIN reviews r ON r.uid=p.review
              JOIN public_reviews n ON n.review=p.review
              WHERE p.author=?1 AND p.{column}=?2 AND p.review=?3
-               AND r.workspace=?4 AND r.source=?5"
+               AND r.project=?4 AND r.source=?5"
         ),
         params![author, value, review, project, source],
         |row| {
@@ -182,7 +182,7 @@ pub(super) fn publish(
 ) -> Result<Publication> {
     let existing = tx
         .query_row(
-            "SELECT number FROM public_reviews WHERE review=?1 AND workspace=?2",
+            "SELECT number FROM public_reviews WHERE review=?1 AND project=?2",
             params![review, project],
             |row| row.get(0),
         )
@@ -191,13 +191,13 @@ pub(super) fn publish(
         Some(number) => number,
         None => {
             let next: u32 = tx.query_row(
-                "INSERT INTO review_counters(workspace,last) VALUES(?1,1)
-                 ON CONFLICT(workspace) DO UPDATE SET last=last+1 RETURNING last",
+                "INSERT INTO review_counters(project,last) VALUES(?1,1)
+                 ON CONFLICT(project) DO UPDATE SET last=last+1 RETURNING last",
                 [project],
                 |row| row.get(0),
             )?;
             tx.execute(
-                "INSERT INTO public_reviews(review,workspace,number) VALUES(?1,?2,?3)",
+                "INSERT INTO public_reviews(review,project,number) VALUES(?1,?2,?3)",
                 params![review, project, next],
             )?;
             next
@@ -273,7 +273,7 @@ pub(in crate::infrastructure) fn read(
          JOIN published_versions v ON v.publication=p.id
          JOIN anchored_drafts d ON d.message=v.message AND d.version=v.version
             AND d.review=p.review AND d.round=p.round AND d.author=p.author
-         WHERE d.workspace=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4 AND (?5 IS NULL OR p.id=?5)
+         WHERE d.project=?1 AND d.source=?2 AND d.presentation=?3 AND p.review=?4 AND (?5 IS NULL OR p.id=?5)
          ORDER BY p.rowid,v.rowid",
     )?;
     let mut rows = query.query(params![

@@ -83,7 +83,7 @@ pub(super) fn read(
                     n.pair
                FROM public_reviews n JOIN reviews r ON r.uid=n.review
                LEFT JOIN review_assignments a ON a.review=n.review
-              WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3",
+              WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND r.uid=?3",
             params![
                 scope.target.resource.project,
                 scope.source,

@@ -159,7 +159,7 @@ pub(super) fn notify_request(
 ) -> Result<Facts> {
     let saved = tx
         .query_row(
-            "SELECT b.id, b.message, b.review=?3 AND b.round=?4 AND r.workspace=?5 AND r.source=?6
+            "SELECT b.id, b.message, b.review=?3 AND b.round=?4 AND r.project=?5 AND r.source=?6
                     AND b.thread IS ?7
            FROM notice_batches b JOIN reviews r ON r.uid=b.review
           WHERE b.author=?1 AND b.request_key=?2",
@@ -191,7 +191,7 @@ pub(super) fn notify_request(
     let public = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM public_reviews p
            JOIN reviews r ON r.uid=p.review JOIN rounds s ON s.review=r.uid
-          WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4
+          WHERE r.project=?1 AND r.source=?2 AND r.uid=?3 AND s.number=?4
             AND (?5 IS NULL OR EXISTS(SELECT 1 FROM messages m
                   WHERE m.review=r.uid AND m.thread=?5 AND m.is_reply=0
                     AND m.visible_at IS NOT NULL AND m.round<=s.number)))",
@@ -274,7 +274,7 @@ pub(super) fn inspect(
             "SELECT n.id FROM notices n INDEXED BY notices_by_recipient
                CROSS JOIN notice_batches b ON b.id=n.publication
                JOIN reviews r ON r.uid=b.review
-              WHERE n.recipient=?3 AND n.status='delivered' AND r.workspace=?1 AND r.source=?2",
+              WHERE n.recipient=?3 AND n.status='delivered' AND r.project=?1 AND r.source=?2",
         )?;
         let ids = query
             .query_map(params![project, source, caller], |row| row.get(0))?
@@ -290,7 +290,7 @@ pub(super) fn inspect(
              JOIN publications p ON n.publication=p.id
              JOIN rounds s ON s.review=p.review AND s.number=p.round
              JOIN reviews r ON r.uid=p.review
-             WHERE n.recipient=?1 AND p.id=?2 AND r.uid=?3 AND r.workspace=?4 AND r.source=?5",
+             WHERE n.recipient=?1 AND p.id=?2 AND r.uid=?3 AND r.project=?4 AND r.source=?5",
                 params![
                     caller,
                     link.publication_id,
@@ -347,7 +347,7 @@ pub(super) fn inspect(
                       CROSS JOIN notice_batches batch ON batch.id=old.publication
                       JOIN reviews review ON review.uid=batch.review
                      WHERE old.recipient=?3 AND old.status='delivered'
-                       AND review.workspace=?1 AND review.source=?2
+                       AND review.project=?1 AND review.source=?2
                      ORDER BY old.rowid DESC LIMIT ?4
                 )
             )",
@@ -403,7 +403,7 @@ pub(super) fn inspect(
          JOIN public_reviews a ON a.review=b.review
          JOIN reviews r ON r.uid=b.review
          JOIN rounds s ON s.review=b.review AND s.number=b.round
-         WHERE r.workspace=?1 AND r.source=?2 AND {filter}
+         WHERE r.project=?1 AND r.source=?2 AND {filter}
          ORDER BY {order}"
     ))?;
     let mut rows = match (batch, retrying.as_deref()) {
@@ -448,7 +448,7 @@ pub(super) fn inspect(
         if items.is_empty()
             && !tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM publications p JOIN reviews r ON r.uid=p.review
-                WHERE p.id=?1 AND p.author=?2 AND r.workspace=?3 AND r.source=?4)",
+                WHERE p.id=?1 AND p.author=?2 AND r.project=?3 AND r.source=?4)",
                 params![publication_id, caller, project, source],
                 |row| row.get::<_, bool>(0),
             )?

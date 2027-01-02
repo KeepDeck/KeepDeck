@@ -88,7 +88,7 @@ pub(super) fn drafts(
            CROSS JOIN reviews r ON r.uid=m.review
            CROSS JOIN rounds p ON p.review=m.review AND p.number=m.round
           WHERE m.author=?4 AND m.draft_scope=?7 AND m.visible_at IS NULL AND m.discarded=0 AND m.draft_position<?5
-            AND r.workspace=?1 AND r.source=?2 AND p.presentation=?3
+            AND r.project=?1 AND r.source=?2 AND p.presentation=?3
             AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
           ORDER BY m.draft_position DESC LIMIT ?6",
     )?;
@@ -119,7 +119,7 @@ pub(super) fn past_drafts(
            CROSS JOIN reviews r ON r.uid=m.review
            CROSS JOIN public_reviews n ON n.review=r.uid
           WHERE m.author=?3 AND m.review=?4 AND m.visible_at IS NULL AND m.discarded=0
-            AND m.draft_position<?5 AND r.workspace=?1 AND r.source=?2
+            AND m.draft_position<?5 AND r.project=?1 AND r.source=?2
             AND m.round<(SELECT max(number) FROM rounds WHERE review=m.review)
             AND NOT EXISTS(SELECT 1 FROM published_versions pv WHERE pv.message=m.id)
           ORDER BY m.draft_position DESC LIMIT ?6",
@@ -192,7 +192,7 @@ pub(super) fn catalog(
         "SELECT n.number,p.presentation,p.number,n.review
            FROM public_reviews n JOIN reviews r ON r.uid=n.review
            JOIN rounds p ON p.review=r.uid AND p.number=(SELECT max(number) FROM rounds WHERE review=r.uid)
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND n.number<?3
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND n.number<?3
           ORDER BY n.number DESC LIMIT ?4"
     )?;
     let ceiling = before.map_or(i64::MAX, i64::from);
@@ -228,7 +228,7 @@ pub(super) fn read(
             "SELECT n.number,p.presentation,p.number,a.assignment_uuid,a.epoch FROM public_reviews n
            LEFT JOIN review_assignments a ON a.review=n.review
            JOIN reviews r ON r.uid=n.review JOIN rounds p ON p.review=r.uid
-          WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+          WHERE n.project=?1 AND r.project=n.project AND r.source=?2 AND r.uid=?3
           ORDER BY p.number DESC LIMIT 1",
         )?
         .query_row(
@@ -417,7 +417,7 @@ pub(super) fn notice_root(
            FROM messages m
            JOIN published_versions v ON v.message=m.id
            JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
-          WHERE d.workspace=?1 AND d.source=?2 AND m.review=?3 AND m.thread=?4 AND m.is_reply=0
+          WHERE d.project=?1 AND d.source=?2 AND m.review=?3 AND m.thread=?4 AND m.is_reply=0
             AND EXISTS (
                 SELECT 1 FROM notices n
                 JOIN published_versions b ON b.publication=n.publication
