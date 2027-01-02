@@ -5,11 +5,10 @@
 //! them into its own types (`board::wire`) and refuses what it cannot read.
 //! A value a newer build wrote is carried, never refused by this store.
 //!
-//! A change is serialized only to be digested: the digest of its JSON tells
-//! a request sent again from another one under the same id (`digest_of` in
-//! `board.rs`), and is kept with the request — so its JSON form stays as it
-//! is, and a test there holds it. Omit new fields at their migration
-//! defaults so an earlier request still has the same digest.
+//! The store keeps the digest of a change's JSON with its request id.
+//! Retries within a run must serialize identically. The machine includes
+//! the run in the id and keeps pending writes in memory, so a later run
+//! never retries an old request with a new field name.
 
 use std::ops::Range;
 

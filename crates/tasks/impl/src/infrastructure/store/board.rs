@@ -26,7 +26,7 @@ const REQUESTS_KEPT: i64 = 500;
 pub fn load_project(conn: &mut SqliteConnection, project: &str) -> Result<Option<StoredBoard>> {
     conn.transaction(|conn| {
         let board: Option<String> =
-            boards::table.filter(boards::workspace.eq(project)).select(boards::board).first(conn).optional()?;
+            boards::table.filter(boards::project.eq(project)).select(boards::board).first(conn).optional()?;
         match board {
             Some(board) => read_board(conn, &board).map(Some),
             None => Ok(None),
@@ -175,7 +175,7 @@ fn read_board(conn: &mut SqliteConnection, board: &str) -> Result<StoredBoard> {
     }
     Ok(StoredBoard {
         board: stored.board,
-        project: stored.workspace,
+        project: stored.project,
         next_id: stored.next_id,
         rev: stored.rev,
         receipt: stored.receipt,
@@ -249,7 +249,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             diesel::insert_into(boards::table)
                 .values(&BoardRow {
                     board: change.board.clone(),
-                    workspace: Some(change.project.clone()),
+                    project: Some(change.project.clone()),
                     next_id: change.next_id,
                     rev: 0,
                     receipt: None,
@@ -261,7 +261,7 @@ fn apply_board(conn: &mut SqliteConnection, request_id: &str, change: &BoardChan
             if row.rev != change.expected_rev {
                 return Err(StoreError::Conflict { board: change.board.clone(), rev: row.rev });
             }
-            if row.workspace.as_deref() != Some(change.project.as_str()) {
+            if row.project.as_deref() != Some(change.project.as_str()) {
                 return Err(StoreError::Invalid { detail: format!("board {} belongs to another project", change.board) });
             }
             (row.next_id, row.rev)
@@ -484,7 +484,7 @@ fn append_brief(conn: &mut SqliteConnection, uid: &str, brief: &StoredBrief) -> 
 pub fn drop_project(conn: &mut SqliteConnection, project: &str) -> Result<bool> {
     conn.immediate_transaction(|conn| {
         let board: Option<String> =
-            boards::table.filter(boards::workspace.eq(project)).select(boards::board).first(conn).optional()?;
+            boards::table.filter(boards::project.eq(project)).select(boards::board).first(conn).optional()?;
         let Some(board) = board else { return Ok(false) };
         // By subquery, whatever the board's size: a list of its tasks would
         // be one SQL variable each.

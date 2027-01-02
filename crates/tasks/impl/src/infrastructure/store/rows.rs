@@ -11,7 +11,7 @@ use super::schema::*;
 #[diesel(table_name = boards, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct BoardRow {
     pub board: String,
-    pub workspace: Option<String>,
+    pub project: Option<String>,
     pub next_id: i64,
     pub rev: i64,
     pub receipt: Option<String>,
