@@ -220,7 +220,7 @@ impl World {
                 }
             }
             Effect::WriteJournal { op, attempt, .. } => self.mail.push_back(Event::JournalWritten { op, attempt, result: result(fail) }),
-            Effect::RemoveJournal { op, attempt } => self.mail.push_back(Event::JournalRemoved { op, attempt, result: result(fail) }),
+            Effect::RemoveJournal { op, attempt, .. } => self.mail.push_back(Event::JournalRemoved { op, attempt, result: result(fail) }),
             Effect::InspectProject { op, check } => {
                 use keepdeck_lifecycle::domain::doors::{InspectionError, Observations, Selected};
                 let selected = check.paths.into_iter().map(|path| Selected {

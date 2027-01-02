@@ -3,6 +3,7 @@
 //! folders discovered afterwards, so it matches the same keys again.
 
 use super::{CloseGitFailure, Dir, Planned, Removal, Step, StepStatus};
+use crate::domain::journal::Receipt;
 
 #[derive(Clone, Copy)]
 enum Key<'a> {
@@ -12,6 +13,7 @@ enum Key<'a> {
     Stores,
     Tag(&'a Dir, &'a str),
     Discard,
+    Attempt(&'a str),
 }
 
 impl<'a> Key<'a> {
@@ -43,6 +45,7 @@ impl<'a> Key<'a> {
             Self::Stores => (4, "", ""),
             Self::Tag(path, name) => (5, path.as_str(), name),
             Self::Discard => (6, "", ""),
+            Self::Attempt(attempt) => (7, attempt, ""),
         };
         if at == 0 { return kind }
         let i = at - 1;
@@ -116,6 +119,21 @@ pub(in crate::domain::machine) fn completed(removals: &[Removal], done: &[Step])
         }
     });
     result
+}
+
+/// Which of `all` are the very receipts in `spent`, in time linear in both.
+pub(in crate::domain::machine) fn same_receipts(all: &[Receipt], spent: &[Receipt]) -> Vec<bool> {
+    let mut same = vec![false; all.len()];
+    let key = |receipt| Receipt::attempt(receipt).map(Key::Attempt);
+    let mut rows: Vec<_> = all.iter().enumerate().filter_map(|(i, receipt)| Some((key(receipt)?, Ok(i)))).collect();
+    rows.extend(spent.iter().filter_map(|receipt| Some((key(receipt)?, Err(receipt)))));
+    groups(&mut rows, |group| {
+        let Some(receipt) = group.iter().find_map(|(_, row)| row.err()) else { return };
+        for i in group.iter().filter_map(|(_, row)| row.ok()) {
+            same[i] = &all[i] == receipt;
+        }
+    });
+    same
 }
 
 enum Source {

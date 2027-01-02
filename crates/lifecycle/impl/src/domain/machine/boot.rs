@@ -417,13 +417,15 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
                 create.stage = CreateStage::Creating;
                 if create.uncertain() {
                     owed = true;
-                } else if create.undo_steps().iter().all(|step| entry.done.contains(step))
-                    || journal.iter().any(|e| e.workspace == entry.workspace && matches!(&e.work,
+                } else if journal.iter().any(|e| e.workspace == entry.workspace && matches!(&e.work,
                         Work::Close { teams, panes, .. } if teams.contains(team) || panes.contains(pane)))
                 {
                     // A Close already took this fork. Its saved consent
                     // remains authoritative even if the fork's write lagged.
                     create.ticket = None;
+                } else if create.undo_steps().iter().all(|step| entry.done.contains(step)) {
+                    // Nothing is left to take back. The ticket stays: it
+                    // names the receipt that goes with this entry.
                 } else if state.world.members(team).iter().any(|member| member != pane) {
                     owed = true;
                 } else if let Some(verified) = ticket.as_ref().and_then(|t| recovered(state, entry, team, t)) {

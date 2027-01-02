@@ -19,6 +19,7 @@ mod managed;
 pub mod migration;
 mod page;
 mod project;
+mod receipts;
 mod sessions;
 mod rows;
 mod roots;
@@ -31,13 +32,14 @@ mod teardown;
 use crate::domain::command::{Cmd, Command, Outcome, Owner, Revision, WakeEdit, Why};
 use crate::domain::dir::Dir;
 use crate::domain::ids::{AskId, AttemptId, CommandId, Counter, OpId, PaneId, PermitId, TeamId, WorkspaceId};
-use crate::domain::journal::{Entry, Step, Ticket};
+use crate::domain::journal::{Entry, Receipt, Step, Ticket};
 use crate::domain::model::{Answer, ExitReport, Intent, Refusal, RunId};
 use crate::domain::world::{DeckFacts, World};
 use keepdeck_fsm::{stay, to, Next, Owed, Work as Owe};
 use keepdeck_lifecycle_api::SessionId;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) use assignments::registry::{starts_empty, Limit, StoredLimit};
@@ -170,6 +172,12 @@ pub struct Book {
     pub flying: Option<(u32, Entry)>,
     pub removing: Option<u32>,
     pub attempts: u32,
+    /// The operation is over and waits only for its last steps to be on disk.
+    #[serde(default)]
+    pub ending: bool,
+    /// The creation receipts that go with the entry, before it.
+    #[serde(default)]
+    pub spent: Arc<Vec<Receipt>>,
 }
 
 /// One operation of the machine.
@@ -466,7 +474,9 @@ pub enum Effect {
     },
     Answer { ask: AskId, answer: Answer },
     WriteJournal { op: OpId, attempt: u32, entry: Box<Entry> },
-    RemoveJournal { op: OpId, attempt: u32 },
+    /// The receipts first: while the entry stands, a launch that finds it
+    /// can repeat this without any Git step.
+    RemoveJournal { op: OpId, attempt: u32, spent: Arc<Vec<Receipt>> },
     InspectProject { op: OpId, check: Box<crate::domain::doors::FolderCheck> },
     Probe { op: OpId, repo: Dir, path: Dir, branch: String, base: Option<String> },
     VerifyCreated { op: OpId, ticket: Box<Ticket>, protected: crate::domain::doors::Protection },
@@ -521,8 +531,8 @@ pub enum Warning {
 pub enum Clean {
     /// Only a separate, explicit removal may request discard.
     Unheld { target: Box<crate::domain::doors::UnheldTarget> },
-    Checkout { ticket: Box<Ticket>, protected: std::sync::Arc<crate::domain::doors::Protection> },
-    BranchAt { ticket: Box<Ticket>, protected: std::sync::Arc<crate::domain::doors::Protection> },
+    Checkout { ticket: Box<Ticket>, protected: Arc<crate::domain::doors::Protection> },
+    BranchAt { ticket: Box<Ticket>, protected: Arc<crate::domain::doors::Protection> },
     Disarm { dir: Dir },
     /// This workspace's data, out of the stores of Rust.
     Stores { workspace: WorkspaceId },
@@ -788,7 +798,10 @@ fn journal_written(state: &mut State, id: OpId, attempt: u32, result: StepResult
     let Some((flying, entry)) = book.flying.take_if(|(flying, _)| *flying == attempt) else { return };
     let saved = result.is_ok();
     match result {
-        Ok(()) => book.written = Some(entry),
+        Ok(()) => {
+            book.ending = false;
+            book.written = Some(entry);
+        }
         Err(error) => {
             fx.warn(Warning::JournalNotWritten { op: id, attempt: flying, error });
             if book.written.is_none() {
@@ -797,6 +810,12 @@ fn journal_written(state: &mut State, id: OpId, attempt: u32, result: StepResult
                 book.attempts += 1;
                 book.removing = Some(book.attempts);
                 rollback(op);
+            } else if std::mem::take(&mut book.ending) {
+                // Git did all of it, but the disk cannot say so: the receipts
+                // stay, here and there, and only the entry goes. Left owed,
+                // the next launch would ask Git again and be refused forever.
+                book.attempts += 1;
+                book.removing = Some(book.attempts);
             } else {
                 op.owed = true;
             }
@@ -837,6 +856,7 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
         return;
     }
     book.removing = None;
+    let spent = std::mem::take(&mut book.spent);
     let rolled_back = rolling_back(op);
     if let Some(status) = managed::job(op).and_then(|job| job.result) {
         let result = if result.is_err() { Ok(keepdeck_lifecycle_api::worktree::Status::Unknown) } else { status };
@@ -848,6 +868,7 @@ fn journal_removed(state: &mut State, id: OpId, attempt: u32, result: StepResult
                 answer_op(op, fx, Answer::refused(Refusal::JournalUnavailable));
             }
             state.ops.remove(&id);
+            receipts::forget(state, &spent);
         }
         Err(error) => {
             fx.warn(Warning::JournalNotRemoved { op: id, error });
@@ -955,20 +976,30 @@ pub fn durable(id: OpId, op: &Op, saved: Option<Revision>) -> bool {
     }
 }
 
-/// Finish an operation: take its entry off disk, or drop it at once.
+/// Finish an operation: take its entry off disk, or drop it at once. One
+/// whose worktrees are gone first has that on disk: their receipts go before
+/// the entry, and only the entry could then say why they are missing.
 pub fn finish(state: &mut State, id: OpId) {
+    let saved = state.saved;
     let Some(op) = state.ops.get_mut(&id) else { return };
-    match op.book.as_mut() {
-        Some(book) if book.written.is_some() || book.flying.is_some() => {
-            if book.flying.is_none() && book.removing.is_none() {
-                book.attempts += 1;
-                book.removing = Some(book.attempts);
-            }
-        }
-        _ => {
-            state.ops.remove(&id);
-        }
+    let Some(book) = op.book.as_ref().filter(|book| book.written.is_some() || book.flying.is_some()) else {
+        state.ops.remove(&id);
+        return;
+    };
+    if book.flying.is_some() || book.removing.is_some() {
+        return;
     }
+    let entry = op.entry(id, saved);
+    let spent = entry.as_ref().map(receipts::spent).unwrap_or_default();
+    let proven = spent.is_empty() || book.written == entry;
+    let book = op.book.as_mut().expect("a journaled operation");
+    if !proven {
+        book.ending = true;
+        return;
+    }
+    book.spent = Arc::new(spent);
+    book.attempts += 1;
+    book.removing = Some(book.attempts);
 }
 
 pub fn work(state: &State) -> Owed<Effect, Event> {
@@ -979,7 +1010,7 @@ pub fn work(state: &State) -> Owed<Effect, Event> {
                 owed = owed.run(Effect::WriteJournal { op: id, attempt: *attempt, entry: Box::new(entry.clone()) });
             }
             if let Some(attempt) = book.removing {
-                owed = owed.run(Effect::RemoveJournal { op: id, attempt });
+                owed = owed.run(Effect::RemoveJournal { op: id, attempt, spent: Arc::clone(&book.spent) });
             }
         }
         if op.owed || rolling_back(op) {

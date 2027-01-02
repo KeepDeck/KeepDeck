@@ -94,10 +94,10 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::JournalWritten { op, attempt, result })
                 });
             }
-            Effect::RemoveJournal { op, attempt } => {
+            Effect::RemoveJournal { op, attempt, spent } => {
                 let journal = self.journal.clone();
                 events.spawn(async move {
-                    let result = supervised(move || journal.remove(op).map_err(|e| e.to_string())).await;
+                    let result = supervised(move || journal.remove(op, &spent).map_err(|e| e.to_string())).await;
                     Some(Event::JournalRemoved { op, attempt, result })
                 });
             }

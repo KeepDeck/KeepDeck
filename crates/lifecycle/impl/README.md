@@ -56,6 +56,14 @@ Only operations with a step that cannot be taken back keep one; it is on disk
 before that step, and removed once every step is done and the operation's last
 deck command is saved. In normal running the folder is empty.
 
+`checkouts/` beside them holds a receipt for each worktree KeepDeck made: the
+proof that it may remove that worktree and its branch. An operation that
+removed both writes so in its entry, then removes the receipt, then the entry,
+so a crash at any point leaves enough to finish. A receipt stays when the
+checkout or the branch does, when nothing recorded their removal, and after a
+removal that leaves the branch by design: an unheld worktree, or one removed
+in the Git client.
+
 An entry is self-sufficient: the tail of its operation needs nothing else. It
 names no sessions — session ids start again with each launch.
 

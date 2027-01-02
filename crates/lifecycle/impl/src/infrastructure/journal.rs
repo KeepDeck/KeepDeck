@@ -144,9 +144,8 @@ impl DiskJournal {
     }
 
     fn receipt_name(receipt: &Receipt) -> Option<String> {
-        let attempt = &receipt.ticket.plan.as_ref()?.attempt;
-        receipt.ticket.birth.as_ref()?;
-        if attempt.is_empty() || !attempt.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        let attempt = receipt.attempt()?;
+        if !attempt.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return None;
         }
         Some(format!("{attempt}.json"))
@@ -160,9 +159,38 @@ impl DiskJournal {
         store.write(&name, &serde_json::to_vec(receipt)?)
     }
 
-    /// Remove an operation's entry. Already gone is what a remove asks for.
-    pub fn remove(&self, op: OpId) -> io::Result<()> {
+    /// The receipt in `name`, or nothing that proves a creation.
+    fn read_receipt(name: &str, bytes: &[u8]) -> Option<Receipt> {
+        let receipt = serde_json::from_slice::<Receipt>(bytes).ok()?;
+        (Self::receipt_name(&receipt).as_deref() == Some(name)).then_some(receipt)
+    }
+
+    /// Remove an operation's entry, and before it the receipts it has proven
+    /// spent. Already gone is what a remove asks for.
+    pub fn remove(&self, op: OpId, spent: &[Receipt]) -> io::Result<()> {
+        if !spent.is_empty() {
+            self.forget(spent)?;
+        }
         self.remove_file(&file_name(op))
+    }
+
+    /// Only the very receipt goes: another record under its name stays.
+    fn forget(&self, spent: &[Receipt]) -> io::Result<()> {
+        let store = self.receipts();
+        if !store.root.try_exists()? {
+            return Ok(());
+        }
+        for receipt in spent {
+            let Some(name) = Self::receipt_name(receipt) else { continue };
+            let path = store.root.join(&name);
+            match fs::read(&path) {
+                Ok(bytes) if Self::read_receipt(&name, &bytes).as_ref() == Some(receipt) => fs::remove_file(&path)?,
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
+            }
+        }
+        store.sync_root()
     }
 
     /// Read the journal: every readable entry, in operation order; every
@@ -172,11 +200,7 @@ impl DiskJournal {
         let store = self.receipts();
         if store.root.try_exists()? {
             for (name, bytes) in store.files()? {
-                if let Ok(receipt) = serde_json::from_slice::<Receipt>(&bytes) {
-                    if Self::receipt_name(&receipt).as_ref() == Some(&name) {
-                        loaded.receipts.push(receipt);
-                    }
-                }
+                loaded.receipts.extend(Self::read_receipt(&name, &bytes));
             }
         }
         for (name, bytes) in self.files()? {
@@ -323,11 +347,29 @@ mod tests {
             },
         };
         disk.record(&receipt).unwrap();
-        disk.remove(receipt.op).unwrap();
+        disk.remove(receipt.op, &[]).unwrap();
         fs::write(disk.receipts().root.join(".abcd.json.tmp"), serde_json::to_vec(&receipt).unwrap()).unwrap();
         let restored = on_disk(root.path()).load().unwrap();
-        assert_eq!(restored.receipts, [receipt]);
+        assert_eq!(restored.receipts, std::slice::from_ref(&receipt));
         assert!(restored.dropped.is_empty() && restored.entries.is_empty());
+
+        // Spent, it goes before its entry. Another record under its name stays.
+        let mut other = receipt.clone();
+        other.op = OpId(7);
+        disk.save(&disband(5)).unwrap();
+        disk.remove(OpId(5), &[other]).unwrap();
+        let held = disk.load().unwrap();
+        assert!(held.entries.is_empty());
+        assert_eq!(held.receipts, std::slice::from_ref(&receipt));
+        for _ in 0..2 {
+            disk.remove(OpId(5), std::slice::from_ref(&receipt)).unwrap();
+            assert!(disk.load().unwrap().receipts.is_empty());
+        }
+        // One that cannot be read keeps the entry for the next launch.
+        disk.save(&disband(5)).unwrap();
+        fs::create_dir(disk.receipts().root.join("abcd.json")).unwrap();
+        assert!(disk.remove(OpId(5), &[receipt]).is_err());
+        assert_eq!(disk.load().unwrap().entries, [disband(5)]);
     }
 
     #[test]
@@ -464,9 +506,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let journal = on_disk(dir.path());
         journal.save(&disband(9)).unwrap();
-        journal.remove(OpId(9)).unwrap();
+        journal.remove(OpId(9), &[]).unwrap();
         assert!(names(dir.path()).is_empty());
-        journal.remove(OpId(9)).unwrap();
+        journal.remove(OpId(9), &[]).unwrap();
     }
 
     /// The file left alone is the one the claim names: it is kept and never

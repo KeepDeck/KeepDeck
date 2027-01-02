@@ -102,6 +102,14 @@ pub struct Receipt {
     pub ticket: Ticket,
 }
 
+impl Receipt {
+    /// The creation it proves. None: a record that proves none.
+    pub fn attempt(&self) -> Option<&str> {
+        self.ticket.birth.as_ref()?;
+        self.ticket.plan.as_ref().map(|plan| plan.attempt.as_str()).filter(|attempt| !attempt.is_empty())
+    }
+}
+
 /// What a Close ends.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

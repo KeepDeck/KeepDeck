@@ -362,7 +362,7 @@ impl Sim {
                     self.send(Event::JournalWritten { op, attempt, result: Ok(()) });
                 }
                 Effect::RemoveJournal { .. } if self.keep_entries => {}
-                Effect::RemoveJournal { op, attempt } => {
+                Effect::RemoveJournal { op, attempt, .. } => {
                     self.disk.remove(&op);
                     self.send(Event::JournalRemoved { op, attempt, result: Ok(()) });
                 }
@@ -1200,6 +1200,84 @@ fn project_close_keeps_the_checkout_across_a_crash_only_after_the_choice_is_dura
     assert!(boot(&next.disk[&op]).disk.is_empty());
 }
 
+/// Lost too early, a receipt leaves a close that no launch can finish, or a
+/// kept worktree without its proof. Kept too long, it holds its folder.
+#[test]
+fn a_receipt_goes_only_with_the_checkout_and_branch_its_entry_records_as_removed() {
+    // Another creation, at the path of the first.
+    let mut twin = owned(1);
+    twin.team = team("gone");
+    twin.ticket.plan.as_mut().unwrap().attempt = "twin".into();
+    let boot = |deck: DeckFacts, journal: Vec<Entry>, receipts: Vec<Receipt>| {
+        let mut sim = Sim::new(journal);
+        sim.state.receipts = receipts;
+        sim.send(Event::Handshake { ask: AskId(1), deck, load: Load::Loaded, starts: None });
+        sim
+    };
+    let spent = |sim: &Sim| sim.owed().into_iter().find_map(|effect| match effect {
+        Effect::RemoveJournal { spent, .. } => Some(spent.to_vec()),
+        _ => None,
+    });
+    // A crash on either side of the receipt's removal.
+    let crashed = |entry: &Entry, kept: &[Receipt]| {
+        for before in [vec![owned(1)], vec![]] {
+            let mut next = boot(DeckFacts { workspaces: Vec::new() }, vec![entry.clone()], [before.as_slice(), kept].concat());
+            next.drive();
+            assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
+            assert!(next.disk.is_empty());
+            assert_eq!(next.state.receipts, kept);
+        }
+    };
+
+    // Kept: one branch of two. Its checkout alone is gone.
+    let mut facts = deck();
+    facts.workspaces[0].teams.push(TeamFacts { common: None, id: team("2"), at: TeamAtFacts::Attached { cwd: Dir::new("/wt/kd-app-2"), branch: Some("kd/app/2".into()) } });
+    let mut sim = boot(facts, Vec::new(), vec![owned(1), owned(2), twin.clone()]);
+    sim.drive();
+    let offered = shown(&sim, &Intent::CloseWorkspace { workspace: ws(), consent: Consent::default() });
+    sim.intent(Intent::CloseWorkspace { workspace: ws(), consent: Consent { stops: offered.stops, folders: offered.folders, tickets: offered.creations } });
+    sim.keep_entries = true;
+    sim.drive_with(&failing(|how| matches!(how, Clean::BranchAt { ticket, .. } if ticket.branch == "kd/app/2")));
+    assert_eq!(sim.state.receipts.len(), 3, "nothing goes while the person decides");
+    let failure = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    sim.intent(resolve_close(&failure, CloseAction::Keep));
+    sim.drive();
+    assert_eq!(spent(&sim), Some(vec![owned(1)]));
+    crashed(&sim.disk[&failure.op], &[owned(2), twin.clone()]);
+
+    // The last step is on disk before the receipt goes.
+    let branch = Step::Branch { repo: Dir::new("/repo"), name: "kd/app/1".into() };
+    let disbanding = || {
+        let mut sim = boot(deck(), Vec::new(), vec![owned(1), twin.clone()]);
+        sim.drive();
+        sim.keep_entries = true;
+        sim.close(disband("1", consent_for_team_1()));
+        for _ in 0..100 {
+            sim.round();
+            let last = sim.owed().into_iter().find_map(|effect| match effect {
+                Effect::WriteJournal { op, attempt, entry } if entry.done.contains(&branch) => Some((op, attempt)),
+                _ => None,
+            });
+            if let Some((op, attempt)) = last {
+                assert_eq!(spent(&sim), None);
+                return (sim, op, attempt);
+            }
+        }
+        panic!("the branch's removal was never written");
+    };
+    let (mut sim, op, attempt) = disbanding();
+    sim.send(Event::JournalWritten { op, attempt, result: Err("disk full".into()) });
+    assert_eq!(spent(&sim), Some(Vec::new()), "over, but with no proof on disk");
+
+    let (mut sim, op, _) = disbanding();
+    sim.drive();
+    assert_eq!(spent(&sim), Some(vec![owned(1)]));
+    crashed(&sim.disk[&op], std::slice::from_ref(&twin));
+    let Some(Effect::RemoveJournal { attempt, .. }) = sim.owed().into_iter().find(|effect| matches!(effect, Effect::RemoveJournal { .. })) else { panic!() };
+    sim.send(Event::JournalRemoved { op, attempt, result: Err("read only".into()) });
+    assert!(sim.state.ops[&op].owed && sim.state.receipts.contains(&owned(1)));
+}
+
 #[test]
 fn project_close_cannot_waive_other_cleanup_alongside_a_git_refusal() {
     let mut sim = Sim::booted();
@@ -1951,11 +2029,16 @@ fn a_restored_fork_only_undoes_its_recorded_attempt_and_never_repeats_a_complete
     assert!(removed(&undo, &ticket));
     let entry = undo.disk[&op].clone();
     assert!(entry.done.contains(&Step::Checkout { path: ticket.path.clone() }));
-    let mut next = restore(entry, receipt);
+    let mut next = restore(entry, receipt.clone());
+    next.keep_entries = true;
     next.drive();
     assert!(!removed(&next, &ticket));
     assert!(next.cleaned.iter().any(|c| matches!(c, Clean::BranchAt { ticket: t, .. } if **t == ticket)));
-    assert!(next.disk.is_empty());
+    // A crash before the receipt goes: only that is left to do.
+    let mut last = restore(next.disk[&op].clone(), receipt);
+    last.drive();
+    assert!(!last.cleaned.iter().any(|c| matches!(c, Clean::Checkout { .. } | Clean::BranchAt { .. })));
+    assert!(last.disk.is_empty() && last.state.receipts.is_empty());
 }
 
 /// An existing checkout belongs to neither a refused fork nor its hook.
@@ -3566,8 +3649,12 @@ fn an_unheld_removal_carries_whether_its_uncommitted_work_may_go() {
     for discard in [false, true] {
         let mut sim = Sim::booted();
         let dir = Dir::new("/wt/kd-app-old");
+        let mut receipt = owned(9);
+        receipt.ticket.path = dir.clone();
+        sim.state.receipts.push(receipt.clone());
         sim.intent(Intent::RemoveUnheld { folder_id: "root".into(), selection: Some("selected".into()), workspace: ws(), path: dir.clone(), tag: None, discard });
         sim.drive();
+        assert!(sim.disk.is_empty() && sim.state.receipts.contains(&receipt), "its branch is still there");
         assert!(sim.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target }
             if target.repo == Dir::new("/repo") && target.path == dir && target.discard == discard && target.selection == "selected")), "{:?}", sim.cleaned);
     }
@@ -6059,7 +6146,7 @@ fn a_restore_cannot_leave_behind_a_journal_that_would_archive_the_workspace_agai
     sim.keep_entries = true;
     let restore = sim.intent(Intent::Restore { workspace: ws() });
     sim.drive();
-    let Some(Effect::RemoveJournal { op, attempt }) = sim.owed().into_iter().find(|e| matches!(e, Effect::RemoveJournal { .. })) else { panic!() };
+    let Some(Effect::RemoveJournal { op, attempt, .. }) = sim.owed().into_iter().find(|e| matches!(e, Effect::RemoveJournal { .. })) else { panic!() };
     sim.send(Event::JournalRemoved { op, attempt, result: Err("read-only".into()) });
     assert_eq!(sim.refusal(restore), Some(Refusal::JournalStuck));
     assert!(sim.state.world.workspaces[&ws()].archived);
