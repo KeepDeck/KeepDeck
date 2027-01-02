@@ -1,6 +1,6 @@
 import type {
   GitCommitChange, GitComparison, GitFailure, GitName, GitOperations, GitRangeChoice, GitReviewAccessAction,
-  GitReviewAction, GitReviewAnswer, GitReviewInputAction,
+  GitReviewAction, GitReviewAnswer, GitReviewFailure, GitReviewInputAction, GitReviewRoundAction, ReviewRound,
 } from "@keepdeck/plugin-api";
 import { gitName } from "./names";
 
@@ -53,16 +53,76 @@ export function reviewPathKey(path: GitName | undefined) {
   return JSON.stringify(path ?? null);
 }
 
+type FilesGit = Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> &
+  Partial<Pick<GitOperations, "reviewAccess" | "reviewBranch">>;
+export type RoundGit = Partial<Pick<GitOperations, "openReviewRound" | "compareReviewRound" | "reviewRound" | "reviewAccess">>;
+/** A published round opened from what the host recorded for it. */
+export type RecordedRound = {
+  current: ReviewRound;
+  /** Known once its files are listed. */
+  snapshot(): string | undefined;
+  /** Why it did not open. */
+  failure(): GitReviewFailure | undefined;
+};
+const roundFailures: Partial<Record<GitReviewFailure, GitFailure>> = { denied: "revoked", conflict: "stale" };
+
+/** What may be asked about a recorded round: its threads, and a decision. */
+function roundAction(action: GitReviewAction): GitReviewRoundAction | undefined {
+  if (action.kind === "review") {
+    const { kind, reviewUid, page } = action;
+    if ("threadId" in page) return { kind, reviewUid, page };
+    return page.kind === "threads" ? { kind, reviewUid, page: { kind: page.kind, after: page.after } } : undefined;
+  }
+  if (action.kind !== "transition") return;
+  const { action: step, ...target } = action;
+  if (step.kind === "return") return { ...target, action: step };
+  if (step.kind === "accept" || step.kind === "reopen") return { ...target, action: { kind: step.kind } };
+}
+
+/** The same files and threads as an open branch comparison has, read from a
+ * round's own record wherever HEAD is by now. Nothing private is read, and
+ * nothing is written but a decision. */
+export function recordedRound(git: RoundGit, current: ReviewRound): { git: FilesGit; round: RecordedRound } | undefined {
+  const { openReviewRound, compareReviewRound, reviewRound, reviewAccess } = git;
+  if (!openReviewRound || !compareReviewRound || !reviewRound) return;
+  let snapshot: string | undefined;
+  let failure: GitReviewFailure | undefined;
+  const failed = (error: GitReviewFailure) => ({ ok: false, error: roundFailures[error] ?? "unavailable" }) as const;
+  return {
+    round: { current, snapshot: () => snapshot, failure: () => failure },
+    git: {
+      async range(scope, version, _choice, cursor) {
+        const result = await openReviewRound(scope, version, current, cursor).catch(() => unavailable);
+        failure = result.ok ? snapshot && result.value.snapshot !== snapshot ? "conflict" : undefined : result.error;
+        if (!result.ok || failure) return failed(failure ?? "unavailable");
+        snapshot = result.value.snapshot;
+        return result;
+      },
+      async compareCommit(scope, version, selection, index, signal) {
+        const result = await compareReviewRound(scope, version, selection, index, signal ?? new AbortController().signal);
+        return result.ok ? result : failed(result.error);
+      },
+      async review() { return unavailable; },
+      async reviewBranch(scope, version, selection, at, action) {
+        const asked = roundAction(action);
+        const opened = at ?? snapshot;
+        return asked && opened ? reviewRound(scope, version, selection, opened, asked) : { ok: false, error: "invalid" };
+      },
+      reviewAccess,
+    },
+  };
+}
+
 /** The host has one comparison grant and one change-list selection. Keep the
  * visible text independently and serialize comparisons with review requests
  * so a prefetch cannot invalidate a write or its receipt. */
 export function createBranchReviewFiles(
-  git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewInputs"> &
-    Partial<Pick<GitOperations, "reviewAccess" | "reviewBranch">>,
+  git: FilesGit,
   scope: string,
   version: string,
   choice: BranchComparison,
   invalidate: (scope: string, reason: "changed" | "revoked") => void,
+  recorded?: RecordedRound,
 ) {
   let state = empty;
   const { reviewAccess, reviewInputs } = git;
@@ -89,7 +149,8 @@ export function createBranchReviewFiles(
   }
 
   function failed(reason: GitFailure) {
-    if (reason === "changed" || reason === "revoked") invalidate(scope, reason);
+    // To lose one round is not to lose the checkout.
+    if (!recorded && (reason === "changed" || reason === "revoked")) invalidate(scope, reason);
   }
 
   function failList(read: Read, failure: GitFailure) {
@@ -219,6 +280,8 @@ export function createBranchReviewFiles(
     if (!file && read.selection && git.reviewBranch) {
       if (dispatch && !dispatch()) return denied;
       const answer = await git.reviewBranch(scope, read.version, read.selection, snapshot, action).catch(() => unavailable);
+      // Its code came through the same right as its threads.
+      if (recorded && active === read && !answer.ok && answer.error === "denied") failList(read, "revoked");
       return active === read ? answer : denied;
     }
     const target = file ?? read.bound?.file ?? read.files[0];
@@ -270,6 +333,7 @@ export function createBranchReviewFiles(
   }
 
   return {
+    recorded,
     reviewInputs: reviewInputs ? (action: GitReviewInputAction) => reviewInputs(scope, action) : undefined,
     reviewAccess: reviewAccess ? (action: GitReviewAccessAction) => reviewAccess(scope, action) : undefined,
     hasComparison: () => !!active?.selection && (!!git.reviewBranch || active.files.length > 0),

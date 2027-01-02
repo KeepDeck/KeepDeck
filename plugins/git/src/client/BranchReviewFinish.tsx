@@ -181,7 +181,7 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
     </div>}
     <div className="kdg-finish-actions">
       {actions}
-      <Button size="sm" variant="primary" className="kdg-finish-trigger" ref={trigger} expanded={open}
+      {!model.recorded && <Button size="sm" variant="primary" className="kdg-finish-trigger" ref={trigger} expanded={open}
         disabled={!open && !pending && review.loading} controls={open ? id : undefined} onClick={() => {
           if (open) {
             close();
@@ -194,7 +194,7 @@ export function BranchReviewFinish({ model, review, inputs, comparison, comparis
           setOpen(true);
         }}>
         {publishing ? "Publishing…" : retrying ? "Retry review" : `Finish review · ${drafts.length}`}
-      </Button>
+      </Button>}
     </div>
     {open && <FloatingPanel id={id} panelRef={panel} anchorRef={trigger} align="end"
       className="kdg-finish-panel kdg-review" aria-labelledby={id + "-heading"} onAnchorHidden={close}
