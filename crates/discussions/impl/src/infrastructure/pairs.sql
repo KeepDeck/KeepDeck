@@ -1,6 +1,7 @@
 -- Each public review keeps its pair, a fixed-size key of the branch and base
--- it compares, and how many of its threads are not closed. Null is a review
--- of anything else, or one recorded without its inputs.
+-- it compares, and how many of its threads are not closed. Reviews recorded
+-- without their inputs share a key of their own. Null is a review of anything
+-- else.
 ALTER TABLE public_reviews ADD COLUMN pair BLOB;
 ALTER TABLE public_reviews ADD COLUMN open INTEGER NOT NULL DEFAULT 0 CHECK (open>=0);
 ALTER TABLE public_reviews ADD COLUMN revision INTEGER NOT NULL DEFAULT 0;

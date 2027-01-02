@@ -3,13 +3,14 @@
 use super::history::{presentation, PAGE};
 use super::publication::published;
 use super::talk::thread_facts;
-use super::{damaged, git_provenance, totals, Facts};
+use super::{damaged, totals, Facts};
 use crate::domain::thread::describe;
+use crate::infrastructure::notices::author;
 use keepdeck_discussions_api::{
-    DiscussedReview, Discussion, DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions,
-    ReviewRound, ReviewSummary,
+    DiscussedReview, DiscussedReviewPlace, DiscussedReviews, Discussion, DiscussionPlace,
+    DiscussionScope, DiscussionTotals, Discussions, ReviewRound, ReviewSummary,
 };
-use rusqlite::{params, types::Value, Result, Transaction};
+use rusqlite::{params, types::Value, Result, Row, Transaction};
 
 /// How to find the reviews: the table with its index, the condition on ?6
 /// and the value for it.
@@ -27,35 +28,109 @@ fn find(
     of: &DiscussionScope,
     open_only: bool,
 ) -> Result<Option<Found>> {
-    Ok(match of {
-        DiscussionScope::Branch(provenance) => {
-            let Some(pair) = totals::key(source, provenance) else {
-                return Ok(None);
-            };
-            Some(Found {
-                reviews: if open_only {
-                    "public_reviews n INDEXED BY open_reviews_by_pair"
-                } else {
-                    "public_reviews n INDEXED BY reviews_by_pair"
-                },
-                when: if open_only {
-                    "n.pair=?6 AND n.open>0"
-                } else {
-                    "n.pair=?6"
-                },
-                by: Value::Blob(pair.to_vec()),
-                totals: totals::of_pair(tx, workspace, source, &pair)?,
-            })
-        }
+    let pair = match of {
+        DiscussionScope::Branch(provenance) => totals::key(source, provenance),
+        DiscussionScope::Unrecorded => Some(totals::unrecorded(source)),
         DiscussionScope::Review(uid) => {
-            totals::of_review(tx, workspace, source, uid)?.map(|totals| Found {
-                reviews: "public_reviews n",
-                when: "n.review=?6",
-                by: Value::Text(uid.clone()),
-                totals,
-            })
+            return Ok(
+                totals::of_review(tx, workspace, source, uid)?.map(|totals| Found {
+                    reviews: "public_reviews n",
+                    when: "n.review=?6",
+                    by: Value::Text(uid.clone()),
+                    totals,
+                }),
+            )
         }
+    };
+    let Some(pair) = pair else {
+        return Ok(None);
+    };
+    Ok(Some(Found {
+        reviews: if open_only {
+            "public_reviews n INDEXED BY open_reviews_by_pair"
+        } else {
+            "public_reviews n INDEXED BY reviews_by_pair"
+        },
+        when: if open_only {
+            "n.pair=?6 AND n.open>0"
+        } else {
+            "n.pair=?6"
+        },
+        by: Value::Blob(pair.to_vec()),
+        totals: totals::of_pair(tx, workspace, source, &pair)?,
+    }))
+}
+
+/// What `discussed` reads, beside the review `n` and its latest round `c`.
+/// Its first publication is the one that gave it a number.
+const DISCUSSED: &str =
+    "n.number AS review_number,n.open AS review_open,n.review AS review_uid,
+     c.number AS current_round,c.presentation,c.provenance,
+     (SELECT author FROM publications WHERE review=n.review ORDER BY round,rowid LIMIT 1) AS review_author";
+
+fn discussed(row: &Row<'_>) -> Result<DiscussedReview> {
+    let opener: String = row.get("review_author")?;
+    Ok(DiscussedReview {
+        review: ReviewSummary {
+            number: row.get("review_number")?,
+            current: ReviewRound {
+                review_uid: row.get("review_uid")?,
+                number: row.get("current_round")?,
+            },
+            presentation: presentation(row)?,
+        },
+        author: author(&opener).ok_or_else(|| damaged(0))?,
+        open: row.get("review_open")?,
+        // One unreadable record does not hide the reviews around it.
+        provenance: row
+            .get::<_, Option<String>>("provenance")?
+            .and_then(|value| serde_json::from_str(&value).ok()),
     })
+}
+
+pub(super) fn reviews(
+    tx: &Transaction<'_>,
+    workspace: &str,
+    source: &str,
+    of: &DiscussionScope,
+    after: Option<DiscussedReviewPlace>,
+) -> Result<Facts> {
+    let Some(found) = find(tx, workspace, source, of, false)? else {
+        return Ok(Facts::Missing);
+    };
+    let revision = found.totals.revision;
+    if after.is_some_and(|place| place.revision != revision) {
+        return Ok(Facts::DiscussionsMoved);
+    }
+    let mut query = tx.prepare(&format!(
+        "SELECT {DISCUSSED} FROM {}
+          CROSS JOIN reviews r ON r.uid=n.review
+          CROSS JOIN rounds c ON c.review=n.review
+                 AND c.number=(SELECT max(number) FROM rounds WHERE review=n.review)
+          WHERE {} AND n.workspace=?1 AND n.number<?3 AND r.workspace=n.workspace AND r.source=?2
+          ORDER BY n.number DESC LIMIT ?4",
+        found.reviews,
+        found.when.replace("?6", "?5")
+    ))?;
+    let before = after.map_or(i64::MAX, |place| i64::from(place.review));
+    let mut rows = query.query(params![workspace, source, before, PAGE + 1, found.by])?;
+    let mut reviews: Vec<DiscussedReview> = Vec::new();
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        if reviews.len() == PAGE as usize {
+            next = reviews.last().map(|last| DiscussedReviewPlace {
+                revision,
+                review: last.review.number,
+            });
+            break;
+        }
+        reviews.push(discussed(row)?);
+    }
+    Ok(Facts::DiscussedReviews(DiscussedReviews {
+        totals: found.totals,
+        reviews,
+        next,
+    }))
 }
 
 pub(super) fn open(
@@ -80,10 +155,7 @@ pub(super) fn page(
         return Ok(Facts::Missing);
     };
     let revision = found.totals.revision;
-    if after
-        .and_then(|place| place.revision)
-        .is_some_and(|read| read != revision)
-    {
+    if after.is_some_and(|place| place.revision != revision) {
         return Ok(Facts::DiscussionsMoved);
     }
     let roots = if open_only {
@@ -97,7 +169,7 @@ pub(super) fn page(
     let mut query = tx.prepare(&format!(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
                 d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                n.number AS review_number,c.number AS current_round,c.presentation,c.provenance
+                {DISCUSSED}
            FROM {}
           CROSS JOIN reviews r ON r.uid=n.review
           CROSS JOIN {roots} m.review=n.review AND m.is_reply=0
@@ -131,24 +203,14 @@ pub(super) fn page(
             break;
         }
         let at = DiscussionPlace {
-            revision: Some(revision),
+            revision,
             review: row.get("review_number")?,
             message: row.get("visible_at")?,
         };
         last = Some(at);
         let root = published(row)?;
         if reviews.last().map(|known| known.review.number) != Some(at.review) {
-            reviews.push(DiscussedReview {
-                review: ReviewSummary {
-                    number: at.review,
-                    current: ReviewRound {
-                        review_uid: root.revision.message.review_uid.clone(),
-                        number: row.get("current_round")?,
-                    },
-                    presentation: presentation(row)?,
-                },
-                provenance: git_provenance(row, 17)?,
-            });
+            reviews.push(discussed(row)?);
         }
         let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
             .map_err(|_| damaged(12))?;

@@ -246,6 +246,7 @@ impl Access {
                         Request::PastDrafts { .. }
                             | Request::Discussions { .. }
                             | Request::OpenDiscussions { .. }
+                            | Request::DiscussedReviews { .. }
                             | Request::DiscardDraft { .. }
                             | Request::Notify { .. }
                             | Request::RetryNotification { .. }

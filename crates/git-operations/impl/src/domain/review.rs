@@ -59,6 +59,11 @@ pub enum Action {
     OpenDiscussions {
         of: Reviews,
     },
+    /// The reviews themselves, for choosing one of them.
+    DiscussedReviews {
+        of: Reviews,
+        after: Option<DiscussedReviewPlace>,
+    },
     Review {
         review_uid: String,
         page: ReviewPage,
@@ -150,6 +155,7 @@ pub enum Reviews {
         branch: Option<GitName>,
         base: GitHistoryBase,
     },
+    Unrecorded,
     Review {
         review_uid: String,
     },
@@ -165,6 +171,7 @@ impl From<Reviews> for DiscussionScope {
                 base: Some(base.into()),
                 branch: branch.map(|name| name.bytes().to_vec()),
             })),
+            Reviews::Unrecorded => Self::Unrecorded,
             Reviews::Review { review_uid } => Self::Review(review_uid),
         }
     }
@@ -223,6 +230,7 @@ impl Action {
             self,
             Self::Discussions { .. }
                 | Self::OpenDiscussions { .. }
+                | Self::DiscussedReviews { .. }
                 | Self::Review {
                     page: ReviewPage::Replies { .. },
                     ..
@@ -238,6 +246,7 @@ impl Action {
             request @ (Request::Reviews { .. }
             | Request::Discussions { .. }
             | Request::OpenDiscussions { .. }
+            | Request::DiscussedReviews { .. }
             | Request::PastDrafts { .. }
             | Request::DiscardDraft { .. }
             | Request::Notify { .. }
@@ -279,6 +288,10 @@ impl Action {
                 after,
             },
             Self::OpenDiscussions { of } => Request::OpenDiscussions { of: of.into() },
+            Self::DiscussedReviews { of, after } => Request::DiscussedReviews {
+                of: of.into(),
+                after,
+            },
             Self::Review { review_uid, page } => Request::Review { review_uid, page },
             Self::Create {
                 review,
@@ -437,6 +450,12 @@ enum Output {
         open: u32,
         revision: i64,
     },
+    DiscussedReviews {
+        open: u32,
+        revision: i64,
+        items: Vec<Discussed>,
+        next: Option<DiscussedReviewPlace>,
+    },
     Assignment {
         assignment: Assignment,
     },
@@ -481,11 +500,13 @@ struct Summary {
     snapshot: String,
 }
 
-/// A review with threads on this page, and what its latest round compares.
+/// A review in a list of discussions, and what its latest round compares.
 #[derive(Serialize)]
 struct Discussed {
     #[serde(flatten)]
     review: Summary,
+    author: Author,
+    open: u32,
     provenance: Option<GitProvenance>,
 }
 
@@ -564,6 +585,7 @@ impl Answer {
             Reply::Reviews { .. }
                 | Reply::Discussions(_)
                 | Reply::OpenDiscussions { .. }
+                | Reply::DiscussedReviews(_)
                 | Reply::Drafts { .. }
                 | Reply::DraftDiscarded
                 | Reply::Notification { .. }
@@ -632,6 +654,14 @@ impl Answer {
                 snapshot: git(review.presentation)?,
             })
         };
+        let discussed = |r: DiscussedReview| -> Result<Discussed, Failure> {
+            Ok(Discussed {
+                review: summary(r.review)?,
+                author: r.author,
+                open: r.open,
+                provenance: r.provenance,
+            })
+        };
         let discussion = |t: Thread| -> Result<Discussion, Failure> {
             Ok(Discussion {
                 root: post(t.root)?,
@@ -661,13 +691,8 @@ impl Answer {
                 reviews: page
                     .reviews
                     .into_iter()
-                    .map(|r| {
-                        Ok(Discussed {
-                            review: summary(r.review)?,
-                            provenance: r.provenance,
-                        })
-                    })
-                    .collect::<Result<_, Failure>>()?,
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
                 items: page
                     .threads
                     .into_iter()
@@ -684,6 +709,16 @@ impl Answer {
             Reply::OpenDiscussions(totals) => Output::OpenDiscussions {
                 open: totals.open,
                 revision: totals.revision,
+            },
+            Reply::DiscussedReviews(page) => Output::DiscussedReviews {
+                open: page.totals.open,
+                revision: page.totals.revision,
+                items: page
+                    .reviews
+                    .into_iter()
+                    .map(discussed)
+                    .collect::<Result<_, _>>()?,
+                next: page.next,
             },
             Reply::Assignment(assignment) => Output::Assignment { assignment },
             Reply::Review(r) => Output::Review {

@@ -3,8 +3,8 @@ use super::publication::{publish, receipt};
 use super::rounds::{assign, assigned, present, reply, revised, transition};
 use super::*;
 use keepdeck_discussions_api::{
-    DiscussionPlace, DiscussionScope, DiscussionTotals, Discussions, GitComparisonKind,
-    GitReviewBase, ReviewRound, ThreadAction, ThreadStatus,
+    DiscussedReviewPlace, DiscussedReviews, DiscussionPlace, DiscussionScope, DiscussionTotals,
+    Discussions, GitComparisonKind, GitReviewBase, ReviewRound, ThreadAction, ThreadStatus,
 };
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
@@ -45,6 +45,20 @@ fn open(of: &DiscussionScope, after: Option<DiscussionPlace>) -> Request {
         open_only: true,
         after,
     }
+}
+
+fn reviews(of: &DiscussionScope, after: Option<DiscussedReviewPlace>) -> Request {
+    Request::DiscussedReviews {
+        of: of.clone(),
+        after,
+    }
+}
+
+fn listed(reply: Result<Reply, Failure>) -> DiscussedReviews {
+    let Ok(Reply::DiscussedReviews(page)) = reply else {
+        panic!("{reply:?}")
+    };
+    page
 }
 
 fn page(reply: Result<Reply, Failure>) -> Discussions {
@@ -183,8 +197,29 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     let last = page(run(Subject::User, &stored(), open(&pair, unresolved.next)));
     assert_eq!(last.threads.len(), 1);
 
-    // One reply later the next page is another state. The reader keeps its
-    // place and starts anew from there, not from the top.
+    // What to choose a review by, without reading its threads.
+    let known = listed(run(Subject::User, &stored(), reviews(&pair, None)));
+    assert_eq!(
+        known
+            .reviews
+            .iter()
+            .map(|r| (r.review.number, r.author.clone(), r.open))
+            .collect::<Vec<_>>(),
+        [(3, Author::User, 0), (1, root.author.clone(), 17)]
+    );
+    assert_eq!(known.reviews, first.reviews);
+    let older = DiscussedReviewPlace {
+        revision: known.totals.revision,
+        review: 3,
+    };
+    let older = reviews(&pair, Some(older));
+    assert_eq!(
+        listed(run(Subject::User, &stored(), older.clone())).reviews,
+        known.reviews[1..]
+    );
+
+    // One reply later the next page is another state, and so is the list of
+    // reviews. A reader starts over: something new may stand before its place.
     receipt(run(
         agent(SECOND),
         &revised(),
@@ -194,13 +229,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
         run(Subject::User, &stored(), all(&pair, Some(next))),
         Err(Failure::Conflict)
     );
-    let place = DiscussionPlace {
-        revision: None,
-        ..next
-    };
-    let again = page(run(Subject::User, &stored(), all(&pair, Some(place))));
-    assert_eq!(again.threads, rest.threads);
-    assert!(again.totals.revision > first.totals.revision);
+    assert_eq!(run(Subject::User, &stored(), older), Err(Failure::Conflict));
 
     // A review outside the pair is found only by itself, in its own checkout.
     let one = |root: &Draft| DiscussionScope::Review(root.message.review_uid.clone());
@@ -215,6 +244,7 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     for request in [
         all(&pair, None),
         all(&one(&root), None),
+        reviews(&pair, None),
         Request::OpenDiscussions { of: pair.clone() },
     ] {
         assert_eq!(
@@ -305,10 +335,36 @@ fn open_threads_are_counted_once_through_retries_rollbacks_moves_and_migration()
     run(&mut store, &stored(), ready).unwrap();
     assert_eq!(totals(&mut store, next()).open, 1);
 
+    // A review from before rounds recorded what they compare belongs to no
+    // branch. It is found by that, apart from every branch's count.
+    owner.round_source(None, None);
+    let old = draft(run(&mut store, &git(), create(None, "old", "old")));
+    receipt(run(
+        &mut store,
+        &git(),
+        publish(&old.message.review_uid, "old", &[&old]),
+    ));
+    let unrecorded = |store: &mut Store<Owner>| {
+        let found = listed(run(
+            store,
+            &stored(),
+            reviews(&DiscussionScope::Unrecorded, None),
+        ));
+        assert_eq!(found.totals.open, 1);
+        assert_eq!(found.reviews.len(), 1);
+        assert_eq!(
+            found.reviews[0].review.current.review_uid,
+            old.message.review_uid
+        );
+        assert_eq!(found.reviews[0].provenance, None);
+    };
+    unrecorded(&mut store);
+
     drop(store);
     restore_v18(&Connection::open(&path).unwrap());
     let mut store = Store::open(&path, owner.clone()).unwrap();
     assert_eq!(totals(&mut store, next()).open, 1);
+    unrecorded(&mut store);
     let Ok(Reply::Discussions(left)) = run(&mut store, &stored(), open(&next(), None)) else {
         panic!()
     };

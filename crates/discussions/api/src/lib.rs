@@ -190,6 +190,11 @@ pub enum Request {
     OpenDiscussions {
         of: DiscussionScope,
     },
+    /// The reviews those threads are in, without reading a thread.
+    DiscussedReviews {
+        of: DiscussionScope,
+        after: Option<DiscussedReviewPlace>,
+    },
     /// Public history across snapshots of this authorized work.
     Review {
         review_uid: String,
@@ -438,6 +443,7 @@ pub enum Reply {
     },
     Discussions(Discussions),
     OpenDiscussions(DiscussionTotals),
+    DiscussedReviews(DiscussedReviews),
     Review(Review),
     Talk(Talk),
     Storage(StorageReport),

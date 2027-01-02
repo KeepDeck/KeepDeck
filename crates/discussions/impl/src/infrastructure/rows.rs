@@ -194,6 +194,9 @@ pub(super) fn inspect(
         Request::OpenDiscussions { of } => {
             discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
         }
+        Request::DiscussedReviews { of, after } => {
+            discussions::reviews(tx, &resource.workspace, &source, of, *after).map_err(unavailable)
+        }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),

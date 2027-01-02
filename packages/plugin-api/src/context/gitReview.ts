@@ -58,13 +58,22 @@ export type ReviewThread = {
  * commits their latest round shows, or one review's. */
 export type ReviewDiscussionScope =
   | { kind: "branch"; head: string; branch: GitName | null; base: GitHistoryBase }
+  /** Reviews that recorded no comparison, so they belong to no branch. */
+  | { kind: "unrecorded" }
   | { kind: "review"; reviewUid: string };
-/** Where a page of discussions ended. Passed back unchanged, it answers
- * `conflict` once anything has changed. Without `revision` a new reading
- * starts after the same thread. */
-export type ReviewDiscussionPlace = { revision?: number; review: number; message: number };
-/** The comparison of the review's latest round. Null if it was not recorded. */
-export type DiscussedReview = ReviewSummary & { provenance: ReviewProvenance | null };
+/** Where a page of discussions ended. It answers `conflict` once anything has
+ * changed: read from the start, since what is new may stand before it. */
+export type ReviewDiscussionPlace = { revision: number; review: number; message: number };
+/** The same for a page of reviews. */
+export type DiscussedReviewPlace = { revision: number; review: number };
+export type DiscussedReview = ReviewSummary & {
+  /** Who published in it first. */
+  author: ReviewAuthor;
+  /** Its threads that are not closed. */
+  open: number;
+  /** The comparison of its latest round. Null if it was not recorded. */
+  provenance: ReviewProvenance | null;
+};
 export type ReviewDiscussion = {
   /** Read without a comparison: no action is offered and no position known. */
   thread: ReviewThread;
@@ -102,6 +111,7 @@ export type GitReviewAction =
   | { kind: "reviews"; before?: number }
   | { kind: "discussions"; of: ReviewDiscussionScope; openOnly?: boolean; after?: ReviewDiscussionPlace }
   | { kind: "openDiscussions"; of: ReviewDiscussionScope }
+  | { kind: "discussedReviews"; of: ReviewDiscussionScope; after?: DiscussedReviewPlace }
   | { kind: "review"; reviewUid: string; page: ReviewPage }
   | { kind: "create"; key: string; review?: ReviewRound; side: ReviewAnchor["side"]; first: number; end: number; body: string }
   | { kind: "edit"; key: string; message: ReviewMessage; expectedVersion: number; body: string }
@@ -128,6 +138,7 @@ export type GitReviewResult =
   | { kind: "discussions"; open: number; revision: number; reviews: DiscussedReview[]; items: ReviewDiscussion[]; next: ReviewDiscussionPlace | null }
   /** `revision` grows with every publication, decision and round. */
   | { kind: "openDiscussions"; open: number; revision: number }
+  | { kind: "discussedReviews"; open: number; revision: number; items: DiscussedReview[]; next: DiscussedReviewPlace | null }
   | { kind: "assignment"; assignment: ReviewAssignment }
   | { kind: "review"; review: ReviewSummary; assignment: ReviewAssignment | null; items: ReviewItems; next: ReviewPage | null }
   | { kind: "publication"; publication: { id: string; reviewUid: string; number: number; round: number } }
@@ -146,13 +157,13 @@ export type GitReviewAnswer =
 /** Checkout-scoped operations that need no file comparison. */
 export type GitReviewAccessAction =
   | Extract<GitReviewAction, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
+    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 } | { kind: "replies"; threadId: string; after: number } }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =
   | { ok: true; result: Extract<GitReviewResult, {
-    kind: "reviews" | "discussions" | "openDiscussions" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
+    kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "review" | "assignment" | "drafts" | "draftDiscarded" | "notification" | "deliveries";
   }>; recipients: ReviewRecipient[] }
   | Extract<GitReviewAnswer, { ok: false }>;

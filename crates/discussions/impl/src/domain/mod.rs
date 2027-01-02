@@ -187,6 +187,7 @@ pub(crate) enum Facts {
     /// The page before was read from another state.
     DiscussionsMoved,
     OpenDiscussions(keepdeck_discussions_api::DiscussionTotals),
+    DiscussedReviews(keepdeck_discussions_api::DiscussedReviews),
     History(keepdeck_discussions_api::Review),
     Talk(keepdeck_discussions_api::Talk),
     LinkedRoot,
@@ -303,6 +304,7 @@ pub(crate) fn update(state: &State, event: Event<'_>) -> Next<State, Effect> {
                     Request::Input(_)
                         | Request::Discussions { .. }
                         | Request::OpenDiscussions { .. }
+                        | Request::DiscussedReviews { .. }
                         | Request::Assign { .. }
                         | Request::Present {
                             confirmed: true,
@@ -383,6 +385,7 @@ pub(crate) fn valid_anchor(anchor: &Anchor, presentation: &Presentation) -> bool
 fn valid_scope(of: &DiscussionScope) -> bool {
     match of {
         DiscussionScope::Branch(source) => pair::pair(source).is_some(),
+        DiscussionScope::Unrecorded => true,
         DiscussionScope::Review(uid) => !uid.is_empty(),
     }
 }
@@ -417,6 +420,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::Reviews { .. }
             | Request::Discussions { .. }
             | Request::OpenDiscussions { .. }
+            | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
             | Request::Review { .. }
             | Request::Talk { .. }
@@ -593,6 +597,11 @@ fn valid(operation: &Operation) -> bool {
             Request::OpenDiscussions { of } => {
                 target.presentation == Presentation::Unavailable && valid_scope(of)
             }
+            Request::DiscussedReviews { of, after } => {
+                target.presentation == Presentation::Unavailable
+                    && valid_scope(of)
+                    && after.is_none_or(|place| place.review > 0)
+            }
             Request::Review { review_uid, page } => {
                 !review_uid.is_empty() && thread::valid_page(page)
             }
@@ -672,7 +681,13 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         (Request::Discussions { .. }, Facts::Discussions(page)) => {
             Answer(Ok(Reply::Discussions(page)))
         }
-        (Request::Discussions { .. }, Facts::DiscussionsMoved) => Answer(Err(Failure::Conflict)),
+        (Request::DiscussedReviews { .. }, Facts::DiscussedReviews(page)) => {
+            Answer(Ok(Reply::DiscussedReviews(page)))
+        }
+        (
+            Request::Discussions { .. } | Request::DiscussedReviews { .. },
+            Facts::DiscussionsMoved,
+        ) => Answer(Err(Failure::Conflict)),
         (Request::OpenDiscussions { .. }, Facts::OpenDiscussions(totals)) => {
             Answer(Ok(Reply::OpenDiscussions(totals)))
         }

@@ -31,6 +31,11 @@ pub(super) fn key(source: &str, provenance: &GitProvenance) -> Option<Key> {
     ]))
 }
 
+/// Reviews that recorded no comparison, kept together as a pair is.
+pub(super) fn unrecorded(source: &str) -> Key {
+    digest(&[source.as_bytes(), b"unrecorded"])
+}
+
 pub(super) fn of_pair(
     tx: &Transaction<'_>,
     workspace: &str,
@@ -89,11 +94,12 @@ pub(super) fn changed(tx: &Transaction<'_>, review: &str, opened: i64) -> Result
             ))
         },
     )?;
-    // Unreadable inputs leave the review out of every pair, not the store
-    // closed. It can still be asked for by itself.
-    let new = provenance
-        .and_then(|value| serde_json::from_str(&value).ok())
-        .and_then(|value| key(&source, &value));
+    // Unreadable inputs are no worse than missing ones: the review stays
+    // within reach, and the store open.
+    let new = match provenance.and_then(|value| serde_json::from_str(&value).ok()) {
+        Some(provenance) => key(&source, &provenance),
+        None => Some(unrecorded(&source)),
+    };
     if old == new {
         if let Some(pair) = &new {
             shift(tx, &workspace, pair, opened)?;
