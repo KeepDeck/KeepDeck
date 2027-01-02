@@ -12,7 +12,6 @@ use keepdeck_discussions_api::{
     RoundChange, Slice, Source, Target,
 };
 use keepdeck_fsm::{stay, to, Next};
-use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Subject {
@@ -79,14 +78,17 @@ pub trait Authority {
     }
 
     /// Resolve the requested recipients together under the commit guard.
-    /// Missing entries have no route.
+    /// Return one entry per input, in input order. None marks a recipient without a route.
     fn recipient_presence<'r>(
         &self,
         _guard: &Self::Guard<'_>,
         _target: &Target,
-        _recipients: &'r [Author],
-    ) -> HashMap<&'r Author, Presence> {
-        HashMap::new()
+        recipients: &'r [Author],
+    ) -> Vec<(&'r Author, Option<Presence>)> {
+        recipients
+            .iter()
+            .map(|recipient| (recipient, None))
+            .collect()
     }
 
     /// The caller is the recipient, authenticated at this gate. A channel

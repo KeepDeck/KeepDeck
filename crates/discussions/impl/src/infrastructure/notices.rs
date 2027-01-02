@@ -7,7 +7,7 @@ use keepdeck_discussions_api::{
     Target,
 };
 use rusqlite::{params, OptionalExtension, Result, Transaction};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 // The receiving mailbox retains at most 50 entries, including ordinary mail.
 const RECENT_LINK_LIMIT: i64 = 50;
@@ -38,21 +38,26 @@ pub(super) fn enqueue(
     batch: &str,
     recipients: &[Author],
     profile: &str,
-    presence: &HashMap<&Author, Presence>,
+    presence: &[(&Author, Option<Presence>)],
 ) -> std::result::Result<(), Failure> {
+    if presence.len() != recipients.len() {
+        return Err(Failure::Denied);
+    }
     let mut insert = tx
         .prepare("INSERT INTO notices(id,publication,recipient,status) VALUES(?1,?2,?3,?4)")
         .map_err(unavailable)?;
     let mut inserted = HashSet::with_capacity(recipients.len());
-    for recipient in recipients {
-        if !inserted.insert(recipient) {
-            continue;
+    for (recipient, &(resolved, status)) in recipients.iter().zip(presence) {
+        if recipient != resolved {
+            return Err(Failure::Denied);
         }
         let key = recipient_key(profile, recipient).ok_or(Failure::Invalid)?;
-        let (stored_status, _) = queue_status(*presence.get(recipient).ok_or(Failure::Denied)?);
-        insert
-            .execute(params![uuid(), batch, key, stored_status])
-            .map_err(unavailable)?;
+        let (stored_status, _) = queue_status(status.ok_or(Failure::Denied)?);
+        if inserted.insert(recipient) {
+            insert
+                .execute(params![uuid(), batch, key, stored_status])
+                .map_err(unavailable)?;
+        }
     }
     Ok(())
 }
