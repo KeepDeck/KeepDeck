@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
+import type { ReviewDraft, ReviewPost, ReviewRecipient, ReviewRound, ReviewThread, PaneSnapshot } from "@keepdeck/plugin-api";
 import { Button } from "@keepdeck/ui-kit";
 import { Markdown } from "@keepdeck/ui-kit/Markdown";
 import { MarkdownEditor } from "@keepdeck/ui-kit/MarkdownEditor";
@@ -100,8 +100,10 @@ function rememberCaret(input: BranchInput, node: HTMLTextAreaElement) {
   input.caret = { start: node.selectionStart, end: node.selectionEnd, direction: node.selectionDirection };
 }
 
-export function BranchEditor({ input, model, copy, done }: {
+export function BranchEditor({ input, model, copy, done, post }: {
   input: BranchInput; model: BranchReviewModel; copy: CopyReviewText; done(draft?: ReviewDraft): void;
+  /** Publish the reply at once in place of saving a draft. */
+  post?: { latest: ReviewRound; done(): void };
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
   const [body, setBody] = useState(input.body);
@@ -118,31 +120,52 @@ export function BranchEditor({ input, model, copy, done }: {
     if (!node) return;
     const caret = input.caret ?? { start: input.body.length, end: input.body.length, direction: "none" };
     node.setSelectionRange(caret.start, caret.end, caret.direction);
-    return () => { if (node.ownerDocument.activeElement === node) rememberCaret(input, node); };
+    const { ownerDocument } = node;
+    // The list let the field go while it was written in. Nothing else took
+    // the focus since.
+    if (input.focused && ownerDocument.activeElement === ownerDocument.body) node.focus({ preventScroll: true });
+    input.focused = false;
+    return () => {
+      input.focused = ownerDocument.activeElement === node;
+      if (input.focused) rememberCaret(input, node);
+    };
   }, [input]);
 
-  return <fieldset className="kdg-compose kdg-stream-editor" onSelect={event => {
+  const ready = (post ? model.canPost(input, post.latest) : canSave) && !!body.trim() && !tooLong;
+  const sending = state.savingInput === input.id;
+  const failure = post && state.draftFailure?.input.id === input.id ? state.draftFailure.error : undefined;
+  function submit() {
+    if (!ready) return;
+    if (post) void model.post(input, post.latest)?.then(sent => { if (sent) post.done(); });
+    else void model.save(input)?.then(draft => { if (draft) done(draft); });
+  }
+
+  return <fieldset className="kdg-compose kdg-stream-editor" onKeyDown={event => {
+    if (!post || event.key !== "Enter" || !event.metaKey || event.nativeEvent.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) submit();
+  }} onSelect={event => {
     if (event.target === field.current && field.current) rememberCaret(input, field.current);
   }}>
     <legend>{reviewInputLabel(input)} · {input.restored ? "Recovered unsaved input" : "Unsaved"}</legend>
     {input.storage === "stored" && <span>Stored privately</span>}
     <InputStorageStatus input={input} model={model} />
+    {failure && <div role="alert">Couldn’t confirm the reply. {reviewErrors[failure]} Your text is kept.</div>}
     {tooLong && <div role="alert">Input is limited to 64 KiB.</div>}
-    <fieldset disabled={pending || state.savingInput === input.id || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
-      value={body} placeholder="Write a private draft…" preview={<ReviewText text={body} copy={copy} />}
+    <fieldset disabled={pending || input.posting || sending || input.discardRequested}><MarkdownEditor field={field} label={input.edit ? "Edit draft" : input.threadId ? "Reply" : "Comment"}
+      value={body} placeholder={post ? "Write a reply…" : "Write a private draft…"} preview={<ReviewText text={body} copy={copy} />}
       onChange={value => {
         if (field.current) rememberCaret(input, field.current);
         model.change(input, value);
         setBody(value);
       }} /></fieldset>
     <div className="kdg-review-row">
-      <Button size="sm" variant="primary" disabled={!canSave || !body.trim() || tooLong} onClick={() => {
-        void model.save(input)?.then(draft => { if (draft) done(draft); });
-      }}>{pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
+      <Button size="sm" variant="primary" disabled={!ready} onClick={submit}>
+        {post ? sending ? "Posting…" : pending || input.posting ? "Try again" : "Post reply" : pending ? "Retry save" : input.edit ? "Save edit" : "Save draft"}</Button>
       <Button size="sm" variant="ghost" onClick={() => void copy(body)} disabled={!body}>Copy text</Button>
       <Button size="sm" variant="ghost" disabled={state.loading || pending || discarding}
         onClick={() => { void model.discard(input).then(discarded => { if (discarded) done(); }); }}>
-        {input.edit ? "Cancel edit" : "Discard input"}
+        {input.posting && input.edit ? "Keep as draft" : input.edit ? "Cancel edit" : "Discard input"}
       </Button>
     </div>
   </fieldset>;

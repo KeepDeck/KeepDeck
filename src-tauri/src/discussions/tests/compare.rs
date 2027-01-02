@@ -286,14 +286,13 @@ async fn an_implementer_presents_a_committed_fix_from_a_clean_checkout() {
     let first = call(&bridge, "compare", json!({"base":"refs/heads/base"}));
     assert_eq!(first["snapshot"], start["snapshot"], "one comparison for the page and the agent");
 
-    let user = scope().await.unwrap();
-    let note = json!({"kind":"create","side":"after","first":0,"end":1,"body":"fix this","key":"n"});
-    let draft = page(user, &start["snapshot"], note)["result"]["draft"].clone();
+    let file = call(&bridge, "diff", json!({"comparison":first["comparison"],"index":0}));
+    let note = json!({"side":"after","first":0,"end":1,"body":"fix this","key":"n"});
+    let draft = call(&bridge, "create", with(&file, note))["result"]["draft"].clone();
     let uid = &draft["message"]["reviewUid"];
-    let user = scope().await.unwrap();
-    let publish = json!({"kind":"publish","reviewUid":uid,"round":1,"recipients":[],"key":"p",
-        "selected":[{"messageId":draft["message"]["messageId"],"version":1}]});
-    page(user, &start["snapshot"], publish);
+    let publish = json!({"review":uid,"round":1,"key":"p","selected":one(&draft["message"])});
+    let sent = call(&bridge, "publish", with(&first, publish));
+    assert_eq!(sent["result"]["kind"], "publication");
     let assign = |epoch: &Value, who: Value| {
         json!({"kind":"assign","current":{"reviewUid":uid,"number":1},
             "expectedEpoch":epoch,"assignmentUuid":who})
@@ -340,4 +339,61 @@ async fn an_implementer_presents_a_committed_fix_from_a_clean_checkout() {
     let thread = &seen["result"]["items"]["rows"][0];
     assert_eq!(thread["status"], "ready", "{seen}");
     assert_eq!(thread["root"]["revision"]["anchor"]["quote"], "after\n");
+
+    // Both refs move. The page can still open and decide on the exact
+    // published code, with the original writer preserved.
+    repo.write("later\n");
+    let head = repo.commit("another change");
+    repo.git(&["branch", "-f", "base", &head]);
+    let recorded = review::recorded::run;
+    let deliver = review::recorded::deliver;
+    let user = scope().await.unwrap();
+    let run = |query| {
+        let query = serde_json::from_value(query).unwrap();
+        recorded(&host.db, &user, key.clone(), host.page(), deadline(), query)
+    };
+    let ask = |query| {
+        let completion = run(query)?;
+        deliver(&host.db, &user, host.page(), deadline(), completion)
+            .map(|body| serde_json::to_value(body).unwrap())
+    };
+    let current = &shown["result"]["current"];
+    let open = |current: &Value, attempt| json!({"kind":"open","version":"later",
+        "current":current,"attempt":attempt});
+    assert_eq!(
+        ask(open(&json!({"reviewUid":uid,"number":1}), 1)),
+        Err(Failure::Conflict)
+    );
+    let opened = ask(open(current, 2)).unwrap();
+    assert_eq!(opened["snapshot"], next["snapshot"]);
+    assert_eq!(opened["range"]["parent"], next["source"]["before"]);
+    assert_eq!(opened["range"]["commit"], next["source"]["after"]);
+    let compare = |attempt| json!({"kind":"compare","version":"later",
+        "selection":opened["selection"],"index":0,"attempt":attempt});
+    assert_eq!(ask(compare(3)).unwrap()["after"]["content"]["text"], "fixed again\n");
+    let review = |action| json!({"kind":"review","version":"later",
+        "selection":opened["selection"],"snapshot":opened["snapshot"],"action":action});
+    let threads = review(json!({"kind":"review","reviewUid":uid,"page":{"kind":"threads","after":0}}));
+    let ready = ask(threads.clone()).unwrap();
+    let thread = &ready["result"]["items"]["rows"][0];
+    assert_eq!(thread["canDecide"], true);
+    assert_eq!(thread["root"]["author"]["kind"], "agent");
+    assert_eq!(ask(review(json!({"kind":"list"}))), Err(Failure::Denied));
+    assert_eq!(ask(review(json!({"kind":"present","current":current,"key":"forbidden"}))),
+        Err(Failure::Denied));
+    let accept = review(json!({"kind":"transition","current":current,"threadId":draft["threadId"],
+        "expectedVersion":thread["version"],"action":{"kind":"accept"},"key":"accept"}));
+    let accepted = ask(accept.clone()).unwrap();
+    assert_eq!(accepted["result"]["decision"]["author"]["kind"], "user");
+    assert_eq!(accepted["result"]["decision"]["current"], *current);
+    assert_eq!(accepted, ask(accept).unwrap());
+    assert_eq!(repo.git(&["rev-parse","HEAD"]), head);
+
+    let pending = run(threads).unwrap();
+    let old = next["source"]["after"].as_str().unwrap();
+    let (fanout, name) = old.split_at(2);
+    fs::remove_file(repo.dir.join(".git/objects").join(fanout).join(name)).unwrap();
+    assert_eq!(ask(open(current, 4)), Err(Failure::Missing));
+    git.revoke(owner);
+    assert!(matches!(deliver(&host.db, &user, host.page(), deadline(), pending), Err(Failure::Denied)));
 }

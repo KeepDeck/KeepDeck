@@ -1,4 +1,6 @@
 //! Resolve one request from the main page against a pinned Plugin API v2 checkout.
+pub(crate) mod recorded;
+
 use super::*;
 use keepdeck_discussions_api::Resource;
 use keepdeck_git_operations::{
@@ -200,7 +202,7 @@ pub(crate) async fn review_git<R: tauri::Runtime>(
         .review_access(owner.clone(), key.clone())
         .await
         .map_err(|_| Failure::Denied)?;
-    let include_candidates = !query.action.is_notification();
+    let include_candidates = query.action.needs_recipients(query.selection.is_some());
     let db = service.inner().clone();
     let result =
         tauri::async_runtime::spawn_blocking(move || run(&db, scope, page, query, deadline))

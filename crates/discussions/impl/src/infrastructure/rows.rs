@@ -7,11 +7,15 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod discussions;
 mod history;
 pub(super) use history::index_drafts;
 pub(super) mod publication;
 mod talk;
 mod thread;
+mod threads;
+mod totals;
+pub(super) use totals::index_pairs;
 
 // The workspace instance lives in the grant. A null presentation is reserved
 // for operations that explicitly read or discard stored private drafts.
@@ -23,8 +27,7 @@ const OWNED: &str =
 const PRIVATE: &str = "AND discarded=0";
 const LATEST: &str =
     "version = (SELECT max(v.version) FROM revisions v WHERE v.message = d.message)";
-const EDITING: &str =
-    "EXISTS(SELECT 1 FROM review_inputs i
+const EDITING: &str = "EXISTS(SELECT 1 FROM review_inputs i
      WHERE i.workspace=?1 AND i.source=?2 AND i.author=?4 AND i.message=d.message)";
 
 fn damaged(column: usize) -> rusqlite::Error {
@@ -126,11 +129,19 @@ pub(super) fn inspect(
     if let (
         Presentation::Unavailable,
         Request::ReplyDraft {
-            current: ReviewRound { review_uid, number: round },
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
             ..
         }
         | Request::Transition {
-            current: ReviewRound { review_uid, number: round },
+            current:
+                ReviewRound {
+                    review_uid,
+                    number: round,
+                },
             ..
         }
         | Request::Publish {
@@ -184,6 +195,23 @@ pub(super) fn inspect(
             workspace: &resource.workspace, source: &source, author,
         }.inspect(tx, request),
         Request::Reviews{before}=>history::catalog(tx,&resource.workspace,&source,*before).map_err(unavailable),
+        Request::Discussions { of, open_only, page } => {
+            discussions::page(tx, &resource.workspace, &source, of, *open_only, *page)
+                .map_err(unavailable)
+        }
+        Request::DiscussionsAt { threads } => {
+            discussions::at(tx, &resource.workspace, &source, threads).map_err(unavailable)
+        }
+        Request::DiscussionPlaces { of, since, after } => {
+            discussions::places(tx, &resource.workspace, &source, of, *since, *after)
+                .map_err(unavailable)
+        }
+        Request::OpenDiscussions { of } => {
+            discussions::open(tx, &resource.workspace, &source, of).map_err(unavailable)
+        }
+        Request::DiscussedReviews { of, after } => {
+            discussions::reviews(tx, &resource.workspace, &source, of, *after).map_err(unavailable)
+        }
         Request::Review{review_uid,page}=> history::read(tx,&publication::Scope {
             target, source:&source, presentation:&presentation, author
         },review_uid,page,presenter).map_err(unavailable),
@@ -250,6 +278,19 @@ pub(super) fn inspect(
                 WHERE r.workspace=?1 AND r.source=?2 AND r.uid=?3 AND t.number=?4",
                 params![resource.workspace,source,current.review_uid,current.number],
                 |row| Ok(Facts::RoundSource(git_provenance(row, 0)?))
+            ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
+        }
+        Request::CurrentRoundSource { current } => {
+            tx.query_row("SELECT t.number,t.presentation,t.provenance FROM public_reviews n
+                JOIN reviews r ON r.uid=n.review JOIN rounds t ON t.review=n.review
+                WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
+                ORDER BY t.number DESC LIMIT 1",
+                params![resource.workspace,source,current.review_uid],
+                |row| Ok(Facts::CurrentRoundSource {
+                    latest: row.get(0)?,
+                    presentation: history::presentation(row)?,
+                    provenance: git_provenance(row, 2)?,
+                }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::Present { current, .. } | Request::PreviewRound { current, .. } => {
@@ -499,6 +540,7 @@ pub(super) fn apply(
                  ON CONFLICT(review) DO UPDATE SET assignment_uuid=excluded.assignment_uuid,epoch=excluded.epoch",
                 params![current.review_uid,assignment_uuid,epoch],
             ).map_err(unavailable)?;
+            totals::changed(tx, &current.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Assignment(Assignment {
                 assignment_uuid: assignment_uuid.clone(),
                 epoch,
@@ -544,6 +586,7 @@ pub(super) fn apply(
                 params![round.review_uid, round.number, author, key],
             )
             .map_err(unavailable)?;
+            totals::changed(tx, &round.review_uid, 0).map_err(unavailable)?;
             Ok(Reply::Round(round))
         }
         (_, Some(Effect::Record(item))) => super::notices::record(tx, *item, author),
@@ -597,6 +640,18 @@ pub(super) fn apply(
             .map_err(unavailable)?;
             tx.execute("DELETE FROM reviews WHERE workspace = ?1", [workspace])
                 .map_err(unavailable)?;
+            for table in [
+                "review_pairs",
+                "discussion_reviews",
+                "discussion_threads",
+                "discussion_departures",
+            ] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE workspace=?1"),
+                    [workspace],
+                )
+                .map_err(unavailable)?;
+            }
             Ok(Reply::Forgotten)
         }
         (
@@ -623,8 +678,7 @@ pub(super) fn apply(
                     version,
                 } => {
                     let source = serialized(serde_json::to_string(&target.resource.source))?;
-                    let mut presentation =
-                        serialized(serde_json::to_string(&target.presentation))?;
+                    let mut presentation = serialized(serde_json::to_string(&target.presentation))?;
                     let review_uid = if let Some(existing) = review_uid {
                         // The checks above have matched this round already.
                         presentation = tx

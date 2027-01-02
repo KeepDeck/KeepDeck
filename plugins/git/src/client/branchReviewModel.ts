@@ -24,11 +24,17 @@ type Input = {
   restored?: boolean;
   repositioned?: true;
   discardRequested?: true;
+  /** Post reply was asked for and its outcome is not known yet. The reply
+   * stays here, with its keys, whatever the recovery on disk says. Once
+   * `edit` is set the host holds it as that draft. */
+  posting?: true;
+  /** Its field had the focus when the list let it go. */
+  focused?: boolean;
   storage?: GitReviewFailure | "writing" | "stored" | "discarding";
   caret?: TextSelection;
 };
 export type BranchLineInput = Input & { location: ReviewLocation; origin: number; threadId?: undefined };
-type BranchReplyInput = Input & { location?: undefined; threadId: string; round: ReviewRound };
+export type BranchReplyInput = Input & { location?: undefined; threadId: string; round: ReviewRound };
 export type BranchInput = BranchLineInput | BranchReplyInput;
 export type TransferSource = { kind: "saved"; draft: ReviewDraft } | { kind: "input"; input: BranchInput };
 export type TransferDestination = {
@@ -111,7 +117,7 @@ export class BranchReviewInputs {
     const disk = new Map(items.map(item => [item.id, item]));
     const retired: string[] = [];
     const retained = this.entries.filter(input => {
-      if (input.checkout !== checkout || (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id)) return true;
+      if (input.checkout !== checkout || input.posting || (input.storage !== "stored" && !input.discardRequested) || disk.has(input.id)) return true;
       retired.push(input.id);
       return false;
     });
@@ -204,16 +210,28 @@ const withoutReceipt = {
   deliveryUpdate: undefined, discussionUpdate: undefined,
 };
 
-export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
-  if (!anchor) return;
-  const path = reviewPathKey(anchor.path);
-  let file: ReviewFile | undefined;
-  for (const item of files) {
-    if (reviewPathKey(item.change[anchor.side]?.path) !== path) continue;
-    if (file) return;
-    file = item;
+type PathIndex = Record<ReviewAnchor["side"], Map<string, string | undefined>>;
+// Discussions whose steps were asked for one by one.
+const addressedThreads = 16;
+const pathIndexes = new WeakMap<readonly ReviewFile[], PathIndex>();
+
+/** The file with this path on this side. Undefined when several have it. */
+export function fileOnPath(files: readonly ReviewFile[], side: ReviewAnchor["side"], path: ReviewAnchor["path"]) {
+  let index = pathIndexes.get(files);
+  if (!index) {
+    index = { before: new Map(), after: new Map() };
+    for (const { key, change } of files) for (const side of ["before", "after"] as const) {
+      const path = change[side] && reviewPathKey(change[side].path);
+      if (path) index[side].set(path, index[side].has(path) ? undefined : key);
+    }
+    pathIndexes.set(files, index);
   }
-  if (file) return { file: file.key, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
+  return index[side].get(reviewPathKey(path));
+}
+
+export function draftLocation(anchor: ReviewAnchor | null, files: readonly ReviewFile[]): ReviewLocation | undefined {
+  const file = anchor && fileOnPath(files, anchor.side, anchor.path);
+  if (file) return { file, side: anchor.side, first: anchor.lines.start, end: anchor.lines.end };
 }
 
 export function publicationDrafts(state: Pick<ReviewState, "current" | "drafts" | "inputFailure">, inputs: readonly BranchInput[]) {
@@ -229,6 +247,7 @@ export function createBranchReview(
   attempts: ReviewAttempts, checkout: string, changes?: AssignmentChanges, notifications = new ReviewNotificationMemory(),
 ) {
   const port = files.reviewInputs;
+  const { recorded } = files;
   const starting = { ...initial, current: restore, inputsReadable: !port };
   const resume = (): ReviewState => ({ ...starting, publication: attempts.publication });
   let state = resume();
@@ -236,6 +255,8 @@ export function createBranchReview(
   let lifetime: object | undefined;
   let lastPick: string | undefined;
   const threadPages = new Map<string, { after: number; row: ReviewThread }>();
+  // Those read from their own place, which belong to no page of the list.
+  let addressed: string[] = [];
   let transition: Extract<GitReviewAction, { kind: "transition" }> | undefined;
   let saving: Promise<ReviewDraft | undefined> | undefined;
   let discussionVersion = 0;
@@ -367,7 +388,7 @@ export function createBranchReview(
   }
 
   async function pastDrafts(epoch: object, append = false) {
-    const current = published()?.current;
+    const current = recorded ? undefined : published()?.current;
     if (!current || current.number < 2) {
       set({ past: [], earlierDrafts: undefined });
       return;
@@ -458,6 +479,7 @@ export function createBranchReview(
         const more = !changed && page.after > 0;
         if (!more) threadPages.clear();
         for (const [id, known] of pages) threadPages.set(id, known);
+        addressed = addressed.filter(id => threadPages.has(id) && !pages.has(id));
         const roots = rows.map(row => row.root);
         patch.roots = more ? [...state.roots, ...roots] : roots;
         patch.next = next;
@@ -491,10 +513,32 @@ export function createBranchReview(
     return state.catalog.find(item => item.current.reviewUid === round?.reviewUid);
   }
 
+  /** A recorded round is read and decided on, and nothing else. */
   function canWrite() {
+    return !recorded && canDecide();
+  }
+
+  function canDecide() {
     const review = published();
     return state.ready && files.hasComparison() && !!state.snapshot && !state.loading && !state.publication && state.inputFailure !== "denied" &&
       (!review || (review.snapshot === state.snapshot && sameRound(review.current, state.current)));
+  }
+
+  /** A reply names its own review, so it does not need the chosen one. */
+  function canReply() {
+    return !recorded && state.ready && files.hasComparison() && !!state.snapshot && !state.loading && !state.publication && !accessDenied();
+  }
+
+  function replyHere(input: BranchInput): input is BranchReplyInput {
+    return !input.location && input.checkout === checkout && input.comparison === comparison && input.snapshot === state.snapshot;
+  }
+
+  /** `round` is the review's latest. Once sent, a reply may be asked about
+   * after that changed: the host answers for the same keys first, and never
+   * takes a new reply for an old round. */
+  function canPost(input: BranchInput, round: ReviewRound) {
+    return canReply() && replyHere(input) && hasInput(input) && !input.discardRequested &&
+      (!!input.posting || (!input.edit && sameRound(input.round, round)));
   }
 
   function canRetryPublication() {
@@ -568,7 +612,7 @@ export function createBranchReview(
     }
     const { input } = source;
     return state.inputsReadable && hasInput(input) && input.round?.reviewUid === current.reviewUid &&
-      input.round.number < current.number && !input.discardRequested && !attempts.drafts.has(input.id);
+      input.round.number < current.number && !input.discardRequested && !input.posting && !attempts.drafts.has(input.id);
   }
 
   function transferDestination(
@@ -660,6 +704,61 @@ export function createBranchReview(
       return input;
     }
     set({ failure: "inputLimit" });
+  }
+
+  function answer(thread: ReviewThread, round: ReviewRound) {
+    const { snapshot } = state;
+    if (!snapshot || !canReply()) return;
+    const { threadId, anchor } = thread.root.revision;
+    const existing = inputs.getSnapshot().find(input => replyHere(input) && input.threadId === threadId &&
+      input.round.reviewUid === round.reviewUid && (!input.edit || input.posting));
+    if (existing) return existing;
+    const input: BranchReplyInput = {
+      id: crypto.randomUUID(), comparison, checkout, path: anchor ? gitName(anchor.path) : "Discussion",
+      snapshot, round, threadId, body: "", quote: anchor?.quote,
+    };
+    if (inputs.put(input)) return input;
+    set({ failure: "inputLimit" });
+  }
+
+  /** Publish one reply in its own review and round. The host takes a saved
+   * draft, so this is two steps with keys of their own: a retry after either
+   * repeats it, and a reply is never published twice. */
+  function post(input: BranchInput, latest: ReviewRound) {
+    if (!canPost(input, latest) || !replyHere(input) || !input.body.trim() || new TextEncoder().encode(input.body).length > 64 * 1024) return;
+    const { id, round, threadId, body } = input;
+    return run(epoch => {
+      set({ savingInput: id });
+      return store.save(async () => {
+        if (!input.edit) {
+          input.posting = true;
+          const action = attempts.drafts.get(id) ?? { kind: "replyDraft", current: round, threadId, body, key: "branch-input/" + id } as const;
+          const result = await request(epoch, action, undefined, input);
+          if (active !== epoch) return;
+          if (result?.kind !== "draft") {
+            const error = state.draftFailure?.error;
+            if (error && error !== "unavailable" && error !== "denied") {
+              attempts.drafts.delete(id);
+              input.posting = undefined;
+            }
+            return;
+          }
+          const { message, version } = result.draft;
+          attempts.drafts.delete(id);
+          // The text is in the draft now and no longer in the recovery.
+          input.edit = { message, version };
+          input.storage = undefined;
+        }
+        const saved = input.edit;
+        if (!saved) return;
+        const result = await request(epoch, { kind: "publish", key: "branch-post/" + id, reviewUid: round.reviewUid, round: round.number,
+          selected: [{ messageId: saved.message.messageId, version: saved.version }], recipients: [] }, undefined, input);
+        if (active !== epoch || result?.kind !== "publication") return;
+        inputs.forget(id);
+        set({ drafts: state.drafts.filter(item => item.message.messageId !== saved.message.messageId) });
+        return true;
+      }).finally(() => { if (active === epoch) set({ savingInput: undefined }); });
+    });
   }
 
   function location(draft: ReviewDraft, listed = files.getSnapshot()) {
@@ -857,6 +956,13 @@ export function createBranchReview(
     set({ inputFailure: undefined, inputsReadable: true });
   }
 
+  /** Its snapshot comes with its files. No draft of anyone's is read. */
+  function openRecorded() {
+    const snapshot = recorded?.snapshot();
+    if (snapshot) set({ snapshot });
+    return !!snapshot;
+  }
+
   function refresh(listed?: Promise<void>) {
     if (listed && active) {
       active = {};
@@ -874,7 +980,7 @@ export function createBranchReview(
       if (active !== epoch) return;
       const snapshot = state.snapshot;
       const first = !snapshot;
-      const compared = files.hasComparison() && await drafts(epoch, false, !!listed);
+      const compared = files.hasComparison() && (recorded ? openRecorded() : await drafts(epoch, false, !!listed));
       if (active !== epoch || state.failure === "denied") return;
       if (port) await recover(epoch);
       else if (compared && !state.inputsReadable) set({ inputFailure: undefined, inputsReadable: true });
@@ -921,6 +1027,29 @@ export function createBranchReview(
     });
   }
 
+  /** Read what may be done in a thread now. Its review becomes the chosen
+   * one: only there are the steps known. `at` is where the thread stands in
+   * it, so that one page is enough however many come before. */
+  function showSteps(current: ReviewRound, threadId: string, at?: number) {
+    if (!state.ready || !state.snapshot || state.loading || state.publication) return;
+    const chosen = sameRound(current, state.current);
+    if (!chosen) chooseRound(current);
+    return run(async epoch => {
+      if (!chosen) await threads(epoch);
+      const after = threadPages.get(threadId)?.after ?? (at === undefined ? undefined : at - 1);
+      if (after !== undefined && active === epoch && !state.failure && (chosen || !findThread(threadId))) {
+        const page = { kind: "threads", after } as const;
+        const row = (await threads(epoch, page, true))?.find(({ root }) => root.revision.threadId === threadId);
+        if (row && active === epoch) {
+          if (!threadPages.has(threadId)) addressed.push(threadId);
+          threadPages.set(threadId, { after, row });
+          if (addressed.length > addressedThreads) threadPages.delete(addressed.splice(0, 1)[0]);
+        }
+      }
+      if (!chosen && active === epoch && !accessDenied()) await pastDrafts(epoch);
+    });
+  }
+
   function canOpen(input: BranchInput) {
     if (!state.inputsReadable || !hasInput(input) || input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
     const review = published(input.round);
@@ -963,6 +1092,13 @@ export function createBranchReview(
   }
 
   async function discard(input: BranchInput) {
+    if (input.posting && input.edit) {
+      // Its text stays in the saved draft, which the next reading lists.
+      if (!hasInput(input) || state.loading) return false;
+      inputs.forget(input.id);
+      void run(epoch => drafts(epoch));
+      return true;
+    }
     if (!hasInput(input) || attempts.drafts.has(input.id) || input.storage === "discarding" || state.loading) return false;
     // The host can report a revoked grant after SQLite commits the removal.
     // Keep the user's intent until a successful read or discard settles it.
@@ -996,7 +1132,7 @@ export function createBranchReview(
     const current = state.current;
     const threadId = thread.root.revision.threadId;
     const after = threadPages.get(threadId)?.after;
-    if (!current || !canWrite() || after === undefined) return;
+    if (!current || !canDecide() || after === undefined) return;
     const command = { kind: "transition", current, threadId, expectedVersion: thread.version, action } as const;
     const previous = transition;
     const key = previous && sameRound(previous.current, current) && previous.threadId === threadId &&
@@ -1045,9 +1181,9 @@ export function createBranchReview(
     canSave: (input: BranchInput) => !!saveTarget(input),
     notifications: createBranchReviewNotifications(files.reviewAccess, checkout, notifications, () => !!lifetime,
       round => !!files.reviewAccess && !!lifetime && !accessDenied() && sameRound(state.current, round)),
-    canWrite, canRetryPublication, inputHere, location, createInput, replyInput, save, publish, refresh, select, submit, canOpen, openInputThread,
+    recorded, canWrite, canDecide, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, showSteps, submit, canOpen, openInputThread,
     change(input: BranchInput, body: string) {
-      if (!inputHere(input) || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
+      if (!(input.location ? inputHere(input) : replyHere(input)) || input.posting || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
       input.body = body;
       remember(input);
     },

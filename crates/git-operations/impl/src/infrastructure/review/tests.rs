@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 #[test]
 fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
-    use keepdeck_discussions_api::Assignment;
+    use keepdeck_discussions_api::{Assignment, DiscussionPage, DiscussionScope};
     use serde_json::json;
     let read = |action| {
         serde_json::from_value::<Action>(action)
@@ -27,6 +27,41 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         Ok(Request::Review { .. })
     ));
     assert!(matches!(
+        read(json!({
+            "kind":"discussions",
+            "of":{"kind":"branch","head":"a","branch":"topic","base":{"kind":"ref","name":"main","oid":"b"}},
+            "from":{"after":{"revision":3,"review":2,"message":5}}
+        })),
+        Ok(Request::Discussions {
+            open_only: false,
+            page: DiscussionPage::After(_),
+            ..
+        })
+    ));
+    // Opening a few of them asks no pane who could be told.
+    let named = json!({"kind":"discussionsAt","threads":[{"reviewUid":"r","at":5}]});
+    let named: Action = serde_json::from_value(named).unwrap();
+    assert!(!named.needs_recipients(false));
+    assert!(matches!(
+        named.for_checkout(),
+        Ok(Request::DiscussionsAt { .. })
+    ));
+    assert!(matches!(
+        read(json!({"kind":"discussedReviews","of":{"kind":"unrecorded"}})),
+        Ok(Request::DiscussedReviews {
+            of: DiscussionScope::Unrecorded,
+            after: None
+        })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"replies","threadId":"t","after":4}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
+        read(review(json!({"kind":"earlierReplies","threadId":"t"}))),
+        Ok(Request::Review { .. })
+    ));
+    assert!(matches!(
         read(change(None, Some("e"))),
         Ok(Request::Assign { .. })
     ));
@@ -34,6 +69,7 @@ fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
         json!({"kind":"list"}),
         review(json!({"kind":"threads","after":0})),
         review(json!({"kind":"rounds","after":1})),
+        review(json!({"kind":"decisions","threadId":"t","after":0})),
         change(Some("agent"), Some("e")),
         change(None, None),
     ] {
@@ -117,6 +153,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                     snapshot: "s".into(),
                 },
                 items,
+                span: None,
                 next: None,
             };
             for reader in [&Author::User, &first, &other] {

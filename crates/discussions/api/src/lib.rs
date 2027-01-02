@@ -1,10 +1,12 @@
 //! An operation names work, never its author. The owner checks the original
 //! grant for this exact operation, including the current workspace instance.
 pub mod anchor;
+mod discussions;
 mod input;
 mod round;
 mod talk;
 use anchor::Anchor;
+pub use discussions::*;
 pub use input::*;
 pub use round::*;
 use serde::Serialize;
@@ -101,10 +103,26 @@ pub struct Decision {
     deny_unknown_fields
 )]
 pub enum ReviewPage {
-    Threads { after: i64 },
-    Replies { thread_id: String, after: i64 },
-    Decisions { thread_id: String, after: u32 },
-    Rounds { after: u32 },
+    Threads {
+        after: i64,
+    },
+    Replies {
+        thread_id: String,
+        after: i64,
+    },
+    /// The replies right before a place, or the last ones, still in order. The
+    /// span says whether there are earlier ones, so no page follows it.
+    EarlierReplies {
+        thread_id: String,
+        before: Option<i64>,
+    },
+    Decisions {
+        thread_id: String,
+        after: u32,
+    },
+    Rounds {
+        after: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
@@ -115,7 +133,7 @@ pub enum ThreadStatus {
     Closed,
 }
 
-/// What closed a thread: its author alone, or a fix the author accepted.
+/// What closed a thread: its author's resolution or an accepted fix.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Closure {
@@ -159,7 +177,19 @@ pub struct Review {
     pub current: ReviewRound,
     pub presentation: Presentation,
     pub items: ReviewItems,
+    /// Where a page of replies stands in its thread. None for no replies.
+    pub span: Option<ReplySpan>,
     pub next: Option<ReviewPage>,
+}
+
+/// A page can be read on from either end: replies after `end`, or before
+/// `start`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct ReplySpan {
+    /// The number of its first reply in the thread, from 1.
+    pub first: u32,
+    pub start: i64,
+    pub end: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -176,6 +206,34 @@ pub enum Request {
     /// Public reviews for this work, newest number first.
     Reviews {
         before: Option<u32>,
+    },
+    /// Published threads of those reviews. Only for the local author, with no
+    /// comparison open.
+    Discussions {
+        of: DiscussionScope,
+        /// Leave out the closed ones.
+        open_only: bool,
+        page: DiscussionPage,
+    },
+    /// A few threads met before.
+    DiscussionsAt {
+        threads: Vec<DiscussionAt>,
+    },
+    /// Where all of them stand, with no text.
+    DiscussionPlaces {
+        of: DiscussionScope,
+        /// Only what has changed since this state. None reads everything.
+        since: Option<i64>,
+        /// Where the page before ended.
+        after: Option<DiscussionPlace>,
+    },
+    OpenDiscussions {
+        of: DiscussionScope,
+    },
+    /// The reviews those threads are in, without reading a thread.
+    DiscussedReviews {
+        of: DiscussionScope,
+        after: Option<DiscussedReviewPlace>,
     },
     /// Public history across snapshots of this authorized work.
     Review {
@@ -208,6 +266,10 @@ pub enum Request {
     },
     /// Read the exact Git inputs recorded for a public round in this checkout.
     RoundSource {
+        current: ReviewRound,
+    },
+    /// The published current round and its recorded comparison for the selected checkout.
+    CurrentRoundSource {
         current: ReviewRound,
     },
     ReplyDraft {
@@ -457,6 +519,11 @@ pub enum Reply {
         items: Vec<ReviewSummary>,
         before: Option<u32>,
     },
+    Discussions(Discussions),
+    DiscussionsAt(DiscussionsAt),
+    DiscussionPlaces(DiscussionPlaces),
+    OpenDiscussions(DiscussionTotals),
+    DiscussedReviews(DiscussedReviews),
     Review(Review),
     Talk(Talk),
     Storage(StorageReport),
@@ -464,6 +531,10 @@ pub enum Reply {
     Round(ReviewRound),
     RoundPreview(Box<RoundPreview>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        presentation: Presentation,
+        provenance: GitProvenance,
+    },
     Draft(Draft),
     Drafts {
         items: Vec<Draft>,

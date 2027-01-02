@@ -1,26 +1,37 @@
+use super::super::notices::author;
 use super::publication::{published, Scope};
 use super::thread::{decision, last_decision};
 use super::{damaged, Facts};
-use crate::domain::thread::describe;
-use keepdeck_discussions_api::{Presentation, Review, ReviewItems, ReviewPage, ReviewRound};
+use crate::domain::thread::{describe, Role, Standing};
+use keepdeck_discussions_api::{
+    Presentation, ReplySpan, Review, ReviewItems, ReviewPage, ReviewRound,
+};
 use rusqlite::{params, OptionalExtension, Result, Transaction};
 
 // Cap the number of bodies and original selections materialized in a read.
 // The first undisplayed row is only stepped, never decoded.
 pub(super) const PAGE: i64 = 16;
 
-fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
+pub(super) fn presentation(row: &rusqlite::Row<'_>) -> Result<Presentation> {
     serde_json::from_str(&row.get::<_, String>("presentation")?).map_err(|_| damaged(1))
 }
 
 // This fixed-size key only narrows the index scan. Verify the persisted
 // target as well as the grant on every page, even on a key collision.
 pub(super) fn draft_scope(workspace: &str, source: &str, presentation: &str) -> [u8; 32] {
+    digest(&[
+        workspace.as_bytes(),
+        source.as_bytes(),
+        presentation.as_bytes(),
+    ])
+}
+
+pub(super) fn digest(fields: &[&[u8]]) -> [u8; 32] {
     use sha2::{Digest, Sha256};
     let mut digest = Sha256::new();
-    for field in [workspace, source, presentation] {
+    for field in fields {
         digest.update((field.len() as u64).to_le_bytes());
-        digest.update(field.as_bytes());
+        digest.update(field);
     }
     digest.finalize().into()
 }
@@ -240,6 +251,7 @@ pub(super) fn read(
         number: latest,
     };
     let mut next = None;
+    let mut span: Option<ReplySpan> = None;
     let items = match page {
         ReviewPage::Rounds { after } => {
             let mut query=tx.prepare(
@@ -276,11 +288,18 @@ pub(super) fn read(
             }
             ReviewItems::Decisions(list)
         }
-        ReviewPage::Threads { after } | ReviewPage::Replies { after, .. } => {
-            let thread = match page {
-                ReviewPage::Replies { thread_id, .. } => Some(thread_id),
-                _ => None,
+        ReviewPage::Threads { .. }
+        | ReviewPage::Replies { .. }
+        | ReviewPage::EarlierReplies { .. } => {
+            let (thread, from, back) = match page {
+                ReviewPage::Replies { thread_id, after } => (Some(thread_id), *after, false),
+                ReviewPage::EarlierReplies { thread_id, before } => {
+                    (Some(thread_id), before.unwrap_or(i64::MAX), true)
+                }
+                ReviewPage::Threads { after } => (None, *after, false),
+                _ => unreachable!("read above"),
             };
+            let (side, order) = if back { ("<", " DESC") } else { (">", "") };
             // Only a list of threads asks for decisions. Each root seeks its
             // latest one, which keeps its own column names for `decision`.
             let (filter, columns, latest) = if thread.is_some() {
@@ -298,44 +317,72 @@ pub(super) fn read(
                 "SELECT d.review AS message_review,d.message,d.thread AS message_thread,
                         d.round AS message_round,d.version AS message_version,d.body,d.opened_review,
                         d.git_source,d.payload,v.publication,d.author AS message_author,
-                        m.visible_at,d.original_presentation,d.is_reply{columns}
+                        m.visible_at,d.original_presentation,d.is_reply,m.reply_number{columns}
                    FROM messages m
                    JOIN published_versions v ON v.message=m.id
                    JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
                    {latest}
-                  WHERE m.review=?1 AND m.visible_at>?2 AND {filter}
-                  ORDER BY m.visible_at LIMIT ?3"
+                  WHERE m.review=?1 AND m.visible_at{side}?2 AND {filter}
+                  ORDER BY m.visible_at{order} LIMIT ?3"
             ))?;
-            let mut rows = query.query(params![uid, after, PAGE + 1, thread])?;
+            let mut rows = query.query(params![uid, from, PAGE + 1, thread])?;
+            let actor = author(scope.author).ok_or(rusqlite::Error::InvalidQuery)?;
+            let exact = scope.target.presentation == snapshot;
             let mut roots = Vec::new();
             let mut replies = Vec::new();
-            let mut seen = *after;
+            let mut seen = from;
             while let Some(row) = rows.next()? {
                 if roots.len() + replies.len() == PAGE as usize {
-                    next = Some(match thread {
-                        Some(id) => ReviewPage::Replies {
+                    next = match thread {
+                        Some(_) if back => None,
+                        Some(id) => Some(ReviewPage::Replies {
                             thread_id: id.clone(),
                             after: seen,
-                        },
-                        None => ReviewPage::Threads { after: seen },
-                    });
+                        }),
+                        None => Some(ReviewPage::Threads { after: seen }),
+                    };
                     break;
                 }
                 seen = row.get("visible_at")?;
                 let message = published(row)?;
                 if thread.is_some() {
+                    let first = row.get("reply_number")?;
+                    let read = span.get_or_insert(ReplySpan {
+                        first,
+                        start: seen,
+                        end: seen,
+                    });
+                    if back {
+                        (read.first, read.start) = (first, seen);
+                    } else {
+                        read.end = seen;
+                    }
                     replies.push(message);
                 } else {
-                    let exact = scope.target.presentation == snapshot;
-                    let owns = row.get::<_, String>("message_author")? == scope.author;
+                    let role = if exact {
+                        let owns = row.get::<_, String>("message_author")? == scope.author;
+                        Role::for_thread(
+                            &scope.target.resource.source,
+                            &actor,
+                            &message.author,
+                            owns,
+                        )
+                    } else {
+                        Role::Reader
+                    };
+                    let last = last_decision(row)?;
                     roots.push(describe(
                         message,
-                        &current,
-                        last_decision(row)?,
-                        owns && exact,
+                        current.number,
+                        last.as_ref().map(Standing::of).unwrap_or_default(),
+                        last.map_or(0, |last| last.version),
+                        role,
                         can_present && exact,
                     ));
                 }
+            }
+            if back {
+                replies.reverse();
             }
             if thread.is_some() {
                 ReviewItems::Replies(replies)
@@ -350,6 +397,7 @@ pub(super) fn read(
         current,
         presentation: snapshot,
         items,
+        span,
         next,
     }))
 }
