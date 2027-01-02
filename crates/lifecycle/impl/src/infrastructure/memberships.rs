@@ -7,6 +7,8 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+mod workspace_keys;
+
 #[derive(Default)]
 pub struct Memberships {
     store: Store,
@@ -121,8 +123,8 @@ impl Memberships {
         let directory = home.join("assignment-roster");
         let limit = home.join(LIMIT);
         let complete = document && load == Load::Loaded && facts.is_some();
-        let (previous, limited) = match read(&directory)
-            .and_then(|previous| Ok((previous, read_limit(&limit)?)))
+        let (previous, limited) = match workspace_keys::carry_over(&directory.join("active.json"), &limit)
+            .and_then(|()| Ok((read(&directory)?, read_limit(&limit)?)))
         {
             Ok(pair) => pair,
             Err(err) => {
@@ -275,6 +277,59 @@ mod tests {
         })).collect();
         let deck = serde_json::from_value(json!({ "projects": projects })).unwrap();
         (deck, serde_json::from_value(facts).unwrap())
+    }
+
+    /// Rosters written by the last build that called a project a workspace.
+    #[test]
+    fn roster_files_that_name_a_workspace_are_rewritten_and_keep_their_grants() {
+        const D: &str = "9e2f6b0a-4d1c-4a7e-8f35-2c9b1e7a5d42";
+        let at = |n, team: &str, uuid| SavedSeat {
+            project: ProjectId("ws-1".into()),
+            team: TeamId(team.into()),
+            ..seat(n, uuid)
+        };
+        let all = [at(1, "team-1", A), at(2, "team-1", B), at(3, "team-2", C), at(4, "team-wip", D)];
+        let active = include_str!("../../tests/roster/active.json");
+        // Each limit takes pane 1, and says whether the others are unseen.
+        let kept = Roster::unique(&all[1..]);
+        let cases = [
+            (None, Roster::unique(&all), None),
+            (Some(include_str!("../../tests/roster/retain-bare.json")), kept.clone(), Some(kept.clone().unseen())),
+            (Some(include_str!("../../tests/roster/retain-loaded.json")), kept.clone(), Some(kept.clone())),
+            (Some(include_str!("../../tests/roster/retain-quarantined.json")), kept.clone(), Some(kept.clone().unseen())),
+        ];
+        for (limit, granted, narrowed) in cases {
+            let home = tempfile::tempdir().unwrap();
+            let directory = home.path().join("assignment-roster");
+            let path = directory.join("active.json");
+            fs::create_dir(&directory).unwrap();
+            fs::write(&path, active).unwrap();
+            if let Some(limit) = limit {
+                fs::write(home.path().join(LIMIT), limit).unwrap();
+            }
+            // The registry cannot be rewritten: nothing is granted, and the
+            // next start finishes what this one began.
+            let blocked = directory.join("active.json.tmp");
+            fs::create_dir(&blocked).unwrap();
+            assert_eq!(open(&mut Memberships::default(), home.path(), &all), Roster::default());
+            assert_eq!(fs::read_to_string(&path).unwrap(), active);
+            fs::remove_dir(blocked).unwrap();
+            if let Some(narrowed) = narrowed {
+                let limit = read_limit(&home.path().join(LIMIT)).unwrap().unwrap();
+                assert_eq!(limit.narrow(Roster::unique(&all)), narrowed);
+            }
+            for _start in 0..2 {
+                assert_eq!(open(&mut Memberships::default(), home.path(), &all), granted);
+            }
+        }
+
+        // What would not read once renamed is not rewritten.
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("active.json");
+        let damaged = r#"{"a":{"workspace":"ws-1"}}"#;
+        fs::write(&path, damaged).unwrap();
+        workspace_keys::carry_over(&path, &home.path().join(LIMIT)).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
     }
 
     #[test]
