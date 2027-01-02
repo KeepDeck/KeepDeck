@@ -289,7 +289,8 @@ function ProjectDirectories({
           <ProjectFolderAdd buttonRef={adding.button} view={adding.view} onAdd={adding.add} />
         )}
         {said && <span className="settings__hint workspaces__folder-feedback" role="status">{said}</span>}
-        {page.emptyFoldersHint && <p className="settings__hint workspaces__folder-feedback">{page.emptyFoldersHint}</p>}
+        {/* Gone once the chosen folder has its row, so nothing moves at the answer. */}
+        {page.emptyFoldersHint && !adding.view.chosen && <p className="settings__hint workspaces__folder-feedback">{page.emptyFoldersHint}</p>}
       </div>
       <WorktreesSection
         workspace={workspace}

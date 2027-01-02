@@ -276,6 +276,10 @@
   border-style: dashed;
 }
 
+.workspaces__folder-sessions > .kd-btn + .workspaces__folder-verdict {
+  margin-left: 8px;
+}
+
 /* Words in a button's box, and no button. */
 .workspaces__folder-sessions > .workspaces__folder-verdict,
 .workspaces__folder-sessions > .workspaces__folder-verdict:hover {

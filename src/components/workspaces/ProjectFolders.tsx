@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronDownIcon, ChevronIcon, GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import type { IntentOutcome } from "../../domain/lifecycle";
-import type { ProjectFolder } from "../../domain/deck";
+import { sameDirectory, type ProjectFolder } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
@@ -34,9 +34,10 @@ export function useProjectFolderAdd(
   const [state, setState] = useState<FolderAddState>({ kind: "idle" });
   const button = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
-  // The picker can stay open while the project changes.
+  // The list can change while the picker or the save is out.
   const folders = useRef(workspace.folders);
   folders.current = workspace.folders;
+  const listed = (path: string) => folders.current.some((folder) => sameDirectory(folder.path, path));
 
   async function add() {
     const opener = button.current;
@@ -44,7 +45,7 @@ export function useProjectFolderAdd(
     const target = { id: workspace.id, instance: workspace.instance };
     busy.current = true;
     setState({ kind: "picking" });
-    let sent: { path: string; known: readonly string[] } | null = null;
+    let sent: string | null = null;
     try {
       const path = await pickFolder(WORKSPACES_WORDS.chooseFolder);
       // Leaving this project unmounts the control, even on a trip back to it.
@@ -54,12 +55,14 @@ export function useProjectFolderAdd(
         return;
       }
 
-      sent = { path, known: folders.current.map(({ id }) => id) };
-      setState({ kind: "adding", ...sent });
+      sent = path;
+      setState({ kind: "adding", path });
       const outcome = await onAddFolder(target, path);
-      if (button.current === opener) setState({ kind: "answered", ...sent, outcome });
+      if (button.current === opener) setState({ kind: "answered", path, listed: listed(path), outcome });
     } catch {
-      if (button.current === opener) setState(sent ? { kind: "addFailed", ...sent } : { kind: "pickerFailed" });
+      if (button.current === opener) {
+        setState(sent === null ? { kind: "pickerFailed" } : { kind: "addFailed", path: sent, listed: listed(sent) });
+      }
     } finally {
       busy.current = false;
       if (button.current === opener && document.activeElement === document.body && !isBehindModalLayer(opener)) {
@@ -110,19 +113,24 @@ function ChosenFolder({ folder }: { folder: ChosenFolderView }) {
           </span>
         </span>
       </div>
-      {/* Dressed as the row a listed folder ends with, so it is as tall. */}
+      {/* Where a listed folder's last row stands, so it is as tall. */}
       <div className="workspaces__folder-sessions">
-        {folder.refusal ? (
-          <span key="refusal" className="workspaces__folder-verdict workspaces__folder-verdict--refused kd-btn kd-btn--ghost kd-btn--sm" role="alert">
-            {folder.refusal}
-          </span>
-        ) : (
-          <span key="status" className="workspaces__folder-verdict kd-btn kd-btn--ghost kd-btn--sm" role="status">
-            {folder.status}
-          </span>
-        )}
+        <AddVerdict folder={folder} />
       </div>
     </div>
+  );
+}
+
+/** Dressed as the button it shares a row with, and no button. */
+function AddVerdict({ folder }: { folder: ChosenFolderView }) {
+  return folder.refusal ? (
+    <span key="refusal" className="workspaces__folder-verdict workspaces__folder-verdict--refused kd-btn kd-btn--ghost kd-btn--sm" role="alert">
+      {folder.refusal}
+    </span>
+  ) : (
+    <span key="status" className="workspaces__folder-verdict kd-btn kd-btn--ghost kd-btn--sm" role="status">
+      {folder.status}
+    </span>
   );
 }
 
@@ -181,13 +189,14 @@ export function ProjectFolderGroups({
           expanded={!collapsed.has(folder.id)}
           onToggle={() => onToggle(folder.id)}
           renderTeams={renderTeams}
+          chosen={chosen?.folderId === folder.id ? chosen : null}
           onSavedSessions={onSavedSessions}
           onNewTeam={onNewTeam}
           onChange={onChange}
           onRemove={onRemove}
         />
       ))}
-      {chosen && <ChosenFolder folder={chosen} />}
+      {chosen && chosen.folderId === null && <ChosenFolder folder={chosen} />}
       {groups.other.length > 0 && (
         <details className="workspaces__folder-group" open>
           <summary className="workspaces__folder-summary">{WORKSPACES_WORDS.otherTeams}</summary>
@@ -204,11 +213,14 @@ function FolderGroup({
   expanded,
   onToggle,
   renderTeams,
+  chosen,
   onSavedSessions,
   onNewTeam,
   onChange,
   onRemove,
 }: {
+  /** This folder's own path, chosen again or just added. */
+  chosen: ChosenFolderView | null;
   folder: ProjectFolderRow;
   inspectRepo: InspectRepo;
   expanded: boolean;
@@ -288,17 +300,20 @@ function FolderGroup({
         )}
       </div>
       {hasTeams && expanded && renderTeams(folder.teams)}
-      {expanded && (
+      {(expanded || chosen) && (
         <div className="workspaces__folder-sessions">
-          <Button
-            variant="ghost"
-            size="sm"
-            label={WORKSPACES_WORDS.savedSessionsLabel(folder.path)}
-            onClick={(event) => onSavedSessions(folder, event.currentTarget)}
-          >
-            {WORKSPACES_WORDS.savedSessions}
-            <ChevronIcon />
-          </Button>
+          {expanded && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label={WORKSPACES_WORDS.savedSessionsLabel(folder.path)}
+              onClick={(event) => onSavedSessions(folder, event.currentTarget)}
+            >
+              {WORKSPACES_WORDS.savedSessions}
+              <ChevronIcon />
+            </Button>
+          )}
+          {chosen && <AddVerdict folder={chosen} />}
         </div>
       )}
     </div>

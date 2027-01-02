@@ -158,13 +158,17 @@ describe("projectFolderGroups", () => {
 });
 
 describe("folderAddView", () => {
-  const known = { id: "known", path: "/projects/known" };
+  const other = { id: "other", path: "/projects/other" };
+  const added = { id: "added", path: "/projects/new" };
 
-  it("stands the chosen folder in for its row only until the project lists it", () => {
-    const sent = { kind: "adding", path: "/projects/new", known: [known.id] } as const;
-    expect(folderAddView(sent, [known]).chosen).toMatchObject({ name: "new", path: "/projects/new" });
-    // The page shows the folder before the save is answered: one row, not two.
-    const listed = folderAddView(sent, [known, { id: "added", path: "/projects/new" }]);
-    expect([listed.chosen, listed.pending]).toEqual([null, true]);
+  it("puts the chosen folder on the project's row for that very path, and only that one", () => {
+    const adding = { kind: "adding", path: "/projects/new/" } as const;
+    // Another folder arriving meanwhile is not the chosen one.
+    expect(folderAddView(adding, [other]).chosen).toMatchObject({ folderId: null, name: "new" });
+    expect(folderAddView(adding, [other, added]).chosen).toMatchObject({ folderId: "added" });
+
+    const refused = { kind: "answered", path: added.path, listed: true, outcome: { kind: "refused", refusal: { kind: "busy" } } } as const;
+    expect(folderAddView(refused, [added]).chosen).toMatchObject({ folderId: "added", status: null });
+    expect(folderAddView(refused, []).chosen).toBeNull();
   });
 });

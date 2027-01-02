@@ -236,13 +236,16 @@ export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { 
 
 export type FolderAddState =
   | { kind: "idle" | "picking" | "pickerFailed" }
-  /** `known` are the project's folders when `path` was sent: any other one
-   * is the folder being added. */
-  | { kind: "adding" | "addFailed"; path: string; known: readonly string[] }
-  | { kind: "answered"; path: string; known: readonly string[]; outcome: IntentOutcome };
+  | { kind: "adding"; path: string }
+  /** `listed`: the project had a row for `path` when the answer came. */
+  | { kind: "addFailed"; path: string; listed: boolean }
+  | { kind: "answered"; path: string; listed: boolean; outcome: IntentOutcome };
 
-/** The chosen folder, standing where the list will hold it. */
+/** The chosen folder while it is added, or once it was refused. */
 export interface ChosenFolderView {
+  /** The project's row for this very path, which then says it. Without one
+   * the chosen folder gets a row of its own. */
+  folderId: string | null;
   name: string;
   path: string;
   status: string | null;
@@ -258,16 +261,16 @@ export function folderAddView(state: FolderAddState, folders: readonly ProjectFo
   };
   if (state.kind === "pickerFailed") return { ...view, refusal: "Could not open the folder picker. Try again." };
   if (!("path" in state)) return view;
+  const status = state.kind === "adding" ? "Adding folder…" : null;
   const refusal = state.kind === "addFailed"
     ? "Could not confirm the folder was added. Check the list and try again."
     : state.kind === "answered" ? intentOutcomeText(state.outcome) : null;
-  // The project can show the folder before the save is answered. Its own row
-  // then stands for it.
-  if (folders.some(({ id }) => !state.known.includes(id))) return { ...view, refusal };
-  const status = state.kind === "adding" ? "Adding folder…" : null;
   if (status === null && refusal === null) return view;
   const { path } = state;
-  return { ...view, chosen: { name: baseName(path) || path, path, status, refusal } };
+  const row = folders.find((folder) => sameDirectory(folder.path, path));
+  // What was said on a folder's row goes with the folder.
+  if (!row && state.kind !== "adding" && state.listed) return view;
+  return { ...view, chosen: { folderId: row?.id ?? null, name: baseName(path) || path, path, status, refusal } };
 }
 
 export interface FolderTeamView {
