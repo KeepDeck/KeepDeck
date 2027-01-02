@@ -197,7 +197,7 @@ export function AgentDialog({
     project && folderRemoval && { ...folderRemoval, workspace: project },
     {
       removed: (folder) => {
-        place.forget(folder.id);
+        place.forget(folder);
         // The row and its cross are gone with the folder.
         returnTo.current = chooseFolder.current;
       },

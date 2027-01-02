@@ -10,6 +10,7 @@ import { WORKSPACES_WORDS } from "../../presentation/workspacesWindowView";
 import { Dropdown } from "../../ui/Dropdown";
 import { RemoveButton } from "../../ui/RemoveButton";
 import { SuggestedInput } from "../../ui/SuggestedInput";
+import { Tooltip } from "../../ui/Tooltip";
 import type { NewTeamPlace } from "./useNewTeamPlace";
 import "./NewTeamPlaceField.css";
 
@@ -29,17 +30,25 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
   const { view } = place;
   const { tree } = view;
   const choice = (row: PlaceRow) => (
-    <button
-      type="button"
-      key={row.key}
-      ref={row.picked ? reveal : undefined}
-      className={`team-place__row team-place__row--choice${row.of === null ? "" : " team-place__row--tree"}${row.verdict ? ` team-place__row--${row.verdict.kind}` : ""}`}
-      aria-pressed={row.picked}
-      disabled={!row.available}
-      onClick={() => row.pick && place.pick(row.pick)}
-    >
-      <PlaceSummary row={row} sizes={view.verdictSizes} />
-    </button>
+    <>
+      <button
+        type="button"
+        ref={row.picked ? reveal : undefined}
+        className={`team-place__row team-place__row--choice${row.of === null ? "" : " team-place__row--tree"}${row.verdict ? ` team-place__row--${row.verdict.kind}` : ""}`}
+        aria-pressed={row.picked}
+        disabled={!row.available}
+        onClick={() => row.pick && place.pick(row.pick)}
+      >
+        <PlaceSummary row={row} sizes={view.verdictSizes} />
+      </button>
+      {/* Beside the button, which can hold nothing of its own to focus. */}
+      {row.verdict?.brief && (
+        // A line of a tip wraps; a bare tip would cut the sentence.
+        <Tooltip className="team-place__why" tip={<span className="kd-tip__line">{row.verdict.text}</span>} focusable>
+          <Why brief={row.verdict.brief} />
+        </Tooltip>
+      )}
+    </>
   );
   return (
     <div className="team-place">
@@ -66,7 +75,7 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
                 {/* Outside the button, whose content is not a live region. */}
                 {folder.reading && <Said words={folder.reading} />}
                 {verdict && <Said words={verdict.text} />}
-                {trees.map(choice)}
+                {trees.map((row) => <div className="team-place__entry" key={row.key}>{choice(row)}</div>)}
                 {note && <Note note={note} />}
               </div>
             );
@@ -225,8 +234,16 @@ function PlaceSummary({ row, sizes }: { row: PlaceRow; sizes: readonly string[] 
           {row.name}
           {row.of && <span className="team-place__of"> · {row.of}</span>}
         </span>
-        {row.holders && <span className="team-place__holders" title={row.holders}>{row.holders}</span>}
-        {(row.reading || row.branch || checking) && <Branch name={row.branch} reading={row.reading !== null || checking} />}
+        {/* A listed row's refusal takes the line from who is there and on what:
+            the name stays, and the row its height. */}
+        {verdict?.brief ? (
+          <span className="team-place__why-room" aria-hidden><Why brief={verdict.brief} /></span>
+        ) : (
+          <>
+            {row.holders && <span className="team-place__holders" title={row.holders}>{row.holders}</span>}
+            {(row.reading || row.branch || checking) && <Branch name={row.branch} reading={row.reading !== null || checking} />}
+          </>
+        )}
       </span>
       {/* A row made for the chooser is one height whatever its path's length. */}
       <bdi
@@ -236,9 +253,17 @@ function PlaceSummary({ row, sizes }: { row: PlaceRow; sizes: readonly string[] 
       >
         {row.path}
       </bdi>
-      {verdict && (verdict.card || verdict.kind === "refused") && (
-        <Verdict verdict={verdict} sizes={verdict.card ? sizes : []} />
-      )}
+      {verdict?.card && <Verdict verdict={verdict} sizes={sizes} />}
+    </span>
+  );
+}
+
+/** A listed row's refusal, and the room held for it. */
+function Why({ brief }: { brief: string }) {
+  return (
+    <span className="team-place__why-text">
+      <span aria-hidden>! </span>
+      {brief}
     </span>
   );
 }

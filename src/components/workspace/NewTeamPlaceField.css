@@ -326,6 +326,33 @@
   white-space: pre;
 }
 
+/* A listed row's refusal: its short words stand at the end of the name's line,
+ * in the room the line holds for them, and the whole of it is their tip. */
+.team-place__why-room {
+  flex: none;
+  margin-left: auto;
+  visibility: hidden;
+}
+
+.kd-tip__anchor.team-place__why {
+  position: absolute;
+  /* The row's border and padding; the cross's room on the right. */
+  top: 11px;
+  right: 37px;
+  align-items: center;
+  height: 1lh;
+}
+
+.team-place__why:focus-visible {
+  outline: 1px solid var(--kd-focus);
+}
+
+.team-place__why-text {
+  color: var(--kd-err);
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
 /* The check of a chosen folder, under its path: its mark stands to the left
  * of its words. */
 .team-place__verdict {

@@ -67,7 +67,7 @@ export interface NewTeamPlace {
   setBase(base: string): void;
   choosePath(): Promise<void>;
   /** The folder left the project from this form. */
-  forget(folderId: string): void;
+  forget(folder: { id: string; path: string; worktrees: readonly string[] }): void;
 }
 
 const UNREAD: FolderHolders = { words: null, available: true };
@@ -101,8 +101,6 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
           return new Map(known).set(id, { ...(before?.path === path && before), ...fact, path });
         });
       };
-      // Its path is known before anything is read of it.
-      learn({});
       void (async () => {
         const repo = await reads.inspect(path).catch(() => null);
         learn({ repo });
@@ -191,13 +189,8 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
     setPath: (path) => edit({ path: view.tree?.suggestedPath && path === view.tree.suggestedPath ? null : path }),
     setBranch: (branch) => edit({ branch: view.tree?.suggestedBranch && branch === view.tree.suggestedBranch ? null : branch }),
     setBase: (base) => edit({ base }),
-    forget: (folderId) => {
-      // The project may have dropped the folder already: its rows are told by
-      // what was read of it.
-      const facts = known.get(folderId);
-      const rows = facts ? [facts.path, ...(facts.trees ?? []).map(({ checkout }) => checkout.path)] : [];
-      setDraft((draft) => forgetFolder(draft, folderId, view.pickedIn, rows));
-    },
+    // The project may have dropped the folder already: its rows come with it.
+    forget: ({ id, path, worktrees }) => setDraft((draft) => forgetFolder(draft, id, view.pickedIn, [path, ...worktrees])),
     async choosePath() {
       const path = await pickFolder(PLACE_WORDS.chooseTitle);
       if (path === null || deps.current.sending) return;

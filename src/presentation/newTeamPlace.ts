@@ -54,6 +54,15 @@ export const PLACE_WORDS = {
   severalSources: "This folder belongs to more than one project folder. Select its row in the list.",
   outsideProject:
     "KeepDeck could not verify this folder in this project. If its folder is not added yet, add it in Projects, then choose it here.",
+  brief: {
+    unverified: "Not verified",
+    linkedWorktree: "Linked worktree",
+    severalSources: "Several folders",
+    held: "Taken",
+    busy: "Busy",
+    changed: "Project changed",
+    other: "Can't be used",
+  },
   treeOf: (folder: string) => `worktree of ${folder}`,
   repository: "Repository",
   selectRepository: "Select a repository…",
@@ -413,9 +422,11 @@ export interface PlaceVerdict {
   /** Empty while the create is out and there is nothing to say. */
   text: string;
   /** The row was made for the chooser: it holds room for whatever it may come
-   * to say. A row listed before keeps its own shape, and writes out only a
-   * refusal. */
+   * to say. A row listed before keeps its own shape. */
   card: boolean;
+  /** A listed row's refusal in the words its name's line has room for; the
+   * whole of it is `text`. */
+  brief?: string;
 }
 
 /** One directory in the list. */
@@ -494,6 +505,27 @@ function chosenRefusal(answer: Refused, moving: boolean): string {
     if (answer.refusal.kind === "folderUnavailable") return moving ? PLACE_WORDS.outsideProject : PLACE_WORDS.unverified;
   }
   return unavailableTarget(answer);
+}
+
+/** The same on a listed row, whose name's line is all the room there is. */
+function briefRefusal(answer: Refused): string {
+  if (answer.kind !== "refused") return PLACE_WORDS.brief.unverified;
+  switch (answer.refusal.kind) {
+    case "folderUnavailable":
+      return PLACE_WORDS.brief.unverified;
+    case "linkedFolder":
+      return PLACE_WORDS.brief.linkedWorktree;
+    case "ambiguousDirectory":
+      return PLACE_WORDS.brief.severalSources;
+    case "locationHeld":
+      return PLACE_WORDS.brief.held;
+    case "busy":
+      return PLACE_WORDS.brief.busy;
+    case "workspaceChanged":
+      return PLACE_WORDS.brief.changed;
+    default:
+      return PLACE_WORDS.brief.other;
+  }
 }
 
 /** The refusals a chosen folder can get, to make room for their words. */
@@ -677,9 +709,10 @@ export function placeView(
       row.available = true;
       const card = row.key === "chosen";
       const verdict = (): Omit<PlaceVerdict, "card"> => {
-        // A listed row's refusal stays up while it is checked again.
-        if (!answer || (again && (card || answer.kind === "ready"))) return { kind: "checking", text: PLACE_WORDS.checking };
-        if (answer.kind !== "ready") return { kind: "refused", text: chosenRefusal(answer, moving !== null) };
+        if (!answer || again) return { kind: "checking", text: PLACE_WORDS.checking };
+        if (answer.kind !== "ready") {
+          return { kind: "refused", text: chosenRefusal(answer, moving !== null), ...(!card && { brief: briefRefusal(answer) }) };
+        }
         if (stays(answer.checked.cwd)) return { kind: "ready", text: PLACE_WORDS.stays };
         if (attach && sending) return { kind: "ready", text: "" };
         return { kind: "ready", text: attach && !addedFolder ? PLACE_WORDS.attaches : PLACE_WORDS.ready };
