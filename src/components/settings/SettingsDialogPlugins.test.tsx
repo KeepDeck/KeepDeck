@@ -194,7 +194,7 @@ describe("SettingsDialog — plugin sections", () => {
     expect(features.textContent).toContain("Account limits");
     expect(features.textContent).toContain("A future plugin feature");
     expect(features.textContent).toContain(
-      "Remote targetsSupported · schemes: project, wss",
+      "Remote targetsSupported · schemes: ws, wss",
     );
     const states = Array.from(
       features.querySelectorAll(".settings__feature-state"),

@@ -119,7 +119,7 @@ describe("agent tools over the host request pump", () => {
     expect((await h.call()).result.isError).toBe(false);
     expect(run).toHaveBeenCalledWith({ target: "ws" }, expect.objectContaining({
       paneId: "p", session: 11, projectId: "ws", projectInstance: h.project.instance,
-      teamId: "root-project", role: "p", roleId: "reviewer",
+      teamId: "root-ws", role: "p", roleId: "reviewer",
     }), expect.any(Function));
     expect(ui).not.toHaveBeenCalled();
     expect(h.registry.journal()).toEqual([]);
