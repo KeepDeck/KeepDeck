@@ -21,6 +21,7 @@ pub(crate) use summary::{all_reachable, counts, merge_base};
 pub use summary::{branch_summary, contains_commit, BranchSummary, MergeBase};
 
 pub const MAX_ROWS: usize = 256;
+pub const FIRST_PARENT_BATCH: usize = 512;
 const PAGE_BYTES: usize = 512 * 1024;
 const START_BYTES: usize = 16 * 1024 * 1024;
 const QUEUE: usize = 8;
@@ -269,6 +270,26 @@ impl Cursor {
             return Self::open(repo, [to], None);
         };
         Self::range_with_text(repo, to, from, None)
+    }
+
+    /// Walk one bounded block of the first-parent chain, retaining the
+    /// complete parent list in each row. Resume at the last row's first parent.
+    pub fn first_parent(repo: &Path, tip: &str) -> Result<Self, Error> {
+        if !is_commit_sha(tip) {
+            return Err(Error::InvalidRecord);
+        }
+        let args = ARGS
+            .iter()
+            .copied()
+            .filter(|&arg| arg != "--topo-order")
+            .map(OsString::from)
+            .chain([
+                OsString::from("--first-parent"),
+                format!("--max-count={FIRST_PARENT_BATCH}").into(),
+                OsString::from("--stdin"),
+            ])
+            .collect();
+        Self::start(repo, args, format!("{tip}\n").into_bytes(), tip.len(), None)
     }
 
     /// Apply the regular text matcher to the fixed walk. Even a query

@@ -10,6 +10,7 @@
  *   110 — Pane snapshots may include the member’s team role. Git can notify
  *        exact recipients about a published round, check or retry delivery,
  *        and include an optional private message when publishing or notifying.
+ *        Git can walk the first-parent history of a selected branch.
  *   109 — Built-in Git can use a branch comparison for review actions that
  *        require no file, including replies when the current diff is empty.
  *   108 — Status decoders may checkpoint observed reports at receipt and

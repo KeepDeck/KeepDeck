@@ -406,6 +406,39 @@ pub fn matches<'a>(
     }
 }
 
+/// Check a canonical ref's target and ensure the ref is still direct.
+#[cfg(unix)]
+pub fn matches_direct(
+    repo: &Path,
+    name: &[u8],
+    oid: &str,
+    cancelled: &AtomicBool,
+) -> Result<bool, GitError> {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let args = [
+        "for-each-ref",
+        "--count=1",
+        "--format=%(refname)%00%(objectname)%00%(symref)",
+        "--",
+    ]
+    .map(OsStr::new)
+    .into_iter()
+    .chain([OsStr::from_bytes(name)]);
+    let expected = [name, b"\0", oid.as_bytes(), b"\0\n"].concat();
+    let (git, shown) = guard::command_os(repo, args);
+    let out = cmd::run_interruptible(
+        git,
+        std::process::Stdio::null(),
+        shown,
+        Some(expected.len()),
+        Some(cmd::GIT_TIMEOUT),
+        Some(cancelled),
+    )?;
+    // The pattern can also match descendant names after the ref is removed.
+    Ok(!out.truncated && out.bytes == expected)
+}
+
 /// The picker sends these strings back as revisions, just like a typed
 /// base. Let Git retain enough of the namespace to disambiguate a tag.
 pub(crate) fn branches(repo: &Path, count: usize) -> Result<Vec<String>, GitError> {

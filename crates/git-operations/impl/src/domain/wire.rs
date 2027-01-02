@@ -287,6 +287,10 @@ pub enum GitSearch {
         target: GitBranchTarget,
         filter: Option<String>,
     },
+    BranchSolo {
+        name: GitName,
+        oid: String,
+    },
     Path {
         path: GitName,
     },

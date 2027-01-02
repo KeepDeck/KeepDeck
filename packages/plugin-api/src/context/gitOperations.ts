@@ -483,6 +483,8 @@ export type GitSearch =
   | { kind: "tagRange"; to: GitTagRef; from: GitTagFrom }
   /** Walk base..head. A non-null filter applies the text query within that range. */
   | { kind: "branchRange"; target: GitBranchTarget; filter: string | null }
+  /** Follow the first-parent history of a direct branch ref from the current snapshot. */
+  | { kind: "branchSolo"; name: GitName; oid: string }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 
@@ -926,6 +928,8 @@ export interface GitOperations {
   /** Search independently of graph at repository.graphVersion. Repeat the
    * query with next. Starting a new query or clear replaces the last search. */
   search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;
+  /** Present when search accepts branchSolo. */
+  readonly supportsBranchSolo?: true;
   /** One directory at repository.graphVersion. Pass the same directory
    * with its single-use continuation. A new directory leaves graph intact. */
   tree(scope: string, version: string, directory: GitTreeDirectory, next?: string): Promise<GitResult<GitTreePage>>;
