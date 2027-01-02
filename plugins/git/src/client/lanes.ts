@@ -2,6 +2,10 @@ import type { GitGraphRow } from "@keepdeck/plugin-api";
 
 const inset = 10;
 export const laneX = (column: number) => inset + column * 14;
+export const laneStroke = 2;
+export const nodeRadius = (row: LaneRow) => row.parents.length > 1 ? 5 : 4.5;
+/** How far a commit's node paints from its lane, its stroke included. */
+export const nodeReach = (row: LaneRow) => nodeRadius(row) + laneStroke / 2;
 
 export interface LaneRow {
   readonly width: number;

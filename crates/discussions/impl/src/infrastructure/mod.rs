@@ -330,10 +330,13 @@ impl<A: Authority> Store<A> {
                         }
                         let result = if let (Some(item), Operation::Draft { target, .. }) = (retry, operation) {
                             let presence = self.authority
-                                .recipient_presence(&commit_guard, target, std::slice::from_ref(&item.recipient))
-                                .get(&item.recipient).copied()
-                                .ok_or(Failure::Denied)?;
-                            notices::retry(&tx, &item, presence)?
+                                .recipient_presence(&commit_guard, target, std::slice::from_ref(&item.recipient));
+                            match presence.as_slice() {
+                                [(recipient, Some(presence))] if *recipient == &item.recipient => {
+                                    notices::retry(&tx, &item, *presence)?
+                                }
+                                _ => return Err(Failure::Denied),
+                            }
                         } else {
                             result.ok_or(Failure::Unavailable)?
                         };

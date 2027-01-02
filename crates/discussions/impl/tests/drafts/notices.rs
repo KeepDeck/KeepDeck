@@ -75,7 +75,7 @@ fn the_recipient_set_commits_with_the_publication_and_reopens_only_its_original_
     assert_eq!(
         run(
             Subject::User,
-            send(&first, vec![Author::User, member(SECOND)])
+            send(&first, vec![Author::User, member(SECOND), member(FIRST)])
         ),
         Err(Failure::Denied)
     );

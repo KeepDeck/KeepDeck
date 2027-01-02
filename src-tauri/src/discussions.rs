@@ -465,51 +465,54 @@ impl Authority for Access {
         guard: &Self::Guard<'_>,
         target: &Target,
         recipients: &'r [Author],
-    ) -> HashMap<&'r Author, Presence> {
+    ) -> Vec<(&'r Author, Option<Presence>)> {
         let Some(live) = guard else {
-            return HashMap::new();
+            return recipients
+                .iter()
+                .map(|recipient| (recipient, None))
+                .collect();
         };
         let machine = &live.state.value;
         let workspace = WorkspaceId(target.resource.workspace.clone());
         let unscoped = live.recipients.is_none().then(|| {
             machine.assignment_panes(recipients.iter().filter_map(review::recipient_uuid))
         });
-        recipients
-            .iter()
-            .filter_map(|recipient| {
-                let Some(uuid) = review::recipient_uuid(recipient) else {
-                    return Some((recipient, Presence::Ready));
-                };
-                let pane = if let Some(members) = &live.recipients {
-                    members.get(uuid)?.0
-                } else {
-                    let pane = unscoped.as_ref()?.get(uuid).copied().flatten()?;
-                    let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
-                    let root = machine.live_roots().0.get(&workspace)?;
-                    if fact.workspace != workspace
-                        || fact.instance != root.instance
-                        || !root.teams.contains_key(&fact.team)
-                        || machine
-                            .forgotten
-                            .source(&workspace, Some(&fact.team), Some(&pane))
-                    {
+        let resolve = |recipient: &Author| {
+            let Some(uuid) = review::recipient_uuid(recipient) else {
+                return Some(Presence::Ready);
+            };
+            let pane = if let Some(members) = &live.recipients {
+                members.get(uuid)?.0
+            } else {
+                let pane = unscoped.as_ref()?.get(uuid).copied().flatten()?;
+                let fact = machine.starts.facts.as_ref()?.panes.get(&pane)?;
+                let root = machine.live_roots().0.get(&workspace)?;
+                if fact.workspace != workspace
+                    || fact.instance != root.instance
+                    || !root.teams.contains_key(&fact.team)
+                    || machine
+                        .forgotten
+                        .source(&workspace, Some(&fact.team), Some(&pane))
+                {
+                    return None;
+                }
+                if let Some(grant) = &live.grant {
+                    if grant.as_ref()?.team != fact.team.0 {
                         return None;
                     }
-                    if let Some(grant) = &live.grant {
-                        if grant.as_ref()?.team != fact.team.0 {
-                            return None;
-                        }
-                    }
-                    pane
-                };
-                let rows = &live.sessions.as_ref()?.value;
-                let presence = if live_session(machine, rows, &workspace, pane).is_some() {
-                    Presence::Ready
-                } else {
-                    Presence::Stopped
-                };
-                Some((recipient, presence))
+                }
+                pane
+            };
+            let rows = &live.sessions.as_ref()?.value;
+            Some(if live_session(machine, rows, &workspace, pane).is_some() {
+                Presence::Ready
+            } else {
+                Presence::Stopped
             })
+        };
+        recipients
+            .iter()
+            .map(|recipient| (recipient, resolve(recipient)))
             .collect()
     }
 

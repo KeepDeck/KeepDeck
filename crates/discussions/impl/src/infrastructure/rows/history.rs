@@ -1,5 +1,5 @@
 use super::publication::{published, Scope};
-use super::thread::decision;
+use super::thread::{decision, last_decision};
 use super::{damaged, Facts};
 use crate::domain::thread::describe;
 use keepdeck_discussions_api::{
@@ -81,7 +81,7 @@ pub(super) fn drafts(
 ) -> Result<Facts> {
     // Seek within this author's unpublished messages first. A join over all
     // revisions would sort or decode bodies while holding the access grant.
-    let mut keys = tx.prepare(
+    let mut keys = tx.prepare_cached(
         "SELECT m.draft_position,m.id
            FROM messages m INDEXED BY private_positions
            CROSS JOIN reviews r ON r.uid=m.review
@@ -112,7 +112,7 @@ pub(super) fn past_drafts(
     review: &str,
     before: Option<u32>,
 ) -> Result<Facts> {
-    let mut keys = tx.prepare(
+    let mut keys = tx.prepare_cached(
         "SELECT m.draft_position,m.id
            FROM messages m INDEXED BY private_review_positions
            CROSS JOIN reviews r ON r.uid=m.review
@@ -142,26 +142,42 @@ fn read_drafts(
     author: &str,
     mut rows: rusqlite::Rows<'_>,
 ) -> Result<Facts> {
-    let mut read = tx.prepare(&format!(
-        "{} {} AND message=?5 AND {}",
+    let mut ids = Vec::new();
+    let mut position = None;
+    let mut next = None;
+    while let Some(row) = rows.next()? {
+        if ids.len() == PAGE as usize {
+            next = position;
+            break;
+        }
+        position = Some(row.get(0)?);
+        ids.push(row.get::<_, String>(1)?);
+    }
+    if ids.is_empty() {
+        return Ok(Facts::List(Vec::new(), None));
+    }
+    // Drive the join from the page's IDs. Given the IDs as a filter, SQLite
+    // walks every message of the author instead.
+    let mut read = tx.prepare_cached(&format!(
+        "SELECT d.*, page.key AS place
+           FROM json_each(?5) page
+           CROSS JOIN ({} {} AND {}) d ON d.message=page.value",
         super::OWNED,
         super::PRIVATE,
         super::LATEST
     ))?;
-    let mut items = Vec::new();
-    let mut position = None;
+    let asked = serde_json::to_string(&ids).map_err(|_| rusqlite::Error::InvalidQuery)?;
+    let mut rows = read.query(params![workspace, source, presentation, author, asked])?;
+    let mut items = vec![None; ids.len()];
     while let Some(row) = rows.next()? {
-        if items.len() == PAGE as usize {
-            return Ok(Facts::List(items, position));
-        }
-        position = Some(row.get(0)?);
-        let id = row.get::<_, String>(1)?;
-        items.push(read.query_row(
-            params![workspace, source, presentation, author, id],
-            super::draft,
-        )?);
+        items[row.get::<_, u32>("place")? as usize] = Some(super::draft(row)?);
     }
-    Ok(Facts::List(items, None))
+    // A listed draft without readable contents is damage, not a shorter page.
+    let items = items
+        .into_iter()
+        .collect::<Option<_>>()
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+    Ok(Facts::List(items, next))
 }
 
 pub(super) fn catalog(
@@ -207,12 +223,14 @@ pub(super) fn read(
     presenter: Option<&crate::domain::Subject>,
 ) -> Result<Facts> {
     let header = tx
-        .query_row(
+        .prepare_cached(
             "SELECT n.number,p.presentation,p.number,a.assignment_uuid,a.epoch FROM public_reviews n
            LEFT JOIN review_assignments a ON a.review=n.review
            JOIN reviews r ON r.uid=n.review JOIN rounds p ON p.review=r.uid
           WHERE n.workspace=?1 AND r.workspace=n.workspace AND r.source=?2 AND r.uid=?3
           ORDER BY p.number DESC LIMIT 1",
+        )?
+        .query_row(
             params![scope.target.resource.workspace, scope.source, uid],
             |row| {
                 let assignment_uuid = row.get(3)?;
@@ -281,41 +299,45 @@ pub(super) fn read(
                 _ => unreachable!("read above"),
             };
             let (side, order) = if back { ("<", " DESC") } else { (">", "") };
-            let filter = if thread.is_some() {
-                "m.is_reply=1 AND m.thread=?4"
+            // Only a list of threads asks for decisions. Each root seeks its
+            // latest one, which keeps its own column names for `decision`.
+            let (filter, columns, latest) = if thread.is_some() {
+                ("m.is_reply=1 AND m.thread=?4", "", "")
             } else {
-                "m.is_reply=0 AND ?4 IS NULL"
+                (
+                    "m.is_reply=0 AND ?4 IS NULL",
+                    ",last.*",
+                    "LEFT JOIN decisions last ON last.rowid=(
+                         SELECT rowid FROM decisions WHERE review=m.review AND thread=m.thread
+                          ORDER BY version DESC LIMIT 1)",
+                )
             };
-            let mut query=tx.prepare(&format!(
-                "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                        d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
-                        m.reply_number
+            let mut query = tx.prepare_cached(&format!(
+                "SELECT d.review AS message_review,d.message,d.thread AS message_thread,
+                        d.round AS message_round,d.version AS message_version,d.body,d.opened_review,
+                        d.git_source,d.payload,v.publication,d.author AS message_author,
+                        m.visible_at,d.original_presentation,d.is_reply,m.reply_number{columns}
                    FROM messages m
                    JOIN published_versions v ON v.message=m.id
                    JOIN anchored_drafts d ON d.message=m.id AND d.version=v.version
+                   {latest}
                   WHERE m.review=?1 AND m.visible_at{side}?2 AND {filter}
                   ORDER BY m.visible_at{order} LIMIT ?3"
             ))?;
             let mut rows = query.query(params![uid, from, PAGE + 1, thread])?;
-            let mut last=tx.prepare(
-                "SELECT * FROM decisions WHERE review=?1 AND thread=?2 ORDER BY version DESC LIMIT 1"
-            )?;
             let mut roots = Vec::new();
             let mut replies = Vec::new();
             let mut seen = from;
             while let Some(row) = rows.next()? {
                 if roots.len() + replies.len() == PAGE as usize {
-                    next = Some(match thread {
-                        Some(id) if back => ReviewPage::EarlierReplies {
-                            thread_id: id.clone(),
-                            before: Some(seen),
-                        },
-                        Some(id) => ReviewPage::Replies {
+                    next = match thread {
+                        Some(_) if back => None,
+                        Some(id) => Some(ReviewPage::Replies {
                             thread_id: id.clone(),
                             after: seen,
-                        },
-                        None => ReviewPage::Threads { after: seen },
-                    });
+                        }),
+                        None => Some(ReviewPage::Threads { after: seen }),
+                    };
                     break;
                 }
                 seen = row.get("visible_at")?;
@@ -334,15 +356,12 @@ pub(super) fn read(
                     }
                     replies.push(message);
                 } else {
-                    let latest = last
-                        .query_row(params![uid, message.revision.thread_id], decision)
-                        .optional()?;
                     let exact = scope.target.presentation == snapshot;
-                    let owns = row.get::<_, String>("author")? == scope.author;
+                    let owns = row.get::<_, String>("message_author")? == scope.author;
                     roots.push(describe(
                         message,
                         &current,
-                        latest,
+                        last_decision(row)?,
                         owns && exact,
                         can_present && exact,
                     ));

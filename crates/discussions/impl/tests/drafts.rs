@@ -4,7 +4,6 @@ use keepdeck_discussions_api::{
     Resource, Source, Target,
 };
 use rusqlite::Connection;
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use tempfile::tempdir;
 
@@ -82,10 +81,10 @@ impl Authority for Owner {
         guard: &Self::Guard<'_>,
         _: &Target,
         recipients: &'r [Author],
-    ) -> HashMap<&'r Author, Presence> {
+    ) -> Vec<(&'r Author, Option<Presence>)> {
         recipients
             .iter()
-            .filter_map(|who| guard.receiver.presence(who).map(|presence| (who, presence)))
+            .map(|who| (who, guard.receiver.presence(who)))
             .collect()
     }
 
