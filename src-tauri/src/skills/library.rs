@@ -80,6 +80,26 @@ pub(super) fn list(root: &Path, tier: &[BundledSkill]) -> io::Result<Vec<SkillDt
     Ok(out)
 }
 
+/// A closed workspace's own library goes. Only real folders of the library
+/// lead to it: what stands behind a link is not KeepDeck's to delete, and the
+/// close says so instead. Missing is fine.
+pub(super) fn forget_workspace(root: &Path, ws_id: &str) -> io::Result<()> {
+    let dir = scope_dir(root, "workspace", Some(ws_id)).map_err(io::Error::other)?;
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()),
+        other => other?,
+    };
+    for above in dir.ancestors().skip(1).take_while(|above| above.starts_with(root)) {
+        if !fs::symlink_metadata(above)?.is_dir() {
+            return Err(io::Error::other(format!("{} is not a folder of the skills library", above.display())));
+        }
+    }
+    match fs::remove_dir_all(dir) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
 /// `(name, SKILL.md content)` per skill directory, names alphabetical.
 /// Directories without a `SKILL.md` are not skills and are skipped.
 ///
@@ -187,6 +207,31 @@ mod tests {
         assert_eq!(names, vec!["my.skill".to_string(), "review".to_string()]);
         // And a write against it refuses in words the user can act on.
         assert!(save(&scope, "my.skill", "x").unwrap_err().to_string().contains("unsafe"));
+    }
+
+    #[test]
+    fn forgetting_a_workspace_takes_its_own_skills_and_nothing_else() {
+        let (tmp, root) = root();
+        for scope in [global(&root), ws(&root, "ws-a"), ws(&root, "ws-b")] {
+            save(&scope, "review", "kept").unwrap();
+        }
+        for hostile in ["", "..", "ws-b/review", "../global"] {
+            assert!(forget_workspace(&root, hostile).is_err(), "{hostile:?} is no workspace id");
+        }
+
+        forget_workspace(&root, "ws-a").unwrap();
+        forget_workspace(&root, "ws-a").expect("a retry finds nothing left");
+
+        assert!(!ws(&root, "ws-a").exists());
+        assert!(global(&root).join("review").join(SKILL_FILE).is_file());
+        assert!(ws(&root, "ws-b").join("review").join(SKILL_FILE).is_file());
+
+        // A library folder swapped for a link leads into someone else's files.
+        let elsewhere = tmp.path().join("elsewhere");
+        fs::rename(root.join("library").join("ws"), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, root.join("library").join("ws")).unwrap();
+        assert!(forget_workspace(&root, "ws-b").is_err());
+        assert!(elsewhere.join("ws-b").join("review").join(SKILL_FILE).is_file());
     }
 
     #[test]

@@ -861,7 +861,7 @@ mod tests {
         assert!(!root.join("staging").join("ws-closed").exists());
         assert!(!root.join("staging").join(".old-ws-closed").exists());
         assert!(root.join("staging").join("ws-other").exists());
-        assert!(ws(&root, "ws-closed").join("kept").join(SKILL_FILE).exists(), "authored skills stay");
+        assert!(ws(&root, "ws-closed").join("kept").join(SKILL_FILE).exists(), "the views alone: the library has its own step");
     }
 
     // ---- the bundled tier's integration gates ----

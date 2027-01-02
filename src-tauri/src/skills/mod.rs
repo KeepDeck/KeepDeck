@@ -242,9 +242,17 @@ pub(crate) fn retain_stagings(locks: &SkillsLocks, live: &[String]) -> Result<()
     staging::prune_views(locks, &skills_root()?, live).map_err(|e| e.to_string())
 }
 
-/// One closed workspace's staging goes. What its people authored stays.
+/// One closed workspace's staging goes.
 pub(crate) fn forget_staging(locks: &SkillsLocks, ws_id: &str) -> Result<(), String> {
     staging::forget_views(locks, &skills_root()?, ws_id).map_err(|e| e.to_string())
+}
+
+/// One closed workspace's authored skills go, under the library's lock: a
+/// write the gate let in has landed by now, and the next one is refused.
+pub(crate) fn forget_library(lock: &SkillsLibraryLock, ws_id: &str) -> Result<(), String> {
+    let root = skills_root()?;
+    let _held = lock.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    library::forget_workspace(&root, ws_id).map_err(|e| e.to_string())
 }
 
 /// Run `read` while the staged view holding `path` (a real path) stays whole

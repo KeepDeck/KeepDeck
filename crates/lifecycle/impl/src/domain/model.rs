@@ -666,8 +666,8 @@ pub enum Forget {
     /// The team's tasks and its members' mail.
     Team,
     /// Everything kept for the workspace — boards, artifacts, its MCP
-    /// records, plugin folders, staged skills, planting records and mail.
-    /// The workspace's own authored skills stay, as today.
+    /// records, plugin folders, its own authored skills and their staging,
+    /// planting records and mail.
     Workspace,
 }
 

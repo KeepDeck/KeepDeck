@@ -9,7 +9,7 @@ use crate::forgotten::Gate;
 use crate::mcp::library::McpLibraryLock;
 use crate::plugin_permissions::PluginGrants;
 use crate::plugin_workspaces::PluginDirsLock;
-use crate::skills::SkillsLocks;
+use crate::skills::{SkillsLibraryLock, SkillsLocks};
 use keepdeck_lifecycle::domain::dir::Dir;
 use keepdeck_lifecycle::domain::ids::WorkspaceId;
 use tauri::{Emitter, Manager};
@@ -18,8 +18,8 @@ pub trait StoreDoors: Send + Sync + 'static {
     /// Take back everything planted in a folder a close takes back.
     fn disarm(&self, dir: &Dir) -> Result<(), String>;
     /// A closed workspace's data goes from every store that keeps it: its
-    /// artifacts, its MCP scope, its skills staging, every plugin's folder
-    /// of it, what was planted for it. Its authored skills stay.
+    /// artifacts, its MCP scope, its authored skills and their staging, every
+    /// plugin's folder of it, what was planted for it.
     fn forget(&self, workspace: &WorkspaceId) -> Result<(), String>;
     /// Boot's reconciliation: the derived data of every workspace not among
     /// these goes. Boards and artifacts never go by absence.
@@ -66,6 +66,7 @@ impl<R: tauri::Runtime> StoreDoors for AppStores<R> {
             ("artifacts", self.app.state::<ArtifactsState>().drop_workspace(ws)),
             ("MCP library", crate::mcp::library::forget_scope(&self.app.state::<McpLibraryLock>(), ws)),
             ("skills staging", crate::skills::forget_staging(&self.app.state::<SkillsLocks>(), ws)),
+            ("skills library", crate::skills::forget_library(&self.app.state::<SkillsLibraryLock>(), ws)),
             ("plugin folders", crate::plugin_workspaces::forget_workspace(&dirs_lock, &grants, ws)),
             ("plantings", crate::cwd_arm::forget(ws)),
         ])
