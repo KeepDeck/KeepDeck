@@ -193,6 +193,19 @@ impl Frozen {
             .env("GIT_WORK_TREE", &layout.root);
     }
 
+    // Worktree remove spawns status with the target's GIT_DIR and
+    // GIT_WORK_TREE. Both processes inherit the projected common config,
+    // but Git must validate and delete the real registration.
+    pub fn configure_removal(&self, git: &mut Command, layout: &Layout) -> Result<(), GitError> {
+        symlink(
+            layout.common.join("worktrees"),
+            self.common.path().join("worktrees"),
+        )
+        .map_err(|_| invalid())?;
+        self.configure(git, layout);
+        Ok(())
+    }
+
     // A configured filter alone doesn't mean Git had to hash a file. After a
     // fatal status, vary only the required flags in the command-free projection.
     // Discard the raw result and confirm the failure wasn't transient.

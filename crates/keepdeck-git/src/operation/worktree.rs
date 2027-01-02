@@ -75,8 +75,11 @@ pub enum Error {
 use Error::*;
 
 impl From<GitError> for Error {
-    fn from(_: GitError) -> Self {
-        Unavailable
+    fn from(error: GitError) -> Self {
+        match error {
+            GitError::ExternalFilter => ExternalFilter,
+            _ => Unavailable,
+        }
     }
 }
 impl From<branch::Error> for Error {
@@ -511,17 +514,20 @@ fn registration(common: &Path, path: &Path) -> Result<(Stamp, Stamp, File), Erro
     Ok((source, private, dir))
 }
 
-fn clean(common: &Path, path: &Path) -> Result<Checkout, Error> {
+fn clean(common: &Path, path: &Path, removal: Option<&guard::Frozen>) -> Result<Checkout, Error> {
     let checkout = Checkout::open(path).map_err(|_| Changed)?;
     let layout = checkout.layout();
     if layout.root != path || layout.common != common || layout.private == common {
         return Err(Changed);
     }
-    control::check_config(&checkout)?;
+    control::check_access(&checkout, access(removal))?;
     if super::read(&checkout)? != Operation::None {
         return Err(Busy);
     }
-    let (state, _) = status::read(path, layout, None)?;
+    let (state, config) = status::read(path, layout, None)?;
+    if removal.is_some_and(|frozen| frozen.fingerprint != config) {
+        return Err(Changed);
+    }
     if state.submodules_unchecked {
         return Err(Unsupported);
     }
@@ -581,10 +587,27 @@ fn creation(checkout: &Checkout, commit: &str, branch: Option<(&str, bool)>) -> 
     Ok(())
 }
 
+// Remove never checks files out. The only possible conversion is a clean
+// comparison, guarded by the same frozen settings through Git's own status.
+fn access(removal: Option<&guard::Frozen>) -> control::Access {
+    if removal.is_some() {
+        control::Access::Metadata
+    } else {
+        control::Access::WorkingTree
+    }
+}
+
 pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
+    prepare(checkout, action).map(|(plan, _)| plan)
+}
+
+fn prepare(checkout: &Checkout, action: &Action) -> Result<(Plan, Option<guard::Frozen>), Error> {
     let (rows, registration) = read(checkout)?;
     let repo = checkout.selected();
     let common = &checkout.layout().common;
+    let removal = matches!(action, Action::Remove { .. })
+        .then(|| guard::Frozen::capture(repo, checkout.layout()))
+        .transpose()?;
     // A linked worktree may activate a different set of hooks or drivers.
     let (git, shown) = guard::command(
         repo,
@@ -616,7 +639,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
     if matches!(action, Action::Lock { .. } | Action::Unlock { .. }) {
         control::check_config_and_hooks(checkout, &[], control::Access::Metadata)?;
     } else {
-        control::check_config(checkout)?;
+        control::check_access(checkout, access(removal.as_ref()))?;
     }
     let snapshot = crate::snapshot::read_for_index(checkout).map_err(control::Error::from)?;
     if snapshot.operation != Some(Operation::None) {
@@ -673,7 +696,7 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
             plan.head = row.head.clone().ok_or(Unsupported)?;
             plan.branch = row.branch.clone();
             if matches!(action, Action::Move { .. } | Action::Remove { .. }) {
-                let target = clean(common, &row.path)?;
+                let target = clean(common, &row.path, removal.as_ref())?;
                 if identity(&target.layout().private)? != admin {
                     return Err(Changed);
                 }
@@ -689,5 +712,8 @@ pub fn preview(checkout: &Checkout, action: &Action) -> Result<Plan, Error> {
         }
     }
     checkout.verify().map_err(|_| Changed)?;
-    Ok(plan)
+    if let Some(config) = &removal {
+        config.verify().map_err(|_| Changed)?;
+    }
+    Ok((plan, removal))
 }

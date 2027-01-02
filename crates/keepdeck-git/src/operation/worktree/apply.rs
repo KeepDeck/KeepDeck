@@ -1,4 +1,4 @@
-use super::{control, identity, list, preview, Action, Checkout, Error, Error::*, Plan};
+use super::{control, identity, list, prepare, Action, Checkout, Error, Error::*, Plan};
 use crate::{guard, repo};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -82,7 +82,7 @@ fn observed(checkout: &Checkout, plan: &Plan) -> Result<ResultState, Error> {
         plan.action,
         Action::Create { .. } | Action::Detach { .. } | Action::Move { .. }
     ) {
-        super::clean(common, at)?;
+        super::clean(common, at, None)?;
     }
     Ok(Completed)
 }
@@ -126,9 +126,13 @@ pub fn run(checkout: &Checkout, plan: &Plan) -> Result<ResultState, Error> {
         Action::Unlock { .. } => vec!["worktree", "unlock", "--", path],
         Action::Remove { .. } => vec!["worktree", "remove", "--", path],
     };
-    let (git, shown) = control::command(checkout.selected(), &args)?;
-    if &preview(checkout, &plan.action)? != plan {
+    let (mut git, shown) = control::command(checkout.selected(), &args)?;
+    let (current, removal) = prepare(checkout, &plan.action)?;
+    if &current != plan {
         return Err(Changed);
+    }
+    if let Some(config) = &removal {
+        config.configure_removal(&mut git, checkout.layout())?;
     }
     let success = guard::run(git, shown, 64 * 1024).is_ok_and(|output| !output.truncated);
     let state = reconcile(checkout, plan);
