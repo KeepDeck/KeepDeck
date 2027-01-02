@@ -15,6 +15,7 @@ import {
 } from "../../presentation/workspacesWindowView";
 import { WORKTREE_WORDS } from "../../presentation/worktreeTableView";
 import { Button } from "../../ui/Button";
+import { Tooltip } from "../../ui/Tooltip";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 
 type Groups = ReturnType<typeof projectFolderGroups>;
@@ -97,6 +98,37 @@ export function ProjectFolderAdd({ buttonRef, view, onAdd }: {
         </span>
       )}
     </>
+  );
+}
+
+/** What a listed folder's row says of the addition, at the end of its path's
+ * line. Beside the heading button, which can hold nothing of its own to focus. */
+function RowVerdict({ folder }: { folder: ChosenFolderView }) {
+  return folder.refusal ? (
+    // A line of a tip wraps; a bare tip would cut the sentence.
+    <Tooltip
+      key="refusal"
+      className="workspaces__row-verdict workspaces__row-verdict--refused"
+      tip={<span className="kd-tip__line">{folder.refusal}</span>}
+      focusable
+    >
+      <RowWords folder={folder} />
+      <span className="kd-sr" role="alert">{folder.refusal}</span>
+    </Tooltip>
+  ) : (
+    <span key="status" className="workspaces__row-verdict">
+      <RowWords folder={folder} />
+      <span className="kd-sr" role="status">{folder.status}</span>
+    </span>
+  );
+}
+
+function RowWords({ folder }: { folder: ChosenFolderView }) {
+  return (
+    <span aria-hidden>
+      {folder.refusal && "! "}
+      {folder.brief}
+    </span>
   );
 }
 
@@ -248,22 +280,31 @@ function FolderGroup({
         {branch && <Branch name={branch} />}
         <span className="workspaces__count">{folder.count}</span>
       </span>
-      <span className="workspaces__path" title={folder.path}>{folder.path}</span>
+      <span className="workspaces__path-line">
+        <span className="workspaces__path" title={folder.path}>{folder.path}</span>
+        {/* Holds the verdict's room, so that the path ends before it. */}
+        {chosen && (
+          <span className="workspaces__row-room" aria-hidden><RowWords folder={chosen} /></span>
+        )}
+      </span>
     </span>
   );
   const hasTeams = folder.teams.length > 0;
   return (
     <div className="workspaces__folder-group">
       <div className="workspaces__folder-header">
-        <button
-          type="button"
-          className="workspaces__folder-heading"
-          aria-expanded={expanded}
-          onClick={onToggle}
-        >
-          <ChevronDownIcon />
-          {heading}
-        </button>
+        <div className="workspaces__folder-lead">
+          <button
+            type="button"
+            className="workspaces__folder-heading"
+            aria-expanded={expanded}
+            onClick={onToggle}
+          >
+            <ChevronDownIcon />
+            {heading}
+          </button>
+          {chosen && <RowVerdict folder={chosen} />}
+        </div>
         {(onNewTeam || onChange || onRemove) && (
           <div className="workspaces__folder-actions">
             {onNewTeam && (
@@ -300,20 +341,17 @@ function FolderGroup({
         )}
       </div>
       {hasTeams && expanded && renderTeams(folder.teams)}
-      {(expanded || chosen) && (
+      {expanded && (
         <div className="workspaces__folder-sessions">
-          {expanded && (
-            <Button
-              variant="ghost"
-              size="sm"
-              label={WORKSPACES_WORDS.savedSessionsLabel(folder.path)}
-              onClick={(event) => onSavedSessions(folder, event.currentTarget)}
-            >
-              {WORKSPACES_WORDS.savedSessions}
-              <ChevronIcon />
-            </Button>
-          )}
-          {chosen && <AddVerdict folder={chosen} />}
+          <Button
+            variant="ghost"
+            size="sm"
+            label={WORKSPACES_WORDS.savedSessionsLabel(folder.path)}
+            onClick={(event) => onSavedSessions(folder, event.currentTarget)}
+          >
+            {WORKSPACES_WORDS.savedSessions}
+            <ChevronIcon />
+          </Button>
         </div>
       )}
     </div>

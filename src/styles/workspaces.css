@@ -276,10 +276,6 @@
   border-style: dashed;
 }
 
-.workspaces__folder-sessions > .kd-btn + .workspaces__folder-verdict {
-  margin-left: 8px;
-}
-
 /* Words in a button's box, and no button. */
 .workspaces__folder-sessions > .workspaces__folder-verdict,
 .workspaces__folder-sessions > .workspaces__folder-verdict:hover {
@@ -312,9 +308,60 @@
 
 .workspaces__folder-header {
   display: flex;
+  /* The buttons go under a heading they would squeeze to nothing. */
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0 8px;
   padding-right: 10px;
+}
+
+/* The heading and, over the end of its path's line, what is said of the folder.
+   Never so narrow beside the buttons that those words do not fit. */
+.workspaces__folder-lead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1 1 12em;
+  min-width: 0;
+  position: relative;
+}
+
+.workspaces__path-line {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+
+.workspaces__path-line > .workspaces__path {
+  min-width: 0;
+}
+
+.workspaces__row-room {
+  flex: none;
+  margin-left: auto;
+  visibility: hidden;
+}
+
+.workspaces__row-room,
+.workspaces__folder-lead > .workspaces__row-verdict {
+  font-size: var(--kd-font-small);
+  white-space: nowrap;
+}
+
+.workspaces__folder-lead > .workspaces__row-verdict {
+  position: absolute;
+  right: 0;
+  /* The heading's own padding: the path's line is its last. */
+  bottom: 8px;
+  height: 1lh;
+  color: var(--kd-text-3);
+}
+
+.workspaces__folder-lead > .workspaces__row-verdict--refused {
+  color: var(--kd-warn);
+}
+
+.workspaces__row-verdict:focus-visible {
+  outline: 1px solid var(--kd-focus);
 }
 
 .workspaces__folder-heading {
@@ -349,6 +396,8 @@ button.workspaces__folder-heading {
 }
 
 .workspaces__folder-heading .workspaces__folder-info {
+  /* To the heading's end, where what is said of the folder stands. */
+  width: 100%;
   max-width: 100%;
 }
 
@@ -357,6 +406,8 @@ button.workspaces__folder-heading {
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: 4px;
+  margin-left: auto;
+  padding-block: 4px;
   white-space: nowrap;
 }
 

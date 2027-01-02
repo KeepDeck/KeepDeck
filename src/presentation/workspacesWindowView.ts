@@ -63,6 +63,17 @@ export const WORKSPACES_WORDS = {
   savedSessionsLabel: (path: string) => `Saved sessions (${path})`,
   folderRemoved: (path: string) => `${path} was removed from the project. Its files remain on disk.`,
   chooseFolder: "Choose a project folder",
+  addingBrief: "Adding…",
+  /** An addition refused, in the words a listed folder's path line has room for. */
+  addRefusedBrief: {
+    duplicate: "Already added",
+    unverified: "Not verified",
+    linkedWorktree: "Linked worktree",
+    busy: "Busy",
+    changed: "Project changed",
+    unconfirmed: "Not confirmed",
+    other: "Not added",
+  },
   noTeams: "No teams assigned",
   otherTeams: "Other team directories",
   openTeam: (name: string) => `Open team ${name}`,
@@ -250,6 +261,28 @@ export interface ChosenFolderView {
   path: string;
   status: string | null;
   refusal: string | null;
+  /** `status` or `refusal` in the words a listed row's path line has room for;
+   * the row's height does not change for them. */
+  brief: string;
+}
+
+function briefAddRefusal(outcome: IntentOutcome): string {
+  const words = WORKSPACES_WORDS.addRefusedBrief;
+  if (outcome.kind !== "refused") return words.unconfirmed;
+  switch (outcome.refusal.kind) {
+    case "duplicateFolder":
+      return words.duplicate;
+    case "folderUnavailable":
+      return words.unverified;
+    case "linkedFolder":
+      return words.linkedWorktree;
+    case "busy":
+      return words.busy;
+    case "workspaceChanged":
+      return words.changed;
+    default:
+      return words.other;
+  }
 }
 
 export function folderAddView(state: FolderAddState, folders: readonly ProjectFolder[]) {
@@ -270,7 +303,10 @@ export function folderAddView(state: FolderAddState, folders: readonly ProjectFo
   const row = folders.find((folder) => sameDirectory(folder.path, path));
   // What was said on a folder's row goes with the folder.
   if (!row && state.kind !== "adding" && state.listed) return view;
-  return { ...view, chosen: { folderId: row?.id ?? null, name: baseName(path) || path, path, status, refusal } };
+  const brief = state.kind === "adding"
+    ? WORKSPACES_WORDS.addingBrief
+    : state.kind === "addFailed" ? WORKSPACES_WORDS.addRefusedBrief.unconfirmed : briefAddRefusal(state.outcome);
+  return { ...view, chosen: { folderId: row?.id ?? null, name: baseName(path) || path, path, status, refusal, brief } };
 }
 
 export interface FolderTeamView {
