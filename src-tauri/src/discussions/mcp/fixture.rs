@@ -17,7 +17,7 @@ impl Session {
         let known = || {
             let entries = self.0.comparisons.entries.lock().unwrap();
             let entry = entries.iter().find(|(k, ..)| k == key);
-            entry.map(|(_, size, value)| (*size, value.clone()))
+            entry.map(|(_, [size], value)| (*size, value.clone()))
         };
         while let Some((size, value)) = known() {
             let other = uuid::Uuid::new_v4().to_string();

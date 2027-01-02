@@ -316,6 +316,67 @@ fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
 }
 
 #[test]
+fn two_full_diffs_read_on_until_a_third_file_takes_their_space() {
+    let temp = tempfile::tempdir().unwrap();
+    let repo = working_repo(temp.path());
+    let names = ["left", "right", "third"];
+    let contents = |fill: u8| {
+        let mut bytes = vec![fill; 1024 * 1024];
+        for line in bytes.chunks_exact_mut(8192) {
+            line[8191] = b'\n';
+        }
+        bytes
+    };
+    let before = contents(b'a');
+    for name in names {
+        fs::write(repo.join(name), &before).unwrap();
+    }
+    assert!(Command::new("git")
+        .current_dir(&repo)
+        .env("HOME", temp.path())
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .args(["add", "--"])
+        .args(names)
+        .status()
+        .unwrap()
+        .success());
+    let after = contents(b'b');
+    for name in names {
+        fs::write(repo.join(name), &after).unwrap();
+    }
+    let (_host, bridge) = setup(temp.path(), &repo, FIRST);
+    let changes = call(&bridge, "changes", json!({}));
+    let open = |name| {
+        let row = changes["changes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["path"] == name)
+            .unwrap();
+        let reading = call(
+            &bridge,
+            "diff",
+            json!({"version":changes["version"],
+            "index":row["index"], "view":"working"}),
+        );
+        assert!(reading["next"].is_string());
+        reading
+    };
+    let more = |reply: &Value| call(&bridge, "more", json!({"cursor":reply["next"]}));
+    let first = open("left");
+    let second = open("right");
+    // Both full readings survive and the second is the more recently used.
+    let previous = more(&second)["blocks"].clone();
+    assert!(previous.as_array().is_some_and(|blocks| !blocks.is_empty()));
+    let third = open("third");
+    fs::write(repo.join("left"), "moved on\n").unwrap();
+    assert_eq!(more(&first)["code"], "conflict");
+    assert_eq!(more(&second)["blocks"], previous);
+    assert!(more(&third)["blocks"].is_array());
+}
+
+#[test]
 fn a_path_too_long_for_an_answer_is_marked_and_its_file_still_opens() {
     let temp = tempfile::tempdir().unwrap();
     let repo = working_repo(temp.path());
