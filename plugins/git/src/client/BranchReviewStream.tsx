@@ -105,6 +105,7 @@ type Props = {
   panes: PaneSnapshot[];
   teams?: TeamSnapshot[];
   comparisonLabel?: string;
+  previousComparison?: boolean;
   copy: CopyReviewText;
   restart(): void;
   nextRound?: ReactNode;
@@ -116,7 +117,7 @@ type Props = {
   header: ReactNode;
 };
 
-export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, copy, restart, nextRound, openRound, changes, back, header }: Props) {
+export function BranchReviewStream({ comparison, files, model, inputs, discussions: published = noDiscussions, related, view, panes, teams, comparisonLabel, previousComparison, copy, restart, nextRound, openRound, changes, back, header }: Props) {
   const { recorded } = files;
   const listing = useSyncExternalStore(files.subscribe, files.getSnapshot);
   const review = useSyncExternalStore(model.subscribe, model.getSnapshot);
@@ -1101,8 +1102,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // The first one is said in full: what the last operation came to, ahead of a
   // recovery that has been failing since before it.
   const problems: ReviewProblem[] = [];
-  if (listing.failure) problems.push({ key: "listing", text: rangeProblem(listing.failure) ?? "Couldn’t read this comparison.",
-    action: <Button size="sm" onClick={restart}>Reload comparison</Button> });
+  if (listing.failure) {
+    const fallback = previousComparison ? "Couldn’t read the previous comparison." : "Couldn’t read this comparison.";
+    const text = listing.failure === "stale" ? "This comparison is out of date." : rangeProblem(listing.failure) ?? fallback;
+    problems.push({ key: "listing", text, action: <Button size="sm" onClick={restart}>Reload comparison</Button> });
+  }
   if (review.draftFailure) {
     const { input, error } = review.draftFailure;
     problems.push({ key: "draft", text: reviewErrors[error], where: `${input.path} · ${reviewInputLabel(input)}` });
