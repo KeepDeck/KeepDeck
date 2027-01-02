@@ -9,6 +9,7 @@ import type { Location } from "../../ipc/generated/lifecycle/Location";
 import type { TeamTargetPreview } from "../../ipc/generated/lifecycle/TeamTargetPreview";
 import {
   dropTree,
+  forgetFolder,
   openPlace,
   PLACE_WORDS,
   placeView,
@@ -65,6 +66,8 @@ export interface NewTeamPlace {
   setBranch(branch: string): void;
   setBase(base: string): void;
   choosePath(): Promise<void>;
+  /** The folder left the project from this form. */
+  forget(folderId: string): void;
 }
 
 const UNREAD: FolderHolders = { words: null, available: true };
@@ -185,6 +188,7 @@ export function useNewTeamPlace({ folders, start, reads, revision, unsure, sendi
     setPath: (path) => edit({ path: view.tree?.suggestedPath && path === view.tree.suggestedPath ? null : path }),
     setBranch: (branch) => edit({ branch: view.tree?.suggestedBranch && branch === view.tree.suggestedBranch ? null : branch }),
     setBase: (base) => edit({ base }),
+    forget: (folderId) => setDraft((draft) => forgetFolder(draft, folderId, view.pickedIn)),
     async choosePath() {
       const path = await pickFolder(PLACE_WORDS.chooseTitle);
       if (path === null || deps.current.sending) return;

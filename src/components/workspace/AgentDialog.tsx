@@ -1,8 +1,9 @@
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import type { JournalRecords } from "../../domain/journal";
-import type { ProjectFolder, SessionClaimKey } from "../../domain/deck";
+import type { ProjectFolder, SessionClaimKey, Workspace } from "../../domain/deck";
 import { PLACE_WORDS, type NewTeamAsk, type TeamPlace } from "../../presentation/newTeamPlace";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { offersFolderRemoval } from "../../presentation/workspacesWindowView";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   agentRemoteSchemes,
   agentSessionCapabilities,
@@ -31,6 +32,8 @@ import { ModelFields } from "./ModelFields";
 import { useModelPick, type ModelPickDeps } from "./useModelPick";
 import { CurrentPlace, NewTeamPlaceField, PlaceEffect } from "./NewTeamPlaceField";
 import { useNewTeamPlace, type PlaceReads } from "./useNewTeamPlace";
+import { ProjectFolderUsageDialog } from "../workspaces/ProjectFolderUsageDialog";
+import { useFolderInquiry, type FolderInquiryDoors } from "../workspaces/useFolderInquiry";
 import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
@@ -86,6 +89,9 @@ export interface AgentDialogProps {
   placeReads: PlaceReads;
   /** Native folder picker; null when cancelled. Injected for the same reason. */
   pickFolder(title: string): Promise<string | null>;
+  /** The project as it is now and the doors that take a folder out of it, from
+   * the new team's list of folders. */
+  folderRemoval?: (FolderInquiryDoors & { project: Workspace }) | null;
   /** One PAGE of an agent's sessions from the search index for the "Start
    * from" picker (newest first on an empty query, FTS-matched otherwise),
    * plus the full match count. Injected — the dialog stays free of IPC; the
@@ -138,6 +144,7 @@ export function AgentDialog({
   teamPlace = null,
   placeReads,
   pickFolder,
+  folderRemoval = null,
   searchSessions,
   sessionClaim,
   liveOutside,
@@ -179,6 +186,30 @@ export function AgentDialog({
     moving: target.kind === "team-place" ? { from: teamPlace?.path ?? null, confirmed: teamPlace?.unconfirmed === null } : null,
     pickFolder,
   });
+  // Only a new team's list takes folders out: a standing team is being moved,
+  // not its project edited.
+  const project = target.kind === "new-team" ? folderRemoval?.project ?? null : null;
+  const chooseFolder = useRef<HTMLButtonElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
+  const inquiry = useFolderInquiry(
+    project && folderRemoval && { ...folderRemoval, workspace: project },
+    {
+      removed: (folder) => {
+        place.forget(folder.id);
+        // The row and its cross are gone with the folder.
+        returnTo.current = chooseFolder.current;
+      },
+      dismissed: (opener) => {
+        returnTo.current = opener;
+      },
+    },
+  );
+  useLayoutEffect(() => {
+    const back = returnTo.current;
+    if (inquiry.open || !back) return;
+    returnTo.current = null;
+    back.focus({ preventScroll: true });
+  }, [inquiry.open]);
   // "Start from" ([F8] spawn-time continuation): fresh conversation, resume,
   // or fork of one of the SELECTED agent's indexed sessions.
   const [startMode, setStartMode] = useState<SessionStartMode>(preset?.mode ?? "new");
@@ -615,7 +646,13 @@ export function AgentDialog({
         {newTeam && (
           // Held while the create is out: what is shown is what was sent.
           <fieldset className="team-place__fields" disabled={newTeam.sending}>
-            <NewTeamPlaceField place={place} />
+            <NewTeamPlaceField
+              place={place}
+              onRemoveFolder={project && offersFolderRemoval(project) ? (folder, worktrees, opener) => {
+                if (!inquiry.open) inquiry.check("remove", { ...folder, worktrees }, opener);
+              } : null}
+              chooseRef={chooseFolder}
+            />
           </fieldset>
         )}
         {teamPlace && <PlaceEffect now={teamPlace} />}
@@ -640,6 +677,7 @@ export function AgentDialog({
           </button>
         </div>
       </form>
+      {inquiry.dialog && <ProjectFolderUsageDialog {...inquiry.dialog} />}
     </ModalOverlay>
   );
 }

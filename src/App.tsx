@@ -25,6 +25,7 @@ import { AgentDialog, type AgentDialogProps } from "./components/workspace/Agent
 import { useRoleChoice } from "./app/useRosterAnswers";
 import { dialogHeld, dialogPlace, dialogTarget } from "./app/useAgentDialog";
 import type { TeamSeat } from "./domain/mail";
+import type { WorkspaceRef } from "./domain/workspaceInstance";
 import { WorkspaceStrip } from "./components/workspace/WorkspaceStrip";
 import { WorkspaceForm } from "./components/workspace/WorkspaceForm";
 import { WelcomeStage } from "./components/welcome/WelcomeStage";
@@ -33,6 +34,7 @@ import { AllArchivedStage } from "./components/deck/AllArchivedStage";
 import {
   DECK_STATE_VERSION,
   findWorkspace,
+  findWorkspaceByRef,
 } from "./domain/deck";
 import { pickFolder } from "./ipc/dialogs";
 import { inspectRepo, listLinkedWorktrees } from "./ipc/worktree";
@@ -193,6 +195,13 @@ function App({ runtime }: { runtime: AppRuntime }) {
     selectedPaneId,
     keyboardFocusEnabled,
   } = controller;
+  // The new team's form removes a folder the way Projects does.
+  const folderRemovalFor = (ref: WorkspaceRef) => {
+    const project = findWorkspaceByRef(deck.workspaces, ref);
+    return project
+      ? { project, folderUsage: runtime.folderUsage, onDetachFolder: orchestrator.detachFolder }
+      : null;
+  };
   // What the update control says and does, or null when there is nothing to
   // say. Derived rather than spelled in the markup: the phase machine is the
   // updater's, and a switch over it belongs somewhere it can be asserted.
@@ -417,6 +426,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
               teamPlace={dialogPlace(agentFlow.dialog, deck.workspaces, gitHeads)}
               placeReads={agentFlow.placeReads}
               pickFolder={pickFolder}
+              folderRemoval={folderRemovalFor(agentFlow.dialog.workspace)}
               searchSessions={agentFlow.searchSessions}
               sessionClaim={agentFlow.sessionClaim}
               liveOutside={liveOutside}

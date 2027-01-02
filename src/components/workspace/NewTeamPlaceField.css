@@ -88,6 +88,24 @@
   white-space: nowrap;
 }
 
+/* The folder's row, with its cross laid over the row's right edge. */
+.team-place__entry {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.team-place__entry > .ui-remove {
+  position: absolute;
+  top: calc(50% - var(--ui-remove-size) / 2);
+  right: 8px;
+}
+
+/* Every row keeps the cross's room, so one that gains a cross lays out alike. */
+.team-place__list--removable .team-place__row {
+  padding-right: 36px;
+}
+
 .team-place__row--tree {
   margin-left: 16px;
 }

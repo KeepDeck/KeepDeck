@@ -1,9 +1,13 @@
 /** Where a team starts: what [`placeView`] says to show, and the person's
  * choices handed back. */
+import type { Ref } from "react";
 import { Combobox } from "@keepdeck/ui-kit/Combobox";
 import { GitBranchIcon } from "@keepdeck/ui-kit/icons";
+import type { ProjectFolder } from "../../domain/deck";
 import { PLACE_WORDS, type PlaceNote, type PlaceRow, type TeamPlace } from "../../presentation/newTeamPlace";
+import { WORKSPACES_WORDS } from "../../presentation/workspacesWindowView";
 import { Dropdown } from "../../ui/Dropdown";
+import { RemoveButton } from "../../ui/RemoveButton";
 import { SuggestedInput } from "../../ui/SuggestedInput";
 import type { NewTeamPlace } from "./useNewTeamPlace";
 import "./NewTeamPlaceField.css";
@@ -11,7 +15,16 @@ import "./NewTeamPlaceField.css";
 /** A directory picked before the form opened may be far down the list. */
 const reveal = (row: HTMLButtonElement | null) => row?.scrollIntoView({ block: "nearest" });
 
-export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
+/** Takes a folder out of the project from its row. `worktrees` are the ones
+ * listed for it, which stay on disk. */
+export type RemoveFolder = (folder: ProjectFolder, worktrees: readonly string[], opener: HTMLButtonElement) => void;
+
+export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
+  place: NewTeamPlace;
+  onRemoveFolder?: RemoveFolder | null;
+  /** "Choose folder…", there whatever rows are. */
+  chooseRef?: Ref<HTMLButtonElement>;
+}) {
   const { view } = place;
   const { tree } = view;
   const choice = (row: PlaceRow) => (
@@ -31,10 +44,26 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
     <div className="team-place">
       <span className="form__label">{PLACE_WORDS.directory}</span>
       {view.groups.length > 0 && (
-        <div className="team-place__list" role="group" aria-label={PLACE_WORDS.directory}>
+        <div
+          className={`team-place__list${onRemoveFolder ? " team-place__list--removable" : ""}`}
+          role="group"
+          aria-label={PLACE_WORDS.directory}
+        >
           {view.groups.map(({ folder, trees, note }) => (
             <div className="team-place__group" key={folder.key}>
-              {choice(folder)}
+              {/* The cross stands beside the row, not in it: a press on it
+                  picks nothing. */}
+              <div className="team-place__entry">
+                {choice(folder)}
+                {onRemoveFolder && folder.removes && (
+                  <RemoveButton
+                    label={WORKSPACES_WORDS.removeFolderLabel(folder.path)}
+                    onClick={(event) =>
+                      folder.removes && onRemoveFolder(folder.removes, trees.map(({ path }) => path), event.currentTarget)
+                    }
+                  />
+                )}
+              </div>
               {/* Outside the button, whose content is not a live region. */}
               {folder.reading && <Said words={folder.reading} />}
               {trees.map(choice)}
@@ -45,7 +74,7 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
       )}
       {view.note && <Note note={view.note} />}
       <div className="team-place__acts">
-        <button type="button" className="form__dir-btn" onClick={() => void place.chooseFolder()}>
+        <button type="button" ref={chooseRef} className="form__dir-btn" onClick={() => void place.chooseFolder()}>
           {PLACE_WORDS.chooseFolder}
         </button>
         {view.repositories.length > 0 && (

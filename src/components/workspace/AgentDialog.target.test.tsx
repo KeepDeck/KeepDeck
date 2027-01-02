@@ -4,7 +4,9 @@ import type { ResumeCandidate } from "../../ipc/generated/lifecycle/ResumeCandid
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentDialog } from "./AgentDialog";
+import { AgentDialog, type AgentDialogProps } from "./AgentDialog";
+import type { IntentOutcome } from "../../domain/lifecycle";
+import type { FolderUsage } from "../../ipc/generated/lifecycle/FolderUsage";
 import { PLACE_WORDS, type NewTeamAsk } from "../../presentation/newTeamPlace";
 import type { PlaceReads } from "./useNewTeamPlace";
 import type { ModelPickDeps } from "./useModelPick";
@@ -118,8 +120,10 @@ describe("AgentDialog targets", () => {
     catalog.loading = false;
     defaultAgentType = "claude";
     reads = REPOS;
+    folderRemoval = null;
   });
   let reads: PlaceReads;
+  let folderRemoval: AgentDialogProps["folderRemoval"];
   afterEach(() => act(() => root.unmount()));
   let defaultAgentType: AgentDialogResult["agentType"];
 
@@ -144,6 +148,7 @@ describe("AgentDialog targets", () => {
           newTeam,
           placeReads: reads,
           pickFolder: async () => null,
+          folderRemoval,
           searchSessions: async () => ({ rows: [], total: 0 }),
           sessionClaim: () => null,
           liveOutside: async () => ({ ok: true, ids: new Set<string>() }),
@@ -367,6 +372,61 @@ describe("AgentDialog targets", () => {
       await vi.waitFor(() => expect(createBtn().disabled).toBe(false));
       submit();
       expect(confirmed[0]?.location).toMatchObject({ kind: "new", branch: "docs/api", source: { folderId: "kernel" } });
+    });
+
+    it("takes a folder out by its cross, asking first, and keeps the name and any other choice", async () => {
+      const detached: string[] = [];
+      let folders = [KERNEL, K0];
+      const project = () => ({ ...WORKSPACE, name: "Devices", folders, worktreeBaseDir: null, panes: [] });
+      // The deck says the folder is gone before the lifecycle answers.
+      let answer = () => {};
+      const show = () => {
+        folderRemoval = {
+          project: project(),
+          folderUsage: async (): Promise<FolderUsage> => ({ kind: "free" }),
+          onDetachFolder: (_ws, id) => new Promise<IntentOutcome>((resolve) => {
+            detached.push(id);
+            folders = folders.filter((folder) => folder.id !== id);
+            answer = () => resolve({ kind: "accepted", op: 1, minted: { workspace: null, team: null, panes: [] } });
+          }),
+        };
+        return mount(NEW_TEAM, form(folders));
+      };
+      const cross = (path: string) =>
+        present(document.querySelector<HTMLButtonElement>(`.ui-remove[aria-label="Remove folder… (${path})"]`), path);
+      const ask = (path: string) => act(async () => cross(path).click());
+      const remove = async (path: string) => {
+        await ask(path);
+        await press("Remove folder");
+        await show();
+        await act(async () => answer());
+      };
+
+      await show();
+      type(present(byLabel("Team name"), "name"), "docs");
+      await pick(K0.path);
+
+      // Asking picks nothing, sends nothing; cancelling leaves it all.
+      await ask(KERNEL.path);
+      // The form has a Cancel of its own.
+      await act(async () => present(document.querySelector<HTMLButtonElement>(".workspaces__folder-dialog .form__cancel"), "the question's Cancel").click());
+      expect(row(K0.path).getAttribute("aria-pressed")).toBe("true");
+      expect(document.activeElement).toBe(cross(KERNEL.path));
+      expect([confirmed, detached]).toEqual([[], []]);
+
+      // A neighbour goes: the choice and the name stay.
+      await remove(KERNEL.path);
+      expect(row(K0.path).getAttribute("aria-pressed")).toBe("true");
+      expect(value("Team name")).toBe("docs");
+      expect(createBtn().disabled).toBe(false);
+
+      // The picked one, which is the last: nothing is left to send.
+      await remove(K0.path);
+      expect(detached).toEqual(["kernel", "k0"]);
+      expect(text()).toContain(PLACE_WORDS.noFolders);
+      expect(value("Team name")).toBe("docs");
+      expect(createBtn().disabled).toBe(true);
+      expect(document.activeElement).toBe(button(PLACE_WORDS.chooseFolder));
     });
 
     it("keeps what was filled in through a refusal, and reads the place again", async () => {

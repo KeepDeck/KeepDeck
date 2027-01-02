@@ -264,6 +264,18 @@ export function startTree(draft: PlaceDraft, pickedIn: string | null, folders: r
   return selectRepository({ ...draft, picked: { kind: "new" } }, folders.length === 1 ? folders[0].id : from);
 }
 
+/** A folder removed from the project takes with it what was chosen in it
+ * (`pickedIn`), and a worktree being filled in from it. */
+export function forgetFolder(draft: PlaceDraft, folderId: string, pickedIn: string | null): PlaceDraft {
+  const source = draft.making.folderId === folderId;
+  const chosen = pickedIn === folderId || (source && draft.picked?.kind === "new");
+  if (!chosen && !source) return draft;
+  return {
+    picked: chosen ? null : draft.picked,
+    making: source ? freshTree(draft.making.selection + 1, null) : draft.making,
+  };
+}
+
 /** A worktree that may have been made is not asked for again. */
 export function dropTree(draft: PlaceDraft): PlaceDraft {
   return draft.picked?.kind === "new" ? { picked: null, making: freshTree(draft.making.selection + 1, null) } : draft;
@@ -395,6 +407,9 @@ export interface PlaceRow {
   pick: Picked | null;
   /** What is said while the row's folder or its worktrees are read. */
   reading: string | null;
+  /** The project folder the row stands for, which its cross removes. Null on a
+   * worktree's row and on a directory that is not in the project yet. */
+  removes: ProjectFolder | null;
 }
 
 export interface PlaceNote {
@@ -497,6 +512,7 @@ export function placeView(
       pick: { kind: "folder", folderId: folder.id },
       reading: repo === undefined ? PLACE_WORDS.reading
         : repo?.isRepo && facts?.trees === undefined ? PLACE_WORDS.readingTrees : null,
+      removes: folder,
     };
     const wanted = picked?.kind === "tree" && picked.folderId === folder.id ? picked.tree : null;
     // A record whose folder is gone is nothing to start in, and a worktree
@@ -519,6 +535,7 @@ export function placeView(
             || (tree !== null && found?.folderId === folder.id && sameRegistration(tree.registration, found.registration)),
           pick: tree && { kind: "tree", folderId: folder.id, tree },
           reading: null,
+          removes: null,
         };
       });
     // One that could not be verified says so on its own row.
@@ -584,6 +601,7 @@ export function placeView(
             picked: true,
             pick: picked,
             reading: null,
+            removes: null,
           },
           trees: [],
           note: null,

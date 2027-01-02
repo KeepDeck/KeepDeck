@@ -7,14 +7,11 @@ import type { Claim, IntentOutcome } from "../../domain/lifecycle";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
-  folderDialogView,
   offersFolderRemoval,
   projectFolderGroups,
   recordedFolder,
   teamDirectoryNotice,
   workspacesWindowView,
-  type FolderCheckState,
-  type FolderDialogState,
   type FolderGitInfo,
   type WorkspaceListGroup,
   type WorkspacePageView,
@@ -25,10 +22,11 @@ import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
-import { ProjectFolderAdd, ProjectFolderGroups, type ProjectFolderRow, type TeamDoors } from "./ProjectFolders";
+import { ProjectFolderAdd, ProjectFolderGroups, type TeamDoors } from "./ProjectFolders";
 import { ProjectFolderChangeDialog } from "./ProjectFolderChangeDialog";
 import { ProjectFolderUsageDialog } from "./ProjectFolderUsageDialog";
 import { WorktreesSection } from "./WorktreesSection";
+import { useFolderInquiry } from "./useFolderInquiry";
 import { useProjectFolderChange, type ProjectFolderChangeDoors } from "./useProjectFolderChange";
 
 export interface WorkspacesDialogProps extends ProjectFolderChangeDoors {
@@ -192,12 +190,6 @@ type ProjectDirectoriesProps = ProjectFolderChangeDoors & Pick<WorkspacesDialogP
   | "inspectRepo" | "listWorktrees" | "claimsOn" | "onRemoveWorktree" | "onNewTeam" | "teamFormOpen" | "onChangeTeamDirectory" | "onOpenTeam"
 > & { page: WorkspacePageView };
 
-type FolderInquiry = {
-  project: WorkspaceRef;
-  folder: ProjectFolderRow;
-  opener: HTMLButtonElement;
-} & FolderDialogState;
-
 function ProjectDirectories({
   page,
   workspaces,
@@ -217,8 +209,6 @@ function ProjectDirectories({
   onOpenTeam,
 }: ProjectDirectoriesProps) {
   const { workspace } = page;
-  // The dialog survives checkout-list refreshes while its workspace page is open.
-  const [inquiry, setInquiry] = useState<FolderInquiry | null>(null);
   /** The words of the last act, or the team it moved. */
   const [notice, setNotice] = useState<string | { movedTeam: string } | null>(null);
   const said = notice === null || typeof notice === "string" ? notice : teamDirectoryNotice(workspace, notice.movedTeam);
@@ -228,14 +218,22 @@ function ProjectDirectories({
   const foldersHeading = useRef<HTMLHeadingElement>(null);
   /** A team is named, not its button: its row can move to another folder. */
   const restoreFocus = useRef<HTMLElement | { team: string } | null>(null);
-  const submitted = useRef<FolderInquiry | null>(null);
-  const view = inquiry && folderDialogView(workspace, inquiry.folder, inquiry);
+  // The dialog survives checkout-list refreshes while its workspace page is open.
+  const inquiry = useFolderInquiry({ workspace, folderUsage, onDetachFolder }, {
+    removed: (folder) => {
+      setNotice(WORKSPACES_WORDS.folderRemoved(folder.path));
+      restoreFocus.current = foldersHeading.current;
+    },
+    dismissed: (opener) => {
+      restoreFocus.current = opener;
+    },
+  });
   const openTeam = page.fields.editable ? (teamId: string) => onOpenTeam(page.id, teamId) : undefined;
   const change = useProjectFolderChange(workspace, foldersHeading, setNotice, { pickFolder, previewFolderChange, onChangeFolder });
 
   useLayoutEffect(() => {
     const opener = restoreFocus.current;
-    if (inquiry || teamFormOpen || !opener) return;
+    if (inquiry.open || teamFormOpen || !opener) return;
     if (!(opener instanceof HTMLElement)) {
       const team = findTeam(workspace, opener.team);
       const folder = team ? recordedFolder(team) : null;
@@ -253,7 +251,7 @@ function ProjectDirectories({
     restoreFocus.current = null;
     const target = opener.isConnected ? opener : foldersHeading.current;
     if (!isBehindModalLayer(target)) target?.focus({ preventScroll: true });
-  }, [inquiry, teamFormOpen, collapsed, workspace, teamDoors]);
+  }, [inquiry.open, teamFormOpen, collapsed, workspace, teamDoors]);
 
   function toggle(folderId: string) {
     setCollapsed((previous) => {
@@ -264,7 +262,7 @@ function ProjectDirectories({
   }
 
   function changeDirectory(teamId: string) {
-    if (inquiry || change.view) return;
+    if (inquiry.open || change.view) return;
     const refusal = onChangeTeamDirectory({ id: workspace.id, instance: workspace.instance }, teamId, (watched) => {
       setWorktreesRevision((n) => n + 1);
       if (watched) setNotice({ movedTeam: teamId });
@@ -274,47 +272,9 @@ function ProjectDirectories({
   }
 
   function newTeam(start: PlaceStart, opener: HTMLButtonElement) {
-    if (inquiry || change.view) return;
+    if (inquiry.open || change.view) return;
     restoreFocus.current = opener;
     onNewTeam({ id: workspace.id, instance: workspace.instance }, start);
-  }
-
-  async function check(kind: FolderInquiry["kind"], folder: ProjectFolderRow, opener: HTMLButtonElement) {
-    const project = { id: workspace.id, instance: workspace.instance };
-    const request: FolderInquiry = { kind, project, folder, opener, state: { kind: "checking" } };
-    setInquiry(request);
-    if (kind === "remove") setNotice(null);
-    let state: FolderCheckState;
-    try {
-      state = { kind: "checked", usage: await folderUsage(project, folder.id) };
-    } catch {
-      state = { kind: "checkFailed" };
-    }
-    setInquiry((current) => current === request ? { ...request, state } : current);
-  }
-
-  function close(focusTarget: HTMLElement | null) {
-    restoreFocus.current = focusTarget;
-    submitted.current = null;
-    setInquiry(null);
-  }
-
-  async function confirm() {
-    if (inquiry?.kind !== "remove" || !view?.confirm || submitted.current === inquiry) return;
-    submitted.current = inquiry;
-    const { project, folder } = inquiry;
-    setInquiry({ ...inquiry, state: { kind: "removing" } });
-    try {
-      const outcome = await onDetachFolder(project, folder.id);
-      if (outcome.kind === "accepted") {
-        setNotice(WORKSPACES_WORDS.folderRemoved(folder.path));
-        close(foldersHeading.current);
-      } else {
-        setInquiry({ ...inquiry, state: { kind: "refused", outcome } });
-      }
-    } catch {
-      setInquiry({ ...inquiry, state: { kind: "removeFailed" } });
-    }
   }
 
   return (
@@ -349,14 +309,16 @@ function ProjectDirectories({
             onChangeDirectory={page.fields.editable ? changeDirectory : null}
             onOpenTeam={openTeam ?? null}
             onChange={page.fields.editable ? (folder, opener) => {
-              if (!inquiry) change.open(folder, opener);
+              if (!inquiry.open) change.open(folder, opener);
             } : null}
             onSavedSessions={(folder, opener) => {
-              if (!inquiry && !change.view) void check("saved", folder, opener);
+              if (!inquiry.open && !change.view) inquiry.check("saved", folder, opener);
             }}
             onNewTeam={page.fields.editable ? (folder, opener) => newTeam({ folderId: folder.id, tree: null }, opener) : null}
             onRemove={offersFolderRemoval(workspace) ? (folder, opener) => {
-              if (!inquiry && !change.view) void check("remove", folder, opener);
+              if (inquiry.open || change.view) return;
+              setNotice(null);
+              inquiry.check("remove", folder, opener);
             } : null}
           />
         )}
@@ -369,18 +331,12 @@ function ProjectDirectories({
           onConfirm={change.confirm}
         />
       )}
-      {inquiry && view && (
+      {inquiry.dialog && (
         <ProjectFolderUsageDialog
-          path={inquiry.folder.path}
-          view={view}
-          onDismiss={() => { if (!view.busy && submitted.current !== inquiry) close(inquiry.opener); }}
-          onRetry={() => void check(inquiry.kind, inquiry.folder, inquiry.opener)}
-          removal={inquiry.kind === "remove" ? {
-            worktrees: inquiry.folder.worktrees,
-            onConfirm: () => void confirm(),
-          } : undefined}
-          onOpenTeam={inquiry.kind === "saved" && openTeam ? (teamId) => {
-            close(null);
+          {...inquiry.dialog}
+          onOpenTeam={inquiry.dialog.kind === "saved" && openTeam ? (teamId) => {
+            inquiry.close();
+            restoreFocus.current = null;
             openTeam(teamId);
           } : undefined}
         />

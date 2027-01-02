@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import type { CheckedTeamTarget } from "../ipc/generated/lifecycle/CheckedTeamTarget";
 import type { TeamTargetPreview } from "../ipc/generated/lifecycle/TeamTargetPreview";
 import {
-  dropTree, openPlace, PLACE_WORDS, placeView, startOfTeam, startTree,
+  dropTree, forgetFolder, openPlace, PLACE_WORDS, placeView, startOfTeam, startTree,
   type FolderFacts, type FolderTree, type PlaceDraft, type PlaceFacts,
 } from "./newTeamPlace";
 
@@ -47,6 +47,18 @@ it("opens on the worktree it was asked for, and puts nothing in its place once t
   expect(note(plain, "k0")).toBe(PLACE_WORDS.treeGone);
   // Its folder left the project while the form stood.
   expect(placeView([KERNEL], draft, read({}))).toMatchObject({ location: null, note: { text: PLACE_WORDS.folderGone } });
+});
+
+it("takes with a removed folder what was chosen in it, and leaves another choice", () => {
+  const making = { selection: 3, folderId: "k0", path: "/trees/mine", branch: "mine", base: null };
+  const fresh = { selection: 4, folderId: null, path: null, branch: null, base: null };
+  // The new worktree's repository goes: so does what was typed for it.
+  expect(forgetFolder({ picked: { kind: "new" }, making }, "k0", null)).toEqual({ picked: null, making: fresh });
+  // A folder of the system's dialog that turned out to be in the removed one.
+  const chosen = { kind: "chosen" as const, path: "/work/k0/sub", ask: 1 };
+  expect(forgetFolder({ picked: chosen, making }, "k0", "k0").picked).toBeNull();
+  const other = { kind: "folder" as const, folderId: "kernel" };
+  expect(forgetFolder({ picked: other, making }, "k0", "kernel")).toEqual({ picked: other, making: fresh });
 });
 
 it("keeps the folder of the row a worktree was picked from, when two folders list it", () => {
