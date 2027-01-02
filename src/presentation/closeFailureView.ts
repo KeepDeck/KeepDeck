@@ -16,8 +16,8 @@ export interface CloseFailureView {
   /** What the person can do about it, or what happens without them. */
   note: string;
   /** Whether the two acts stand, and whether they can be pressed; none when
-   * there is nothing to choose. A choice on its way keeps them in place,
-   * though the machine takes no other meanwhile. */
+   * there is nothing to choose. A choice on its way, or one not written and
+   * not yet offered again, keeps them in place. */
   acts: { disabled: boolean } | null;
   /** Why their last choice did not go ahead. */
   refusal: string | null;
@@ -69,7 +69,9 @@ export function closeFailureView(
   sending: boolean,
   refused: Exclude<IntentOutcome, { kind: "accepted" }> | null,
 ): CloseFailureView {
-  const offered = canResolve || sending;
+  // The refusal can arrive before the snapshot that offers the choice again.
+  const unwritten = refused?.kind === "refused" && refused.refusal.kind === "journalUnavailable";
+  const offered = canResolve || sending || unwritten;
   return {
     title: name === null ? "A closed project wasn’t fully cleaned up" : `“${name}” wasn’t fully cleaned up`,
     lines: failures.map(leftLine),
@@ -77,6 +79,6 @@ export function closeFailureView(
       ? `If you choose “${CLOSE_FAILURE_ACTS.keep}”, remaining worktrees and branches will stay on disk. Deleted items won’t be restored.`
       : "KeepDeck will try again at its next launch.",
     refusal: refused && refusalWords(refused),
-    acts: offered ? { disabled: sending } : null,
+    acts: offered ? { disabled: sending || !canResolve } : null,
   };
 }
