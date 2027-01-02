@@ -190,6 +190,25 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
     assert_eq!(read, batch.iter().collect::<Vec<_>>());
     assert_eq!(rest.next, None);
 
+    // One page reaches the steps of a thread, however many stand before it.
+    let Ok(Reply::Review(Review {
+        items: ReviewItems::Threads(steps),
+        ..
+    })) = run(
+        Subject::User,
+        &revised(),
+        history(
+            &root,
+            ReviewPage::Threads {
+                after: rest.threads[0].at - 1,
+            },
+        ),
+    )
+    else {
+        panic!()
+    };
+    assert_eq!(steps[0].root, rest.threads[0].thread.root);
+
     // No closed thread, and a ready one is open. The review it was in is gone.
     let unresolved = page(run(Subject::User, &stored(), open(&pair, None)));
     assert_eq!(numbers(&unresolved), [(1, 2)]);

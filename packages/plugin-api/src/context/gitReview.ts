@@ -79,6 +79,9 @@ export type DiscussedReview = ReviewSummary & {
 export type ReviewDiscussion = {
   /** Read without a comparison: no action is offered and no position known. */
   thread: ReviewThread;
+  /** Its place in its review. A page of threads after the number before it
+   * begins with this one. */
+  at: number;
   replies: number;
   /** The comparison the thread was started on. */
   snapshot: string;

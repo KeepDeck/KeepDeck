@@ -50,6 +50,10 @@ pub struct DiscussionTotals {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discussion {
     pub thread: Thread,
+    /// Its place in its own review, as `DiscussionPlace::message` and the
+    /// review's pages of threads count. A page after the number before it
+    /// begins with this thread.
+    pub at: i64,
     /// Published replies.
     pub replies: u32,
     /// What its author had open. The selection is from there, whatever the

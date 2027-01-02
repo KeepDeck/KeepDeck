@@ -224,11 +224,11 @@ pub(super) fn page(
         }
         let original = serde_json::from_str(&row.get::<_, String>("original_presentation")?)
             .map_err(|_| damaged(12))?;
-        roots.push((reviews.len() - 1, original, root));
+        roots.push((reviews.len() - 1, at.message, original, root));
     }
     let asked: Vec<_> = roots
         .iter()
-        .map(|(_, _, root)| {
+        .map(|(_, _, _, root)| {
             let revision = &root.revision;
             (
                 revision.message.review_uid.as_str(),
@@ -239,7 +239,7 @@ pub(super) fn page(
     let mut facts = thread_facts(tx, i64::MAX, &asked)?;
     let threads = roots
         .into_iter()
-        .map(|(review, presentation, root)| {
+        .map(|(review, at, presentation, root)| {
             let key = (
                 root.revision.message.review_uid.clone(),
                 root.revision.thread_id.clone(),
@@ -248,6 +248,7 @@ pub(super) fn page(
             let current = &reviews[review].review.current;
             Ok(Discussion {
                 thread: describe(root, current, facts.last, Role::Reader, false),
+                at,
                 replies: facts.replies,
                 presentation,
             })

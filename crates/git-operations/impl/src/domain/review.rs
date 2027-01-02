@@ -513,6 +513,7 @@ struct Discussed {
 #[derive(Serialize)]
 struct Listed {
     thread: Discussion,
+    at: i64,
     replies: u32,
     /// The comparison the thread was started on, not the review's latest.
     snapshot: String,
@@ -700,6 +701,7 @@ impl Answer {
                     .map(|t| {
                         Ok(Listed {
                             thread: discussion(t.thread)?,
+                            at: t.at,
                             replies: t.replies,
                             snapshot: git(t.presentation)?,
                         })
