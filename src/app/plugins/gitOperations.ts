@@ -26,6 +26,7 @@ type PageStream = "history" | "search" | "tree" | "changes";
 type Attempt = {
   attempt: number;
   next?: string;
+  restoring?: boolean;
   rows?: { selection: string; count: number; source: ReviewSource };
   planToken?: string;
   planKind?: "operation" | "commit" | "contact" | "diverged";
@@ -471,6 +472,7 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
       const next = "next" in source ? source.next : undefined;
       const pending: Attempt | undefined = next === undefined ? { attempt: ++attempts[stream] } : selection[stream];
       if (!pending || pending.next !== next) return failure("stale");
+      if (pending.restoring) return failure("busy");
       pending.next = undefined;
       selection[stream] = pending;
       const latest = () => selection[stream] === pending && (!list || selection.changes === list);
@@ -837,11 +839,39 @@ export function createGitOperations(roots: Roots, ipc = gitOperations, publicati
             !intentId || selection.syncing !== intentId) return;
         await ipc.cancelSync(owner, scope, intentId);
       },
-      graph: (scope, version, next) => page("history", scope, version, next, ipc.graph),
+      graph: (scope, version, next, record) => page("history", scope, version, next, record
+        ? (key, selectedScope, request) => ipc.graph(key, selectedScope, request, record)
+        : ipc.graph),
+      async graphWindow(scope, version, source, index) {
+        const selection = selected;
+        if (!owner || !selection || !current(selection) || selection.scope !== scope) return failure("revoked");
+        if (selection.graphVersion !== version || (source !== "history" && source !== "search") ||
+            !validIndex(index, 2 ** 32)) return failure("stale");
+        const walk = selection[source];
+        if (!walk) return { ok: true, value: null };
+        if (walk.restoring) return failure("busy");
+        walk.restoring = true;
+        try {
+          const value = await ipc.graphWindow(owner, scope, { version, source, index, attempt: walk.attempt });
+          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+          if (selection[source] !== walk || (value && (value.scope !== scope || value.version !== version))) return failure("stale");
+          return { ok: true, value };
+        } catch (error) {
+          if (!current(selection)) return failure(selection.failure === "changed" ? "changed" : "revoked");
+          if (selection[source] !== walk) return failure("stale");
+          const result = failure(error);
+          if (result.error === "revoked" || result.error === "changed") invalidate(selection, result.error);
+          return result;
+        } finally {
+          walk.restoring = false;
+        }
+      },
       branchSummary: (scope, version, target) => versioned({ stream: "branchSummary" }, scope, version,
         (key, attempt) => ipc.branchSummary(key, scope, { version, attempt, next: null }, target)),
-      search: (scope, version, query, next) => page("search", scope, version, next,
-        (key, selectedScope, request) => ipc.search(key, selectedScope, request, query)),
+      search: (scope, version, query, next, record) => page("search", scope, version, next,
+        (key, selectedScope, request) => record
+          ? ipc.search(key, selectedScope, request, query, record)
+          : ipc.search(key, selectedScope, request, query)),
       supportsBranchSolo: true,
       tree: (scope, version, directory, next) => page("tree", scope, version, next,
         (key, selectedScope, request) => ipc.tree(key, selectedScope, request, directory)),

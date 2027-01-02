@@ -33,7 +33,8 @@ pub use worktree::failure as worktree_failure;
 use crate::domain::wire::{
     GitBranchSummary, GitBranchTarget, GitCommitPage, GitCommitRange, GitCommitRequest,
     GitCommitRequirements, GitComparison, GitExtent, GitFailure, GitFile, GitFileRequest,
-    GitGraphPage, GitGraphRequest, GitHead, GitLocalRequest, GitName, GitNotice, GitRangeChoice,
+    GitGraphPage, GitGraphRecord, GitGraphRequest, GitGraphSource, GitGraphWindowPage,
+    GitGraphWindowRequest, GitHead, GitLocalRequest, GitName, GitNotice, GitRangeChoice,
     GitRangeExport, GitScope, GitSearch, GitSnapshot, GitTarget, GitTracePage, GitTraceRequest,
     GitTreeDirectory, GitTreePage,
 };
@@ -178,6 +179,8 @@ impl GitOperations {
             preload: None,
             walk: None,
             search: None,
+            history_archive: None,
+            search_archive: None,
             summary: None,
             tree: None,
             local: None,
@@ -313,8 +316,41 @@ impl GitOperations {
         key: String,
         request: GitGraphRequest,
     ) -> Result<GitGraphPage, GitFailure> {
-        match self.page(owner, key, request, Listing::History).await? {
+        self.graph_recorded(owner, key, request, None, None).await
+    }
+
+    pub async fn graph_recorded(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        query: Option<GitSearch>,
+        record: Option<GitGraphRecord>,
+    ) -> Result<GitGraphPage, GitFailure> {
+        let listing = query.map_or(Listing::History, Listing::Search);
+        match self.graph_page(owner, key, request, listing, record).await? {
             Observed::Page(page) => Ok(page),
+            _ => Err(GitFailure::Unavailable),
+        }
+    }
+
+    pub async fn graph_window(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphWindowRequest,
+    ) -> Result<Option<GitGraphWindowPage>, GitFailure> {
+        match self
+            .request(|ask| Event::GraphWindow {
+                ask,
+                owner,
+                key,
+                request,
+                roots: (self.latest)(),
+            })
+            .await?
+        {
+            Observed::Window(page) => Ok(page),
             _ => Err(GitFailure::Unavailable),
         }
     }
@@ -342,13 +378,7 @@ impl GitOperations {
         request: GitGraphRequest,
         query: GitSearch,
     ) -> Result<GitGraphPage, GitFailure> {
-        match self
-            .page(owner, key, request, Listing::Search(query))
-            .await?
-        {
-            Observed::Page(page) => Ok(page),
-            _ => Err(GitFailure::Unavailable),
-        }
+        self.graph_recorded(owner, key, request, Some(query), None).await
     }
 
     pub async fn tree(
@@ -475,12 +505,24 @@ impl GitOperations {
         request: GitGraphRequest,
         listing: Listing,
     ) -> Reply {
+        self.graph_page(owner, key, request, listing, None).await
+    }
+
+    async fn graph_page(
+        &self,
+        owner: String,
+        key: String,
+        request: GitGraphRequest,
+        listing: Listing,
+        record: Option<GitGraphRecord>,
+    ) -> Reply {
         self.request(|ask| Event::Graph {
             ask,
             owner,
             key,
             request,
             listing,
+            record,
             roots: (self.latest)(),
         })
         .await
@@ -510,7 +552,11 @@ impl GitOperations {
 }
 
 enum Reader {
-    History(Arc<graph::Shared>, Option<GitSearch>),
+    History {
+        shared: Arc<graph::Shared>,
+        query: Option<GitSearch>,
+        record: Option<(Arc<graph::Archive>, GitGraphRecord)>,
+    },
     Summary(GitBranchTarget, Arc<AtomicBool>),
     Tree(tree::Reader, GitTreeDirectory),
     Changes(Arc<revision::Table>, ChangeSource, Arc<AtomicBool>),
@@ -519,8 +565,12 @@ enum Reader {
 impl Reader {
     fn read(self, pin: &Pin, tips: &graph::Tips, scope: String) -> Reply {
         match self {
-            Self::History(shared, query) => {
-                graph::read(pin, tips, &shared, scope, query).map(Observed::Page)
+            Self::History { shared, query, record } => {
+                let page = graph::read(pin, tips, &shared, scope, query)?;
+                if let Some((archive, record)) = record {
+                    graph::record(&archive, record, &page);
+                }
+                Ok(Observed::Page(page))
             }
             Self::Summary(target, cancelled) => {
                 graph::summary(pin, tips, scope, target, &cancelled).map(Observed::Summary)
@@ -577,6 +627,8 @@ struct Handler {
     preload: Option<graph::Walk>,
     walk: Option<graph::Walk>,
     search: Option<graph::Walk>,
+    history_archive: Option<Arc<graph::Archive>>,
+    search_archive: Option<Arc<graph::Archive>>,
     summary: Option<comparison::Pending>,
     tree: Option<tree::Walk>,
     local: Option<Arc<comparison::Local>>,
@@ -593,6 +645,19 @@ struct Handler {
 }
 
 impl Handler {
+    fn archive(&mut self, source: GitGraphSource) -> &mut Option<Arc<graph::Archive>> {
+        match source {
+            GitGraphSource::History => &mut self.history_archive,
+            GitGraphSource::Search => &mut self.search_archive,
+        }
+    }
+
+    fn drop_archive(&mut self, source: GitGraphSource) {
+        if let Some(archive) = self.archive(source).take() {
+            archive.close();
+        }
+    }
+
     fn checkout_pin(&self, key: &str) -> Option<Arc<Pin>> {
         self.pin
             .as_ref()
@@ -855,6 +920,39 @@ impl Effects<Effect, Event> for Handler {
                         .remember(tips, name, tip, end, parent);
                 }
             }
+            Effect::DropGraphArchive(source) => self.drop_archive(source),
+            Effect::ReadGraphWindow {
+                ask,
+                key,
+                source,
+                index,
+            } => {
+                let archive = self.archive(source).clone();
+                let pin = self.checkout_pin(&key).as_ref().map(Arc::downgrade);
+                let tips = self.tips.clone();
+                let latest = self.latest.clone();
+                events.spawn(async move {
+                    let scope = key.clone();
+                    let result = supervised(move || {
+                        Ok(match (pin.and_then(|pin| pin.upgrade()), tips, archive) {
+                            (Some(pin), Some(tips), Some(archive)) => {
+                                graph::read_window(&pin, &tips, &archive, scope, index)
+                                    .map(Observed::Window)
+                            }
+                            _ => Err(GitFailure::Stale),
+                        })
+                    })
+                    .await
+                    .unwrap_or(Err(GitFailure::Unavailable));
+                    Some(Event::GraphWindowFinished {
+                        ask,
+                        key,
+                        source,
+                        roots: latest(),
+                        result,
+                    })
+                });
+            }
             Effect::StopWalk(Stream::History) => self.walk = None,
             Effect::StopWalk(Stream::Search) => self.search = None,
             Effect::StopWalk(Stream::Summary) => self.summary = None,
@@ -866,6 +964,7 @@ impl Effects<Effect, Event> for Handler {
                 attempt,
                 open,
                 listing,
+                record,
             } => {
                 let (stream, reader) = match listing {
                     Listing::Summary(target) => {
@@ -876,10 +975,10 @@ impl Effects<Effect, Event> for Handler {
                         )
                     }
                     Listing::History | Listing::Search(_) => {
-                        let (stream, walk, query) = if let Listing::Search(query) = listing {
-                            (Stream::Search, &mut self.search, Some(query))
+                        let (stream, walk, archive, query) = if let Listing::Search(query) = listing {
+                            (Stream::Search, &mut self.search, &mut self.search_archive, Some(query))
                         } else {
-                            (Stream::History, &mut self.walk, None)
+                            (Stream::History, &mut self.walk, &mut self.history_archive, None)
                         };
                         if open {
                             *walk = Some(if stream == Stream::History {
@@ -888,9 +987,15 @@ impl Effects<Effect, Event> for Handler {
                                 graph::Walk::default()
                             });
                         }
-                        let reader = walk
-                            .as_ref()
-                            .map(|w| Reader::History(w.shared.clone(), query));
+                        if open && record.is_some() {
+                            *archive = Some(Arc::new(graph::Archive::new(query.clone())));
+                        }
+                        let record = archive.clone().zip(record);
+                        let reader = walk.as_ref().map(|w| Reader::History {
+                            shared: w.shared.clone(),
+                            query,
+                            record,
+                        });
                         (stream, reader)
                     }
                     Listing::Changes(range) => {
@@ -965,6 +1070,8 @@ impl Effects<Effect, Event> for Handler {
                     self.preload = None;
                     self.walk = None;
                     self.search = None;
+                    self.drop_archive(GitGraphSource::History);
+                    self.drop_archive(GitGraphSource::Search);
                     self.summary = None;
                     self.tree = None;
                     self.tips = None;

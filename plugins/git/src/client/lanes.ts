@@ -1,4 +1,4 @@
-import type { GitGraphRow } from "@keepdeck/plugin-api";
+import type { GitGraphRow, GitLaneFrontier } from "@keepdeck/plugin-api";
 
 const inset = 10;
 export const laneX = (column: number) => inset + column * 14;
@@ -32,11 +32,15 @@ export function* incomingColumns(row: LaneRow): Generator<number> {
 
 /** Consume one topological stream across pages. Each parent owns a column
  * until its commit arrives, even if several children converge on it. */
-export function createLanes(firstParent = false) {
-  const waiting = new Map<string, number>();
-  const holes = new Set<number>();
-  let columns = 0;
+export function createLanes(firstParent = false, frontier?: GitLaneFrontier) {
+  const waiting = new Map(frontier?.waiting);
+  const holes = new Set(frontier?.holes);
+  let columns = frontier?.columns ?? 0;
   let occupied: number[] = [];
+  if (frontier) {
+    occupied.length = frontier.occupied.length;
+    frontier.occupied.forEach((word, i) => { if (word !== null) occupied[i] = word | 0; });
+  }
 
   function reserve(): number {
     for (const column of holes) {
@@ -86,5 +90,15 @@ export function createLanes(firstParent = false) {
     return { width, column, incoming, parents: destinations, ...(firstParent && parents.length > 1 && { merge: true }) };
   }
 
-  return { append };
+  return {
+    append,
+    checkpoint(): GitLaneFrontier {
+      return {
+        waiting: [...waiting],
+        holes: [...holes],
+        columns,
+        occupied: Array.from(occupied, word => word === undefined ? null : word >>> 0),
+      };
+    },
+  };
 }

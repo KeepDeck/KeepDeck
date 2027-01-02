@@ -24,9 +24,9 @@ interface Results extends HistoryQuery {
   tagComparison?: TagComparison;
 }
 
-function startMatches(query: HistoryQuery["query"], position?: GraphPosition) {
+function startMatches(query: HistoryQuery["query"], position: GraphPosition | undefined, archived: boolean) {
   const draw = query.kind === "branchSolo" ? "firstParent" : query.kind === "tagRange" || (query.kind === "branchRange" && !query.filter);
-  return createGraphWalk(draw, position);
+  return createGraphWalk(draw, position, archived);
 }
 
 function soloRowRefs(refs: ReturnType<typeof referenceIndex>, name: GitName): RowRefs {
@@ -71,7 +71,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   let upstream: string | undefined;
   let jump = 0;
   let checkout: string | undefined;
-  let resume: { checkout: string; plan: HistoryQuery } | undefined;
+  let resume: { checkout: string; plan: HistoryQuery; version?: string; position?: GraphPosition } | undefined;
   let soloUnavailable: GitName | undefined;
   const branch = createBranchHistory(git, session);
   let choosing = false;
@@ -104,7 +104,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     soloUnavailable = undefined;
     refreshingSolo = false;
     matchPlace = position;
-    matches = startMatches(query, position);
+    matches = startMatches(query, position, !!git.graphWindow);
     const start: Results = { query, text, fallback, mode: query.kind, rows: noCommits, loading: true };
     if (query.kind === "tagRange") {
       history.select(null);
@@ -126,7 +126,10 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     if (!scope || !version) return;
     clearing = undefined;
     request = Symbol();
-    void receive(request, git.search(scope, version, previous.query, matches.next()), comparison);
+    const next = matches.next();
+    const reply = git.graphWindow ? git.search(scope, version, previous.query, next, matches.record())
+      : git.search(scope, version, previous.query, next);
+    void receive(request, reply, comparison);
     if (previous !== results || !previous.loading) publish({ ...previous, loading: true });
   }
 
@@ -137,7 +140,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const after = matches.soloCheckpoint();
     if (!after) return false;
     const token = request = Symbol();
-    const reply = git.search(scope, version, { ...plan.query, after });
+    const query = { ...plan.query, after };
+    const reply = git.graphWindow ? git.search(scope, version, query, undefined, matches.record())
+      : git.search(scope, version, query);
     void confirmSolo(token, reply);
     publish({ ...results, query: plan.query, revalidating: true, loading: true, failure: undefined });
     return true;
@@ -179,10 +184,49 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
   function failed(current: Results, failure: GitFailure | "limit", cursor = false) {
     if ((current.mode === "tagRange" || current.mode === "branchRange" || current.mode === "branchSolo") && failure === "stale") {
       // An expired query pinned to a ref also invalidates confirmed pages.
-      retire(cursor);
+      retire(cursor || !!git.graphWindow);
       history.select(null);
       publish({ mode: current.mode, query: current.query, text: current.text, rows: noCommits, loading: false, failure });
     } else publish({ ...current, loading: false, failure });
+  }
+
+  function readFailed(current: Results, failure: GitFailure, currentScope: string) {
+    if (failure === "stale" && current.mode === "branchSolo" && current.revision !== undefined) {
+      return refreshSolo(current);
+    }
+    failed(current, failure);
+    if (failure === "revoked" || failure === "changed") session.invalidate(currentScope, failure);
+    else if (failure === "stale" && current.mode !== "tagRange" && current.mode !== "branchRange") session.refresh();
+  }
+
+  function readWindow(current: Results, index: number) {
+    if (!git.graphWindow || !scope || !version) return;
+    const token = request = Symbol();
+    const reply = git.graphWindow(scope, version, "search", index);
+    if (!current.loading) publish({ ...current, loading: true });
+    void receiveWindow(token, index, reply);
+  }
+
+  async function receiveWindow(token: symbol, index: number, reply: ReturnType<NonNullable<GitOperations["graphWindow"]>>) {
+    const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
+    if (request !== token || !results || !scope) return;
+    request = undefined;
+    if (!result.ok && result.error !== "unavailable") return readFailed(results, result.error, scope);
+    const page = result.ok ? result.value : null;
+    if (page && (page.scope !== scope || page.version !== version || index < page.start || index >= page.start + page.rows.length)) {
+      return failed(results, "stale");
+    }
+    const rows = page ? matches.restore(page) : matches.missingWindow();
+    if (!rows) return read(results);
+    if (typeof rows === "string") return failed(results, rows);
+    if ("index" in rows) return readWindow(results, rows.index);
+    publishWindow(rows);
+  }
+
+  function publishWindow(rows: GraphRows) {
+    if (!results || !shown) return;
+    shown = { ...shown, rows };
+    publish({ ...results, rows, loading: false, more: matches.more() });
   }
 
   // Never capture the old Results (and its pages) in a cancelled request.
@@ -190,14 +234,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const result = await reply.catch(() => ({ ok: false, error: "unavailable" } as const));
     if (request !== token || !results || !scope) return;
     request = undefined;
-    if (!result.ok) {
-      if (result.error === "stale" && results.mode === "branchSolo" && results.revision !== undefined) return refreshSolo(results);
-      const refresh = result.error === "stale" && results.mode !== "tagRange" && results.mode !== "branchRange";
-      failed(results, result.error);
-      if (result.error === "revoked" || result.error === "changed") session.invalidate(scope, result.error);
-      else if (refresh) session.refresh();
-      return;
-    }
+    if (!result.ok) return readFailed(results, result.error, scope);
     const page = result.value;
     if (page.scope !== scope || page.version !== version) {
       return failed(results, "stale", !!page.next);
@@ -218,6 +255,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
     const rows = matches.append(page);
     if (!rows) return read(results, comparison);
     if (typeof rows === "string") return failed(results, rows, !!page.next);
+    if ("index" in rows) return readWindow(results, rows.index);
     if (results.fallback && !rows.length && !page.next) {
       const { text } = results;
       search({ text, query: { kind: "text", text } });
@@ -275,7 +313,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       ? { query: results.query, text: results.text }
       : input.invalid || input.composing ? undefined : historyQuery(input.text);
     if (!current && checkout && repeat && (facts.place === "hidden" || (loading && !failure))) {
-      resume = { checkout, plan: repeat };
+      resume = { checkout, plan: repeat, version, position: matchPlace };
     }
     checkout = identity;
     if (!sameScope || !current || changedCheckout) {
@@ -287,6 +325,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       // The unfiltered walk can finish first, even from its local preview.
       shown = repeat ? { rows: noCommits } : undefined;
     }
+    const saved = current && resume && checkout === resume.checkout && current === resume.version ? resume : undefined;
     if (current) resume = undefined;
     if (current && repeat?.query.kind === "branchRange") {
       repeat = target && branchQuery(target, repeat.text);
@@ -311,8 +350,9 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
         history.select(null);
       }
     }
+    const position = saved && JSON.stringify(saved.plan.query) === JSON.stringify(repeat?.query) ? saved.position : undefined;
     matchPlace = undefined;
-    if (current && repeat) search(repeat, undefined, delay);
+    if (current && repeat) search(repeat, position, delay);
     else {
       matches = createGraphWalk(false);
       shown = undefined;
@@ -322,7 +362,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
 
   // Invalidate the token synchronously, including during composition and
   // debounce. A late clear may invalidate only the scope that initiated it.
-  function retire(cancel = !!results && !!(request || matches.next())) {
+  function retire(cancel = !!results && !!(request || matches.next() || git.graphWindow)) {
     request = undefined;
     if (cancel && scope && version) {
       const closing = scope;
@@ -448,7 +488,11 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       const index = Math.floor(place / commitHeight);
       if (results?.revision === undefined || !(index >= 0 && index < results.rows.length)) return;
       matchPlace = { top: place, length: results.rows.length };
-      if (!results.failure && matches.seek(index, results.loading)) read(results);
+      if (results.failure) return;
+      const move = matches.seek(index, results.loading);
+      if (move === true) read(results);
+      else if (move && "index" in move) readWindow(results, move.index);
+      else if (move) publishWindow(move);
     },
     subscribe(listener: () => void) {
       listeners.add(listener);
@@ -465,7 +509,7 @@ export function createGraphModel(git: GitOperations, session: Session, pages: Fi
       if (results.revision === undefined) return search(results, matchPlace);
       // The cursor is single-use, but this replay still belongs to the
       // confirmed query. Keep its revision and rows until the replay lands.
-      matches = startMatches(results.query, matchPlace);
+      matches = startMatches(results.query, matchPlace, !!git.graphWindow);
       read({ ...results, failure: undefined });
     },
     more() {

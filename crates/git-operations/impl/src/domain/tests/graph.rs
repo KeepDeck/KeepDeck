@@ -24,6 +24,7 @@ fn opened() -> State {
 fn read(ask: u64, attempt: u64, next: Option<&str>) -> Event {
     Event::Graph {
         listing: Listing::History,
+        record: None,
         ask,
         key: "1".into(),
         owner: "owner".into(),

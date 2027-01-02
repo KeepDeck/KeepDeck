@@ -121,6 +121,7 @@ function fixture(doors?: Parameters<typeof createGitOperations>[3]) {
     wait: vi.fn<typeof gitOperations.wait>().mockResolvedValue("changed"),
     snapshot: vi.fn<typeof gitOperations.snapshot>().mockResolvedValue(snapshot("first")),
     graph: vi.fn<typeof gitOperations.graph>(),
+    graphWindow: vi.fn<typeof gitOperations.graphWindow>().mockResolvedValue(null),
     branchSummary: vi.fn<typeof gitOperations.branchSummary>(),
     syncOptions: vi.fn<typeof gitOperations.syncOptions>(),
     startSync: vi.fn<typeof gitOperations.startSync>(),

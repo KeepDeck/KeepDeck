@@ -263,6 +263,35 @@ impl Cursor {
         Self::start(repo, args, input, width, selection)
     }
 
+    /// Read one previously observed page, in the supplied order. This does
+    /// not traverse ancestors or accept revision expressions.
+    pub fn ordered<'a>(
+        repo: &Path,
+        ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, Error> {
+        let mut input = Vec::new();
+        let mut width = None;
+        for (index, oid) in ids.into_iter().enumerate() {
+            if index >= MAX_ROWS
+                || !is_commit_sha(oid)
+                || oid.len() != *width.get_or_insert(oid.len())
+            {
+                return Err(Error::InvalidRecord);
+            }
+            input.extend_from_slice(oid.as_bytes());
+            input.push(b'\n');
+        }
+        let width = width.ok_or(Error::InvalidRecord)?;
+        let args = ARGS
+            .iter()
+            .copied()
+            .filter(|&arg| arg != "--topo-order")
+            .chain(["--no-walk=unsorted", "--no-mailmap", "--stdin"])
+            .map(OsString::from)
+            .collect();
+        Self::start(repo, args, input, width, None)
+    }
+
     /// Walk commits reachable from `to` except those reachable from `from`.
     /// Only complete, same-format object IDs can become revision input.
     pub fn range(repo: &Path, to: &str, from: Option<&str>) -> Result<Self, Error> {

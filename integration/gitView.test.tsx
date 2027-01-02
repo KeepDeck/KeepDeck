@@ -87,6 +87,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
         ({ path, staged: "?", unstaged: "?", detail: { kind: "untracked" } })),
     })),
     wait: vi.fn(() => new Promise<never>(() => {})),
+    graphWindow: vi.fn().mockResolvedValue(null),
     graph: vi.fn(async (_key: string, scope: string, { version }: { version: string }): Promise<GitGraphPage> => ({
       scope, version, rows: commits, next: null,
     })),
@@ -269,7 +270,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-    expect(ipc.search).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(), { kind: "text", text: "Missing" });
+    expect(ipc.search).toHaveBeenCalledWith("owner-1", "scope-1", expect.anything(), { kind: "text", text: "Missing" }, { start: 0, lanes: null });
     expect(first().textContent).toContain(match.subject);
     expect(first().querySelector(".kdg-lines svg")).toBeNull();
     expect(first().querySelector(".kdg-tip-tag")).not.toBeNull();
@@ -362,7 +363,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await key(tag, "Enter");
     expect(detached.activeElement).toBe(nav);
     expect(ipc.search).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
-      { kind: "tagRange", to: { name: "refs/tags/release", oid: "d".repeat(40) }, from: { kind: "auto" } });
+      { kind: "tagRange", to: { name: "refs/tags/release", oid: "d".repeat(40) }, from: { kind: "auto" } }, { start: 0, lanes: expect.any(Object) });
     expect(ipc.range).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
       { kind: "direct", left: priorTag.oid, right: match.oid });
     expect(host.querySelector('[aria-label="Tag changes"]')?.textContent).toContain("release.txt");
@@ -396,7 +397,7 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     await act(async () => counter().click());
     const base = { kind: "ref", name: "refs/remotes/origin/trunk", oid: commits[3].oid };
     expect(ipc.search).toHaveBeenLastCalledWith("owner-1", "scope-1", expect.anything(),
-      { kind: "branchRange", target: { head: head.oid, base }, filter: null });
+      { kind: "branchRange", target: { head: head.oid, base }, filter: null }, { start: 0, lanes: expect.any(Object) });
     expect(host.querySelectorAll(".kdg-commit")).toHaveLength(2);
     expect(host.querySelector(".kdg-wip")).toBeNull();
     expect(host.querySelector(".kdg-boundary")?.textContent).toContain("1 only on origin/trunk");
@@ -460,7 +461,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
     expect(ipc.inspectContact).not.toHaveBeenCalled();
     expect(host.querySelector(".kdg-commits")).toBeNull();
     expect(ipc.graph).toHaveBeenCalledTimes(2);
-    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: null }));
+    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: null }),
+      { start: 0, lanes: expect.any(Object) });
     await act(async () => { resume({ scope: "scope-2", version: "v", rows: commits, next: "new-cursor" }); });
     const reopened = present(host.querySelector<HTMLElement>(".kdg-commits"), "reopened graph");
     expect(reopened.scrollTop).toBe(34 * 40);
@@ -471,7 +473,8 @@ it("keeps the Git draft through a document move but drops it when the workspace 
       reopened.dispatchEvent(new Event("scroll"));
     });
     expect(ipc.graph).toHaveBeenCalledTimes(3);
-    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: "new-cursor" }));
+    expect(ipc.graph).toHaveBeenLastCalledWith("owner-2", "scope-2", expect.objectContaining({ version: "v", next: "new-cursor" }),
+      { start: commits.length, lanes: expect.any(Object) });
     expect(reopened.textContent).toContain(match.subject);
     await act(async () => change().click());
     const neighbor = present(host.querySelector<HTMLElement>('[data-change-index="1"]'), "neighbor");

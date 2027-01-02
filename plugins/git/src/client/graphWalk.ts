@@ -1,11 +1,11 @@
-import type { GitGraphPage, GitGraphRow } from "@keepdeck/plugin-api";
+import type { GitGraphPage, GitGraphRow, GitGraphWindowPage } from "@keepdeck/plugin-api";
 import { createLanes, laneX, type LaneRow } from "./lanes";
 import type { Rows } from "./rows";
 
 export const commitHeight = 34;
 
-// The host also caps a reply at 128 rows and 512 KiB. Bound both the
-// number of replies and the payload, including variable-length parent lists.
+// The host caps a reply at 128 rows and 512 KiB. Count the visible and
+// forward windows separately, including strings, parent lists and lanes.
 const maxPageUnits = 512 * 1024;
 const maxPages = 16;
 const maxUnits = 2 * 1024 * 1024;
@@ -62,8 +62,17 @@ export interface GraphPosition {
   length: number;
 }
 
-export function createGraphWalk(draw: boolean | "firstParent", position?: GraphPosition) {
+type WindowRead = { index: number };
+
+function chunkEnd(chunk: Chunk) {
+  return chunk.start + chunk.rows.length;
+}
+
+export function createGraphWalk(draw: boolean | "firstParent", position?: GraphPosition, archived = false) {
   let chunks: Chunk[] = [];
+  let displayed: Chunk[] = [];
+  let readingWindow: Chunk[] = [];
+  let showingArchive = false;
   let lanes = draw ? createLanes(draw === "firstParent") : undefined;
   let width = 0;
   let units = 0;
@@ -84,43 +93,114 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
     lanes = draw ? createLanes(draw === "firstParent") : undefined;
     units = end = 0;
     next = undefined;
+    readingWindow = [];
   }
 
-  function seek(index: number, reading: boolean) {
+  function seek(index: number, reading: boolean): boolean | GraphRows | WindowRead {
     if (!length) return false;
     goal = Math.max(0, Math.min(index, length - 1));
     until = Math.min(length, goal + 128);
     if (reading) return false; // retarget the one in-flight request
     const first = chunks[0]?.start ?? 0;
-    if (first && goal < first + margin) rewind();
-    else if (end === length || goal + 2 * margin < end) return false;
-    return true;
+    if (archived) {
+      if (goal < first) {
+        const last = displayed[displayed.length - 1];
+        if (showingArchive && last && displayed[0].start <= goal && goal < chunkEnd(last)) return false;
+        readingWindow = [];
+        return { index: goal };
+      }
+      if (showingArchive && goal < end) return paintForward();
+    } else if (first && goal < first + margin) {
+      rewind();
+      return true;
+    }
+    return end !== length && goal + 2 * margin >= end;
   }
 
-  function append(page: GitGraphPage): GraphRows | "limit" | "stale" | null {
-    const { rows } = page;
-    const lines = lanes && new Map<GitGraphRow, LaneRow>();
+  function makeChunk(start: number, rows: GitGraphRow[], frontier: typeof lanes): Chunk | undefined {
+    const lines = frontier && new Map<GitGraphRow, LaneRow>();
     let size = 0;
     for (const row of rows) {
-      size += row.oid.length + row.subject.length + row.author.length;
-      for (const parent of row.parents) size += parent.length;
-      if (lanes && lines) {
-        const line = lanes.append(row);
-        if (line.width > laneX(maxColumns)) {
-          rewind();
-          return "limit";
-        }
+      size += 64 + row.oid.length + row.subject.length + row.author.length;
+      for (const parent of row.parents) size += parent.length + 4;
+      if (frontier && lines) {
+        const line = frontier.append(row);
+        if (line.width > laneX(maxColumns)) return;
+        size += 64 + 4 * (line.parents.length + line.incoming.length);
         lines.set(row, line);
         width = Math.max(width, line.width);
       }
     }
-    if (size > maxUnits) {
+    if (size > maxUnits) return;
+    return { start, rows, lines, units: size };
+  }
+
+  function paintForward() {
+    displayed = chunks.slice();
+    showingArchive = false;
+    if (draw === "firstParent") publishedSolo = displayed;
+    return snapshot(displayed, length, end, width);
+  }
+
+  function paintArchive() {
+    displayed = readingWindow;
+    readingWindow = [];
+    showingArchive = true;
+    return snapshot(displayed, length, chunkEnd(displayed[displayed.length - 1]), width);
+  }
+
+  function restore(page: GitGraphWindowPage): GraphRows | WindowRead | "limit" | "stale" {
+    const first = chunks[0]?.start ?? 0;
+    if (goal >= first && goal < end) {
+      readingWindow = [];
+      return paintForward();
+    }
+    const last = page.start + page.rows.length;
+    if (goal < (readingWindow[0]?.start ?? page.start) || goal >= last) {
+      readingWindow = [];
+      return { index: goal };
+    }
+    if (draw && !page.lanes) return "stale";
+    const frontier = draw ? createLanes(draw === "firstParent", page.lanes ?? undefined) : undefined;
+    const chunk = makeChunk(page.start, page.rows, frontier);
+    if (!chunk) return "limit";
+    let size = readingWindow.reduce((sum, item) => sum + item.units, 0);
+    if (size + chunk.units > maxUnits) return paintArchive();
+    readingWindow.push(chunk);
+    size += chunk.units;
+    let after = last;
+    while (after < Math.min(length, goal + 2 * margin) && readingWindow.length < maxPages && size <= maxUnits - maxPageUnits) {
+      const following = displayed.find(item => item.start === after) ?? chunks.find(item => item.start === after);
+      if (!following) return { index: after };
+      if (size + following.units > maxUnits) break;
+      readingWindow.push(following);
+      size += following.units;
+      after = chunkEnd(following);
+    }
+    return paintArchive();
+  }
+
+  function missingWindow() {
+    if (goal >= (chunks[0]?.start ?? 0) && goal < end) {
+      readingWindow = [];
+      return paintForward();
+    }
+    const last = readingWindow[readingWindow.length - 1];
+    if (last && goal >= readingWindow[0].start && goal < chunkEnd(last)) return paintArchive();
+    rewind();
+    return null;
+  }
+
+  function append(page: GitGraphPage): GraphRows | WindowRead | "limit" | "stale" | null {
+    const { rows } = page;
+    const chunk = makeChunk(end, rows, lanes);
+    if (!chunk) {
       rewind();
       return "limit";
     }
-    if (rows.length) chunks.push({ start: end, rows, lines, units: size });
+    if (rows.length) chunks.push(chunk);
     end += rows.length;
-    units += size;
+    units += chunk.units;
     while (chunks.length > maxPages || units > maxUnits) {
       const oldest = chunks.shift();
       if (oldest) units -= oldest.units;
@@ -133,6 +213,11 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
       complete = !next;
     }
     if (goal < (chunks[0]?.start ?? 0)) {
+      if (archived) {
+        if (draw === "firstParent") publishedSolo = chunks.slice();
+        readingWindow = [];
+        return { index: goal };
+      }
       rewind();
       return null;
     }
@@ -142,9 +227,7 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
       const near = chunks.filter(chunk => chunk.start + chunk.rows.length > goal);
       if (near.length < maxPages && near.reduce((n, chunk) => n + chunk.units, 0) < maxUnits / 2) return null;
     }
-    const published = chunks.slice();
-    if (draw === "firstParent") publishedSolo = published;
-    return snapshot(published, length, end, width);
+    return paintForward();
   }
 
   function advance() {
@@ -155,7 +238,8 @@ export function createGraphWalk(draw: boolean | "firstParent", position?: GraphP
   }
 
   return {
-    seek, append,
+    seek, append, restore, missingWindow,
+    record: () => ({ start: end, lanes: lanes?.checkpoint() ?? null }),
     next: () => next,
     more: () => !complete && !!next,
     advance,

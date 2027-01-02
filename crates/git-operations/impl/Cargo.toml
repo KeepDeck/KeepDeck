@@ -15,10 +15,10 @@ keepdeck-fsm-runtime = { path = "../../keepdeck-fsm-runtime" }
 keepdeck-git = { path = "../../keepdeck-git" }
 keepdeck-lifecycle-api = { path = "../../lifecycle/api" }
 serde = { version = "1", features = ["derive", "rc"] }
+tempfile = "3"
 ts-rs = "12"
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 keepdeck-purity = { path = "../../keepdeck-purity" }
-tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt"] }

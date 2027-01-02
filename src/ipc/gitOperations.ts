@@ -58,6 +58,9 @@ import type { GitTraceRequest } from "./generated/gitOperations/GitTraceRequest"
 import type { GitTracePage } from "./generated/gitOperations/GitTracePage";
 import type { GitGraphPage } from "./generated/gitOperations/GitGraphPage";
 import type { GitGraphRequest } from "./generated/gitOperations/GitGraphRequest";
+import type { GitGraphRecord } from "./generated/gitOperations/GitGraphRecord";
+import type { GitGraphWindowPage } from "./generated/gitOperations/GitGraphWindowPage";
+import type { GitGraphWindowRequest } from "./generated/gitOperations/GitGraphWindowRequest";
 import type { GitBranchSummary } from "./generated/gitOperations/GitBranchSummary";
 import type { GitBranchTarget } from "./generated/gitOperations/GitBranchTarget";
 import type { GitIndexDecision } from "./generated/gitOperations/GitIndexDecision";
@@ -143,12 +146,14 @@ export const gitOperations = {
     invoke<GitCommitResult>("git_operations_commit", { owner, scope, request }),
   commitRequirements: (owner: string, scope: string) =>
     invoke<GitCommitRequirements>("git_operations_commit_requirements", { owner, scope }),
-  graph: (owner: string, scope: string, request: GitGraphRequest) =>
-    invoke<GitGraphPage>("git_operations_graph", { owner, scope, request }),
+  graph: (owner: string, scope: string, request: GitGraphRequest, record?: GitGraphRecord) =>
+    invoke<GitGraphPage>("git_operations_graph", { owner, scope, request, ...(record && { record }) }),
+  graphWindow: (owner: string, scope: string, request: GitGraphWindowRequest) =>
+    invoke<GitGraphWindowPage | null>("git_operations_graph_window", { owner, scope, request }),
   branchSummary: (owner: string, scope: string, request: GitGraphRequest, target: GitBranchTarget) =>
     invoke<GitBranchSummary>("git_operations_branch_summary", { owner, scope, request, target }),
-  search: (owner: string, scope: string, request: GitGraphRequest, query: GitSearch) =>
-    invoke<GitGraphPage>("git_operations_search", { owner, scope, request, query }),
+  search: (owner: string, scope: string, request: GitGraphRequest, query: GitSearch, record?: GitGraphRecord) =>
+    invoke<GitGraphPage>("git_operations_search", { owner, scope, request, query, ...(record && { record }) }),
   tree: (owner: string, scope: string, request: GitGraphRequest, directory: GitTreeDirectory) =>
     invoke<GitTreePage>("git_operations_tree", { owner, scope, request, directory }),
   changes: (owner: string, scope: string, request: GitGraphRequest, range: GitCommitRange) =>

@@ -505,6 +505,29 @@ export interface GitGraphPage {
   next: string | null;
 }
 
+/** Lane state before the first row of a recorded graph page. */
+export interface GitLaneFrontier {
+  waiting: [string, number][];
+  holes: number[];
+  columns: number;
+  occupied: (number | null)[];
+}
+
+export interface GitGraphRecord {
+  start: number;
+  lanes: GitLaneFrontier | null;
+}
+
+export type GitGraphSource = "history" | "search";
+
+export interface GitGraphWindowPage {
+  scope: string;
+  version: string;
+  start: number;
+  lanes: GitLaneFrontier | null;
+  rows: GitGraphRow[];
+}
+
 export interface GitGraphRow {
   oid: string;
   /** Full object IDs in commit order, including all merge parents. */
@@ -950,12 +973,17 @@ export interface GitOperations {
   cancelCommit(scope: string, token: string): Promise<void>;
   /** Start at the latest snapshot's repository.graphVersion. Omit next to
    * restart. On stale, refresh the snapshot and start a new walk. */
-  graph(scope: string, version: string, next?: string): Promise<GitResult<GitGraphPage>>;
+  graph(scope: string, version: string, next?: string, record?: GitGraphRecord): Promise<GitResult<GitGraphPage>>;
+  /** Read an already delivered page in the active walk without consuming next.
+   * Null means the page was not recorded or could not be retained. */
+  graphWindow?(scope: string, version: string, source: GitGraphSource, index: number):
+    Promise<GitResult<GitGraphWindowPage | null>>;
   /** Read divergence at repository.graphVersion. Only replaces the previous summary. */
   branchSummary(scope: string, version: string, target: GitBranchTarget): Promise<GitResult<GitBranchSummary>>;
   /** Search independently of graph at repository.graphVersion. Repeat the
    * query with next. Starting a new query or clear replaces the last search. */
-  search(scope: string, version: string, query: GitSearch, next?: string): Promise<GitResult<GitGraphPage>>;
+  search(scope: string, version: string, query: GitSearch, next?: string, record?: GitGraphRecord):
+    Promise<GitResult<GitGraphPage>>;
   /** Present when search accepts branchSolo. */
   readonly supportsBranchSolo?: true;
   /** One directory at repository.graphVersion. Pass the same directory

@@ -13,7 +13,8 @@ use keepdeck_git_operations::domain::wire::{
     GitCommitRange, GitCommitRequest, GitCommitRequirements, GitCommitResult,
     GitConflictActionRequest, GitConflictOutcome, GitIntegrationPlan, GitPlanRequest,
     GitStartRequest, GitComparison, GitConflictFile, GitConflictRequest, GitFailure, GitFile,
-    GitFileRequest, GitRangeChoice, GitRangeExport, GitReflog, GitGraphPage, GitGraphRequest,
+    GitFileRequest, GitRangeChoice, GitRangeExport, GitReflog, GitGraphPage, GitGraphRecord,
+    GitGraphRequest, GitGraphWindowPage, GitGraphWindowRequest,
     GitIndexDecision, GitIndexOutcome, GitIndexPlan, GitIndexRequest, GitLocalCommitRequest,
     GitLocalRequest, GitNotice, GitResolutionOutcome, GitResolutionRequest, GitScope, GitSearch,
     GitSnapshot, GitTarget, GitTreeDirectory, GitTracePage, GitTraceRequest, GitTreePage,
@@ -642,9 +643,22 @@ pub async fn git_operations_graph<R: Runtime>(
     owner: String,
     scope: String,
     request: GitGraphRequest,
+    record: Option<GitGraphRecord>,
 ) -> Result<GitGraphPage, GitFailure> {
     main_page(&webview)?;
-    git.graph(owner, scope, request).await
+    git.graph_recorded(owner, scope, request, None, record).await
+}
+
+#[tauri::command]
+pub async fn git_operations_graph_window<R: Runtime>(
+    webview: Webview<R>,
+    git: tauri::State<'_, GitOperations>,
+    owner: String,
+    scope: String,
+    request: GitGraphWindowRequest,
+) -> Result<Option<GitGraphWindowPage>, GitFailure> {
+    main_page(&webview)?;
+    git.graph_window(owner, scope, request).await
 }
 
 #[tauri::command]
@@ -668,9 +682,10 @@ pub async fn git_operations_search<R: Runtime>(
     scope: String,
     request: GitGraphRequest,
     query: GitSearch,
+    record: Option<GitGraphRecord>,
 ) -> Result<GitGraphPage, GitFailure> {
     main_page(&webview)?;
-    git.search(owner, scope, request, query).await
+    git.graph_recorded(owner, scope, request, Some(query), record).await
 }
 
 #[tauri::command]

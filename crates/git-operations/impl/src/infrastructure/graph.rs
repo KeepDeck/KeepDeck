@@ -1,9 +1,12 @@
 use super::{content, Pin};
+mod archive;
 mod branch;
+pub(super) use archive::Archive;
 use crate::domain::history::Branches;
 use crate::domain::tag_range::Tags;
 use crate::domain::wire::{
-    GitFailure, GitGraphPage, GitGraphRow, GitName, GitSearch, GitTagFrom, GitTagRange, GitTagRef,
+    GitFailure, GitGraphPage, GitGraphRecord, GitGraphRow, GitGraphWindowPage, GitName, GitSearch,
+    GitTagFrom, GitTagRange, GitTagRef,
 };
 use crate::domain::GRAPH_PAGE_SIZE;
 pub(super) use branch::summary;
@@ -281,15 +284,15 @@ fn failure(error: Error) -> GitFailure {
     }
 }
 
-fn verify_range(checkout: &Checkout, shared: &Shared) -> Result<(), GitFailure> {
-    let Some(range) = shared.range.get() else {
+fn verify_range(checkout: &Checkout, range: Option<&GitTagRange>, cancelled: &AtomicBool) -> Result<(), GitFailure> {
+    let Some(range) = range else {
         return Ok(());
     };
     let refs = std::iter::once(&range.to)
         .chain(range.from.as_ref())
         .map(|r| (r.name.bytes(), r.oid.as_str()));
-    let result = keepdeck_git::refs::matches(checkout.selected(), refs, &shared.cancelled);
-    if shared.cancelled.load(Ordering::Acquire) {
+    let result = keepdeck_git::refs::matches(checkout.selected(), refs, cancelled);
+    if cancelled.load(Ordering::Acquire) {
         return Err(GitFailure::Stale);
     }
     match result {
@@ -301,13 +304,13 @@ fn verify_range(checkout: &Checkout, shared: &Shared) -> Result<(), GitFailure> 
 
 fn verify_solo(
     checkout: &Checkout,
-    shared: &Shared,
+    cancelled: &AtomicBool,
     name: &[u8],
     oid: &str,
 ) -> Result<(), GitFailure> {
     let result =
-        keepdeck_git::refs::matches_direct(checkout.selected(), name, oid, &shared.cancelled);
-    if shared.cancelled.load(Ordering::Acquire) {
+        keepdeck_git::refs::matches_direct(checkout.selected(), name, oid, cancelled);
+    if cancelled.load(Ordering::Acquire) {
         return Err(GitFailure::Stale);
     }
     match result {
@@ -476,7 +479,7 @@ pub(super) fn read(
         }
         if let Some(GitSearch::BranchSolo { name, oid, after }) = &query {
             let name = tips.branches.solo(name, oid)?;
-            verify_solo(checkout, shared, name, oid)?;
+            verify_solo(checkout, &shared.cancelled, name, oid)?;
             let resumed = {
                 let mut slot = shared.slot.lock().unwrap();
                 if let (Slot::Opening, Some(after)) = (&*slot, after) {
@@ -496,16 +499,16 @@ pub(super) fn read(
                 Some(page) => Ok(page),
                 None => consume(checkout, tips, shared, query),
             };
-            verify_solo(checkout, shared, name, &oid)?;
+            verify_solo(checkout, &shared.cancelled, name, &oid)?;
             return page;
         }
         if let (true, Some(GitSearch::TagRange { to, from })) = (first, &query) {
             let range = resolve_range(checkout, &tips.tags, shared, to, from)?;
             shared.range.set(range).map_err(|_| GitFailure::Stale)?;
         }
-        verify_range(checkout, shared)?;
+        verify_range(checkout, shared.range.get(), &shared.cancelled)?;
         let page = consume(checkout, tips, shared, query);
-        verify_range(checkout, shared)?;
+        verify_range(checkout, shared.range.get(), &shared.cancelled)?;
         page
     })();
     // A changed checkout takes precedence even if resolving a tag failed.
@@ -522,6 +525,78 @@ pub(super) fn read(
         rows: page.rows.into_iter().map(Into::into).collect(),
         next: page.has_more.then(|| Uuid::new_v4().to_string()),
     })
+}
+
+pub(super) fn record(archive: &Archive, record: GitGraphRecord, page: &GitGraphPage) {
+    if let Some(range) = &page.tag_range {
+        let _ = archive.range.set(range.clone());
+    }
+    archive.record(record, &page.rows);
+}
+
+pub(super) fn read_window(
+    pin: &Pin,
+    tips: &Tips,
+    archive: &Archive,
+    scope: String,
+    index: u32,
+) -> Result<Option<GitGraphWindowPage>, GitFailure> {
+    let checkout = pin.checkout.get().ok_or(GitFailure::Revoked)?;
+    let cancelled = &archive.cancelled;
+    verify(checkout, tips, cancelled)?;
+    let Some((start, stored)) = archive.read(index) else {
+        return Ok(None);
+    };
+    let read = || {
+        let ids = stored.rows.iter().map(|row| row.oid.as_str());
+        let mut cursor = Cursor::ordered(checkout.selected(), ids).map_err(failure)?;
+        archive.start_replay(cursor.cancel_handle())?;
+        let rows = cursor.next_page(stored.rows.len()).map_err(failure);
+        archive.finish_replay();
+        let rows = rows?;
+        if rows.has_more || rows.rows.len() != stored.rows.len() {
+            return Err(GitFailure::Unavailable);
+        }
+        rows.rows
+            .into_iter()
+            .zip(stored.rows)
+            .map(|(row, saved)| {
+                if row.commit.sha != saved.oid {
+                    return Err(GitFailure::Unavailable);
+                }
+                Ok(GitGraphRow {
+                    parents: saved.parents,
+                    ..row.into()
+                })
+            })
+            .collect()
+    };
+    let result = match &archive.query {
+        Some(GitSearch::BranchRange { target, .. }) => {
+            branch::checked(checkout, tips, target, cancelled, false, read)
+        }
+        Some(GitSearch::BranchSolo { name, oid, .. }) => {
+            let name = tips.branches.solo(name, oid)?;
+            verify_solo(checkout, cancelled, name, oid)?;
+            let result = read();
+            verify_solo(checkout, cancelled, name, oid)?;
+            result
+        }
+        _ => {
+            verify_range(checkout, archive.range.get(), cancelled)?;
+            let result = read();
+            verify_range(checkout, archive.range.get(), cancelled)?;
+            result
+        }
+    };
+    verify(checkout, tips, cancelled)?;
+    Ok(Some(GitGraphWindowPage {
+        scope,
+        version: tips.version.clone(),
+        start,
+        lanes: stored.lanes,
+        rows: result?,
+    }))
 }
 
 impl From<Row> for GitGraphRow {
