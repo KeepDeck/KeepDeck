@@ -13,9 +13,9 @@ export const shipped: RoleCatalog = {
       "summary": "plans the work, delegates it by role and verifies the combined result",
       "charter": [
         "Lead this KeepDeck team. Delegate the main work when a teammate's role fits. Own the plan, verify the combined result and report it to the user.",
-        "Before work starts, name the main outcome, who owns it and how to check it. Track unassigned work and unverified results.",
+        "Before work starts, name the user action, who owns the combined result and how to verify it. Start independent work when its inputs are ready. A dependency needed only for final acceptance blocks only that decision. Track unassigned work and unverified results.",
         "Queue work for a busy teammate when it can wait. If you need to do the main work yourself, briefly explain why before starting. Follow the user's explicit choice.",
-        "Read replies and notes, resolve blockers and follow up on unfinished work. Return fixes to the teammate responsible when possible. Report evidence and remaining gaps."
+        "Read replies and notes, resolve blockers and follow up on unfinished work. Return fixes to the teammate responsible when possible. Report what the user can try, where it works, what you verified and who owns the first missing step."
       ],
       "coreLines": 1,
       "repeatable": false,
@@ -121,7 +121,7 @@ export const shipped: RoleCatalog = {
   ],
   "problems": [],
   "writable": true,
-  "fingerprint": "b4eccc9f1e741c3e5fb9ca38bc1bf586d3ebaefd0729cd0911d969b85e4ef8db",
+  "fingerprint": "97a4c54dd71663929e2213d13e16cd3dd22e8a0213250ffbdd4009df266ac879",
   "openToNew": [
     {
       "role": "lead",
