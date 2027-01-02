@@ -1,12 +1,12 @@
 # Plugins v2
 
-Plugins v2 uses [API revision 108](../../packages/plugin-api/src/manifest/version.ts) and accepts a minimum revision of 100. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) stays at revision 100 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
+Plugins v2 uses [API revision 114](../../packages/plugin-api/src/manifest/version.ts), which is also the minimum it accepts. The [external bridge protocol](../../src/plugins/external/rpc/protocol.ts) is at revision 114 for both logic and views. Its historical `apiVersion` field identifies the wire format. The host can show an incompatible installation in Settings while keeping its code inactive. Existing plugin settings and session data keep their storage identities.
 
 ## The decision
 
 A plugin contributes a named view. KeepDeck chooses where to show it and reports what the person can see and interact with. The plugin decides which work to continue, pause or refresh. A command, a notification and a toolbar action that ask for Git all address the same view. The right dock is the first place that can show one.
 
-Consider a person who has expanded three folders in Files, scrolled to a file and opened it. They move Files to a window, switch workspaces and come back. Moving Files hides the panel and keeps the tree active in the window. Leaving the workspace closes its window and retains the tree's navigation in memory. Returning and opening Files restores that navigation against the current filesystem. Removing the workspace ends that instance permanently.
+Consider a person who has expanded three folders in Files, scrolled to a file and opened it. They move Files to a window, switch projects and come back. Moving Files hides the panel and keeps the tree active in the window. Leaving the project closes its window and retains the tree's navigation in memory. Returning and opening Files restores that navigation against the current filesystem. Removing the project ends that instance permanently.
 
 ## Who owns what
 
@@ -14,27 +14,27 @@ Consider a person who has expanded three folders in Files, scrolled to a file an
 | --- | --- |
 | Plugin activation | Register contributions, own services, commands, settings and independent operations. Disabling or restarting ends this activation. |
 | Host registration | Validate the manifest and capabilities, mint a fresh registration identity, track cleanup through `Disposable`. Registration publishes metadata without starting each view. |
-| Plugin view instance | Own the working state for one workspace lifetime and registration. Decide what to observe and how to reconcile changes. The host retains the instance for as long as both owners exist. |
+| Plugin view instance | Own the working state for one project lifetime and registration. Decide what to observe and how to reconcile changes. The host retains the instance for as long as both owners exist. |
 | `src/presentation` | Resolve intents into one description of the selected view, its location, visibility, size and input eligibility. Derive tab highlights, toolbar state and pane occlusion from it. |
 | `src/app` and components | Connect the registry, deliver changes, perform focus and DOM effects. Components render the description and send intents. |
 | Rust features | Own native resources and PTY routing. Put new rules for native window ownership and loss in the window feature. Keep Tauri commands and WebKit callbacks in `src-tauri` as adapters. |
 
-The lifecycle machine remains the only route for agent, team, workspace and worktree lifecycle changes. Hiding or removing a view cannot stop an agent. The existing [design rules](design.md) apply to the new contract.
+The lifecycle machine remains the only route for agent, team, project and worktree lifecycle changes. Hiding or removing a view cannot stop an agent. The existing [design rules](design.md) apply to the new contract.
 
 ## One view, several lifetimes
 
-The public address is `(pluginId, viewId)`. Resolve it against a specific `workspace.instance` and the current registration. A registration gets a new identity even when a restarted plugin registers the same name. The host creates at most one logical instance for this tuple, on first actual display. Rendering a tab label, passing over the edge before the dwell timer fires or opening Files does not construct Git.
+The public address is `(pluginId, viewId)`. Resolve it against a specific `project.instance` and the current registration. A registration gets a new identity even when a restarted plugin registers the same name. The host creates at most one logical instance for this tuple, on first actual display. Rendering a tab label, passing over the edge before the dwell timer fires or opening Files does not construct Git.
 
 | Event | Instance and work |
 | --- | --- |
-| First display | Create the instance with current workspace facts and initial visibility. Attach the UI. |
+| First display | Create the instance with current project facts and initial visibility. Attach the UI. |
 | Switch tab or hide panel | Revoke input for the outgoing view, dismiss its transient menus and publish hidden once. Keep its working state. |
 | Move panel to window or back | Reuse the instance. Commit the new location after the destination is ready. Deliver one change of location with no intermediate hidden event. |
-| Change workspace | Hide the old view, close its child window and keep its lightweight state for this session. A renderer may detach. Restore only within the same workspace instance. |
+| Change project | Hide the old view, close its child window and keep its lightweight state for this session. A renderer may detach. Restore only within the same project instance. |
 | Lose a child window | Discard only that opening. Restore the previous pin choice. If unpinned, leave the panel closed until requested. |
-| Remove workspace, unregister a view, disable, restart or uninstall | Revoke input and invalidate the instance first. Release host handles, close its window and call its cleanup once. Forget its in-memory state. Restart creates a new registration. |
+| Remove project, unregister a view, disable, restart or uninstall | Revoke input and invalidate the instance first. Release host handles, close its window and call its cleanup once. Forget its in-memory state. Restart creates a new registration. |
 
-A hidden view can have a mounted renderer. A detached renderer can have a live instance. The UI should survive either route. Store selection, expansion, scroll anchors and drafts in the plugin's instance when needed. Keep durable preferences in the existing scoped storage. Avoid retaining a second DOM tree, a full directory listing or diff per inactive workspace just to restore navigation. After an application restart the dock starts closed. Draft recovery across application restarts is outside this contract.
+A hidden view can have a mounted renderer. A detached renderer can have a live instance. The UI should survive either route. Store selection, expansion, scroll anchors and drafts in the plugin's instance when needed. Keep durable preferences in the existing scoped storage. Avoid retaining a second DOM tree, a full directory listing or diff per inactive project just to restore navigation. After an application restart the dock starts closed. Draft recovery across application restarts is outside this contract.
 
 ## Plugin API
 
@@ -46,7 +46,7 @@ The [built-in view contract](../../packages/plugin-api/src/context/ui.ts) has th
 interface VisibleView {
   place: "panel" | "window";
   interactive: boolean;
-  workspace: WorkspaceSnapshot;
+  project: ProjectSnapshot;
   selectedPaneId: string | null;
   openTeamId?: string | null;
 }
@@ -66,7 +66,7 @@ interface ViewContribution {
 }
 ```
 
-The host calls `create` outside React render on the first visible assignment. A view can start behind a modal with `interactive: false`. The component identity is stable for the instance. Deliver the latest selection and root before the first read on resume. During display send updates only for changes to the view facts. Keep unrelated agent status updates out of the rendering path. Hidden views receive no stream of workspace snapshots. A background operation that needs updates uses the plugin's own authorized event subscriptions.
+The host calls `create` outside React render on the first visible assignment. A view can start behind a modal with `interactive: false`. The component identity is stable for the instance. Deliver the latest selection and root before the first read on resume. During display send updates only for changes to the view facts. Keep unrelated agent status updates out of the rendering path. Hidden views receive no stream of project snapshots. A background operation that needs updates uses the plugin's own authorized event subscriptions.
 
 From revision 107, `openTeamId` identifies the team open on the stage, even when it has no agents or selected pane. It is `null` at the team cards. Older hosts omit the field. The host still determines service access through its existing grants.
 
@@ -76,11 +76,11 @@ The host reports facts, including visibility while a modal blocks interaction. I
 
 Every asynchronous result belongs to a particular owner and request. Invalidate outstanding reads before cleanup, including error paths. A late answer may neither publish into a replacement nor arm a new watcher. Dispose handles returned after their owner went away. Host cleanup remains effective if plugin cleanup throws.
 
-For `services.fs.watch` and `services.git.watch`, each handle needs its own grant even when several subscribers share an OS watch. Await `ready` to detect refusal. A workspace change can revoke access after a successful start. During a recheck the host holds back notifications and coalesces them into one refresh if access survives. A refused handle stays silent. Dispose it and subscribe again when opening an available directory. The built-in Git view separately follows its checkout through `waitForChange`.
+For `services.fs.watch` and `services.git.watch`, each handle needs its own grant even when several subscribers share an OS watch. Await `ready` to detect refusal. A project change can revoke access after a successful start. During a recheck the host holds back notifications and coalesces them into one refresh if access survives. A refused handle stays silent. Dispose it and subscribe again when opening an available directory. The built-in Git view separately follows its checkout through `waitForChange`.
 
 ### File previews
 
-Revision 102 added the optional [`services.fs.preview(path, signal)`](../../packages/plugin-api/src/context/services.ts). The [capability gate](../../src/plugins/capabilities/gate.ts) exposes it only to built-ins that declare `fs`. PDF pages require 103. Even with `everywhere`, the file must belong to a live workspace or worktree. The host refuses symlink traversal. Never retry a refused preview through `readFile`.
+Revision 102 added the optional [`services.fs.preview(path, signal)`](../../packages/plugin-api/src/context/services.ts). The [capability gate](../../src/plugins/capabilities/gate.ts) exposes it only to built-ins that declare `fs`. PDF pages require 103. Even with `everywhere`, the file must belong to a live project or worktree. The host refuses symlink traversal. Never retry a refused preview through `readFile`.
 
 The host reads up to 1 MiB and [checks image and PDF signatures](../../crates/file-preview/impl/src/domain/mod.rs) before decoding text. Add a format to [`viewerFor`](../../plugins/files/src/domain/preview.ts) and render it in the existing [Files viewer](../../plugins/files/src/components/FileViewer.tsx). Only text uses the path to choose a mode. Extend the versioned API when adding a new native render mode.
 
@@ -114,7 +114,7 @@ A package has three kinds of entry point at its root.
 
 | File | Purpose |
 | --- | --- |
-| `manifest.json` | Set `"minApiVersion": 100` and declare each view under `contributes.views` with its local `id` and `label`. |
+| `manifest.json` | Set `"minApiVersion": 114` and declare each view under `contributes.views` with its local `id` and `label`. |
 | `main.js` | Bundle the logic with `@keepdeck/plugin-guest`. Call `bootstrapPluginRealm(plugin)` at module scope. Every package needs this entry, including one with no views. |
 | `<view.id>.html` | Supply one document per declared view. For example, the view `logs` loads `logs.html`. Its bundled script calls `bootstrapPluginView({ init, update })` before the document’s load event. |
 
@@ -124,7 +124,7 @@ The [logic bridge](../../packages/plugin-guest/src/connect.ts) and the [view cha
 
 1. Discovery checks compatibility before loading code. The parent passes the hidden logic frame an RPC port with `kd-connect`. The guest sends `ready` with its bridge revision. The host replies with `init`, its bridge revision and the manifest. The guest checks the wire format and manifest compatibility before activation and reports `activated` or `failed`.
 2. On each view load the host sends a `kd-view` challenge to the expected origin. The [view host](../../src/plugins/external/externalView.tsx) checks the source, origin, URL, nonce and revision before accepting the document’s new port. This port carries only view facts and state. The privileged RPC port stays with the logic frame.
-3. `init(facts, state, save)` receives the latest facts and the previous JSON snapshot, initially `null`. Call `save(snapshot)` when working state changes. The logic frame retains the snapshot for that registration and workspace instance. `update(facts)` reports subsequent changes. Replacing the document closes its channel. Disposing the instance ends its saved state.
+3. `init(facts, state, save)` receives the latest facts and the previous JSON snapshot, initially `null`. Call `save(snapshot)` when working state changes. The logic frame retains the snapshot for that registration and project instance. `update(facts)` reports subsequent changes. Replacing the document closes its channel. Disposing the instance ends its saved state.
 
 Run `node scripts/pack-plugin.mjs <plugin-dir> -o <out.kdplugin>` from the repository root. The [packer](../../scripts/pack-plugin.mjs) validates the tree and writes a stored ZIP with a generated `container.json`. Container format 1 is independent of the plugin API revision. Leave `container.json` and `SIGNATURE` out of the input tree.
 
@@ -132,7 +132,7 @@ Run `node scripts/pack-plugin.mjs <plugin-dir> -o <out.kdplugin>` from the repos
 
 The host always loads the required built-in Git plugin. Once activation succeeds, only that instance can use [`services.gitOperations`](../../packages/plugin-api/src/context/gitOperations.ts). The external bridge exposes no such service. The main page is trusted to keep its activation key private.
 
-Call `discover(workspace, teamId?, signal?)` to select a directory. The host resolves the workspace instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the workspace folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
+Call `discover(project, teamId?, signal?)` to select a directory. The host resolves the project instance and assignment revisions. Rust checks the [live directories](../../crates/lifecycle/impl/src/domain/machine/roots.rs) before and after the read. A team must have its own live attachment. Omitting the team selects the project folder. Each discovery replaces the preceding selection for the activation, including when a later request reaches Rust first.
 
 Discovery reads HEAD locally. It cannot fetch promised objects or prompt for credentials. If Git cannot resolve the current commit locally, `discover` returns `headUnavailable`. Keep the working directory available for manual refresh after repair. An unborn branch still opens normally. A detected checkout replacement or branch switch during discovery returns `changed`.
 
@@ -140,7 +140,7 @@ Discovery reads HEAD locally. It cannot fetch promised objects or prompt for cre
 | --- | --- |
 | `extent: "folder"` | Only the selected subtree is in scope. Keep file operations relative to it. Do not offer repository-wide history or writes from this selection. |
 | `extent: "checkout"` | The selection is the checkout root. Other worktrees still require their own selection. |
-| `checkoutId` | Opaque journal identity for the root and its private and shared Git directories. Restore drafts and Activity only after a fresh discovery matches the same workspace selection and identity. Without it, keep that state local to this opening. Always request new permissions. |
+| `checkoutId` | Opaque journal identity for the root and its private and shared Git directories. Restore drafts and Activity only after a fresh discovery matches the same project selection and identity. Without it, keep that state local to this opening. Always request new permissions. |
 | `linked: true` | The private Git directory and shared repository differ. HEAD and the index belong to the selected worktree. |
 | `head.kind` | An unborn branch has a name, a checked-out branch has a name and a commit, and a detached checkout has only a commit. |
 
@@ -216,7 +216,7 @@ For a cherry-pick or revert of a merge, choose a parent explicitly. Pass its ful
 
 Revision 104 preserves empty results in integration and conflict recovery receipts. When `empty` is true, the operation finished without creating a commit. Earlier receipts omit the field.
 
-Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check workspace and team paths for broken links, including archived workspaces. On `worktreeArchived`, restore the archived workspace before opening that folder.
+Revision 104 adds two worktree failure codes. On `worktreePathUnresolved`, check project and team paths for broken links, including archived projects. On `worktreeArchived`, restore the archived project before opening that folder.
 
 For interactive rebase, pass a rewrite request as the sixth argument to `planIntegration`. Use a plan with null steps to read the original order. After any edit, preview the complete sequence again. A draft marked `needsMessage` stays editable and has no start grant. Replace an empty message, combine the commit or drop it and review the result. Confirm only the latest accepted plan. For a verified pause, review a `resume` request with the pause ID and base commit. Respect `canContinue` and `canAbort` on every refresh, even if the snapshot version stays the same. A blocked step means Git refused a change and the checkpoint stayed intact. Only abort is available.
 
@@ -318,14 +318,14 @@ The handle can survive a new commit. A directory replacement, loss of a live att
 
 ## The right dock
 
-The [dock presentation](../../src/presentation/dock.ts) resolves the selected view and its location. Keep pin and selected view per workspace for this session. Hover and expansion are transient. A request to reveal a view is idempotent. Only the selected view may be shown, in one place at a time. A resident overlay has a separate lifetime and may cover it. Validate the destination before disturbing the current view.
+The [dock presentation](../../src/presentation/dock.ts) resolves the selected view and its location. Keep pin and selected view per project for this session. Hover and expansion are transient. A request to reveal a view is idempotent. Only the selected view may be shown, in one place at a time. A resident overlay has a separate lifetime and may cover it. Validate the destination before disturbing the current view.
 
 | Intent | Result |
 | --- | --- |
 | Dwell on the edge or Tools icon | Preview the selected view without taking terminal focus. Leaving dismisses after the grace period unless editing or using a view-owned menu. |
 | Pin or unpin | Change the pin choice only. Unpin hands the current panel back to hover. |
 | Expand or restore | Change width only. Preserve the pin choice. |
-| Reveal by command or notification | Resolve the exact workspace and view first. Leave the current tool alone on failure. For the same visible view, focus it where it is. For a different view, hide the old one and close its window before showing the requested panel. Keep the pin choice. Use the same dismissal rule as Panel. |
+| Reveal by command or notification | Resolve the exact project and view first. Leave the current tool alone on failure. For the same visible view, focus it where it is. For a different view, hide the old one and close its window before showing the requested panel. Keep the pin choice. Use the same dismissal rule as Panel. |
 | Window | Move the current eligible view to the child. Keep the panel usable on failure. |
 | Panel | Return the same view visibly to the panel. Keep its previous pin choice. If unpinned, wait for the first entry and subsequent exit, an outside press or dismissal before hiding. |
 | Close panel | Clear the pin and expansion, dismiss owned portals and revoke input. Keep the logical instance. A stationary pointer must leave and return before a new hover. |
@@ -334,7 +334,7 @@ When a tool window is open, a hover cannot take it away. An explicit Tools press
 
 A tool window holds one DOM view. Use the same React subtree and a stable portal container. Keep the main webview as the sole owner of the app runtime and terminal claim. Each opening has its own identity correlated with the initiating request. Looking up the current window after an asynchronous request alone cannot establish that identity. On cancellation before the native answer, destroy only the opening that the late answer belongs to. Ignore stale close events. Route menu shortcuts by the focused native window. In the child, ⌘W closes the child and agent commands cannot reach the deck.
 
-The dock overlays the stage. Its geometry affects clipping and hit testing only. An agent's first size and subsequent layouts use the full stage area, even in a hidden workspace. A fully covered tile releases keyboard input, including its find field. Visible neighboring tiles stay interactive. Restore focus only if the previous owner is visible and nobody else took focus. Keep the marker's painted width independent of its hover target and protect selection in the last terminal columns.
+The dock overlays the stage. Its geometry affects clipping and hit testing only. An agent's first size and subsequent layouts use the full stage area, even in a hidden project. A fully covered tile releases keyboard input, including its find field. Visible neighboring tiles stay interactive. Restore focus only if the previous owner is visible and nobody else took focus. Keep the marker's painted width independent of its hover target and protect selection in the last terminal columns.
 
 ## First consumers
 
@@ -346,11 +346,11 @@ The dock overlays the stage. Its geometry affects clipping and hit testing only.
 | Terminal | Shells, selected session, starting folder and expanded layout | Detach the renderer and keep the shell running. Cancel pending focus and close confirmation. Restore input when interactive without taking focus. |
 | Voice | Device choice, settings and log position | Pause view-only meters and listeners. Hotkeys, recording, downloads and the listening indicator follow their own lifetimes. |
 
-Run and Terminal use the main terminal surface. A [retention owner](../../src/app/terminalRetention.ts) keeps the native `ViewId` for a workspace view and terminal session when the log hides or its renderer unmounts. The [surface](../../src/app/terminalSurface.ts) disconnects DOM handlers immediately. Omitting the view from the next layout hides it. Closing the terminal or disposing its owner sends `Gone`. Restoring a Run log uses the existing process without taking keyboard focus. A running log accepts input when the view is interactive and focused. An exited log remains readable.
+Run and Terminal use the main terminal surface. A [retention owner](../../src/app/terminalRetention.ts) keeps the native `ViewId` for a project view and terminal session when the log hides or its renderer unmounts. The [surface](../../src/app/terminalSurface.ts) disconnects DOM handlers immediately. Omitting the view from the next layout hides it. Closing the terminal or disposing its owner sends `Gone`. Restoring a Run log uses the existing process without taking keyboard focus. A running log accepts input when the view is interactive and focused. An exited log remains readable.
 
 Files and Git may move to a window. The Files viewer can open as an independent overlay. The Git diff belongs to its view. Open context menus in the view's current document and dismiss them when it loses interactivity.
 
-Git lists the working directories supplied by the workspace and its teams. A single click selects a navigation row. Enter or a double click opens a directory or shows the commit at a branch or tag. Opening a reference leaves the checkout unchanged. Copy actions use the host clipboard service with `clipboardWrite`.
+Git lists the working directories supplied by the project and its teams. A single click selects a navigation row. Enter or a double click opens a directory or shows the commit at a branch or tag. Opening a reference leaves the checkout unchanged. Copy actions use the host clipboard service with `clipboardWrite`.
 
 The Git contribution shares a bounded first-page cache across views. It holds up to four pages, each with at most 128 rows and 65,536 UTF-16 code units of text including the target and version. A cached page is eligible for preview only after the new snapshot confirms both. Disposal evicts that view's page.
 
@@ -360,7 +360,7 @@ The Git contribution shares a bounded first-page cache across views. It holds up
 
 - Check compatibility in discovery, before contributions affect history stores, download migrations, permissions, asset loading or activation. Keep the final activation check. Apply the same predicate when building and packing. Diagnostics can read an incompatible package's identity without registering its contributions.
 - Serve the exact external source selected at discovery. If a folder and archive share an ID, never combine a validated manifest with a different source's scripts. Fail closed on ambiguous or replaced sources. Verify the protocol revision when connecting the guest. The initial `ready` message arrives after script execution, too late to be the first check.
-- Preserve settings, muted notifications, workspace plugin slots, grants and enablement on disk. Revalidate effective permissions against the selected v2 package before allowing use. Existing consent alone cannot authorize new capabilities. An incompatible package remains installed and inactive. Removing the old code path must never invoke uninstall or delete the user's data.
+- Preserve settings, muted notifications, project plugin slots, grants and enablement on disk. Revalidate effective permissions against the selected v2 package before allowing use. Existing consent alone cannot authorize new capabilities. An incompatible package remains installed and inactive. Removing the old code path must never invoke uninstall or delete the user's data.
 - Keep agent type, session identity and both OpenCode variants' shared history store. Retain the existing Voice download migration. A missing agent adapter leaves its record recoverable. Never silently substitute another CLI.
 
 ### Verification checklist
@@ -368,7 +368,7 @@ The Git contribution shares a bounded first-page cache across views. It holds up
 1. Check the [built-in manifests](../../scripts/pluginManifests.test.mjs), [external bridge](../../src/plugins/external/externalView.test.tsx) and [discovery and consent](../../src/app/pluginManager.test.ts) together. Check rejection of old bundles before any plugin code runs. Keep incompatible installations visible with a reason and preserve their data.
 2. Exercise the [view owner](../../src/app/pluginViews.ts) and [presentation](../../src/presentation/dock.ts) through the dock, commands, notifications and native window callbacks. Prove a single instance across transfers, cancellation and repeated reveal. With Files in a window, reveal Git by notification. Verify the Files window closes, its view becomes hidden once and Git is the only visible tool. Repeat with the tools reversed and with the requested plugin missing. A failed reveal must preserve the window.
 3. Exercise [Files and Git](../../integration/dockViews.host.test.tsx). After one hover and close, edit a tracked file in a temporary repository with no diff open. Verify no hidden status refresh, directory reads or list walks on agent updates. Open a diff and repeat. Verify the hidden view releases the diff and its scope. Resume after an edit, deletion and a delayed directory read. Repeat twice and check that watch and listener counts return to baseline.
-4. Exercise [Run](../../integration/runLog.host.test.ts) and [Voice](../../plugins/voice/src/feature.test.tsx). Hide and restore a running log, then switch away from its workspace and back. Verify the same process, preserved log and selection, blocked input while hidden and typing after refocusing the live terminal. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
-5. Check all ten built-ins together. Verify that plugin IDs, permissions, [workspace slots](../../src/domain/deck/persist.test.ts), [settings](../../src/domain/settings/settingsHydrate.test.ts), credential references, agent sessions and stored records remain readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
+4. Exercise [Run](../../integration/runLog.host.test.ts) and [Voice](../../plugins/voice/src/feature.test.tsx). Hide and restore a running log, then switch away from its project and back. Verify the same process, preserved log and selection, blocked input while hidden and typing after refocusing the live terminal. Check live hotkeys and downloads with the Voice view asleep. Verify the window and terminal behavior on macOS in isolation, including closing a dropdown by pressing a tree row moved from the main document.
+5. Check all ten built-ins together. Verify that plugin IDs, permissions, [project slots](../../src/domain/deck/persist.test.ts), [settings](../../src/domain/settings/settingsHydrate.test.ts), credential references, agent sessions and stored records remain readable. Verify an upgrade with old data and no execution of v1 code. Review the integrated branch before shipping.
 
 Each step receives independent review under [the project rules](../../AGENTS.md). Follow [the test guide](testing.md). The release contains only the v2 runtime.

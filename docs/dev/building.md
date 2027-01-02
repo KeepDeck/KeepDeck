@@ -63,7 +63,7 @@ runs locally after clearing quarantine:
   - `keepdeck-git` — git worktree operations (create, attach, inspect, clean up)
   - [`keepdeck-terminal`](../../crates/terminal/impl/README.md) — terminal output,
     input, display and facts for the page
-  - [`keepdeck-lifecycle`](../../crates/lifecycle/impl/README.md) — workspace,
+  - [`keepdeck-lifecycle`](../../crates/lifecycle/impl/README.md) — project,
     team and pane lifecycle
   - `keepdeck-index` — local SQLite search index over agent sessions
   - `keepdeck-env` — PATH/environment resolution for spawned processes
