@@ -73,7 +73,8 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
   useLayoutEffect(() => {
     const row = reading || !back.current ? undefined
       : [...list.current?.querySelectorAll<HTMLElement>("[data-listed]") ?? []].find(node => node.dataset.listed === back.current);
-    (row ?? heading.current)?.focus();
+    if (row) row.focus();
+    else heading.current?.focus({ preventScroll: true });
   }, [reading, picked]);
 
   const { panel, onScroll, ...quoting } = quotation;
