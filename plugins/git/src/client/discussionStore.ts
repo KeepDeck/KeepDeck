@@ -4,7 +4,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
 
@@ -98,7 +98,6 @@ type List = {
   loading?: boolean;
   failure?: GitReviewFailure;
 };
-type Mark = { first: number; start: number; count: number };
 type ReplyPage = ReplySpan & { rows: ReviewPost[]; characters: number };
 type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; full?: ThreadReplies["full"]; view?: ThreadReplies };
 type Group = { of: ReviewDiscussionScope; items: ReviewChoice[]; revision?: number; next?: { revision: number; review: number } | null };
@@ -154,7 +153,7 @@ export function createBranchDiscussions(
   // One page comes in at a time, so no more than one is ever held over the limit.
   let incoming = Promise.resolve();
   // Where the pages began, so that a person can return to one let go.
-  const marks = new Map<ThreadKey, Mark[]>();
+  const marks = new Map<ThreadKey, ReplyStart[]>();
   let known: ReadonlyMap<ThreadKey, Item> = new Map();
   let refreshing: Promise<void> | undefined;
   let again = false;
@@ -571,17 +570,17 @@ export function createBranchDiscussions(
     return true;
   }
 
-  function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity): Promise<void> {
+  function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity, page?: ReplyStart): Promise<void> {
     const old = replies.get(key);
     if (!epoch || !view.thread(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
     const started = epoch;
     put(key, { reading: true, failure: undefined, full: undefined });
     changedView();
-    incoming = incoming.then(() => epoch === started ? readPage(key, where, near) : undefined);
+    incoming = incoming.then(() => epoch === started ? readPage(key, where, near, page) : undefined);
     return incoming;
   }
 
-  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number) {
+  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number, known?: ReplyStart) {
     const item = view.thread(key);
     const held = replies.get(key)?.pages;
     const done = (patch: Partial<Replies>) => {
@@ -594,12 +593,14 @@ export function createBranchDiscussions(
     const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
     const first = held[0];
     const last = held[held.length - 1];
-    const marked = near === Infinity ? undefined : marks.get(key)?.find(({ first, count }) => first <= near && near < first + count);
+    const has = ({ first, count }: ReplyStart) => first <= near && near < first + count;
+    const marked = near === Infinity ? undefined : marks.get(key)?.find(has);
     const after = where === "later" ? last.end : where === "earlier" ? undefined : marked ? marked.start - 1
       : last && near === last.first + last.rows.length ? last.end : undefined;
     const before = where === "earlier" || (after === undefined && first && near === first.first - 1) ? first.start : undefined;
-    const answer = await ask({ kind: "review", reviewUid, page: after !== undefined
-      ? { kind: "replies", threadId, after } : { kind: "earlierReplies", threadId, before } });
+    const from = after ?? (before === undefined && known && has(known) ? known.start - 1 : undefined);
+    const answer = await ask({ kind: "review", reviewUid, page: from !== undefined
+      ? { kind: "replies", threadId, after: from } : { kind: "earlierReplies", threadId, before } });
     const now = replies.get(key);
     if (!answer || !now) return;
     const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
@@ -608,7 +609,7 @@ export function createBranchDiscussions(
     const rows = result.items.rows.map(post => post.revision.anchor?.quote === anchor?.quote
       ? { ...post, revision: { ...post.revision, anchor: null } } : post);
     const page = result.span && { ...result.span, rows, characters: rows.reduce((size, post) => size + characters(post), 0) };
-    const ended = after !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
+    const ended = from !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
     if (!page) return done({ ended });
     mark(key, page);
     const pages = where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page];
@@ -675,7 +676,8 @@ export function createBranchDiscussions(
       if (shown.some(({ key }) => key === brought)) brought = undefined;
       keep();
     },
-    openReplies(key, near) { void readReplies(key, "latest", near); },
+    openReplies(key, near, page) { void readReplies(key, "latest", near, page); },
+    replyPage: (key, number) => marks.get(key)?.find(({ first, count }) => first <= number && number < first + count),
     latestReplies: key => { void readReplies(key, "latest"); },
     moreReplies: (key, where) => { void readReplies(key, where); },
     bring(key, item) {

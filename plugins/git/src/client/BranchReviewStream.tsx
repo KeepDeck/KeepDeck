@@ -58,9 +58,18 @@ export type ReviewView = {
 };
 /** A discussion to open in another comparison: one to decide on there, or
  * the one a person left here, with the place it stood at. */
-export type Arrival = { key: ThreadKey; item: DiscussedThread; place?: Location; stop?: ReplyStop; list?: ListPlace };
-/** How the list of discussions stood around the quotation read in it. */
-type ListPlace = { filter: DiscussionFilter; top: number; near?: number };
+export type Arrival = {
+  key: ThreadKey;
+  item: DiscussedThread;
+  place?: Location;
+  /** What was read in it, and how its replies stood. */
+  point?: HeldPoint;
+  layout?: ThreadLayout;
+  /** It was read beside its quotation, in a list narrowed so. */
+  filter?: DiscussionFilter;
+};
+/** A panel with one discussion in it is all of a list. */
+const quotationList = { rowAt: () => ({ index: 0, start: -1 }), rowOf: () => undefined, movedItself() {}, measureDrawn() {} };
 const editorKey = (id: string) => "editor/" + id;
 const draftKey = (id: string) => "draft/" + id;
 const threadRow = (key: ThreadKey) => "thread/" + key;
@@ -167,8 +176,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // Replies left in the middle are read again first. Until then, their head.
   const [leftReading] = useState(() => view.reading && !view.arrive && view.place?.note === threadRow(view.reading.key)
     ? { ...view.reading, waiting: true, ask: true } : undefined);
-  // Back at a quotation: where its panel stood, until it is there again.
-  const quoteReturn = useRef<{ key: ThreadKey; top: number }>(undefined);
+  // Back at a quotation: the step the person left from is not there yet.
+  const quoteReturn = useRef<ThreadKey>(undefined);
+  const quotePanel = useRef<HTMLElement>(null);
+  // Read at the press that leaves it, which takes the focus from its field.
+  const quotePoint = useRef<{ key: ThreadKey; left: ReturnType<typeof reading.leave> }>(undefined);
   const [destination, jump] = useState<Destination | undefined>(leftReading && view.place ? { ...view.place, offset: 0 } : view.place);
   const [returnPlace, setReturnPlace] = useState<Location>();
   const foldedPlace = useRef<Location | undefined>(undefined);
@@ -323,8 +335,21 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     layoutOf: key => threadLayouts.current.get(key),
     loading: () => loadingReplies.current?.key,
   });
+  const quotedKey = list ? quoted.open : undefined;
+  const quotedOpen = useMemo(() => new Set(quotedKey === undefined ? [] : [quotedKey]), [quotedKey]);
+  const quote = useHeldReply({
+    scroll: quotePanel, list: quotationList, talk, published, model, open: quotedOpen, paused: quotedKey === undefined,
+    rowOf: () => undefined,
+    threadAt: () => quotedKey,
+    layoutOf: key => threadLayouts.current.get(key),
+    loading: () => loadingReplies.current?.key,
+  });
+  /** A discussion is read under its line, or beside its quotation. */
+  const holdOf = (key: ThreadKey) => key === quotedKey ? quote : reading;
   const latestReading = useRef(reading);
   latestReading.current = reading;
+  const latestHold = useRef(holdOf);
+  latestHold.current = holdOf;
 
   function readingPlace(inputPreferred = false): Location | undefined {
     const node = scroll.current;
@@ -349,7 +374,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const node = scroll.current;
     if (destination || !node) return;
     const point = reading.note();
-    view.reading = point?.at === "field" ? undefined : point;
+    view.reading = typeof point?.at === "number" ? { ...point, page: published.replyPage?.(point.key, point.at) } : undefined;
     const place = readingPlace();
     if (place) view.place = place;
     // It stays the chosen one while the list stands at its end.
@@ -378,19 +403,21 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const last = replies && replies.first + replies.rows.length - 1;
     if (replies && last !== undefined && (where === "earlier" ? replies.first < edge : last > edge)) {
       loadingReplies.current = undefined;
-      if (focus) {
-        const row = scroll.current?.querySelector(`[data-index="${noteAt.get(threadRow(key))}"]`);
-        row?.querySelector<HTMLElement>(`[data-reply="${where === "earlier" ? edge - 1 : edge + 1}"]`)?.focus({ preventScroll: true });
-      }
+      if (focus) latestHold.current(key).focusReply(key, where === "earlier" ? edge - 1 : edge + 1);
     } else if (!replies?.reading) loadingReplies.current = undefined;
     // Only a change of the threads themselves. A move of the rows around
     // them is the list's own to follow.
-  }, [talk, openThreads, answers, review, noteAt]);
+  }, [talk, openThreads, answers, review]);
 
   useLayoutEffect(() => {
     // An answer just opened comes into view by itself.
-    if (focusAnswer) reading.hold();
+    if (focusAnswer) {
+      reading.hold();
+      quote.hold();
+    }
     reading.keep();
+    quote.keep();
+    quote.note();
     recordPlace();
     const node = scroll.current;
     if (!node) return;
@@ -456,36 +483,41 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // in: its line, or the list with its quotation.
   useLayoutEffect(() => {
     if (!view.arrive || !talk.thread(view.arrive.key)) return;
-    const { key, place, stop, list: left } = view.arrive;
+    const { key, place, point, layout, filter } = view.arrive;
     const shown = !!review.snapshot && listing.complete;
     if (!shown && (review.loading || !(listing.failure || review.failure))) return;
     view.arrive = undefined;
+    if (layout) keepRecent(threadLayouts.current, key, layout);
     if (place && placed.threads.has(threadRow(key))) {
-      if (stop) keepRecent(threadStops.current, key, stop);
-      if (openThreads.has(key)) unfoldThread(key);
+      if (openThreads.has(key)) comeBack(reading, key, point);
       return go(place, false);
     }
     // What was read before is in the other comparison.
-    if ((!left && openThread(key, false)) || !all) return;
-    if (left) {
-      const { review: only, openOnly } = left.filter;
-      if (only || openOnly) all.store.setFilter(left.filter);
-      quoteReturn.current = { key, top: left.top };
-    }
+    if ((!filter && openThread(key, false)) || !all) return;
+    if (filter?.review || filter?.openOnly) all.store.setFilter(filter);
+    if (filter && point?.at !== "field") quoteReturn.current = key;
     openList(all, key);
-    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key, left?.near);
+    comeBack(quote, key, point);
   });
 
+  /** To the same reply as it was left, by the page it is on. */
+  function comeBack(at: typeof reading, key: ThreadKey, point?: HeldPoint) {
+    if (point) at.hold({ ...point, waiting: true, focus: point.at === "field" });
+    const number = typeof point?.at === "number" ? point.at : point?.page?.first;
+    const held = talk.replies(key);
+    const here = !!held?.rows.length && (number === undefined || (number >= held.first && number < held.first + held.rows.length));
+    if (talk.thread(key)?.replies && !here) published.openReplies(key, number, point?.page);
+  }
+
   // The panel takes the focus to its heading as it opens. Then it goes back to
-  // the step the person left from, and the panel to where it stood.
+  // the step the person left from, unless they are writing by now.
   useLayoutEffect(() => {
-    const back = quoteReturn.current;
-    const panel = back && quoted.open === back.key ? discussionsPanel() : undefined;
-    if (!back || !panel) return;
-    panel.scrollTop = back.top;
-    const step = panel.querySelector<HTMLElement>(".kdg-thread-steps button:not(:disabled)");
+    const panel = quotePanel.current;
+    if (!quoteReturn.current || !panel || quoteReturn.current !== quotedKey) return;
+    const writing = panel.contains(panel.ownerDocument.activeElement) && panel.ownerDocument.activeElement?.matches("textarea");
+    const step = writing ? undefined : panel.querySelector<HTMLElement>(".kdg-thread-steps button:not(:disabled)");
     step?.focus({ preventScroll: true });
-    if ((step || !review.loading) && (Math.abs(panel.scrollTop - back.top) <= 1 || !talk.replies(back.key)?.reading)) quoteReturn.current = undefined;
+    if (writing || step || !review.loading) quoteReturn.current = undefined;
   });
 
   useEffect(() => {
@@ -595,7 +627,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   /** Which replies must stay: a tall thread is scrolled through without the
    * list drawing anything. */
   function tellShown() {
-    const shown = openKeys.current.map(key => ({ key, ...reading.shown(key) }));
+    const shown = openKeys.current.map(key => ({ key, ...holdOf(key).shown(key) }));
     const wanted = JSON.stringify(shown);
     if (wanted === retained.current) return;
     retained.current = wanted;
@@ -636,21 +668,22 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   }
 
   function loadReplies(key: ThreadKey, where: "open" | "earlier" | "later") {
+    const held = holdOf(key);
     const replies = talk.replies(key);
     if (where === "open" || !replies?.rows.length) {
-      const point = reading.read(key);
-      reading.hold(point);
+      const point = held.read(key);
+      held.hold(point);
       return published.openReplies(key, typeof point?.at === "number" ? point.at : threadLayouts.current.get(key)?.first);
     }
     const edge = where === "earlier" ? replies.first : replies.first + replies.rows.length - 1;
     if (replies.full === where) {
       // No room beside these: the next one comes where the button for it is.
       const near = where === "earlier" ? edge - 1 : edge + 1;
-      reading.hold({ key, at: near, top: reading.buttonTop(key, where), waiting: true, focus: true });
+      held.hold({ key, at: near, top: held.buttonTop(key, where), waiting: true, focus: true });
       return published.openReplies(key, near);
     }
     loadingReplies.current = { key, where, edge, focus: false };
-    reading.hold(reading.read(key));
+    held.hold(held.read(key));
     published.moreReplies(key, where);
   }
 
@@ -893,22 +926,17 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
-  function discussionsPanel() {
-    return scroll.current?.parentElement?.querySelector<HTMLElement>(":scope > .kdg-stream-discussions") ?? undefined;
-  }
-
   /** Where a discussion stands now, to come back to it. One read beside its
    * quotation has no line, and goes back to the list as it was. */
   function leftAt(key: ThreadKey, item: DiscussedThread): Arrival {
-    if (list) return { key, item, list: { filter: list.view.filter, top: discussionsPanel()?.scrollTop ?? 0, near: talk.replies(key)?.first } };
+    if (list) return { key, item, filter: list.view.filter, ...(quotePoint.current?.key === key ? quotePoint.current.left : quote.leave(key)) };
     const note = threadRow(key);
     const location = placed.threads.get(note)?.location;
     const top = threadTop(key);
     if (!location || top === undefined) return { key, item };
-    const stop = top < 0 && openThreads.has(key) ? replyStop(key, top) : undefined;
+    const left = top < 0 && openThreads.has(key) ? reading.leave(key, false) : undefined;
     // Its replies are read again first, so go to its head and then to the reply.
-    const reply = stop?.number === undefined ? undefined : stop;
-    return { key, item, stop: reply, place: { file: location.file, line: location, note, offset: reply ? 0 : top, focus: true } };
+    return { key, item, ...left, place: { file: location.file, line: location, note, offset: left ? 0 : top, focus: true } };
   }
 
   /** The way to the round that decides, or why there is none. */
@@ -1043,14 +1071,20 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   }
 
   return <section className="kdg-branch-review kdg-review" aria-label="Branch review" onWheelCapture={() => {
+    quote.hold();
     quoteReturn.current = undefined;
   }} onKeyDownCapture={() => {
     reading.hold();
+    quote.hold();
+    quotePoint.current = undefined;
     quoteReturn.current = undefined;
     stepping.current = undefined;
     view.arrive = undefined;
   }} onPointerDownCapture={event => {
     reading.hold();
+    quote.hold();
+    quotePoint.current = quotedKey === undefined ? undefined : { key: quotedKey,
+      left: quote.leave(quotedKey, !!event.currentTarget.ownerDocument.activeElement?.closest("[data-answer]")) };
     quoteReturn.current = undefined;
     stepping.current = undefined;
     view.arrive = undefined;
@@ -1247,6 +1281,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       </div>
       {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
         actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}</>}
+        quotation={{ panel: quotePanel, onScroll: () => { quote.scrolled(); quote.note(); tellShown(); }, load: loadReplies, room: quote.settling(),
+          layout: quoted.open === undefined ? undefined : threadLayouts.current.get(quoted.open),
+          keepLayout: (key, layout) => keepRecent(threadLayouts.current, key, layout) }}
         answer={quotedAnswer} picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
         openThread={key => {
           if (!openThread(key)) return false;

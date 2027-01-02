@@ -1,6 +1,5 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import type { RowWindow } from "@keepdeck/ui-kit/useRowWindow";
-import { stopInside, type DiscussionsView, type InlineDiscussions, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
+import { stopInside, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ThreadKey, type ThreadLayout } from "./branchReviewThreads";
 
 /** A point in an open discussion, and where it stands in the view. */
 export type HeldPoint = {
@@ -18,11 +17,22 @@ export type HeldPoint = {
   ask?: boolean;
   /** The person goes there, rather than stays: the focus comes along. */
   focus?: boolean;
+  /** Its page, when this was read elsewhere. */
+  page?: ReplyStart;
+  /** The last reply that was in view with it. */
+  through?: number;
+  /** It stands in the room kept for it already. */
+  placed?: boolean;
 };
 
 type Input = {
   scroll: RefObject<HTMLElement | null>;
-  list: RowWindow;
+  list: {
+    rowAt(offset: number): { index: number; start: number } | null | undefined;
+    rowOf(index: number): { start: number; end: number } | null | undefined;
+    movedItself(): void;
+    measureDrawn(): void;
+  };
   talk: DiscussionsView;
   published: InlineDiscussions;
   model: { subscribe(listener: () => void): () => void };
@@ -39,6 +49,14 @@ type Input = {
 
 function threadNode(list: HTMLElement, key: ThreadKey) {
   for (const node of list.querySelectorAll<HTMLElement>("[data-thread]")) if (node.dataset.thread === key) return node;
+}
+
+/** How the replies drawn in a thread stand in it. */
+export function repliesLayout(node: HTMLElement): ThreadLayout | undefined {
+  const replies = [...node.querySelectorAll<HTMLElement>("[data-reply]")];
+  if (!replies.length) return;
+  const { top, height } = node.getBoundingClientRect();
+  return { height, first: Number(replies[0].dataset.reply), tops: replies.map(reply => reply.getBoundingClientRect().top - top) };
 }
 
 /** Keeps what a person reads in a discussion where it is, whatever comes, goes
@@ -58,15 +76,19 @@ export function useHeldReply(input: Input) {
     left.current = scroll.current?.scrollTop ?? 0;
   }
 
+  function isLeft() {
+    return Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1;
+  }
+
   /** What is read now: the field being written in, or the first reply in view
    * of the discussion at the top of it. */
-  function read(wanted?: ThreadKey): HeldPoint | undefined {
+  function read(wanted?: ThreadKey, fields = true): HeldPoint | undefined {
     const node = scroll.current;
     if (!node) return;
     const view = node.getBoundingClientRect();
     const inView = (box: DOMRect) => box.bottom > view.top && box.top < view.bottom;
     const field = node.ownerDocument.activeElement;
-    const writing = field?.matches("textarea") && node.contains(field) && field.closest<HTMLElement>("[data-thread]")?.dataset.thread;
+    const writing = fields && field?.matches("textarea") && node.contains(field) && field.closest<HTMLElement>("[data-thread]")?.dataset.thread;
     if (field && writing) {
       const box = field.getBoundingClientRect();
       if (inView(box)) return { key: writing, at: "field", top: box.top - view.top };
@@ -117,11 +139,41 @@ export function useHeldReply(input: Input) {
     return node && button ? button.getBoundingClientRect().top - node.getBoundingClientRect().top : 0;
   }
 
+  /** A point to come back to from elsewhere, with the page it is on. */
+  function leave(key: ThreadKey, fields = true): { point: HeldPoint; layout?: ThreadLayout } | undefined {
+    const thread = scroll.current && threadNode(scroll.current, key);
+    if (!scroll.current || !thread) return;
+    const replies = talk.replies(key);
+    const found = read(key, fields);
+    const point = found?.key === key ? found : { key, top: thread.getBoundingClientRect().top - scroll.current.getBoundingClientRect().top };
+    const near = typeof point.at === "number" ? point.at : replies?.first;
+    const room = thread.querySelector<HTMLElement>("[data-replies]");
+    return {
+      point: { ...point, page: near === undefined ? undefined : published.replyPage?.(key, near), through: shown(key)?.last },
+      layout: room ? repliesLayout(room) ?? layoutOf(key) : undefined,
+    };
+  }
+
+  function focusReply(key: ThreadKey, number: number) {
+    const thread = scroll.current && threadNode(scroll.current, key);
+    thread?.querySelector<HTMLElement>(`[data-reply="${number}"]`)?.focus({ preventScroll: true });
+  }
+
+  function move(by: number) {
+    const node = scroll.current;
+    if (!node) return;
+    if (Math.abs(by) > 0.5) {
+      node.scrollTop += by;
+      list.movedItself();
+    }
+    left.current = node.scrollTop;
+  }
+
   /** Before a change, while the page still shows what was there. */
   function take() {
     if (paused) return;
-    const scrolled = Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1;
-    if (!held.current || (scrolled && !held.current.waiting)) hold(read(loading()));
+    const now = held.current;
+    if (!now || (isLeft() && (!now.waiting || now.placed))) hold(read(loading()));
   }
 
   /** After a change, before it is painted. */
@@ -135,12 +187,19 @@ export function useHeldReply(input: Input) {
     if (!open.has(key)) return hold();
     const head = () => threadNode(node, key)?.querySelector<HTMLElement>(".kdg-thread-head")?.offsetHeight ?? 0;
     const focus = point.waiting && point.focus;
-    if (point.at !== "field") {
+    const top = node.getBoundingClientRect().top;
+    let more = false;
+    if (point.at !== "field" && point.at !== undefined) {
       const replies = talk.replies(key);
       if (!replies?.rows.length) {
         const ask = point.ask && !replies && !!talk.thread(key)?.replies;
-        held.current = { ...point, waiting: true, ask: point.ask && !ask };
-        if (ask) published.openReplies(key, typeof point.at === "number" ? point.at : undefined);
+        // The room kept for the replies already has a place for this one.
+        const room = threadNode(node, key)?.querySelector('[data-replies="away"]');
+        const layout = room && layoutOf(key);
+        const inside = layout && typeof point.at === "number" ? layout.tops[point.at - layout.first] : undefined;
+        if (room && inside !== undefined) move(room.getBoundingClientRect().top - top + inside - point.top);
+        held.current = { ...point, waiting: true, ask: point.ask && !ask, placed: inside !== undefined };
+        if (ask) published.openReplies(key, typeof point.at === "number" ? point.at : undefined, point.page);
         return;
       }
       if (point.waiting && replies.reading) return;
@@ -150,12 +209,18 @@ export function useHeldReply(input: Input) {
       if (point.at === "end") {
         if (replies.more) return hold();
         point = { key, at: last, top: head() };
-      } else if (point.at !== undefined && (point.at < replies.first || point.at > last)) {
+      } else if (point.at < replies.first || point.at > last) {
         // It cannot be found any more: the nearest one there is.
         point = { key, at: Math.min(Math.max(point.at, replies.first), last), top: head() };
       }
+      if (point.through !== undefined && !replies.reading) {
+        // Without the rest of what was in view the list may end too soon.
+        if (point.through > last && replies.more && !replies.failure && !replies.full) more = true;
+        else point = { ...point, through: undefined };
+      }
     }
-    point = { ...point, waiting: false, focus: undefined };
+    const waited = point;
+    point = { ...point, waiting: false, focus: undefined, page: undefined, placed: undefined };
     held.current = point;
     const thread = threadNode(node, key);
     if (!thread) {
@@ -170,17 +235,19 @@ export function useHeldReply(input: Input) {
       return;
     }
     const field = node.ownerDocument.activeElement;
-    const target = point.at === "field" ? [...thread.querySelectorAll<HTMLElement>("textarea")].find(node => node === field)
+    const target = point.at === "field" ? [...thread.querySelectorAll<HTMLElement>("textarea")].find(node => node === field) ??
+        (focus ? thread.querySelector<HTMLElement>("[data-answer] textarea") : undefined)
       : point.at === undefined ? thread : thread.querySelector<HTMLElement>(`[data-reply="${point.at}"]`);
-    if (!target) return hold();
-    const box = target.getBoundingClientRect();
-    const moved = box.top - node.getBoundingClientRect().top - (point.above === undefined ? point.top : -point.above * box.height);
-    if (Math.abs(moved) > 0.5) {
-      node.scrollTop += moved;
-      list.movedItself();
+    if (!target) {
+      // An answer to come back to is restored after the discussion.
+      if (focus && point.at === "field") held.current = waited;
+      else hold();
+      return;
     }
-    left.current = node.scrollTop;
+    const box = target.getBoundingClientRect();
+    move(box.top - top - (point.above === undefined ? point.top : -point.above * box.height));
     if (focus) target.focus({ preventScroll: true });
+    if (more) published.moreReplies(key, "later");
   }
 
   /** Remember what is read, to hold it when a change is heard of too late. */
@@ -199,7 +266,8 @@ export function useHeldReply(input: Input) {
 
   /** Ahead of the list's own listener, which lays it out at once. */
   function scrolled() {
-    if (held.current && !held.current.waiting && !paused && Math.abs((scroll.current?.scrollTop ?? 0) - left.current) > 1) held.current = undefined;
+    const now = held.current;
+    if (now && !paused && (!now.waiting || now.placed) && isLeft()) held.current = undefined;
   }
 
   const latest = useRef({ take, resized, list });
@@ -233,5 +301,8 @@ export function useHeldReply(input: Input) {
     watched.current = undefined;
   }, []);
 
-  return { hold, read, shown, buttonTop, keep, note, resized, scrolled };
+  /** What was in view is not all read yet. */
+  const settling = () => held.current?.through !== undefined;
+
+  return { hold, read, leave, shown, settling, focusReply, buttonTop, keep, note, resized, scrolled };
 }
