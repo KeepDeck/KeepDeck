@@ -96,7 +96,7 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   await Promise.all([other.refresh(), settle()]);
   expect(other.getSnapshot().items).toHaveLength(16);
   expect(other.getSnapshot().thread(key(30))).toMatchObject({ replies: 3 });
-  other.retainReplies([key(30)]);
+  other.retainReplies([{ key: key(30) }]);
   // It is read again when anything changed, though on no page of the list.
   state.replies = 4;
   state.revision++;
@@ -130,7 +130,7 @@ it("keeps a bounded part of long threads and returns to the page a person was at
     const found = present(store.getSnapshot().replies(key(thread)), "replies");
     return [found.first, found.first + found.rows.length - 1, found.more];
   };
-  store.retainReplies([key(1)]);
+  store.retainReplies([{ key: key(1) }]);
   store.openReplies(key(1));
   await settle();
   expect(replies(1)).toEqual([285, 300, false]);
@@ -143,10 +143,29 @@ it("keeps a bounded part of long threads and returns to the page a person was at
   await settle();
   expect(replies(1)).toEqual([269, 284, true]);
 
+  // Two are read side by side. The one that grows gives up its own far side,
+  // and when all of it is in view nothing moves until the person asks.
+  store.retainReplies([{ key: key(1), first: 269, last: 284 }, { key: key(2), first: 290, last: 300 }]);
+  store.openReplies(key(2));
+  for (let page = 0; page < 7; page++) {
+    store.moreReplies(key(1), "earlier");
+    await settle();
+  }
+  expect([replies(1), replies(2)]).toEqual([[173, 284, true], [285, 300, false]]);
+  expect(store.getSnapshot().replies(key(1))).toMatchObject({ full: "earlier", reading: false });
+  store.retainReplies([{ key: key(1), first: 173, last: 180 }, { key: key(2), first: 290, last: 300 }]);
+  store.moreReplies(key(1), "earlier");
+  await settle();
+  expect([replies(1), replies(2)]).toEqual([[157, 268, true], [285, 300, false]]);
+  expect(store.getSnapshot().replies(key(1))?.full).toBeUndefined();
+  store.openReplies(key(1), 156);
+  await settle();
+  expect(replies(1)).toEqual([141, 156, true]);
+
   // Ten open at once do not fit. What is needed most stays, and nothing that
   // was let go is read again by itself.
   const open = Array.from({ length: 10 }, (_, index) => key(index + 1));
-  store.retainReplies(open);
+  store.retainReplies(open.map(key => ({ key })));
   state.asked = [];
   for (const thread of open.slice(1)) {
     store.openReplies(thread);

@@ -446,7 +446,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const wanted = JSON.stringify([...keys]);
     if (wanted === retained.current) return;
     retained.current = wanted;
-    published.retainReplies([...keys]);
+    published.retainReplies([...keys].map(key => ({ key })));
   });
 
   // To the discussion a person came for, once there is something to show it

@@ -37,9 +37,14 @@ export type ThreadReplies = {
   rows: readonly ReviewPost[];
   /** There are published replies after the run. */
   more: boolean;
+  /** The replies last asked for on this side found no room beside those in
+   * view, and nothing was changed. `openReplies` shows them instead of these. */
+  full?: "earlier" | "later";
   reading?: boolean;
   failure?: GitReviewFailure;
 };
+/** An open thread, and the numbers of its replies in view, when there are any. */
+export type ShownThread = { key: ThreadKey; first?: number; last?: number };
 export type DiscussionsView = {
   /** The same array until a thread comes, goes or moves. */
   places: readonly ThreadPlace[];
@@ -57,11 +62,13 @@ export type InlineDiscussions = {
   subscribe(listener: () => void): () => void;
   /** A new object after every change, the same one in between. */
   getSnapshot(): DiscussionsView;
-  /** The threads whose replies must stay, the most needed first. It reads
-   * nothing: a thread that lost its replies waits for `openReplies`. */
-  retainReplies(keys: readonly ThreadKey[]): void;
-  /** Read the run with reply number `near` in place of the one held, or the
-   * end of the thread when that is not asked for or cannot be found. */
+  /** The open threads, the most needed first. Replies in view are never let
+   * go for others. It reads nothing and tells no one: a thread that lost its
+   * replies waits for `openReplies`. */
+  retainReplies(shown: readonly ShownThread[]): void;
+  /** Read the run with reply number `near`, or the one just beside the run
+   * held, in its place. The end of the thread when that is not asked for or
+   * cannot be found. */
   openReplies(key: ThreadKey, near?: number): void;
   moreReplies(key: ThreadKey, where: "earlier" | "later"): void;
   /** Read the end of a thread alone. Absent while the host cannot. */

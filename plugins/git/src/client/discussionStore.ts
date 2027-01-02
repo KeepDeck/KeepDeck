@@ -4,7 +4,7 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
 
@@ -100,7 +100,7 @@ type List = {
 };
 type Mark = { first: number; start: number; count: number };
 type ReplyPage = ReplySpan & { rows: ReviewPost[]; characters: number };
-type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; view?: ThreadReplies };
+type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?: GitReviewFailure; full?: ThreadReplies["full"]; view?: ThreadReplies };
 type Group = { of: ReviewDiscussionScope; items: ReviewChoice[]; revision?: number; next?: { revision: number; review: number } | null };
 
 const unavailable = { ok: false, error: "unavailable" } as const;
@@ -147,10 +147,12 @@ export function createBranchDiscussions(
   let kept = new Map<ThreadKey, Item>();
   // The state of both lists that the kept threads were last read in.
   let keptOf: string | undefined;
-  let retained: readonly ThreadKey[] = [];
+  let retained: readonly ShownThread[] = [];
   // Held until the diff retains it as it does the others.
   let brought: ThreadKey | undefined;
   const replies = new Map<ThreadKey, Replies>();
+  // One page comes in at a time, so no more than one is ever held over the limit.
+  let incoming = Promise.resolve();
   // Where the pages began, so that a person can return to one let go.
   const marks = new Map<ThreadKey, Mark[]>();
   let known: ReadonlyMap<ThreadKey, Item> = new Map();
@@ -194,12 +196,12 @@ export function createBranchDiscussions(
 
   function repliesView(item: Item | undefined, value: Replies | undefined): ThreadReplies | undefined {
     if (!value) return;
-    const { pages, ended, reading, failure } = value;
+    const { pages, ended, reading, failure, full } = value;
     const first = pages[0]?.first ?? 1;
     const last = first + pages.reduce((count, page) => count + page.rows.length, 0) - 1;
     const more = !ended || (item?.replies ?? 0) > last;
     const old = value.view;
-    if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure };
+    if (!old || old.more !== more) value.view = { first, rows: old?.rows ?? pages.flatMap(page => page.rows), more, reading, failure, full };
     return value.view;
   }
 
@@ -212,7 +214,7 @@ export function createBranchDiscussions(
     const old = replies.get(key) ?? { pages: [], ended: false };
     const next: Replies = { ...old, ...patch, view: undefined };
     // The rows are laid out again only when they are others.
-    if (old.view && next.pages === old.pages) next.view = { ...old.view, reading: next.reading, failure: next.failure, more: !next.ended };
+    if (old.view && next.pages === old.pages) next.view = { ...old.view, reading: next.reading, failure: next.failure, full: next.full, more: !next.ended };
     replies.delete(key);
     replies.set(key, next);
   }
@@ -259,7 +261,7 @@ export function createBranchDiscussions(
     const listed = new Map([...items(pair), ...items(narrowed)].map(item => [item.key, item]));
     const next = new Map<ThreadKey, Item>();
     let size = 0;
-    for (const key of brought ? [brought, ...retained] : retained) {
+    for (const key of [...(brought ? [brought] : []), ...retained.map(({ key }) => key)]) {
       const item = listed.has(key) ? undefined : known.get(key);
       if (!item || next.size >= keptThreads || size + item.characters > keptCharacters) continue;
       next.set(key, item);
@@ -516,61 +518,102 @@ export function createBranchDiscussions(
     }
   }
 
-  /** Make room for the replies just read. Those nobody looks at go first, then
-   * the least needed of the others, and last the far side of this thread. */
-  function makeRoom(key: ThreadKey, where: "earlier" | "later") {
-    const needed = new Set(retained);
-    const full = () => {
-      let count = 0;
-      let size = 0;
-      for (const { pages } of replies.values()) for (const page of pages) {
-        count += page.rows.length;
-        size += page.characters;
-      }
-      return count > replyLimit || size > replyCharacters;
+  /** Make room for a page just read. Those nobody has open go first, then the
+   * far side of its own thread, and last what the other open threads have out
+   * of view. What is in view stays: false when that leaves no room, and then
+   * nothing was let go. */
+  function makeRoom(key: ThreadKey, own: ReplyPage[], ended: boolean, arrived: ReplyPage, where: "earlier" | "later") {
+    const held = new Map([...replies].map(([other, { pages }]) => [other, [...pages]]));
+    held.set(key, [...own]);
+    const shown = new Map(retained.map(item => [item.key, item]));
+    let count = 0;
+    let size = 0;
+    for (const pages of held.values()) for (const page of pages) {
+      count += page.rows.length;
+      size += page.characters;
+    }
+    const full = () => count > replyLimit || size > replyCharacters;
+    /** How many replies lie between a page and those in view. */
+    const away = (other: ThreadKey, page: ReplyPage) => {
+      const { first, last } = shown.get(other) ?? {};
+      if (first === undefined || last === undefined) return Infinity;
+      return Math.max(page.first - last, first - (page.first + page.rows.length - 1), 0);
     };
-    const others = [...[...replies.keys()].filter(other => !needed.has(other)), ...[...retained].reverse()];
-    for (const other of others) {
-      if (!full()) return;
-      if (other !== key && !replies.get(other)?.reading) replies.delete(other);
+    const shorten = (other: ThreadKey, side: "first" | "last") => {
+      const page = side === "first" ? held.get(other)?.shift() : held.get(other)?.pop();
+      count -= page?.rows.length ?? 0;
+      size -= page?.characters ?? 0;
+    };
+    for (const [other, pages] of held) if (other !== key && !shown.has(other)) while (full() && pages.length) shorten(other, "last");
+    const mine = held.get(key) ?? [];
+    for (const side = where === "later" ? "first" : "last"; full() && mine.length > 1;) {
+      const page = side === "first" ? mine[0] : mine[mine.length - 1];
+      if (page === arrived || !away(key, page)) break;
+      shorten(key, side);
     }
-    for (let value = replies.get(key); value && value.pages.length > 1 && full(); value = replies.get(key)) {
-      if (where === "later") put(key, { pages: value.pages.slice(1) });
-      else put(key, { pages: value.pages.slice(0, -1), ended: false });
+    for (const { key: other } of [...retained].reverse()) {
+      const pages = other === key ? [] : held.get(other) ?? [];
+      while (full() && pages.length) {
+        const before = away(other, pages[0]);
+        const after = away(other, pages[pages.length - 1]);
+        if (!Math.max(before, after)) break;
+        shorten(other, before > after ? "first" : "last");
+      }
     }
+    if (full()) return false;
+    for (const [other, pages] of held) {
+      const old = replies.get(other);
+      if (!old || other === key || pages.length === old.pages.length) continue;
+      if (!pages.length && !old.reading) replies.delete(other);
+      else put(other, { pages, ended: old.ended && pages[pages.length - 1] === old.pages[old.pages.length - 1] });
+    }
+    put(key, { pages: mine, ended: ended && mine[mine.length - 1] === own[own.length - 1] });
+    return true;
   }
 
-  async function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity) {
-    const item = view.thread(key);
+  function readReplies(key: ThreadKey, where: "latest" | "earlier" | "later", near = Infinity): Promise<void> {
     const old = replies.get(key);
-    if (!item || !epoch || old?.reading) return;
-    const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
-    const held = old?.pages ?? [];
-    const edge = where === "earlier" ? held[0] : held[held.length - 1];
-    if (where !== "latest" && !edge) return;
-    const marked = near === Infinity ? undefined : marks.get(key)?.find(({ first, count }) => first <= near && near < first + count);
-    put(key, { reading: true, failure: undefined });
+    if (!epoch || !view.thread(key) || old?.reading || (where !== "latest" && !old?.pages.length)) return Promise.resolve();
+    const started = epoch;
+    put(key, { reading: true, failure: undefined, full: undefined });
     changedView();
-    const answer = await ask({ kind: "review", reviewUid, page: where === "later" || marked
-      ? { kind: "replies", threadId, after: marked ? marked.start - 1 : edge.end }
-      : { kind: "earlierReplies", threadId, before: where === "earlier" ? edge.start : undefined } });
-    if (!answer || !replies.has(key)) return;
-    const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
-    if (!result || result.items.kind !== "replies") {
-      put(key, { reading: false, failure: answer.ok ? "unavailable" : answer.error });
+    incoming = incoming.then(() => epoch === started ? readPage(key, where, near) : undefined);
+    return incoming;
+  }
+
+  async function readPage(key: ThreadKey, where: "latest" | "earlier" | "later", near: number) {
+    const item = view.thread(key);
+    const held = replies.get(key)?.pages;
+    const done = (patch: Partial<Replies>) => {
+      put(key, { ...patch, reading: false });
       changedView();
-      return;
-    }
+    };
+    if (!held) return;
+    // Another page took its room, or its thread, while this one waited.
+    if (!item || (where !== "latest" && !held.length)) return done({});
+    const { message: { reviewUid }, threadId, anchor } = item.thread.root.revision;
+    const first = held[0];
+    const last = held[held.length - 1];
+    const marked = near === Infinity ? undefined : marks.get(key)?.find(({ first, count }) => first <= near && near < first + count);
+    const after = where === "later" ? last.end : where === "earlier" ? undefined : marked ? marked.start - 1
+      : last && near === last.first + last.rows.length ? last.end : undefined;
+    const before = where === "earlier" || (after === undefined && first && near === first.first - 1) ? first.start : undefined;
+    const answer = await ask({ kind: "review", reviewUid, page: after !== undefined
+      ? { kind: "replies", threadId, after } : { kind: "earlierReplies", threadId, before } });
+    const now = replies.get(key);
+    if (!answer || !now) return;
+    const result = answer.ok && answer.result.kind === "review" && answer.result.items.kind === "replies" ? answer.result : undefined;
+    if (!result || result.items.kind !== "replies") return done({ failure: answer.ok ? "unavailable" : answer.error });
     // Each reply repeats the quotation of its thread. Keep it once.
     const rows = result.items.rows.map(post => post.revision.anchor?.quote === anchor?.quote
       ? { ...post, revision: { ...post.revision, anchor: null } } : post);
     const page = result.span && { ...result.span, rows, characters: rows.reduce((size, post) => size + characters(post), 0) };
-    if (page) mark(key, page);
-    const ended = where === "later" || marked ? !result.next : where === "latest" || !!old?.ended;
-    put(key, { reading: false, ended,
-      pages: !page ? held : where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page] });
-    makeRoom(key, where === "later" ? "later" : "earlier");
-    changedView();
+    const ended = after !== undefined ? !result.next : where === "earlier" ? now.ended : before === undefined;
+    if (!page) return done({ ended });
+    mark(key, page);
+    const pages = where === "latest" ? [page] : where === "earlier" ? [page, ...held] : [...held, page];
+    const side = where === "latest" ? before === undefined ? "later" : "earlier" : where;
+    done(makeRoom(key, pages, ended, page, side) ? {} : { full: side });
   }
 
   function patchItems(patch: (item: Item) => Item) {
@@ -624,12 +667,15 @@ export function createBranchDiscussions(
     step: (from, where) => step(from, where),
     readReviews,
     moreReviews: name => readGroup(name, true),
-    retainReplies(keys) {
-      retained = keys;
-      if (brought && keys.includes(brought)) brought = undefined;
+    retainReplies(shown) {
+      const same = shown.length === retained.length && shown.every(({ key }, index) => key === retained[index].key);
+      retained = shown;
+      // Scrolling within the same threads asks nothing more of their roots.
+      if (same) return;
+      if (shown.some(({ key }) => key === brought)) brought = undefined;
       keep();
     },
-    openReplies: (key, near) => { void readReplies(key, "latest", near); },
+    openReplies(key, near) { void readReplies(key, "latest", near); },
     latestReplies: key => { void readReplies(key, "latest"); },
     moreReplies: (key, where) => { void readReplies(key, where); },
     bring(key, item) {

@@ -997,7 +997,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
     expect(discussions.openReplies).not.toHaveBeenCalled();
     await click("Show 40 replies", second());
     expect(discussions.openReplies).toHaveBeenCalledExactlyOnceWith(secondKey, undefined);
-    expect(discussions.retainReplies).toHaveBeenLastCalledWith([secondKey]);
+    expect(discussions.retainReplies).toHaveBeenLastCalledWith([{ key: secondKey }]);
     await arrive(run(25, 40));
     expect(second().querySelectorAll("[data-reply]")).toHaveLength(16);
 
