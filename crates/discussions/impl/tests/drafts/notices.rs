@@ -670,3 +670,137 @@ fn notify_reopens_its_round_and_retries_only_the_addressed_failed_delivery() {
     );
     super::storage::checked(&db);
 }
+
+#[test]
+fn an_asked_agent_reads_and_answers_only_that_thread_and_private_text_stays_for_later() {
+    use super::anchors::{anchored, git, selection};
+    use super::publication::{publish, receipt};
+    use super::rounds::reply;
+    use keepdeck_discussions_api::{Given, Mark, ReviewRound, Slice, Talk};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("db");
+    let owner = Owner::working_rounds();
+    let mut store = Store::open(&path, owner.clone()).unwrap();
+    let stored = Target {
+        presentation: Presentation::Unavailable,
+        ..git()
+    };
+    let mut run = |who, place: &Target, request| owner.run(&mut store, who, on(place, request));
+
+    // Two threads on one line, a third still private, and an unsent reply in
+    // the thread that is asked about.
+    let asked = draft(run(
+        Subject::User,
+        &git(),
+        anchored(None, "asked", selection(b"a.rs", 7)),
+    ));
+    let uid = &asked.message.review_uid;
+    let beside = draft(run(
+        Subject::User,
+        &git(),
+        anchored(Some(uid), "beside", selection(b"a.rs", 7)),
+    ));
+    let roots = publish(uid, "roots", &[&asked, &beside]);
+    receipt(run(Subject::User, &git(), roots));
+    let private = draft(run(
+        Subject::User,
+        &git(),
+        anchored(Some(uid), "private", selection(b"a.rs", 7)),
+    ));
+    let unsent = draft(run(Subject::User, &git(), reply(&asked, 1, "unsent")));
+
+    let ask = |root: &Draft| Request::Notify {
+        current: ReviewRound {
+            review_uid: uid.clone(),
+            number: 1,
+        },
+        thread_id: Some(root.thread_id.clone()),
+        recipients: vec![member(FIRST)],
+        key: "ask".into(),
+        message: Some("Is this lock needed?".into()),
+    };
+    assert_eq!(
+        run(Subject::User, &stored, ask(&private)),
+        Err(Failure::Missing)
+    );
+    let Reply::Notification { id } = run(Subject::User, &stored, ask(&asked)).unwrap() else {
+        panic!()
+    };
+    // A lost answer is found again. The same key never reaches another thread.
+    assert_eq!(
+        run(Subject::User, &stored, ask(&asked)),
+        Ok(Reply::Notification { id: id.clone() })
+    );
+    assert_eq!(
+        run(Subject::User, &stored, ask(&beside)),
+        Err(Failure::Conflict)
+    );
+    let mail = inbox(run(agent(FIRST), &stored, Request::MailInbox));
+    assert_eq!(mail.len(), 1);
+    assert_eq!(mail[0].notice.thread_id.as_ref(), Some(&asked.thread_id));
+    assert_eq!(
+        mail[0].notice.message.as_deref(),
+        Some("Is this lock needed?")
+    );
+    let report = Request::NotificationDeliveries {
+        notification_id: id.clone(),
+    };
+    assert!(inbox(run(Subject::User, &stored, report))[0]
+        .notice
+        .message
+        .is_none());
+
+    let answer = draft(run(agent(FIRST), &stored, reply(&asked, 1, "answer")));
+    let answers = publish(uid, "answer", &[&answer]);
+    receipt(run(agent(FIRST), &stored, answers));
+    let open = |after, until: Option<Mark>| Request::Talk {
+        review_uid: uid.clone(),
+        slice: Slice::Publication {
+            publication_id: id.clone(),
+        },
+        after,
+        until,
+        room: 1,
+    };
+    let mut read: Vec<Talk> = Vec::new();
+    loop {
+        let (after, until) = read.last().map_or((Given::default(), None), |part: &Talk| {
+            (part.messages[0].at, Some(part.mark))
+        });
+        // The link alone opens nothing for another agent, on any page.
+        assert_eq!(
+            run(agent(SECOND), &stored, open(after, until)),
+            Err(Failure::Missing)
+        );
+        let Reply::Talk(part) = run(agent(FIRST), &stored, open(after, until)).unwrap() else {
+            panic!()
+        };
+        assert_eq!(part.linked_thread.as_ref(), Some(&asked.thread_id));
+        let more = part.more;
+        read.push(part);
+        if !more {
+            break;
+        }
+    }
+    let said: Vec<_> = read.iter().flat_map(|part| &part.messages).collect();
+    assert_eq!(
+        said.iter().map(|s| &s.message.revision).collect::<Vec<_>>(),
+        [&asked, &answer]
+    );
+    assert!(said[0].quoted && asked.anchor.is_some());
+    assert_eq!(said[1].message.author, member(FIRST));
+
+    // What was private then goes later, to whom the review is for.
+    owner.0.lock().unwrap().receiver.second = Some(Presence::Ready);
+    let mut later = publish(uid, "later", &[&private, &unsent]);
+    let Request::Publish { recipients, .. } = &mut later else {
+        unreachable!()
+    };
+    recipients.push(member(SECOND));
+    receipt(run(Subject::User, &git(), later));
+    let sent = inbox(run(agent(SECOND), &stored, Request::MailInbox));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].notice.thread_id, None);
+    super::storage::checked(&Connection::open(&path).unwrap());
+}

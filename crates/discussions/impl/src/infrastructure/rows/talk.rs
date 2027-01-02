@@ -97,10 +97,27 @@ pub(super) fn read(
     let Some((number, home, assignment, now)) = header else {
         return Ok(Facts::Missing);
     };
+    // A link to one thread reads that thread and nothing beside it. Ask for
+    // the exact recipient again on every page.
+    let linked_thread = match ask.slice {
+        Slice::Publication { publication_id } => tx
+            .query_row(
+                "SELECT b.thread FROM notices n JOIN notice_batches b ON b.id=n.publication
+                  WHERE n.recipient=?1 AND b.id=?2 AND b.review=?3 AND b.thread IS NOT NULL",
+                params![scope.author, publication_id, uid],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?,
+        _ => None,
+    };
+    let asked_thread = linked_thread
+        .clone()
+        .map(|thread_id| Slice::Thread { thread_id });
+    let slice = asked_thread.as_ref().unwrap_or(ask.slice);
     let mut linked_round = None;
     // Where the only thread of this reading starts.
     let mut root = None;
-    let (messages, filter, name, mark) = match ask.slice {
+    let (messages, filter, name, mark) = match slice {
         Slice::Publication { publication_id } => {
             // Possessing a link does not grant access. Match the exact recipient
             // and review on every page. Only the server's cursor supplies an
@@ -191,7 +208,7 @@ pub(super) fn read(
             now,
         ),
     };
-    let until = ask.until.unwrap_or(match ask.slice {
+    let until = ask.until.unwrap_or(match slice {
         Slice::Publication { .. } => mark,
         _ => now,
     });
@@ -203,6 +220,7 @@ pub(super) fn read(
         number,
         round: now.round,
         linked_round,
+        linked_thread,
         assignment_epoch: presenter
             .filter(|who| who.is_implementer(assignment.as_ref()))
             .and(assignment)
@@ -237,7 +255,7 @@ pub(super) fn read(
         ask.after.message,
         until.message,
         name,
-        matches!(ask.slice, Slice::Publication { .. }) && linked_round.is_none(),
+        matches!(slice, Slice::Publication { .. }) && linked_round.is_none(),
     ])?;
     let mut visible = Vec::new();
     while let Some(row) = rows.next()? {
@@ -264,7 +282,7 @@ pub(super) fn read(
     if !visible.is_empty() {
         // The notice mark stays at its publication so later replies are
         // available through updates. Its count describes the thread now.
-        let replies_through = match ask.slice {
+        let replies_through = match slice {
             Slice::Publication { .. } => now.message,
             _ => until.message,
         };
@@ -300,7 +318,7 @@ pub(super) fn read(
 
     // A decision has no time of its own. Within one review the rows keep the
     // order in which they were made, also after VACUUM, and none is removed.
-    let (numbered, name) = match ask.slice {
+    let (numbered, name) = match slice {
         Slice::Publication { .. } => return Ok(Facts::Talk(talk)),
         Slice::Thread { thread_id } => (
             "SELECT *,version AS place FROM decisions WHERE review=?1 AND thread=?4",
