@@ -465,7 +465,7 @@ mod tests {
     #[test]
     fn reads_usage_saved_before_the_pane_start_and_the_project_were_kept() {
         let usage: Usage = serde_json::from_str(
-            r#"{"history":["/old"],"disputed":[["project_record",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
+            r#"{"history":["/old"],"disputed":[["ws",{"agent":"cli","session":"lead"},"1"]],"incomplete":false,"ambiguous":[],"panes":[]}"#,
         )
         .unwrap();
         let project = ProjectId("ws".into());
