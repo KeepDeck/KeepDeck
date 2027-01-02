@@ -176,7 +176,7 @@
   flex: none;
 }
 
-/* A current place has no column for it. */
+/* A current place's branch leaves its path the most of the row. */
 .team-place__row > .team-place__branch {
   max-width: 44%;
 }
@@ -229,8 +229,9 @@
   height: 13px;
 }
 
-/* Over the button's own words, which keep its size and its name. */
-.team-place__busy {
+/* Over the button's own words, which keep its size and its name. Named with
+ * the button's class, whose colour would otherwise win by coming later. */
+.form__dir-btn.team-place__busy {
   position: relative;
   color: transparent;
 }
