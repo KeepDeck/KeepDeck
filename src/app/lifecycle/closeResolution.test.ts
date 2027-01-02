@@ -36,4 +36,25 @@ describe("resolving an unfinished close", () => {
     owner.resolve(failure, "keep");
     expect(sent).toHaveLength(2);
   });
+
+  it("keeps a late refusal of an earlier attempt off the one shown now", async () => {
+    let snapshot = { closeFailures: [failure] };
+    const replies: ((reply: Reply) => void)[] = [];
+    const owner = createCloseResolution({
+      snapshot: { current: () => snapshot, subscribe: () => () => {} },
+      send: () => new Promise((resolve) => replies.push(resolve)),
+    });
+
+    for (let attempt = 1; attempt <= 100; attempt += 1) {
+      owner.resolve(owner.current()[0].failure, "retry");
+      snapshot = { closeFailures: [{ ...failure, attempt: attempt + 1 }] };
+      expect(owner.current()[0]).toMatchObject({ sending: false, refused: null });
+    }
+    owner.resolve(owner.current()[0].failure, "keep");
+    for (const reply of replies.slice(0, -1)) reply({ kind: "unavailable" });
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(replies).toHaveLength(101);
+    expect(owner.current()[0]).toMatchObject({ sending: true, refused: null });
+  });
 });

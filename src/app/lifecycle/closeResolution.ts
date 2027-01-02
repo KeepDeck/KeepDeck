@@ -28,30 +28,44 @@ export interface CloseResolution {
   resolve(failure: CloseFailure, action: CloseAction): void;
 }
 
-function closeAttemptKey({ workspace, op, attempt }: CloseFailure): string {
-  return `${workspace}:${op}:${attempt}`;
+/** The choice made for one attempt: on its way while nothing refused it. */
+interface Choice {
+  attempt: number;
+  refused: UnfinishedClose["refused"];
 }
 
 export function createCloseResolution(deps: {
   snapshot: { current(): Pick<Snapshot, "closeFailures"> | null } & Pick<LifecycleSnapshot, "subscribe">;
   send(intent: Intent): Promise<Reply>;
 }): CloseResolution {
-  const sending = new Set<string>();
-  const refused = new Map<string, NonNullable<UnfinishedClose["refused"]>>();
+  /** By close, and only for the attempts the snapshot still shows. */
+  let choices = new Map<string, Choice>();
   const listeners = new Set<() => void>();
   let seen: readonly CloseFailure[] | undefined;
   let view: readonly UnfinishedClose[] = [];
   let stale = false;
+
+  const closeOf = ({ workspace, op }: CloseFailure) => `${workspace}:${op}`;
 
   function current() {
     const failures = deps.snapshot.current()?.closeFailures;
     if (stale || failures !== seen) {
       seen = failures;
       stale = false;
+      const kept = new Map<string, Choice>();
       view = (failures ?? []).map((failure) => {
-        const key = closeAttemptKey(failure);
-        return { key, failure, sending: sending.has(key), refused: refused.get(key) ?? null };
+        const close = closeOf(failure);
+        const made = choices.get(close);
+        const choice = made?.attempt === failure.attempt ? made : undefined;
+        if (choice) kept.set(close, choice);
+        return {
+          key: `${close}:${failure.attempt}`,
+          failure,
+          sending: choice?.refused === null,
+          refused: choice?.refused ?? null,
+        };
       });
+      choices = kept;
     }
     return view;
   }
@@ -73,18 +87,19 @@ export function createCloseResolution(deps: {
     },
     resolve(failure, action) {
       const { workspace, op, attempt } = failure;
-      const key = closeAttemptKey(failure);
-      if (sending.has(key)) return;
-      sending.add(key);
-      refused.delete(key);
+      const close = closeOf(failure);
+      const made = choices.get(close);
+      if (made?.attempt === attempt && made.refused === null) return;
+      const choice: Choice = { attempt, refused: null };
+      choices.set(close, choice);
       changed();
       void deps.send({ kind: "resolveClose", workspace, op, attempt, action })
         .then(intentOutcomeOf, (): IntentOutcome => ({ kind: "unanswered", reply: { kind: "unknown" } }))
         .then((outcome) => {
-          // A taken choice stays marked until the machine stops asking.
-          if (outcome.kind === "accepted") return;
-          sending.delete(key);
-          refused.set(key, outcome);
+          // A taken choice stays marked until the machine stops asking; a
+          // late answer about an attempt it has left says nothing.
+          if (outcome.kind === "accepted" || choices.get(close) !== choice) return;
+          choices.set(close, { attempt, refused: outcome });
           changed();
         });
     },

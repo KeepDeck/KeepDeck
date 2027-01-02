@@ -6,7 +6,7 @@ import { intentOutcomeText } from "./lifecycleWords";
 
 export const CLOSE_FAILURE_ACTS = {
   retry: "Retry",
-  keep: "Keep the rest and finish",
+  keep: "Finish without deleting more",
 } as const;
 
 export interface CloseFailureView {
@@ -34,7 +34,7 @@ const REFUSED: Record<Code, string> = {
   InvalidName: "Its name is not a valid Git name.",
   Occupied: "Something else is using it.",
   Exists: "Something already stands in its place.",
-  ExternalFilter: "Git runs an external filter here, which KeepDeck will not run.",
+  ExternalFilter: "Git has an external filter set up here, so KeepDeck won’t delete it.",
 };
 
 function reasonWords(reason: CloseGitReason): string {
@@ -61,7 +61,7 @@ export function closeFailureView(
     title: name === null ? "A closed project wasn’t fully cleaned up" : `“${name}” wasn’t fully cleaned up`,
     lines: failures.map(leftLine),
     note: canResolve
-      ? "Keeping them leaves these worktrees and branches on disk. What was already deleted stays deleted."
+      ? "Remaining worktrees and branches will stay on disk. Deleted items won’t be restored."
       : "KeepDeck will try again at its next launch.",
     refusal: refused && intentOutcomeText(refused),
   };
