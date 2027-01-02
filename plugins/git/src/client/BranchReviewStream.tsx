@@ -546,14 +546,31 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     last.focus({ preventScroll: true });
   }
 
+  function unfoldThread(key: ThreadKey) {
+    if (!openThreads.has(key)) setOpenThreads(new Set(openThreads).add(key));
+    threadOffsets.current.delete(key);
+    if (talk.thread(key)?.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
+  }
+
+  /** Go to a discussion under its line. False when it has no line in this
+   * comparison, and has to be read elsewhere. */
+  function openThread(key: ThreadKey) {
+    const note = threadRow(key);
+    const location = placed.threads.get(note)?.location;
+    if (!location) return false;
+    closeDrawer(false);
+    setDiscussions(false);
+    if (!returnPlace) setReturnPlace(readingPlace());
+    unfoldThread(key);
+    go({ file: location.file, line: location, note, focus: true });
+    return true;
+  }
+
   function answerThread(key: ThreadKey) {
     const item = talk.thread(key);
     const input = item && model.answer(item.thread, item.review.current);
     if (!item || !input) return;
-    if (!openThreads.has(key)) {
-      setOpenThreads(new Set(openThreads).add(key));
-      if (item.replies && !talk.replies(key)?.rows.length) published.openReplies(key);
-    }
+    unfoldThread(key);
     setFocusAnswer(input.id);
   }
 
@@ -619,6 +636,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
 
   function openInput(input: BranchInput) {
     if (!input.location) {
+      const key = threadKey(input.round.reviewUid, input.threadId);
+      if (answers.get(key) === input && openThread(key)) {
+        setFocusAnswer(input.id);
+        return;
+      }
       closeDrawer(false);
       setFocusReply(input.id);
       setDiscussions(true);
@@ -711,7 +733,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
       const input = answers.get(thread);
       return <div data-thread={thread} data-review-editor={input && key}>
         <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
-          seen={threadReading.seen.get(thread) ?? item.replies} input={input} focusInput={!!input && focusAnswer === input.id}
+          seen={threadReading.seen.get(thread) ?? item.replies} input={input}
+          focusInput={!destination && !!input && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)}
           height={threadHeights.current.get(thread)} keepHeight={height => { threadHeights.current.set(thread, height); }}
           model={model} seats={review.seats} panes={panes} copy={copy}
           toggle={() => toggleThread(thread, location)} load={where => loadReplies(thread, where)}
