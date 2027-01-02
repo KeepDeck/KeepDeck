@@ -22,7 +22,7 @@ import { CloseButton } from "../../ui/CloseButton";
 import { ModalOverlay } from "../../ui/ModalOverlay";
 import { isBehindModalLayer } from "../../ui/inertBackground";
 import { useEscape } from "../../ui/useEscape";
-import { ProjectFolderAdd, ProjectFolderGroups, type TeamDoors } from "./ProjectFolders";
+import { ProjectFolderAdd, ProjectFolderGroups, useProjectFolderAdd, type TeamDoors } from "./ProjectFolders";
 import { ProjectFolderChangeDialog } from "./ProjectFolderChangeDialog";
 import { ProjectFolderUsageDialog } from "./ProjectFolderUsageDialog";
 import { WorktreesSection } from "./WorktreesSection";
@@ -229,6 +229,7 @@ function ProjectDirectories({
     },
   });
   const openTeam = page.fields.editable ? (teamId: string) => onOpenTeam(page.id, teamId) : undefined;
+  const adding = useProjectFolderAdd(workspace, pickFolder, onAddFolder);
   const change = useProjectFolderChange(workspace, foldersHeading, setNotice, { pickFolder, previewFolderChange, onChangeFolder });
 
   useLayoutEffect(() => {
@@ -285,7 +286,7 @@ function ProjectDirectories({
           <span className="workspaces__count">{page.folderCount}</span>
         </h4>
         {page.fields.editable && (
-          <ProjectFolderAdd workspace={workspace} pickFolder={pickFolder} onAddFolder={onAddFolder} />
+          <ProjectFolderAdd buttonRef={adding.button} view={adding.view} onAdd={adding.add} />
         )}
         {said && <span className="settings__hint workspaces__folder-feedback" role="status">{said}</span>}
         {page.emptyFoldersHint && <p className="settings__hint workspaces__folder-feedback">{page.emptyFoldersHint}</p>}
@@ -302,6 +303,7 @@ function ProjectDirectories({
         renderFolders={(linked) => (
           <ProjectFolderGroups
             groups={projectFolderGroups(workspace, linked)}
+            chosen={adding.view.chosen}
             inspectRepo={inspectRepo}
             collapsed={collapsed}
             onToggle={toggle}

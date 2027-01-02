@@ -271,6 +271,25 @@
   cursor: default;
 }
 
+/* The folder being added, not yet one of the project's. */
+.workspaces__folder-group--chosen {
+  border-style: dashed;
+}
+
+/* Words in a button's box, and no button. */
+.workspaces__folder-sessions > .workspaces__folder-verdict,
+.workspaces__folder-sessions > .workspaces__folder-verdict:hover {
+  background: transparent;
+  color: var(--kd-text-3);
+  cursor: default;
+  text-align: left;
+}
+
+.workspaces__folder-sessions > .workspaces__folder-verdict--refused,
+.workspaces__folder-sessions > .workspaces__folder-verdict--refused:hover {
+  color: var(--kd-warn);
+}
+
 .workspaces__folder-group {
   border: 1px solid var(--kd-seam);
   border-radius: var(--kd-radius-pop);

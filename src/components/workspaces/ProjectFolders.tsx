@@ -1,11 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { ChevronDownIcon, ChevronIcon, GitBranchIcon, PlusIcon } from "@keepdeck/ui-kit/icons";
 import type { IntentOutcome } from "../../domain/lifecycle";
+import type { ProjectFolder } from "../../domain/deck";
 import type { WorkspaceRef } from "../../domain/workspaceInstance";
 import {
   WORKSPACES_WORDS,
   folderAddView,
   folderGitLocation,
+  type ChosenFolderView,
   type FolderAddState,
   type FolderGitInfo,
   type FolderTeamView,
@@ -22,63 +24,70 @@ type OpenFolderDialog = (folder: ProjectFolderRow, opener: HTMLButtonElement) =>
 export type TeamDoors = Map<string, HTMLButtonElement>;
 type InspectRepo = (path: string) => Promise<FolderGitInfo>;
 
-export function ProjectFolderAdd({
-  workspace,
-  pickFolder,
-  onAddFolder,
-}: {
-  workspace: WorkspaceRef;
-  pickFolder(title: string): Promise<string | null>;
-  onAddFolder(workspace: WorkspaceRef, path: string): Promise<IntentOutcome>;
-}) {
+/** One addition at a time, from the picker to the answer. The button and the
+ * chosen folder's place in the list both show it. */
+export function useProjectFolderAdd(
+  workspace: WorkspaceRef & { folders: readonly ProjectFolder[] },
+  pickFolder: (title: string) => Promise<string | null>,
+  onAddFolder: (workspace: WorkspaceRef, path: string) => Promise<IntentOutcome>,
+) {
   const [state, setState] = useState<FolderAddState>({ kind: "idle" });
-  const addButton = useRef<HTMLButtonElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
   const busy = useRef(false);
-  const view = folderAddView(state);
+  // The picker can stay open while the project changes.
+  const folders = useRef(workspace.folders);
+  folders.current = workspace.folders;
 
   async function add() {
-    const opener = addButton.current;
+    const opener = button.current;
     if (!opener || busy.current) return;
     const target = { id: workspace.id, instance: workspace.instance };
     busy.current = true;
     setState({ kind: "picking" });
-    let submitted = false;
+    let sent: { path: string; known: readonly string[] } | null = null;
     try {
       const path = await pickFolder(WORKSPACES_WORDS.chooseFolder);
       // Leaving this project unmounts the control, even on a trip back to it.
-      if (addButton.current !== opener) return;
+      if (button.current !== opener) return;
       if (path === null) {
         setState({ kind: "idle" });
         return;
       }
 
-      submitted = true;
-      setState({ kind: "adding" });
+      sent = { path, known: folders.current.map(({ id }) => id) };
+      setState({ kind: "adding", ...sent });
       const outcome = await onAddFolder(target, path);
-      if (addButton.current === opener) setState({ kind: "answered", outcome });
+      if (button.current === opener) setState({ kind: "answered", ...sent, outcome });
     } catch {
-      if (addButton.current === opener) setState({ kind: submitted ? "addFailed" : "pickerFailed" });
+      if (button.current === opener) setState(sent ? { kind: "addFailed", ...sent } : { kind: "pickerFailed" });
     } finally {
       busy.current = false;
-      if (addButton.current === opener && document.activeElement === document.body && !isBehindModalLayer(opener)) {
+      if (button.current === opener && document.activeElement === document.body && !isBehindModalLayer(opener)) {
         opener.focus({ preventScroll: true });
       }
     }
   }
 
+  return { button, add: () => void add(), view: folderAddView(state, workspace.folders) };
+}
+
+export function ProjectFolderAdd({ buttonRef, view, onAdd }: {
+  buttonRef: Ref<HTMLButtonElement>;
+  view: ReturnType<typeof folderAddView>;
+  onAdd(): void;
+}) {
   return (
     <>
       <button
-        ref={addButton}
+        ref={buttonRef}
         type="button"
         className="workspaces__sec-act workspaces__folder-add kd-btn kd-btn--sm kd-btn--primary"
         aria-disabled={view.pending}
-        onClick={() => void add()}
+        onClick={onAdd}
       >
         <PlusIcon />
         {WORKSPACES_WORDS.addFolder}
       </button>
-      {view.status && <span className="settings__hint workspaces__folder-feedback" role="status">{view.status}</span>}
       {view.refusal && (
         <span className="settings__hint settings__hint--warn workspaces__folder-feedback" role="alert">
           {view.refusal}
@@ -88,8 +97,38 @@ export function ProjectFolderAdd({
   );
 }
 
+function ChosenFolder({ folder }: { folder: ChosenFolderView }) {
+  return (
+    <div className="workspaces__folder-group workspaces__folder-group--chosen">
+      <div className="workspaces__folder-header">
+        <span className="workspaces__folder-heading">
+          <span className="workspaces__folder-info">
+            <span className="workspaces__folder-name">
+              <strong>{folder.name}</strong>
+            </span>
+            <span className="workspaces__path" title={folder.path}>{folder.path}</span>
+          </span>
+        </span>
+      </div>
+      {/* Dressed as the row a listed folder ends with, so it is as tall. */}
+      <div className="workspaces__folder-sessions">
+        {folder.refusal ? (
+          <span key="refusal" className="workspaces__folder-verdict workspaces__folder-verdict--refused kd-btn kd-btn--ghost kd-btn--sm" role="alert">
+            {folder.refusal}
+          </span>
+        ) : (
+          <span key="status" className="workspaces__folder-verdict kd-btn kd-btn--ghost kd-btn--sm" role="status">
+            {folder.status}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function ProjectFolderGroups({
   groups,
+  chosen,
   inspectRepo,
   collapsed,
   onToggle,
@@ -102,6 +141,8 @@ export function ProjectFolderGroups({
   onRemove,
 }: {
   groups: Groups;
+  /** A folder being added, or refused. */
+  chosen: ChosenFolderView | null;
   inspectRepo: InspectRepo;
   /** The folders whose teams are folded away, by id. */
   collapsed: ReadonlySet<string>;
@@ -146,6 +187,7 @@ export function ProjectFolderGroups({
           onRemove={onRemove}
         />
       ))}
+      {chosen && <ChosenFolder folder={chosen} />}
       {groups.other.length > 0 && (
         <details className="workspaces__folder-group" open>
           <summary className="workspaces__folder-summary">{WORKSPACES_WORDS.otherTeams}</summary>

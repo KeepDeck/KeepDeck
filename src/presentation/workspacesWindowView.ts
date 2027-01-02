@@ -216,19 +216,39 @@ export function folderDialogView(workspace: Workspace, folder: ProjectFolder, { 
 }
 
 export type FolderAddState =
-  | { kind: "idle" | "picking" | "adding" | "pickerFailed" | "addFailed" }
-  | { kind: "answered"; outcome: IntentOutcome };
+  | { kind: "idle" | "picking" | "pickerFailed" }
+  /** `known` are the project's folders when `path` was sent: any other one
+   * is the folder being added. */
+  | { kind: "adding" | "addFailed"; path: string; known: readonly string[] }
+  | { kind: "answered"; path: string; known: readonly string[]; outcome: IntentOutcome };
 
-export function folderAddView(state: FolderAddState) {
-  return {
+/** The chosen folder, standing where the list will hold it. */
+export interface ChosenFolderView {
+  name: string;
+  path: string;
+  status: string | null;
+  refusal: string | null;
+}
+
+export function folderAddView(state: FolderAddState, folders: readonly ProjectFolder[]) {
+  const view = {
     pending: state.kind === "picking" || state.kind === "adding",
-    status: state.kind === "adding" ? "Adding folder…" : null,
-    refusal: state.kind === "pickerFailed"
-      ? "Could not open the folder picker. Try again."
-      : state.kind === "addFailed"
-        ? "Could not confirm the folder was added. Check the list and try again."
-        : state.kind === "answered" ? intentOutcomeText(state.outcome) : null,
+    chosen: null as ChosenFolderView | null,
+    /** Said beside the button, where there is no folder to say it on. */
+    refusal: null as string | null,
   };
+  if (state.kind === "pickerFailed") return { ...view, refusal: "Could not open the folder picker. Try again." };
+  if (!("path" in state)) return view;
+  const refusal = state.kind === "addFailed"
+    ? "Could not confirm the folder was added. Check the list and try again."
+    : state.kind === "answered" ? intentOutcomeText(state.outcome) : null;
+  // The project can show the folder before the save is answered. Its own row
+  // then stands for it.
+  if (folders.some(({ id }) => !state.known.includes(id))) return { ...view, refusal };
+  const status = state.kind === "adding" ? "Adding folder…" : null;
+  if (status === null && refusal === null) return view;
+  const { path } = state;
+  return { ...view, chosen: { name: baseName(path) || path, path, status, refusal } };
 }
 
 export interface FolderTeamView {

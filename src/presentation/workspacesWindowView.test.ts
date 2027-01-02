@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Workspace, WorkspaceArchived } from "../domain/deck";
 import { createWorkspaceInstance } from "../domain/workspaceInstance";
-import { projectFolderGroups, workspacesWindowView, type WorkspacesWindowInput } from "./workspacesWindowView";
+import { folderAddView, projectFolderGroups, workspacesWindowView, type WorkspacesWindowInput } from "./workspacesWindowView";
 
 const NOW = Date.parse("2026-11-16T12:00:00.000Z");
 const HOURS = (n: number) => new Date(NOW - n * 3_600_000).toISOString();
@@ -154,5 +154,17 @@ describe("projectFolderGroups", () => {
       notes: { path: notes.path, checkouts: {} },
     });
     expect(other).toEqual([]);
+  });
+});
+
+describe("folderAddView", () => {
+  const known = { id: "known", path: "/projects/known" };
+
+  it("stands the chosen folder in for its row only until the project lists it", () => {
+    const sent = { kind: "adding", path: "/projects/new", known: [known.id] } as const;
+    expect(folderAddView(sent, [known]).chosen).toMatchObject({ name: "new", path: "/projects/new" });
+    // The page shows the folder before the save is answered: one row, not two.
+    const listed = folderAddView(sent, [known, { id: "added", path: "/projects/new" }]);
+    expect([listed.chosen, listed.pending]).toEqual([null, true]);
   });
 });
