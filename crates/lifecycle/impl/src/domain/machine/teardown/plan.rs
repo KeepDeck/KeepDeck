@@ -91,12 +91,12 @@ fn groups<T>(rows: &mut [(Key<'_>, T)], mut visit: impl FnMut(&[(Key<'_>, T)])) 
 }
 
 #[derive(Clone, Copy)]
-pub(in super::super) struct Completed {
+pub(in crate::domain::machine) struct Completed {
     pub checkout: bool,
     pub branches: bool,
 }
 
-pub(in super::super) fn completed(removals: &[Removal], done: &[Step]) -> Vec<Completed> {
+pub(in crate::domain::machine) fn completed(removals: &[Removal], done: &[Step]) -> Vec<Completed> {
     let mut result = vec![Completed { checkout: false, branches: true }; removals.len()];
     let mut rows = Vec::new();
     for (i, removal) in removals.iter().enumerate() {
