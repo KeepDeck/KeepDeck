@@ -14,7 +14,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
     // loudly rather than silently shrinking the ladder-loop's coverage.
     expect(DECK_STATE_VERSION).toBe(21);
     expect(DECK_OLDEST_READ).toBe(11);
-    expect(SETTINGS_VERSION).toBe(32);
+    expect(SETTINGS_VERSION).toBe(33);
   });
 
   it("upgrades the oldest document it reads hop by hop to the current revision", () => {

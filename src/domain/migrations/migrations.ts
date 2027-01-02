@@ -417,6 +417,9 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  *       chooses again at revision 30. Other settings are untouched.
  * 31 — − dockMode. The dock always overlays the stage.
  * 32 — − parkAgentsOnLaunch. Saved agents wait for an explicit start.
+ * 33 — plugins.consented receipts name projects where they named workspaces
+ *       ([`projectReceipt`]). The floor stays: an older build reads the file
+ *       and asks for consent again.
  *
  * No ladder: the document is per-key tolerant (independent facts,
  * hand-editable), which IS its migration mechanism while changes stay
@@ -424,13 +427,81 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
  * step that changes a field's meaning gets a `migrateSettingsFromV*toV*`
  * here, a ladder like the deck's, and a raised floor.
  */
-export const SETTINGS_VERSION = 32;
+export const SETTINGS_VERSION = 33;
 export const SETTINGS_MIN_READER = 1;
 
 /** The revision that first wrote the 10 000..1 000 000 scrollback range; a
  * fixed threshold, not SETTINGS_VERSION, so a later bump of the current
  * revision never resets a choice made after the range changed. */
 const SCROLLBACK_RANGE_SINCE = 30;
+
+/** The revision whose consent receipts first name projects; fixed, like
+ * [`SCROLLBACK_RANGE_SINCE`]. */
+const PROJECT_RECEIPTS_SINCE = 33;
+
+/** The access the project rename gave a new name, as a consent receipt spells
+ * it: the two read scopes, and the host's own commands with their namespace. */
+const PROJECT_SCOPES: ReadonlyMap<string, string> = new Map([
+  ["fs:workspace", "fs:project"],
+  ["git:workspace", "git:project"],
+]);
+const PROJECT_COMMANDS: ReadonlyMap<string, string> = new Map(
+  ["*", "list", "switch", "update"].map((name) => [`workspace.${name}`, `project.${name}`]),
+);
+const COMMANDS_ENTRY = "commands:";
+
+/**
+ * A stored consent receipt for the same access under the project names, in
+ * the order the gate's fingerprint writes it. Only whole entries and whole
+ * command ids are renamed: what else a receipt holds — programs, variables,
+ * paths, hosts — is the plugin's. `null` for one that already names a
+ * `project` command: no build wrote the host's then, so what it allowed was
+ * something else, and it consents to nothing now. What cannot be read as a
+ * receipt stays as stored — it matches no fingerprint.
+ */
+function projectReceipt(stored: string): string | null {
+  let entries: unknown;
+  try {
+    entries = JSON.parse(stored);
+  } catch {
+    return stored;
+  }
+  if (!Array.isArray(entries) || !entries.every((entry): entry is string => typeof entry === "string")) return stored;
+  const commandsOf = (entry: string) =>
+    entry.startsWith(COMMANDS_ENTRY) ? entry.slice(COMMANDS_ENTRY.length).split(",") : [];
+  const renamedIds = new Set(PROJECT_COMMANDS.values());
+  if (entries.some((entry) => commandsOf(entry).some((id) => renamedIds.has(id)))) return null;
+  let renamed = false;
+  const next = entries.map((entry) => {
+    const commands = commandsOf(entry);
+    if (commands.some((id) => PROJECT_COMMANDS.has(id))) {
+      renamed = true;
+      return COMMANDS_ENTRY + commands.map((id) => PROJECT_COMMANDS.get(id) ?? id).sort().join(",");
+    }
+    const scope = PROJECT_SCOPES.get(entry);
+    if (scope === undefined) return entry;
+    renamed = true;
+    return scope;
+  });
+  if (!renamed) return stored;
+  // The category leads; the capabilities follow sorted.
+  const [category, ...capabilities] = next;
+  return JSON.stringify([category, ...capabilities.sort()]);
+}
+
+/** Carry the consent receipts of a document from before projects. */
+function projectConsents(raw: RawDoc): RawDoc {
+  if (typeof raw.version === "number" && raw.version >= PROJECT_RECEIPTS_SINCE) return raw;
+  const plugins = raw.plugins;
+  if (!isJsonRecord(plugins) || !isJsonRecord(plugins.consented)) return raw;
+  const consented: Record<string, unknown> = {};
+  for (const [id, stored] of Object.entries(plugins.consented)) {
+    const receipt = typeof stored === "string" ? projectReceipt(stored) : stored;
+    // A value that was no string stays, for the reader to report.
+    if (receipt !== null || typeof stored !== "string") consented[id] = receipt;
+  }
+  return { ...raw, plugins: { ...plugins, consented } };
+}
 
 /**
  * `settings.json` v30's one-time reset of the stored scrollback depth. A
@@ -441,12 +512,18 @@ const SCROLLBACK_RANGE_SINCE = 30;
  * newer one keeps its choice, so a value picked after the update survives
  * every later save and launch.
  */
-export function migrateSettings(raw: RawDoc): RawDoc {
+function resetScrollback(raw: RawDoc): RawDoc {
   const version = raw.version;
   if (typeof version === "number" && version >= SCROLLBACK_RANGE_SINCE) return raw;
   if (!("scrollback" in raw)) return raw;
   const { scrollback: _retired, ...rest } = raw;
   return rest;
+}
+
+/** What a settings document from an earlier revision needs before its keys
+ * are read one by one. */
+export function migrateSettings(raw: RawDoc): RawDoc {
+  return projectConsents(resetScrollback(raw));
 }
 
 /** The file's effective compatibility floor: what it declares, else its own
