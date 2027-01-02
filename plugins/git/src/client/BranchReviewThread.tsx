@@ -29,6 +29,37 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
   });
 });
 
+/** The answer being written in a thread, under its line or beside its
+ * quotation. */
+export function ThreadAnswer({ input, review, model, copy, focusInput, focused, posted }: {
+  input: BranchReplyInput;
+  review: DiscussedThread["review"];
+  model: BranchReviewModel;
+  copy: CopyReviewText;
+  /** Asks for the field's focus once: `focused` takes the request back, or
+   * the row would take the focus again on coming back into the list. */
+  focusInput: boolean;
+  focused(): void;
+  posted(): void;
+}) {
+  const editor = useRef<HTMLDivElement>(null);
+  const request = useRef(focused);
+  request.current = focused;
+  useLayoutEffect(() => {
+    const node = editor.current;
+    if (!focusInput || !node) return;
+    node.querySelector("textarea")?.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "nearest" });
+    request.current();
+  }, [focusInput]);
+  return <div ref={editor}>
+    {!sameRound(input.round, review.current) && <div role="alert">This review has moved to round {review.current.number}. {" "}
+      {input.posting ? `It isn’t known whether your reply was posted in round ${input.round.number}. Try again to find out. It will not go to the new round.`
+        : "Your reply was not sent and is kept here."}</div>}
+    <BranchEditor input={input} model={model} copy={copy} done={() => {}} post={{ latest: review.current, done: posted }} />
+  </div>;
+}
+
 /** A published thread under its line: the first comment, and once opened
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
@@ -39,8 +70,6 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   open: boolean;
   seen: number;
   input?: BranchReplyInput;
-  /** Asks for the field's focus once: `focused` takes the request back, or
-   * the row would take the focus again on coming back into the list. */
   focusInput: boolean;
   focused(): void;
   layout?: ThreadLayout;
@@ -59,17 +88,13 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   const { thread, review } = item;
   const total = item.replies;
   const list = useRef<HTMLDivElement>(null);
-  const editor = useRef<HTMLDivElement>(null);
   const loaded = !!replies?.rows.length;
   const status = threadStatus(thread);
   const fresh = total - seen;
   const last = replies ? replies.first + replies.rows.length - 1 : 0;
-  const moved = input && !sameRound(input.round, review.current);
   const label = counted(total, "reply", "replies");
   const remember = useRef(keepLayout);
   remember.current = keepLayout;
-  const request = useRef(focused);
-  request.current = focused;
   useLayoutEffect(() => {
     const node = list.current;
     if (!loaded || !node) return;
@@ -81,13 +106,6 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
       remember.current({ height, first: Number(replies[0].dataset.reply), tops: replies.map(reply => reply.getBoundingClientRect().top - top) });
     };
   }, [loaded, open]);
-  useLayoutEffect(() => {
-    const node = editor.current;
-    if (!focusInput || !node) return;
-    node.querySelector("textarea")?.focus({ preventScroll: true });
-    node.scrollIntoView({ block: "nearest" });
-    request.current();
-  }, [focusInput]);
 
   function loading(where: "open" | "earlier" | "later", text: string) {
     // Stays enabled while it reads, or the keyboard would lose its place.
@@ -126,13 +144,8 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
         </> : loading("open", "Load replies")}
         {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
       </div>}
-      {input ? <div ref={editor}>
-        {moved && <div role="alert">This review has moved to round {review.current.number}. {" "}
-          {input.posting ? `It isn’t known whether your reply was posted in round ${input.round.number}. Try again to find out. It will not go to the new round.`
-            : "Your reply was not sent and is kept here."}</div>}
-        <BranchEditor input={input} model={model} copy={people.copy} done={() => {}}
-          post={{ latest: review.current, done: posted }} />
-      </div> : loaded && answer}
+      {input ? <ThreadAnswer input={input} review={review} model={model} copy={people.copy}
+        focusInput={focusInput} focused={focused} posted={posted} /> : loaded && answer}
     </>}
   </article>;
 }

@@ -57,8 +57,9 @@ export type InlineDiscussions = {
   moreReplies(key: ThreadKey, where: "earlier" | "later"): void;
   /** Read the end of a thread alone. Absent while the host cannot. */
   latestReplies?(key: ThreadKey): void;
-  /** The thread was answered or decided from here: read it again. */
-  changed(key: ThreadKey): void;
+  /** The thread was answered or decided from here: read it again. `thread` is
+   * how it stands since, when that is known already. */
+  changed(key: ThreadKey, thread?: ReviewThread): void;
 };
 
 const nothing: DiscussionsView = { places: [], thread: () => undefined, replies: () => undefined };

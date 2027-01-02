@@ -458,15 +458,17 @@ export function createBranchDiscussions(
     changedView();
   }
 
-  const assigned: AssignmentChange = ({ reviewUid }: ReviewRound, assignment) => {
-    if (!epoch) return;
-    const patch = (item: Item): Item => item.review.current.reviewUid === reviewUid
-      ? { ...item, review: { ...item.review, assignment } } : item;
+  function patchItems(patch: (item: Item) => Item) {
     const all = (from: List): List => ({ ...from, pages: from.pages.map(page => page.map(patch)) });
     pair = all(pair);
     narrowed = narrowed && all(narrowed);
     kept = new Map([...kept].map(([key, item]) => [key, patch(item)]));
     changedView();
+  }
+
+  const assigned: AssignmentChange = ({ reviewUid }: ReviewRound, assignment) => {
+    if (!epoch) return;
+    patchItems(item => item.review.current.reviewUid === reviewUid ? { ...item, review: { ...item.review, assignment } } : item);
     void refresh();
   };
 
@@ -513,7 +515,9 @@ export function createBranchDiscussions(
     openReplies: (key, near) => { void readReplies(key, "latest", near); },
     latestReplies: key => { void readReplies(key, "latest"); },
     moreReplies: (key, where) => { void readReplies(key, where); },
-    changed(key) {
+    changed(key, thread) {
+      // A thread kept for the diff may stand on no page that is read again.
+      if (thread) patchItems(item => item.key === key && thread.version > item.thread.version ? { ...item, thread } : item);
       const known = view.replies(key);
       const atEnd = known ? !known.more : view.thread(key)?.replies === 0;
       void refresh().then(() => atEnd ? readReplies(key, replies.get(key)?.pages.length ? "later" : "latest") : undefined);

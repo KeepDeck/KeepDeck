@@ -90,8 +90,19 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
       } };
     },
     async review() { return { ok: false, error: "unavailable" }; },
-    async reviewAccess() {
-      return { ok: true, result: { kind: "reviews", items: [summary, earlier], before: null }, recipients: seats };
+    async reviewAccess(_scope, action) {
+      const ok = { ok: true as const, recipients: seats };
+      const open = { open: 1, revision: 1 };
+      if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...open } };
+      if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", ...open, items: [], next: null } };
+      if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", ...open, next: null,
+        reviews: [{ ...summary, author: { kind: "user" }, assignment, open: 1, provenance: null }], items: [{ snapshot: "tip", replies: 2, thread }] } };
+      if (action.kind === "review") {
+        const first = action.page.kind === "earlierReplies" ? 1 : 2;
+        return { ...ok, result: { kind: "review", review: summary, assignment, next: null,
+          span: { first, start: first, end: 2 }, items: { kind: "replies", rows: replies.slice(first - 1) } } };
+      }
+      return { ...ok, result: { kind: "reviews", items: [summary, earlier], before: null } };
     },
     reviewBranch: vi.fn<NonNullable<GitOperations["reviewBranch"]>>(async (_scope, _version, selection, _, action) => {
       if (!selection.endsWith("/" + live)) return { ok: false, error: "conflict" };
@@ -147,9 +158,8 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expect(diff.textContent).toContain("+1");
     await click("Continue review #2");
     const setValue = present(Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set, "textarea setter");
-    await click("Discussions");
-    await click("Open discussion");
-    await click("More replies");
+    await click("Discussions · 1");
+    await act(async () => present(regions("Published discussions").querySelector<HTMLElement>("[data-listed]"), "listed discussion").click());
     await click("Reply");
     const editor = present(regions("Published discussions").querySelector("textarea"), "reply editor");
     await act(async () => {
@@ -198,13 +208,13 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expectOpenReply();
     await render("stale");
     expectOpenReply();
-    expect(button("Save draft").disabled).toBe(true);
+    expect(button("Post reply").disabled).toBe(true);
     await render("refresh");
     expectOpenReply();
-    expect(button("Save draft").disabled).toBe(true);
+    expect(button("Post reply").disabled).toBe(true);
     await act(async () => releaseRange());
     expectOpenReply();
-    expect(button("Save draft").disabled).toBe(false);
+    expect(button("Post reply").disabled).toBe(false);
     expect(git.reviewBranch).toHaveBeenCalledWith("scope", "refresh", "refresh/tip", null, { kind: "list", before: undefined });
     await act(async () => releaseOld({ ok: false, error: "revoked" }));
     expect(invalidate).not.toHaveBeenCalled();
@@ -213,7 +223,7 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     live = "new-tip";
     await render("head");
     expectOpenReply();
-    expect(button("Save draft").disabled).toBe(true);
+    expect(button("Post reply").disabled).toBe(true);
     expect(git.range).toHaveBeenLastCalledWith("scope", "head", { kind: "branch", left: "base", right: "tip",
       base: { kind: "commit", oid: "base" } }, undefined);
     await click("Review latest");
@@ -1013,6 +1023,12 @@ it("leads from the list to either of two discussions of one line, whichever vers
   const reviews = [2, 1].map(number => ({ number, snapshot: snapshots[number], current: { reviewUid: `review-${number}`, number: 1 },
     author: { kind: "user" as const }, assignment: null, open: 1, provenance: null }));
   const published = new Map([[1, 1], [2, 1]]);
+  // The second review came to a new round since this was asked.
+  const older = post(2, "older");
+  older.revision.threadId = "older";
+  let accepted = false;
+  const decided = (canDecide: boolean): ReviewThread => ({ root: older, status: accepted ? "closed" : "ready", version: accepted ? 3 : 2,
+    canDecide: canDecide && !accepted, canMarkReady: false, canReopen: canDecide && accepted, canResolve: false });
   let revision = 1;
   const asked: GitReviewAccessAction[] = [];
   const git: Pick<GitOperations, "range" | "compareCommit" | "review" | "reviewAccess"> = {
@@ -1031,6 +1047,14 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "list") return { ...ok, result: { kind: "drafts", items: [], before: null } };
       if (action.kind === "reviews") return { ...ok, result: { kind: "reviews", items: [], before: null } };
       if (action.kind === "replyDraft") return { ...ok, result: { kind: "draft", draft: { ...post(2, "answer").revision, body: action.body } } };
+      if (action.kind === "review" && action.page.kind === "threads") return { ...ok, result: { kind: "review", review: reviews[0], assignment: null,
+        next: null, items: { kind: "threads", rows: [decided(true)] } } };
+      if (action.kind === "transition" && action.threadId === "older" && action.action.kind === "accept" && action.expectedVersion === 2) {
+        accepted = true;
+        revision++;
+        return { ...ok, result: { kind: "decision", decision: { current: action.current, threadId: "older", version: 3,
+          author: { kind: "user" }, action: action.action } } };
+      }
       if (action.kind === "publish") {
         published.set(2, 2);
         revision++;
@@ -1046,8 +1070,9 @@ it("leads from the list to either of two discussions of one line, whichever vers
       if (action.kind === "discussedReviews") return { ...ok, result: { kind: "discussedReviews", open: 2, revision, next: null,
         items: action.of.kind === "branch" ? reviews : [] } };
       if (action.kind === "discussions") return { ...ok, result: { kind: "discussions", open: 2, revision, next: null, reviews,
-        items: reviews.map(({ number, snapshot }) => ({ snapshot, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open", version: 1,
-          canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })) } };
+        items: [...reviews.map(({ number, snapshot }) => ({ snapshot, replies: published.get(number) ?? 0, thread: { root: post(number, "root"), status: "open" as const, version: 1,
+          canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } })),
+          { snapshot: "before", replies: 0, thread: decided(false) }] } };
       if (action.kind === "review" && action.page.kind !== "rounds") {
         const review = present(reviews.find(item => item.current.reviewUid === action.reviewUid), "review");
         const rows = Array.from({ length: published.get(review.number) ?? 0 }, (_, index) => post(review.number, index ? "answer" : "reply"));
@@ -1072,7 +1097,7 @@ it("leads from the list to either of two discussions of one line, whichever vers
     .find(item => item.textContent === label || item.getAttribute("aria-label") === label), label);
   const click = (label: string, scope: ParentNode = host) => act(async () => button(label, scope).click());
   const panel = () => present(host.querySelector<HTMLElement>('[aria-label="Published discussions"]'), "discussions");
-  const row = (text: string) => present([...panel().querySelectorAll<HTMLElement>("[data-listed]")].find(item => item.textContent.includes(text)), text);
+  const row = (text: string) => present([...panel().querySelectorAll<HTMLElement>("[data-listed]")].find(item => item.textContent?.includes(text)), text);
   try {
     await act(async () => root.render(<BranchReviewStream comparison="comparison" files={files} model={model} inputs={inputs}
       discussions={discussions} view={{ mode: "inline", filter: "", viewed: new Set(), closed: new Set(), collapseAll: true, hideViewed: false }}
@@ -1088,6 +1113,8 @@ it("leads from the list to either of two discussions of one line, whichever vers
     await act(async () => row("Review 1 root").click());
     expect(panel().textContent).toContain("line as review 1 saw it");
     expect(panel().textContent).toContain("Review 1 reply");
+    expect(panel().textContent).toContain("is on another version of the code");
+    expect([...panel().querySelectorAll("button")].map(item => item.textContent)).not.toContain("Reply");
     await click("All discussions", panel());
     expect(document.activeElement).toBe(row("Review 1 root"));
 
@@ -1109,6 +1136,16 @@ it("leads from the list to either of two discussions of one line, whichever vers
     await click("Post reply", thread());
     expect(thread().querySelectorAll("[data-reply]")).toHaveLength(2);
     expect(thread().textContent).toContain("Review 2 answer");
+
+    // Quoted from an earlier version, but its round is the one in the diff.
+    await click("Discussions · 2");
+    await act(async () => row("Review 2 older").click());
+    await click(review() ? "Show steps" : "Choose review #2 to decide", panel());
+    await click("Accept", panel());
+    expect(accepted).toBe(true);
+    expect(panel().querySelector(".kdg-stream-discussion strong")?.textContent).toContain("Closed");
+    button("Reopen", panel());
+    await click("Back to changes");
     await click("Back to reading");
     expect(host.querySelector('[aria-label="Published discussions"]')).toBeNull();
   } finally {

@@ -23,7 +23,9 @@ type Props = People & {
   /** Show a thread under its line. False when there is none. */
   openThread(key: ThreadKey): boolean;
   /** The steps that may be taken in a thread. Nothing here knows the rights. */
-  actions?(item: ListedThread): ReactNode;
+  actions(item: ListedThread): ReactNode;
+  /** The answer being written in a thread, or the way to begin one. */
+  answer(item: ListedThread): ReactNode;
 };
 
 const unrecorded = "unrecorded";
@@ -49,7 +51,7 @@ function Place({ item: { thread, snapshot }, current }: { item: ListedThread; cu
 
 /** Published discussions of this branch and base, whichever review and
  * version they were started in. */
-export function DiscussionList({ store, view, snapshot, copy, picked, last, pick, openThread, actions, ...people }: Props) {
+export function DiscussionList({ store, view, snapshot, copy, picked, last, pick, openThread, actions, answer, ...people }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const thread = picked && view.thread(picked);
@@ -68,7 +70,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
       <h2 ref={heading} tabIndex={-1}>Discussion</h2>
       <Button size="sm" onClick={() => pick()}>All discussions</Button>
     </div>
-    <QuotedThread {...people} copy={copy} store={store} view={view} item={thread} snapshot={snapshot} actions={actions} />
+    <QuotedThread {...people} copy={copy} store={store} view={view} item={thread} snapshot={snapshot} actions={actions} answer={answer} />
   </section>;
 
   const { filter, items, reviews } = view;
@@ -127,7 +129,7 @@ export function DiscussionList({ store, view, snapshot, copy, picked, last, pick
 
 /** A thread with no line in the diff: its own lines stand as a quotation, and
  * nothing here points at the code of another version. */
-function QuotedThread({ store, view, item, snapshot, copy, actions, seats, panes }: People & Pick<Props, "store" | "view" | "snapshot" | "copy" | "actions"> & { item: ListedThread }) {
+function QuotedThread({ store, view, item, snapshot, copy, actions, answer, seats, panes }: People & Pick<Props, "store" | "view" | "snapshot" | "copy" | "actions" | "answer"> & { item: ListedThread }) {
   const picked = item.key;
   const replies = view.replies(picked);
   const { root } = item.thread;
@@ -145,12 +147,13 @@ function QuotedThread({ store, view, item, snapshot, copy, actions, seats, panes
       <pre className="kd-selectable">{anchor.quote}</pre>
     </div>}
     <BranchPost post={root} seats={seats} panes={panes} copy={copy} />
-    {actions && <div className="kdg-review-row">{actions(item)}</div>}
+    <div className="kdg-review-row">{actions(item)}</div>
     {replies?.rows.length ? <>
       {replies.first > 1 && load(`Load earlier replies · ${replies.first - 1}`, () => store.moreReplies(picked, "earlier"))}
       {replies.rows.map(post => <BranchPost key={post.revision.message.messageId} post={post} seats={seats} panes={panes} copy={copy} />)}
       {replies.more && load(`Load later replies · ${Math.max(item.replies - shown, 1)}`, () => store.moreReplies(picked, "later"))}
     </> : item.replies > 0 && load("Load replies", () => store.openReplies(picked))}
     {replies?.failure && !replies.reading && <span role="alert">{reviewErrors[replies.failure]}</span>}
+    {answer(item)}
   </article>;
 }

@@ -11,8 +11,8 @@ import { BranchReviewNotify } from "./BranchReviewNotify";
 import { BranchReviewImplementer } from "./BranchReviewImplementer";
 import { BranchReviewDiscussions } from "./BranchReviewDiscussions";
 import { DiscussionList } from "./DiscussionList";
-import type { BranchDiscussions } from "./discussionStore";
-import { BranchReviewThread } from "./BranchReviewThread";
+import type { BranchDiscussions, ListedThread } from "./discussionStore";
+import { BranchReviewThread, ThreadAnswer } from "./BranchReviewThread";
 import { BranchReviewSidebar, FileStats } from "./BranchReviewSidebar";
 import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
@@ -824,7 +824,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
             stay(document.activeElement instanceof HTMLElement ? document.activeElement : null);
             void model.submit(known, action)?.then(() => {
               if (!model.thread(threadId)?.canDecide) returnReasons.current.delete(key);
-              published.changed(key);
+              published.changed(key, model.thread(threadId));
             });
           }} />
         : <Button size="sm" disabled={!review.ready || review.loading || !!review.publication} onClick={event => {
@@ -832,6 +832,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           void model.showSteps(of.current, threadId);
         }}>{chosen ? "Show steps" : `Choose review #${of.number} to decide`}</Button>}
     </div>;
+  }
+
+  /** A thread with no line here is answered beside its quotation. The answer
+   * goes to its review's round, so that round must be of this comparison. */
+  function quotedAnswer({ key, thread, review: of }: ListedThread) {
+    const input = answers.get(key);
+    if (input) return <ThreadAnswer key={input.id} input={input} review={of} model={model} copy={copy}
+      focusInput={!destination && focusAnswer === input.id} focused={() => setFocusAnswer(undefined)} posted={() => answered(key)} />;
+    return of.snapshot === review.snapshot && thread.status !== "closed" &&
+      <Button size="sm" disabled={!model.canReply()} onClick={() => answerThread(key)}>Reply</Button>;
   }
 
   function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
@@ -1072,7 +1082,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         </div>
       </div>
       {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
-        actions={item => threadSteps(item.key, item)} picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
+        actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}</>}
+        answer={quotedAnswer} picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
         openThread={key => {
           if (!openThread(key)) return false;
           setQuoted({ last: key });
