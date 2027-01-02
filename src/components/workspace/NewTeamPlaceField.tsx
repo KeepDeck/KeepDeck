@@ -36,9 +36,7 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
             <div className="team-place__group" key={folder.key}>
               {choice(folder)}
               {/* Outside the button, whose content is not a live region. */}
-              {folder.worktrees?.reading && (
-                <span className="team-place__reading" role="status">{folder.worktrees.reading}</span>
-              )}
+              {folder.reading && <Said words={folder.reading} />}
               {trees.map(choice)}
               {note && <Note note={note} />}
             </div>
@@ -96,7 +94,11 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
               <Combobox options={[...tree.branches]} value={tree.base} onChange={place.setBase} ariaLabel={PLACE_WORDS.base} />
             </div>
           </div>
-          <span className="form__label">{PLACE_WORDS.path}</span>
+          <span className="form__label team-place__labelled">
+            {PLACE_WORDS.path}
+            {tree.checking && <span className="team-place__spinner" aria-hidden />}
+          </span>
+          {tree.checking && <Said words={PLACE_WORDS.checking} />}
           <div className="form__path team-place__path">
             <SuggestedInput
               value={tree.path}
@@ -110,7 +112,6 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
               {PLACE_WORDS.choose}
             </button>
           </div>
-          {tree.checking && <p className="team-place__note" role="status">{PLACE_WORDS.checking}</p>}
           {[tree.branchError, tree.baseError, tree.placeError].map((error) => error && (
             <p className="team-place__error" role="alert" key={error}>{error}</p>
           ))}
@@ -118,6 +119,11 @@ export function NewTeamPlaceField({ place }: { place: NewTeamPlace }) {
       )}
     </div>
   );
+}
+
+/** A status a spinner shows to the eye. */
+function Said({ words }: { words: string }) {
+  return <span className="team-place__reading" role="status">{words}</span>;
 }
 
 function Note({ note }: { note: PlaceNote }) {
@@ -133,7 +139,12 @@ export function CurrentPlace({ now }: { now: TeamPlace }) {
   return (
     <div className="team-place__current">
       <span className="form__label">{PLACE_WORDS.current}</span>
-      <div className="team-place__row"><PlaceSummary row={{ ...now, name: null, of: null, holders: null }} /></div>
+      <div className="team-place__row">
+        <span className="team-place__where">
+          <bdi dir="ltr" className="team-place__where-path">{now.path}</bdi>
+        </span>
+        {now.branch && <Branch name={now.branch} />}
+      </div>
       {now.unconfirmed && <p className="team-place__note">{now.unconfirmed}</p>}
     </div>
   );
@@ -149,30 +160,37 @@ export function PlaceEffect({ now }: { now: TeamPlace }) {
   );
 }
 
-function PlaceSummary({ row }: { row: Pick<PlaceRow, "path" | "of" | "branch" | "holders" | "worktrees"> & { name: string | null } }) {
-  // The spinner takes the branch icon's box, and a repository with no branch
-  // name keeps that box, so the row is laid out alike before and after.
-  const mark = row.worktrees?.reading
-    ? <span className="team-place__spinner" aria-hidden />
-    : row.branch && <GitBranchIcon />;
+/** The branch and the holders have a column of their own, there from the start
+ * and as tall as what stands beside it: what arrives later moves nothing. */
+function PlaceSummary({ row }: { row: PlaceRow }) {
   return (
     <>
       <span className="team-place__where">
-        {row.name !== null && (
-          <span>
-            {row.name}
-            {row.of && <span className="team-place__of"> · {row.of}</span>}
-          </span>
-        )}
-        <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
-        {row.holders && <span className="team-place__holders">{row.holders}</span>}
-      </span>
-      {(row.branch || row.worktrees) && (
-        <span className="team-place__branch">
-          {mark || <span className="team-place__mark" />}
-          {row.branch}
+        <span>
+          {row.name}
+          {row.of && <span className="team-place__of"> · {row.of}</span>}
         </span>
-      )}
+        <bdi dir="ltr" className="team-place__where-path">{row.path}</bdi>
+      </span>
+      {/* Said in full on hover, when a narrow form has to scroll it. */}
+      <span className="team-place__git" title={[row.branch, row.holders].filter(Boolean).join("\n") || undefined}>
+        <span className="team-place__git-scroll">
+          <span className="team-place__git-facts">
+            {row.reading ? <Branch name={row.branch} reading /> : row.branch && <Branch name={row.branch} />}
+            {row.holders && <span className="team-place__holders">{row.holders}</span>}
+          </span>
+        </span>
+      </span>
     </>
+  );
+}
+
+/** While the row is read a spinner stands in the branch icon's box. */
+function Branch({ name, reading = false }: { name: string | null; reading?: boolean }) {
+  return (
+    <span className="team-place__branch">
+      {reading ? <span className="team-place__spinner" aria-hidden /> : <GitBranchIcon />}
+      {name}
+    </span>
   );
 }

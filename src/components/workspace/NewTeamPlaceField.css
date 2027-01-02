@@ -147,7 +147,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  max-width: 44%;
+  min-width: 0;
   color: var(--kd-text-3);
   font-size: var(--kd-font-small);
   overflow-wrap: anywhere;
@@ -157,13 +157,53 @@
   flex: none;
 }
 
+/* A current place has no column for it. */
+.team-place__row > .team-place__branch {
+  max-width: 44%;
+}
+
+/* A fixed share, so the path beside it wraps alike before and after. */
+.team-place__git {
+  position: relative;
+  align-self: stretch;
+  flex: none;
+  width: 40%;
+}
+
+/* Out of the flow: it never makes the row taller, and scrolls instead. */
+.team-place__git-scroll {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.team-place__git-facts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-block: auto;
+}
+
+.team-place__labelled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* The branch icon's box. */
-.team-place__mark,
 .team-place__spinner {
   box-sizing: border-box;
   flex: none;
   width: 13px;
   height: 13px;
+}
+
+.team-place__labelled .team-place__spinner {
+  width: 11px;
+  height: 11px;
 }
 
 .team-place__spinner {
