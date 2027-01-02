@@ -55,6 +55,8 @@ export type ReviewView = {
   threads?: ThreadReading;
   /** Reasons for a return begun and not sent. */
   reasons?: Map<ThreadKey, string>;
+  /** Questions to an agent not sent yet. */
+  questions?: Map<ThreadKey, string>;
   arrive?: Arrival;
 };
 /** A discussion to open in another comparison: one to decide on there, or
@@ -176,6 +178,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const threadStops = useRef(new Map<ThreadKey, ReplyStop>());
   // The list takes rows off the page, and another comparison all of it.
   const [returnReasons] = useState(() => view.reasons ?? new Map<ThreadKey, string>());
+  const [questions] = useState(() => view.questions ?? new Map<ThreadKey, string>());
   const retained = useRef("[]");
   const openKeys = useRef<ThreadKey[]>([]);
   // The replies asked for, and whether the keyboard is at the button for them.
@@ -233,9 +236,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   // code text remain in this mounted stream and are released when it closes.
   useLayoutEffect(() => {
     Object.assign(view, { mode, filter, hideViewed, viewed, closed, collapseAll: allClosed, current: round,
-      threads: { open: openThreads, seen: threadReading.seen }, reasons: returnReasons });
+      threads: { open: openThreads, seen: threadReading.seen }, reasons: returnReasons, questions });
     if (review.ready) view.published = currentReview?.current;
-  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading, returnReasons]);
+  }, [view, mode, filter, hideViewed, viewed, closed, allClosed, round, review.ready, currentReview, openThreads, threadReading, returnReasons, questions]);
 
   // Its place is known once the page that brought it is drawn.
   const arrive = useRef(showThread);
@@ -954,6 +957,16 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
+  /** Asking an agent about one discussion. Like a reply, not about a closed one. */
+  function askButton(thread: ReviewThread, of?: ReviewSummary) {
+    if (recorded || !of) return null;
+    const { threadId } = thread.root.revision;
+    const key = threadKey(of.current.reviewUid, threadId);
+    return <BranchReviewNotify key={"ask/" + key} round={of.current} current={thread.status === "closed" ? undefined : of} threadId={threadId}
+      kept={questions.get(key)} keep={text => { if (text) keepRecent(questions, key, text); else questions.delete(key); }}
+      notifications={model.notifications} directory={recipientDirectory} knownPeople={people} />;
+  }
+
   /** Where a discussion stands now, to come back to it. One read beside its
    * quotation has no line, and goes back to the list as it was. */
   function leftAt(key: ThreadKey, item: DiscussedThread): Arrival {
@@ -1055,6 +1068,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}
           steps={threadSteps(thread, item)}>
           {assignButton(revision.message.reviewUid, "inline/" + thread, item.review)}
+          {askButton(item.thread, item.review)}
         </BranchReviewThread>
       </div>;
     }
@@ -1316,7 +1330,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         </div>
       </div>
       {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy} remove={remove}
-        actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}</>}
+        actions={item => <>{threadSteps(item.key, item)}{assignButton(item.review.current.reviewUid, "list/" + item.key, item.review)}{askButton(item.thread, item.review)}</>}
         quotation={{ panel: quotePanel, onScroll: () => { quote.scrolled(); quote.note(); tellShown(); }, load: loadReplies, room: quotedKey !== undefined && quote.settling(quotedKey),
           layout: quoted.open === undefined ? undefined : threadLayouts.current.get(quoted.open),
           keepLayout: (key, layout) => keepRecent(threadLayouts.current, key, layout) }}
@@ -1326,7 +1340,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           setQuoted({ last: key });
           return true;
         }} /> : showDiscussions && <BranchReviewDiscussions model={model} inputs={entries} focusInput={focusReply} panes={panes} copy={copy} remove={remove}
-        assign={assignButton} />}
+        assign={assignButton} ask={thread => askButton(thread, currentReview)} />}
       <aside className="kdg-stream-sidebar" data-drawer={drawer || undefined} aria-label="Review navigation">
         <BranchReviewSidebar discussed={discussed} files={visible} listing={listing} viewed={viewed} active={active} filter={filter}
           setFilter={value => { setRevealFile(undefined); setFilter(value); }} hideViewed={hideViewed}

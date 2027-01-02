@@ -17,6 +17,7 @@ type Props = {
   copy: CopyReviewText;
   remove?: DeleteComment;
   assign(reviewUid: string, origin: string): ReactNode;
+  ask(thread: ReviewThread): ReactNode;
 };
 
 function originalLocation(thread: ReviewThread) {
@@ -26,7 +27,7 @@ function originalLocation(thread: ReviewThread) {
   return <><bdi dir="ltr">{gitName(anchor.path)}</bdi> · {range}</>;
 }
 
-export function BranchReviewDiscussions({ model, inputs, panes, copy, remove, focusInput, assign }: Props) {
+export function BranchReviewDiscussions({ model, inputs, panes, copy, remove, focusInput, assign, ask }: Props) {
   const state = model.getSnapshot();
   const opened = state.openThread;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -39,7 +40,7 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, remove, fo
     <h2 ref={heading} tabIndex={-1}>{opened ? "Discussion" : "Published discussions"}</h2>
     {opened ? <>
       <Button size="sm" disabled={state.loading} onClick={() => void model.openThread()}>All discussions</Button>
-      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} remove={remove} assign={assign} />
+      <Discussion key={threadId} model={model} inputs={inputs} focusInput={focusInput} panes={panes} copy={copy} remove={remove} assign={assign} ask={ask} />
     </> : <>
       {!state.loading && !state.roots.length && <p>No published discussions.</p>}
       {state.roots.map(root => {
@@ -63,7 +64,7 @@ export function BranchReviewDiscussions({ model, inputs, panes, copy, remove, fo
   </section>;
 }
 
-function Discussion({ model, inputs, panes, copy, remove, focusInput, assign }: Props) {
+function Discussion({ model, inputs, panes, copy, remove, focusInput, assign, ask }: Props) {
   const editor = useRef<HTMLDivElement>(null);
   const [focus, setFocus] = useState(focusInput);
   const state = model.getSnapshot();
@@ -90,6 +91,7 @@ function Discussion({ model, inputs, panes, copy, remove, focusInput, assign }: 
     <div className="kdg-review-row">
       <strong>Round {round} · {threadStatus(thread)}</strong>
       {assign(message.reviewUid, "discussion/" + threadId)}
+      {ask(thread)}
     </div>
     {anchor && <div className="kdg-quote">
       <div>Original selection · {originalLocation(thread)}</div>

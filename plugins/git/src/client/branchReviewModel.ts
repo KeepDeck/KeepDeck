@@ -1181,7 +1181,8 @@ export function createBranchReview(
     subscribeFile: files.subscribeFile,
     canSave: (input: BranchInput) => !!saveTarget(input),
     notifications: createBranchReviewNotifications(files.reviewAccess, checkout, notifications, () => !!lifetime,
-      round => !!files.reviewAccess && !!lifetime && !accessDenied() && sameRound(state.current, round)),
+      // A thread names its own review, so it does not need the chosen one.
+      topic => !!files.reviewAccess && !!lifetime && !accessDenied() && (topic.threadId !== undefined || sameRound(state.current, topic))),
     recorded, canWrite, canDecide, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, showSteps, submit, canOpen, openInputThread,
     change(input: BranchInput, body: string) {
       if (!(input.location ? inputHere(input) : replyHere(input)) || input.posting || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
