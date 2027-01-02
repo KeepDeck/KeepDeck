@@ -10,7 +10,9 @@ mod text;
 #[cfg(unix)]
 pub mod trace;
 
-use crate::{cmd, guard, head::is_commit_sha, snapshot::Shallow, Commit, GitError};
+#[cfg(unix)]
+use crate::snapshot::Shallow;
+use crate::{cmd, guard, head::is_commit_sha, Commit, GitError};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::path::Path;
@@ -314,6 +316,7 @@ impl Cursor {
 
     /// Walk one bounded block of the first-parent chain, retaining the
     /// complete parent list in each row. Resume at the last row's first parent.
+    #[cfg(unix)]
     pub fn first_parent(repo: &Path, tip: &str, shallow: Shallow) -> Result<Self, Error> {
         if !is_commit_sha(tip) {
             return Err(Error::InvalidRecord);
