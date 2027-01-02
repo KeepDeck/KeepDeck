@@ -85,9 +85,8 @@ struct Lease {
     files: Keys<execute::Known>,
     cursors: Keys<execute::More>,
     readings: Keys<Arc<Reading>>,
-    lists: Keys<Arc<execute::List>>,
     comparisons: Keys<Arc<Pair>>,
-    /// The changed files of the comparisons, each listed by Git once.
+    /// The changed files of local observations and commit comparisons.
     shelf: Shelf,
 }
 
@@ -194,7 +193,6 @@ impl Lease {
             files: Keys::new(execute::RECORDS),
             cursors: Keys::new(0),
             readings: Keys::new(execute::READINGS),
-            lists: Keys::new(execute::LISTS),
             comparisons: Keys::new(0),
             shelf: Shelf::new(shared),
         })
@@ -225,7 +223,6 @@ impl Lease {
         self.files.clear();
         self.cursors.clear();
         self.readings.clear();
-        self.lists.clear();
         self.comparisons.clear();
     }
 

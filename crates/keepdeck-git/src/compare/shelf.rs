@@ -1,6 +1,6 @@
-//! Lists of changed files that can be read on without asking Git again. Git
-//! lists two commits once: a list that memory has no room for goes to a file,
-//! and never pushes out another one that is being read.
+//! Lists of changed files that can be read on without asking Git again. A
+//! list that memory has no room for goes to a file, and never pushes out
+//! another one that is being read.
 use super::list::{List, Listing};
 use super::range::Error;
 use super::room::{Held, Room};
@@ -20,8 +20,19 @@ const ALL_FILES: usize = 64;
 /// answer of Git until it is put away.
 const PASSES: usize = 4;
 
-/// What a comparison is known by. The same two commits have the same one.
-pub type Key = [u8; 32];
+/// Exact comparisons share their list. Each explicit status observation has
+/// its own continuation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Pair([u8; 32]),
+    Local(u128),
+}
+
+impl From<[u8; 32]> for Key {
+    fn from(snapshot: [u8; 32]) -> Self {
+        Self::Pair(snapshot)
+    }
+}
 
 /// What all shelves of the process share.
 #[derive(Debug)]
@@ -114,10 +125,11 @@ impl Shelf {
     /// without any lock for a turn to make it, until `stop` says so.
     pub fn read<E: From<Error>>(
         &self,
-        key: Key,
+        key: impl Into<Key>,
         stop: &dyn Fn() -> bool,
         make: impl FnOnce() -> Result<Listing, E>,
     ) -> Result<Arc<List>, E> {
+        let key = key.into();
         if let Some(list) = self.find(&key) {
             return Ok(list);
         }
@@ -149,11 +161,12 @@ impl Shelf {
 
     /// Try again what the disk has failed to write or to give back. Only for a
     /// caller that starts anew: reading on must not ask Git each time.
-    pub fn start_anew(&self, key: &Key) {
+    pub fn start_anew(&self, snapshot: &[u8; 32]) {
+        let key = Key::Pair(*snapshot);
         let mut kept = self.kept();
         kept.refused
-            .retain(|(k, why)| k != key || !matches!(why, Refused::Disk));
-        let broken = |(k, list): &(Key, Arc<List>)| k == key && list.is_broken();
+            .retain(|(k, why)| *k != key || !matches!(why, Refused::Disk));
+        let broken = |(k, list): &(Key, Arc<List>)| *k == key && list.is_broken();
         let at = kept.lists.iter().position(broken);
         let gone = at.and_then(|at| kept.lists.remove(at));
         drop(kept);

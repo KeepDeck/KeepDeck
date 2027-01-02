@@ -69,6 +69,30 @@ fn two_lists_that_fit_only_one_at_a_time_are_each_made_once() {
 }
 
 #[test]
+fn local_lists_share_the_same_bounded_storage_and_keep_their_raw_names() {
+    let shared = Arc::<Shared>::default();
+    let path: &[u8] = b"dir/\xff\n";
+    let first = Listing::status([(path, 'R', 'M')], GO).unwrap();
+    let shelf = Shelf::with(shared.clone(), first.size());
+    let local = |id| Key::Local(id);
+    shelf.read(local(0), GO, || Ok::<_, Error>(first)).unwrap();
+    shelf
+        .read(local(1), GO, || Listing::status([(path, '?', '?')], GO))
+        .unwrap();
+    for (id, x, y) in [(0, 'R', 'M'), (1, '?', '?'), (0, 'R', 'M'), (1, '?', '?')] {
+        let list = shelf.read(local(id), GO, never).unwrap();
+        let change = list.local_rows(0, 100).next().unwrap().unwrap();
+        assert_eq!(
+            (change.path.as_slice(), change.staged, change.unstaged),
+            (path, x, y)
+        );
+        assert_eq!(list.is_file(), id == 1);
+    }
+    shelf.close();
+    assert!(free(&shelf.memory) && free(&shelf.disk) && free(&shared.disk));
+}
+
+#[test]
 fn git_is_asked_once_for_each_loss_and_never_without_room() {
     // No list of 300 fits in memory. One fits on the disk of all shelves.
     let shared = Arc::new(Shared::new(std::env::temp_dir(), size(300)));

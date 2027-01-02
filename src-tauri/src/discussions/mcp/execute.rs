@@ -4,6 +4,11 @@
 use super::*;
 use crate::mcp::git::Origin;
 use keepdeck_discussions_api::{Draft, Given, Mark, Revision, Slice};
+use keepdeck_git::compare::{
+    list::{List, Listing},
+    range::Error as ListError,
+    shelf::Key,
+};
 use keepdeck_git_operations::{
     domain::{
         pair::{Closed, Ends},
@@ -22,10 +27,9 @@ const ANSWER: usize = 16 * 1024;
 const KEYS: usize = 64;
 const CHANGES: usize = 100;
 
-/// Bytes of the open files and of the local lists that a session keeps, so
-/// that reading on does not read the checkout again. One file always fits.
+/// Bytes of the open files that a session keeps, so that reading on does
+/// not read the checkout again. One file always fits.
 pub(super) const READINGS: usize = 4 * 1024 * 1024;
-pub(super) const LISTS: usize = 1024 * 1024;
 
 /// Bytes of what one key remembers of a listed file, and of all keys. A file
 /// with a longer name is looked up in its list instead.
@@ -75,7 +79,7 @@ fn recorded(pair: &Pair, file: Option<Arc<Listed>>) -> Selection {
 #[derive(Clone)]
 pub(super) enum More {
     Changes {
-        list: String,
+        list: u128,
         version: String,
         from: usize,
     },
@@ -109,18 +113,23 @@ pub(super) enum More {
     },
 }
 
-struct Change {
-    path: GitName,
-    staged: char,
-    unstaged: char,
+struct ListFailure {
+    code: Failure,
 }
 
-/// The changed files of one version, or as many of them as may be kept.
-pub(super) struct List {
-    version: String,
-    total: usize,
-    from: usize,
-    rows: Vec<Change>,
+impl From<Failure> for ListFailure {
+    fn from(code: Failure) -> Self {
+        Self { code }
+    }
+}
+
+impl From<ListError> for ListFailure {
+    fn from(error: ListError) -> Self {
+        Self::from(match error {
+            ListError::Stale => Failure::Conflict,
+            _ => Failure::Unavailable,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -173,9 +182,13 @@ fn encoded(item: &talk::Item) -> usize {
 }
 
 /// As many rows as fit into `room` bytes of JSON. The first always does.
-fn fill(mut room: usize, rows: impl Iterator<Item = Value>) -> Vec<Value> {
+fn fill(
+    mut room: usize,
+    rows: impl Iterator<Item = Result<Value, Failure>>,
+) -> Result<Vec<Value>, Failure> {
     let mut taken = Vec::new();
     for row in rows.take(CHANGES) {
+        let row = row?;
         let size = row.to_string().len() + 1;
         if !taken.is_empty() && size > room {
             break;
@@ -183,7 +196,7 @@ fn fill(mut room: usize, rows: impl Iterator<Item = Value>) -> Vec<Value> {
         room = room.saturating_sub(size);
         taken.push(row);
     }
-    taken
+    Ok(taken)
 }
 
 impl Mount {
@@ -441,61 +454,58 @@ impl Work<'_> {
         Ok(head)
     }
 
-    /// Observe the changed files, and keep those from `from` on.
-    fn list(&self, key: &str, version: Option<&str>, from: usize) -> Result<Arc<List>, Failure> {
-        let state = changes(self.mount.checkout()?).map_err(failure)?;
-        if version.is_some_and(|version| version != state.version) {
-            return Err(Failure::Conflict);
-        }
-        let mut size = 0;
-        let mut rows = Vec::new();
-        for c in state.changes.iter().skip(from) {
-            let path = match &c.path {
-                GitName::Text(text) => text.len(),
-                GitName::Raw { bytes } => bytes.len(),
-            };
-            size += size_of::<Change>() + path;
-            if !rows.is_empty() && size > LISTS {
-                break;
-            }
-            rows.push(Change {
-                path: c.path.clone(),
-                staged: c.staged,
-                unstaged: c.unstaged,
-            });
-        }
-        rows.shrink_to_fit();
-        let list = Arc::new(List {
-            total: state.changes.len(),
-            version: state.version,
-            from,
-            rows,
-        });
-        self.lease
-            .lists
-            .keep(key.to_owned(), size.min(LISTS), list.clone())?;
-        Ok(list)
+    /// Take a full observation once, or recover an evicted list only if
+    /// the checkout still gives the cursor's version.
+    fn list(&self, key: u128, mut version: Option<String>) -> Result<(String, Arc<List>), Failure> {
+        let stop =
+            || self.cancel.cancelled.load(Ordering::Acquire) || Instant::now() >= self.deadline;
+        let list = self
+            .lease
+            .shelf
+            .read(Key::Local(key), &stop, || {
+                let checkout = self.mount.checkout()?;
+                let state = changes(checkout).map_err(failure)?;
+                if version
+                    .as_ref()
+                    .is_some_and(|expected| expected != &state.version)
+                {
+                    return Err(Failure::Conflict.into());
+                }
+                version = Some(state.version);
+                let rows = state.changes.iter().map(|change| {
+                    let path = match &change.path {
+                        GitName::Text(text) => text.as_bytes(),
+                        GitName::Raw { bytes } => bytes.as_slice(),
+                    };
+                    (path, change.staged, change.unstaged)
+                });
+                Listing::status(rows, &stop).map_err(ListFailure::from)
+            })
+            .map_err(|error: ListFailure| error.code)?;
+        Ok((version.ok_or(Failure::Unavailable)?, list))
     }
 
-    fn changes(&self, key: String, list: &List, from: usize) -> Result<Value, Failure> {
-        let head = json!({"version":list.version,"total":list.total});
+    fn changes(&self, key: u128, version: Option<String>, from: usize) -> Result<Value, Failure> {
+        let (version, list) = self.list(key, version)?;
+        let head = json!({"version":version,"total":list.len()});
         self.answer(head, |head, room| {
-            let kept = (from..).zip(&list.rows[from - list.from..]);
+            let rows = (from..).zip(list.local_rows(from, CHANGES));
             let rows = fill(
                 room,
-                kept.map(|(index, c)| {
-                    let mut row = json!(Name::from(&c.path));
+                rows.map(|(index, row)| {
+                    let change = row.map_err(|why| ListFailure::from(why).code)?;
+                    let mut row = json!(Name::from(&GitName::from(change.path)));
                     row["index"] = json!(index);
-                    row["staged"] = json!(c.staged);
-                    row["unstaged"] = json!(c.unstaged);
-                    row
+                    row["staged"] = json!(change.staged);
+                    row["unstaged"] = json!(change.unstaged);
+                    Ok(row)
                 }),
-            );
+            )?;
             let end = from + rows.len();
             head["changes"] = json!(rows);
-            Ok((end < list.total).then(|| More::Changes {
+            Ok((end < list.len()).then_some(More::Changes {
                 list: key,
-                version: list.version.clone(),
+                version,
                 from: end,
             }))
         })
@@ -579,18 +589,10 @@ impl Work<'_> {
         }
         self.lease.comparisons.keep(key.clone(), 0, pair.clone())?;
         self.answer(head, |head, room| {
-            let mut lost = None;
-            let rows = files.rows(from, CHANGES).map_while(|file| match file {
-                Ok(file) => Some(json!(file.entry())),
-                Err(why) => {
-                    lost = Some(why);
-                    None
-                }
-            });
-            let rows = fill(room, rows);
-            if let Some(why) = lost {
-                return Err(failure(why));
-            }
+            let rows = files
+                .rows(from, CHANGES)
+                .map(|file| file.map(|file| json!(file.entry())).map_err(failure));
+            let rows = fill(room, rows)?;
             let end = from + rows.len() as u32;
             head["files"] = json!(rows);
             Ok(((end as usize) < files.len()).then_some(More::Files {
@@ -660,11 +662,7 @@ impl Work<'_> {
             return Err(Failure::Denied);
         }
         match intent {
-            Intent::Changes => {
-                let key = uuid::Uuid::new_v4().to_string();
-                let list = self.list(&key, None, 0)?;
-                self.changes(key, &list, 0)
-            }
+            Intent::Changes => self.changes(uuid::Uuid::new_v4().as_u128(), None, 0),
             Intent::Diff(req) => {
                 let selection = Selection::Local(req);
                 let file = self.file(&selection)?;
@@ -702,16 +700,7 @@ impl Work<'_> {
                         list: key,
                         version,
                         from,
-                    } => {
-                        let kept = self.lease.lists.find(&key)?.filter(|list| {
-                            (list.from..list.from + list.rows.len()).contains(&from)
-                        });
-                        let list = match kept {
-                            Some(list) => list,
-                            None => self.list(&key, Some(&version), from)?,
-                        };
-                        self.changes(key, &list, from)
-                    }
+                    } => self.changes(key, Some(version), from),
                     More::Files {
                         comparison,
                         pair,

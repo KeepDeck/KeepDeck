@@ -284,9 +284,17 @@ fn a_cursor_reads_on_from_what_it_was_given_or_reports_a_conflict() {
     assert_eq!(code("create", note), "conflict");
 
     // Once it has to be read again, the change shows.
+    // Each new observation uses a list slot, and only the single-page ones
+    // leave the earlier cursor in place as their lists take its place.
+    for n in 0..250 {
+        fs::remove_file(repo.join(format!("new-{n:03}-{}", "x".repeat(180)))).unwrap();
+    }
     let mut version = Value::Null;
-    for _ in 0..20 {
-        version = call(&bridge, "changes", json!({}))["version"].clone();
+    for _ in 0..64 {
+        let fresh = call(&bridge, "changes", json!({}));
+        assert_eq!(fresh["total"], 6);
+        assert_eq!(fresh["next"], Value::Null);
+        version = fresh["version"].clone();
     }
     crowd(&version);
     assert_eq!(code("more", json!({"cursor":first["next"]})), "conflict");
