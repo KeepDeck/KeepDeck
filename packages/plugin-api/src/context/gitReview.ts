@@ -85,11 +85,11 @@ export type ReviewDiscussion = {
 };
 export type ReviewPage =
   | { kind: "threads" | "rounds"; after: number }
-  | { kind: "replies" | "decisions"; threadId: string; after: number }
-  /** The replies right before a place, or the last ones, still in order. */
-  | { kind: "earlierReplies"; threadId: string; before?: number };
+  | { kind: "replies" | "decisions"; threadId: string; after: number };
+/** The replies right before a place, or the last ones, still in order. */
+export type EarlierReplies = { kind: "earlierReplies"; threadId: string; before?: number };
 /** Where a page of replies stands in its thread. Read on with `replies` after
- * `end`, or with `earlierReplies` before `start`. */
+ * `end`, or with `EarlierReplies` before `start` while `first` is not 1. */
 export type ReplySpan = { first: number; start: number; end: number };
 export type ReviewTransition =
   | { kind: "ready" | "accept" | "resolve" | "reopen" }
@@ -167,7 +167,7 @@ export type GitReviewAccessAction =
     kind: "reviews" | "discussions" | "openDiscussions" | "discussedReviews" | "pastDrafts" | "discardDraft" | "notify" | "notificationDeliveries" | "retryNotification";
   }>
   | { kind: "review"; reviewUid: string; page: { kind: "rounds"; after: 0 }
-    | { kind: "replies"; threadId: string; after: number } | { kind: "earlierReplies"; threadId: string; before?: number } }
+    | { kind: "replies"; threadId: string; after: number } | EarlierReplies }
   | { kind: "assign"; current: ReviewRound; expectedEpoch: string; assignmentUuid: null };
 
 export type GitReviewAccessAnswer =

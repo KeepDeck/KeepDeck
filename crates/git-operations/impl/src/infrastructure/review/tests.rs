@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 
 #[test]
 fn the_checkout_wire_allows_rounds_and_revocation_without_a_snapshot() {
-    use keepdeck_discussions_api::Assignment;
+    use keepdeck_discussions_api::{Assignment, DiscussionScope};
     use serde_json::json;
     let read = |action| {
         serde_json::from_value::<Action>(action)
@@ -145,6 +145,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
                     snapshot: "s".into(),
                 },
                 items,
+                span: None,
                 next: None,
             };
             for reader in [&Author::User, &first, &other] {

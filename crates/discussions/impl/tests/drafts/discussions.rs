@@ -206,7 +206,10 @@ fn threads_of_a_pair_are_read_in_order_and_a_change_never_joins_two_states() {
             .iter()
             .map(|r| (r.review.number, r.author.clone(), r.open))
             .collect::<Vec<_>>(),
-        [(3, Author::User, 0), (1, root.author.clone(), 17)]
+        [
+            (3, Author::User, 0),
+            (1, first.threads[1].thread.root.author.clone(), 17)
+        ]
     );
     assert_eq!(known.reviews, first.reviews);
     let older = DiscussedReviewPlace {
@@ -293,11 +296,10 @@ fn a_long_thread_is_read_from_its_end_and_on_from_either_side() {
     let span: ReplySpan = span.unwrap();
     assert_eq!(last, answers[2..]);
     assert_eq!(span.first, 3);
-    assert_eq!(next, Some(before(Some(span.start))));
-    let (earlier, first, next) = read(next.unwrap());
+    assert_eq!(next, None);
+    let (earlier, first, _) = read(before(Some(span.start)));
     assert_eq!(earlier, answers[..2]);
     assert_eq!(first.unwrap().first, 1);
-    assert_eq!(next, None);
 
     // Nothing is after the end until something more is published there.
     let after = |after| ReviewPage::Replies {

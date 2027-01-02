@@ -41,7 +41,7 @@ export async function reviewInputsGit(owner: string, key: string, action: GitRev
 }
 
 async function send<T>(owner: string, key: string, selection: ReviewSelection | null, snapshot: string | null,
-  action: GitReviewAction): Promise<(T & { ok: true }) | { ok: false; error: GitReviewFailure }> {
+  action: GitReviewAction | GitReviewAccessAction): Promise<(T & { ok: true }) | { ok: false; error: GitReviewFailure }> {
   try {
     const value = await invoke<T>("review_git", { owner, key, query: { selection, snapshot, action } });
     return { ...value, ok: true };

@@ -110,7 +110,8 @@ pub enum ReviewPage {
         thread_id: String,
         after: i64,
     },
-    /// The replies right before a place, or the last ones, still in order.
+    /// The replies right before a place, or the last ones, still in order. The
+    /// span says whether there are earlier ones, so no page follows it.
     EarlierReplies {
         thread_id: String,
         before: Option<i64>,
