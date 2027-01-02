@@ -198,7 +198,7 @@ describe("the Tasks dialog, on the host", () => {
   it("folds and opens a group of the list of all teams, kept in the deck beside each team's own", async () => {
     const { d, wsId, make } = await board();
     await make("Ready to go");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     await make("Parked on the site", { teamId: web, status: "backlog" });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId);
@@ -431,7 +431,7 @@ describe("the Tasks dialog, on the host", () => {
   it("finds a task of another team by ⌘K, opens it on its board, and keeps it as opened last", async () => {
     const { d, wsId, make } = await board();
     await make("Read the limits");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     const theirs = await make("Limits of the site", { teamId: web });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
     await dialogOver(d, wsId);
@@ -453,7 +453,7 @@ describe("the Tasks dialog, on the host", () => {
   it("gives a found task of another team to an agent of that team by ⌘K and ⌘Enter, the open card staying", async () => {
     const { d, wsId, make } = await board();
     const mine = await make("Read the limits");
-    const web = await d.teamUp("web", { kind: "root" });
+    const web = await d.teamUp("web", { kind: "root" }, undefined, { share: true });
     await d.memberUp(web, "peer-1");
     const theirs = await make("Limits of the site", { teamId: web });
     restores.push(pinListViewport("palette__list", 400, 640, 34));
