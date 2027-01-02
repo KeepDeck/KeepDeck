@@ -1,4 +1,4 @@
-import type { GitName, GitReviewFailure, ReviewPost, ReviewRound, ReviewThread } from "@keepdeck/plugin-api";
+import type { GitName, GitReviewFailure, ReviewAssignment, ReviewPost, ReviewSummary, ReviewThread } from "@keepdeck/plugin-api";
 import type { ReviewLocation } from "./branchReviewModel";
 
 /** Names a thread across reviews: two of them can stand on one line. */
@@ -18,7 +18,9 @@ export type DiscussedThread = {
   thread: ReviewThread;
   /** All published replies, read or not. */
   replies: number;
-  review: { number: number; current: ReviewRound };
+  /** Read with the page of threads, once for all those of one review. The
+   * assignment is undefined while it is not known. */
+  review: ReviewSummary & { assignment?: ReviewAssignment | null };
 };
 /** An unbroken run of a thread's replies. */
 export type ThreadReplies = {

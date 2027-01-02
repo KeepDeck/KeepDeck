@@ -914,7 +914,7 @@ it("answers one of two discussions on a line and keeps the unsent text over fold
   // Two reviews may give their threads the same id.
   const post = (reviewUid: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid, messageId }, threadId: "thread", anchor: null, version: 1, round: 1, body: `${reviewUid} ${messageId}` } });
-  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, review: { number, current: { reviewUid, number: 1 } },
+  const discussed = (reviewUid: string, number: number): DiscussedThread => ({ replies: 40, review: { number, snapshot: "tip", current: { reviewUid, number: 1 } },
     thread: { root: post(reviewUid, "root"), status: "open", version: 1,
       canDecide: false, canMarkReady: false, canReopen: false, canResolve: false } });
   const threads = new Map([1, 2].map(number => [threadKey(`review-${number}`, "thread"), discussed(`review-${number}`, number)]));
