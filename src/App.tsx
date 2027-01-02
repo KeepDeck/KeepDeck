@@ -49,6 +49,7 @@ import { liveOutsideSessions } from "./app/liveSessions";
 import { useCallback } from "react";
 import { sharedDirectoryAsk } from "./presentation/sharedDirectoryMessage";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
+import { CloseFailures } from "./components/deck/CloseFailures";
 import { ModalOverlay } from "./ui/ModalOverlay";
 // The UI font (tokens.css --kd-font-ui) — its @font-face rules, before the
 // sheets that name it.
@@ -252,6 +253,7 @@ function App({ runtime }: { runtime: AppRuntime }) {
         }
       />
       {layoutWarning && <div className="deck__layout-warning" role="status">{layoutWarning}</div>}
+      <CloseFailures closes={runtime.closeResolution} />
       <div className="deck__body">
         <div className="deck__stage">
           {/* No stage until the frames of every workspace on it are in: the

@@ -90,6 +90,7 @@ import { createPlanInputs } from "./planInputs";
 import type { DeckLoad } from "../domain/lifecycle";
 import { createLifecycleSnapshot } from "./lifecycleSnapshot";
 import { connectLifecycle, sessionHistory } from "./lifecycle/connection";
+import { createCloseResolution } from "./lifecycle/closeResolution";
 import type { WorkspaceRef } from "../domain/workspaceInstance";
 import type { ExistingTeamTarget } from "../ipc/generated/lifecycle/ExistingTeamTarget";
 import type { FolderUsageRead } from "../ipc/generated/lifecycle/FolderUsageRead";
@@ -1145,6 +1146,7 @@ export function createAppRuntime(
       stopDragCancel();
     },
     orchestrator,
+    closeResolution: createCloseResolution({ snapshot: lifecycleSnapshot, send: sendIntent }),
     /** The boards as the page holds them, and the doors a person's
      * surfaces ask them through — one object for the page's life, so a
      * surface's effects over it run once. */

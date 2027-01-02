@@ -249,6 +249,34 @@ button.deck__ws-name--up:hover {
   font-size: var(--kd-font-small);
 }
 
+.deck__close-failures {
+  max-height: 40%;
+  overflow-y: auto;
+  background: var(--kd-warn-tint);
+  color: var(--kd-text);
+  font-size: var(--kd-font-small);
+}
+
+.deck__close-failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 6px 12px;
+}
+
+.deck__close-failure-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deck__close-failure-acts {
+  display: flex;
+  gap: 8px;
+}
+
 /* Body: the stage, and the dock floating over it */
 .deck__body {
   flex: 1;
