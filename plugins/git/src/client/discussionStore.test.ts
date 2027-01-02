@@ -108,6 +108,9 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   expect(store.getSnapshot().thread(key(1))).toBeDefined();
   for (let page = 0; page < 8; page++) await store.turn("newer");
   state.closedAfter = Infinity;
+  state.revision++;
+  for (let at = 129; at <= 141; at++) state.changed.set(at, state.revision);
+  await store.refresh();
 
   // The count never runs ahead of the rows it counts.
   state.revision++;

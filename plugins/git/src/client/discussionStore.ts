@@ -4,13 +4,13 @@ import type {
 } from "@keepdeck/plugin-api";
 import type { BranchReviewFiles } from "./branchReviewFiles";
 import {
-  threadIdOf, threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
+  threadKey, type DiscussedThread, type DiscussionsView, type InlineDiscussions, type ReplyStart, type ShownThread, type ThreadKey, type ThreadPlace, type ThreadReplies,
 } from "./branchReviewThreads";
 import { readPlaces, type HeldPlaces, type ThreadSpot } from "./discussionPlaces";
 import type { AssignmentChange, AssignmentChanges } from "./reviewModel";
 
 /** What the list shows of a thread. Its text is read apart. */
-export type ListedThread = Omit<ListedDiscussion, "reviewUid" | "threadId"> & Pick<DiscussedThread, "review"> & { key: ThreadKey };
+export type ListedThread = Omit<ListedDiscussion, "reviewUid"> & Pick<DiscussedThread, "review"> & { key: ThreadKey };
 /** A thread with its text. */
 export type ReadThread = DiscussedThread & { key: ThreadKey; at: number };
 /** A review to narrow the list to. */
@@ -108,11 +108,6 @@ type Replies = { pages: ReplyPage[]; ended: boolean; reading?: boolean; failure?
 type Group = { of: ReviewDiscussionScope; items: ReviewChoice[]; revision?: number; next?: { revision: number; review: number } | null };
 
 const unavailable = { ok: false, error: "unavailable" } as const;
-const sum = (values: Iterable<{ characters: number }>) => {
-  let total = 0;
-  for (const { characters } of values) total += characters;
-  return total;
-};
 
 function characters({ revision: { body, anchor } }: ReviewPost) {
   return body.length + (anchor?.quote.length ?? 0);
@@ -123,8 +118,9 @@ function whole(item: DiscussedThread & { at: number }): Item {
   return { ...item, key: threadKey(message.reviewUid, threadId), characters: characters(item.thread.root) };
 }
 
-const spotOf = ({ key, review, at }: ListedThread | Item): ThreadSpot =>
-  ({ key, at, reviewUid: review.current.reviewUid, number: review.number });
+const spotOf = (item: ListedThread | Item): ThreadSpot => ({
+  key: item.key, reviewUid: item.review.current.reviewUid, threadId: "thread" in item ? item.thread.root.revision.threadId : item.threadId,
+  number: item.review.number, at: item.at });
 
 /** The place of a thread known only by the page or the text it came with. */
 function placeOfRead(item: ListedThread | Item): ThreadPlace | undefined {
@@ -338,9 +334,9 @@ export function createBranchDiscussions(
     if (result.kind !== "discussions") return { failure: "unavailable" as const };
     const reviews = reviewsOf(result.reviews);
     return { revision: result.revision, open: result.open, next: result.next,
-      page: result.items.flatMap(({ reviewUid, threadId, ...item }): ListedThread[] => {
+      page: result.items.flatMap(({ reviewUid, ...item }): ListedThread[] => {
         const review = reviews.get(reviewUid);
-        return review ? [{ ...item, key: threadKey(reviewUid, threadId), review }] : [];
+        return review ? [{ ...item, key: threadKey(reviewUid, item.threadId), review }] : [];
       }) };
   }
 
@@ -712,8 +708,7 @@ export function createBranchDiscussions(
     if (!held) return;
     // Another page took its room, or its thread, while this one waited.
     if (!known || (where !== "latest" && !held.length)) return done({});
-    const { reviewUid } = known;
-    const threadId = threadIdOf(key);
+    const { reviewUid, threadId } = known;
     const first = held[0];
     const last = held[held.length - 1];
     const has = ({ first, count }: ReplyStart) => first <= near && near < first + count;

@@ -2,7 +2,7 @@ import type { GitReviewAccessAction, GitReviewAccessAnswer, GitReviewResult, Rev
 import { threadKey, type ThreadKey, type ThreadPlace } from "./branchReviewThreads";
 
 /** Where a thread stands in the list: enough to read it, or on from it. */
-export type ThreadSpot = { key: ThreadKey; reviewUid: string; number: number; at: number };
+export type ThreadSpot = { key: ThreadKey; reviewUid: string; threadId: string; number: number; at: number };
 type Placed = ThreadSpot & { place: ThreadPlace; open: boolean };
 /** Where the threads of a branch stand, without a word of them. */
 export type HeldPlaces = {
@@ -26,7 +26,8 @@ const placeCharacters = 1024 * 1024;
 // Past so many pages of changes it costs less to read everything again.
 const changePages = 8;
 
-const sizeOf = ({ key, place }: Placed) => key.length + place.path.length + place.snapshot.length;
+const sizeOf = ({ key, place: { path, snapshot } }: Placed) =>
+  key.length + (typeof path === "string" ? path : path.bytes).length + snapshot.length;
 
 const inOrder = (a: ThreadSpot, b: ThreadSpot) => b.number - a.number || a.at - b.at;
 
@@ -69,7 +70,7 @@ function take(reading: Reading, { left, items }: Page, changes: boolean) {
       if (known.open !== open) edit().set(key, { ...known, open });
       continue;
     }
-    const item: Placed = { key, reviewUid, number, at, open,
+    const item: Placed = { key, reviewUid, threadId, number, at, open,
       place: { key, path: span.path, side: span.side, first: span.lines.start, end: span.lines.end, snapshot } };
     const size = sizeOf(item);
     if (reading.threads.size >= placeLimit || reading.characters + size > placeCharacters) {
