@@ -34,6 +34,15 @@ export function WorkspaceForm({
     leave?.();
   };
   useEscape(close, Boolean(leave), surface);
+  // Every label shares the action's one cell, unseen but for the current one.
+  const face = (
+    <>
+      <span>{view.actionLabel}</span>
+      {view.actionLabels.map((label) => (
+        <span key={label} className="workspace-form__sizer" data-label={label} aria-hidden />
+      ))}
+    </>
+  );
 
   return (
     <form
@@ -57,8 +66,8 @@ export function WorkspaceForm({
         />
       </fieldset>
 
-      {/* The button's spinner says it to the eye. Mounted from the start, so
-          a reader hears the words that arrive in it. */}
+      {/* The action says it short to the eye. Mounted from the start, so a
+          reader hears the words that arrive in it. */}
       <span className="kd-sr" role="status">{view.status}</span>
       {view.error && <p className="form__error" role="alert">{view.error}</p>}
       <div className="form__actions">
@@ -68,17 +77,12 @@ export function WorkspaceForm({
           </button>
         )}
         {view.retrySave ? (
-          <button type="button" className="form__create" onClick={creation.retry}>
-            Retry save
+          <button type="button" className="form__create workspace-form__action" onClick={creation.retry}>
+            {face}
           </button>
         ) : (
-          <button
-            type="submit"
-            className={`form__create${view.status ? " workspace-form__busy" : ""}`}
-            disabled={!view.canCreate}
-          >
-            Create project
-            {view.status && <span className="workspace-form__spinner" aria-hidden />}
+          <button type="submit" className="form__create workspace-form__action" disabled={!view.canCreate}>
+            {face}
           </button>
         )}
       </div>

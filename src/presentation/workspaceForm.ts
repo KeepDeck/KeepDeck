@@ -39,9 +39,19 @@ const workspaceProgressText = {
   confirming: "Waiting for confirmation…",
 };
 
+/** What the form's one action reads: short, the long words are the status. */
+const workspaceActionText = {
+  create: "Create project",
+  creating: "Creating…",
+  saving: "Saving…",
+  confirming: "Confirming…",
+  retry: "Retry save",
+};
+
 export function workspaceFormView(state: WorkspaceCreationState, name: string) {
   const waiting = state.kind === "waiting";
   const retrySave = waiting && state.failedRevision !== null;
+  const phase = !waiting || state.outcome || retrySave ? null : state.phase;
   return {
     waiting,
     retrySave,
@@ -49,8 +59,9 @@ export function workspaceFormView(state: WorkspaceCreationState, name: string) {
     error: retrySave
       ? "Could not save the project. Retry saving."
       : state.outcome ? intentOutcomeText(state.outcome) : null,
-    status: !waiting || state.outcome || retrySave
-      ? null
-      : workspaceProgressText[state.phase],
+    status: phase && workspaceProgressText[phase],
+    actionLabel: workspaceActionText[retrySave ? "retry" : (phase ?? "create")],
+    /** Every label the action can read, for sizing it to the widest. */
+    actionLabels: Object.values(workspaceActionText),
   };
 }
