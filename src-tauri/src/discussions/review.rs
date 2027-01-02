@@ -1,4 +1,6 @@
 //! Resolve one request from the main page against a pinned Plugin API v2 checkout.
+pub(crate) mod recorded;
+
 use super::*;
 use keepdeck_discussions_api::Resource;
 use keepdeck_git_operations::{
