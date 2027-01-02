@@ -6,7 +6,7 @@ import type {
   SpeechTranscript,
 } from "@keepdeck/plugin-api";
 import { SPAWN_HINT } from "./commandList";
-import { bestMatch, saysNameAlone } from "./fuzzy";
+import { bestMatch, isName, saysNameAlone } from "./fuzzy";
 import { commandVocabulary, normalize, parseCommand, type Intent } from "./grammar";
 import { createVoiceAlerts } from "./alerts";
 import { activeModel, readModelPick } from "./modelChoice";
@@ -302,13 +302,17 @@ export function createVoiceController(
       return rows.find((w) => w.name === name) ?? null;
     };
     const activeWs = () => rows.find((w) => w.active) ?? null;
-    // A project called "Project X", or "Project X Server", takes the noun as
-    // part of its name, ahead of a project called "X".
-    const nameSaid = (name: string, withNoun?: string): string =>
-      withNoun &&
-      wsNames.some((known) => saysNameAlone(known, withNoun) || normalize(known).startsWith(`${withNoun} `))
-        ? withNoun
-        : name;
+    // "project" may be the noun before a name or the first word of one. An
+    // exact name decides, with the word first; failing that, a name the whole
+    // phrase says or begins keeps the word.
+    const nameSaid = (name: string, withNoun?: string): string => {
+      if (!withNoun) return name;
+      if (wsNames.some((known) => isName(known, withNoun))) return withNoun;
+      if (wsNames.some((known) => isName(known, name))) return name;
+      const ofName = (known: string) =>
+        saysNameAlone(known, withNoun) || normalize(known).startsWith(`${withNoun} `);
+      return wsNames.some(ofName) ? withNoun : name;
+    };
 
     switch (intent.kind) {
       case "switch": {

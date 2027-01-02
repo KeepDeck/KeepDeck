@@ -332,6 +332,7 @@ describe("createVoiceController", () => {
   it.each([
     ["switch to project alpha", ["alpha", "Project Alpha"], "Project Alpha"],
     ["switch to project alpha", ["alpha-x", "Project Alpha Server"], "Project Alpha Server"],
+    ["switch to project alpha", ["alpha", "Project Alpha Server"], "alpha"],
     ["switch to project keepdeck", ["Deck", "KeepDeck"], "KeepDeck"],
   ])("“%s” among %j switches to %s", async (text, names, chosen) => {
     const { host, controller } = setup(speechTranscript({ text }));

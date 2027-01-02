@@ -33,11 +33,16 @@ function score(candidate: string, spoken: string): number {
   return hit > 0 ? Math.round((hit / Math.max(ct.size, st.length)) * 40) : 0;
 }
 
+/** Whether `spoken` is this very name, however it is spaced. */
+export function isName(candidate: string, spoken: string): boolean {
+  return packed(candidate) === packed(spoken);
+}
+
 /** Whether `spoken` says this name and nothing after it: the same letters
  * however they are spaced, or word for word with an ending added or dropped.
  * For a caller that must not take a name with other words trailing it. */
 export function saysNameAlone(candidate: string, spoken: string): boolean {
-  if (packed(candidate) === packed(spoken)) return true;
+  if (isName(candidate, spoken)) return true;
   const name = canon(candidate).split(" ");
   const said = canon(spoken).split(" ");
   return (
