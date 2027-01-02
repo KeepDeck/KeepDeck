@@ -33,7 +33,7 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
 export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, layout, keepLayout, canReadEnd, model, toggle, load, go, reply, posted,
-  children, ...people }: People & {
+  steps, children, ...people }: People & {
   item: DiscussedThread;
   replies?: ThreadReplies;
   open: boolean;
@@ -53,6 +53,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   go(where: "code" | "first" | "latest"): void;
   reply(): void;
   posted(): void;
+  steps: ReactNode;
   children?: ReactNode;
 }) {
   const { thread, review } = item;
@@ -115,6 +116,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
       {children}
     </div>
     <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
+    {steps}
     {open && <>
       {total > 0 && <div ref={list} className="kdg-thread-replies" data-replies={loaded ? "" : "away"} style={loaded ? undefined : { minHeight: layout?.height }}>
         {loaded ? <>

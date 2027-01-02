@@ -18,7 +18,7 @@ import { ReviewLineButton } from "./ReviewLineButton";
 import { rangeProblem } from "./Range";
 import { reviewErrors } from "./ReviewPanel";
 import { reviewRecipientDirectory, reviewRecipientLabel } from "./ReviewRecipients";
-import { ReviewThreadClosing, threadStatus } from "./ReviewThreadActions";
+import { ReviewThreadActions, ReviewThreadClosing, threadStatus } from "./ReviewThreadActions";
 import { createBranchReviewAssignment } from "./branchReviewAssignment";
 import type { AssignmentChanges } from "./reviewModel";
 import type { BranchReviewFiles, ReviewFile } from "./branchReviewFiles";
@@ -140,6 +140,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
   const threadLayouts = useRef(new Map<ThreadKey, ThreadLayout>());
   const shownReplies = useRef(new Map<ThreadKey, number>());
   const threadStops = useRef(new Map<ThreadKey, ReplyStop>());
+  // Reasons for a return begun and not sent: the list takes rows off the page.
+  const returnReasons = useRef(new Map<ThreadKey, string>());
   const retained = useRef("[]");
   // The replies asked for, and the one that is to stay where it is.
   const loadingReplies = useRef<{ key: ThreadKey; where: "earlier" | "later"; edge: number; top: number; focus: boolean }>(undefined);
@@ -806,6 +808,32 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         : toolbar || !summary ? "Assign…" : `Assign #${summary.number}`}</Button>;
   }
 
+  /** What may be done in a thread, here and beside its quotation. Its round's
+   * own comparison decides that, not the one the thread was started on. */
+  function threadSteps(key: ThreadKey, { thread, review: of }: DiscussedThread) {
+    const { threadId } = thread.root.revision;
+    const chosen = sameRound(of.current, round);
+    const known = chosen ? model.thread(threadId) : undefined;
+    // The focus stays here while a button gives way to what it brought.
+    const stay = (button: HTMLElement | null) => button?.closest<HTMLElement>(".kdg-thread-steps")?.focus({ preventScroll: true });
+    return <div className="kdg-review-row kdg-thread-steps" tabIndex={-1} role="group" aria-label="Steps in this discussion">
+      {of.snapshot !== review.snapshot ? <span>Round {of.current.number} of review #{of.number} is on another version of the code. It can be decided there.</span>
+        : known && known.version >= thread.version ? <ReviewThreadActions key={key} thread={known} locked={!model.canWrite()}
+          kept={returnReasons.current.get(key)} keep={reason => keepRecent(returnReasons.current, key, reason)}
+          submit={action => {
+            stay(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+            void model.submit(known, action)?.then(() => {
+              if (!model.thread(threadId)?.canDecide) returnReasons.current.delete(key);
+              published.changed(key);
+            });
+          }} />
+        : <Button size="sm" disabled={!review.ready || review.loading || !!review.publication} onClick={event => {
+          stay(event.currentTarget);
+          void model.showSteps(of.current, threadId);
+        }}>{chosen ? "Show steps" : `Choose review #${of.number} to decide`}</Button>}
+    </div>;
+  }
+
   function noteContent(row: Extract<StreamRow, { kind: "note" }>) {
     const { note: { key, location } } = row;
     const placedThread = placed.threads.get(key);
@@ -813,8 +841,6 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (placedThread && item) {
       const { key: thread } = placedThread;
       const { revision } = item.thread.root;
-      // The steps to take are known for the chosen review alone.
-      const acting = revision.message.reviewUid === round?.reviewUid ? model.thread(revision.threadId) : undefined;
       const input = answers.get(thread);
       return <div data-thread={thread} data-review-editor={input && key}>
         <BranchReviewThread item={item} replies={talk.replies(thread)} open={openThreads.has(thread)}
@@ -823,10 +849,9 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
           layout={threadLayouts.current.get(thread)} keepLayout={layout => keepRecent(threadLayouts.current, thread, layout)}
           model={model} seats={review.seats} panes={panes} copy={copy}
           toggle={() => toggleThread(thread, location)} load={where => loadReplies(thread, where)}
-          go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}>
+          go={where => goInThread(thread, location, where)} reply={() => answerThread(thread)} posted={() => answered(thread)}
+          steps={threadSteps(thread, item)}>
           {assignButton(revision.message.reviewUid, "inline/" + thread, item.review)}
-          {acting && <ReviewThreadClosing thread={acting} locked={!model.canWrite()}
-            submit={action => void model.submit(acting, action)?.then(() => published.changed(thread))} />}
         </BranchReviewThread>
       </div>;
     }
@@ -1047,7 +1072,7 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
         </div>
       </div>
       {list ? <DiscussionList {...list} snapshot={review.snapshot} seats={review.seats} panes={panes} copy={copy}
-        picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
+        actions={item => threadSteps(item.key, item)} picked={quoted.open} last={quoted.last} pick={key => setQuoted({ open: key, last: key ?? quoted.open })}
         openThread={key => {
           if (!openThread(key)) return false;
           setQuoted({ last: key });

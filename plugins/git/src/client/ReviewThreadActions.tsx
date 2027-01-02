@@ -30,13 +30,20 @@ export function ReviewThreadClosing({ thread, locked, submit }: Props) {
     : <Button size="sm" className="kdg-thread-closing" disabled={locked} onClick={() => submit({ kind: "reopen" })}>Reopen</Button>;
 }
 
-export function ReviewThreadActions({ thread, locked, submit }: Props) {
-  const [reason, setReason] = useState("");
+export function ReviewThreadActions({ thread, locked, submit, kept = "", keep }: Props & {
+  /** A reason already begun, for a place that may be taken off the page. */
+  kept?: string;
+  keep?(reason: string): void;
+}) {
+  const [reason, setReason] = useState(kept);
   return <>
     {thread.canMarkReady && <Button size="sm" disabled={locked} onClick={() => submit({ kind: "ready" })}>Ready for review</Button>}
     {thread.canDecide && <>
       <Button size="sm" disabled={locked} onClick={() => submit({ kind: "accept" })}>Accept</Button>
-      <input aria-label="Reason for return" placeholder="Reason for return" value={reason} onChange={event => setReason(event.target.value)} />
+      <input aria-label="Reason for return" placeholder="Reason for return" value={reason} onChange={event => {
+        setReason(event.target.value);
+        keep?.(event.target.value);
+      }} />
       <Button size="sm" disabled={locked || !reason.trim()}
         onClick={() => submit({ kind: "return", explanation: reason })}>Request changes</Button>
     </>}

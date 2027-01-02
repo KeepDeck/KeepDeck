@@ -1009,6 +1009,20 @@ export function createBranchReview(
     });
   }
 
+  /** Read what may be done in a thread now, on whichever page it stands. Its
+   * review becomes the chosen one: only there are the steps known. */
+  function showSteps(current: ReviewRound, threadId: string) {
+    if (!state.ready || !state.snapshot || state.loading || state.publication) return;
+    const chosen = sameRound(current, state.current);
+    if (!chosen) chooseRound(current);
+    return run(async epoch => {
+      const after = threadPages.get(threadId)?.after;
+      if (after === undefined) await loadThread(epoch, threadId);
+      else await threads(epoch, { kind: "threads", after }, true);
+      if (!chosen && active === epoch && !accessDenied()) await pastDrafts(epoch);
+    });
+  }
+
   function canOpen(input: BranchInput) {
     if (!state.inputsReadable || !hasInput(input) || input.comparison !== comparison || input.snapshot !== state.snapshot) return false;
     const review = published(input.round);
@@ -1140,7 +1154,7 @@ export function createBranchReview(
     canSave: (input: BranchInput) => !!saveTarget(input),
     notifications: createBranchReviewNotifications(files.reviewAccess, checkout, notifications, () => !!lifetime,
       round => !!files.reviewAccess && !!lifetime && !accessDenied() && sameRound(state.current, round)),
-    canWrite, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, submit, canOpen, openInputThread,
+    canWrite, canRetryPublication, inputHere, location, createInput, replyInput, canReply, canPost, answer, post, save, publish, refresh, select, showSteps, submit, canOpen, openInputThread,
     change(input: BranchInput, body: string) {
       if (!(input.location ? inputHere(input) : replyHere(input)) || input.posting || !hasInput(input) || input.discardRequested || state.savingInput === input.id || attempts.drafts.has(input.id)) return;
       input.body = body;
