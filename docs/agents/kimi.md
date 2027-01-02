@@ -61,8 +61,8 @@ and adds `--session <new id>`. The launch carries:
   staged there is no flag. What the flag still costs: Kimi lists the project's
   skills as the user's, and (by its code) does not read skills of additional
   workspace folders. `.agents/skills` also holds the links KeepDeck plants for
-  Codex: in one workspace they are the same skills, listed once; where two
-  workspaces share a folder, the other one's show up too, and win a name.
+  Codex: in one project they are the same skills, listed once; where two
+  projects share a folder, the other one's show up too, and win a name.
 
   Since 2.6.0 Kimi watches the folders: when KeepDeck restages the library
   under a running pane, the new listing reaches the model at its next turn.

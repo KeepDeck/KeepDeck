@@ -74,7 +74,7 @@ export interface ArtifactCommandDeps {
  * reason AND remedy, per the design's §3 populations. */
 function noPaneRefusal(): Error {
   return new CommandRefusal(
-    "artifact tools are deck-internal: publishing needs a KeepDeck-launched pane (no workspace to scope to); run the agent inside a KeepDeck pane or via the injected shim",
+    "artifact tools are deck-internal: publishing needs a KeepDeck-launched pane (no project to scope to); run the agent inside a KeepDeck pane or via the injected shim",
   );
 }
 
@@ -151,14 +151,14 @@ function publishCommand(deps: ArtifactCommandDeps): CommandSpec {
         name: "id",
         type: "string",
         description:
-          "The artifact's id — lowercase letters, digits, dashes (e.g. auth-flow). Agents in this workspace reference it in mail. Omit to mint one from the title",
+          "The artifact's id — lowercase letters, digits, dashes (e.g. auth-flow). Agents in this project reference it in mail. Omit to mint one from the title",
       },
       {
         name: "title",
         type: "string",
         required: true,
         description:
-          "Human title (shown in the workspace index and artifact_list; nothing injects it into the page)",
+          "Human title (shown in the project index and artifact_list; nothing injects it into the page)",
       },
       {
         name: "format",
@@ -269,7 +269,7 @@ function listCommand(deps: ArtifactCommandDeps): CommandSpec {
   return {
     id: "artifact.list",
     title:
-      "List this workspace's artifacts (id, title, format, versions, last author) — the review surface every team in the workspace shares",
+      "List this project's artifacts (id, title, format, versions, last author) — the review surface every team in the project shares",
     args: [],
     run: async (_args, source) => {
       const caller = callerContext(source, deps);
@@ -281,7 +281,7 @@ function listCommand(deps: ArtifactCommandDeps): CommandSpec {
         note:
           artifacts.length > 0
             ? "read one with artifact_read — id + version"
-            : "nothing published in this workspace yet",
+            : "nothing published in this project yet",
       };
     },
   };

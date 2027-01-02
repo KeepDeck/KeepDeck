@@ -244,7 +244,7 @@ describe("McpDialog", () => {
     expect(row("fs")).toBeDefined();
     expect(row("keepdeck")).toBeDefined();
     expect(buttonByTitle("New global server")).not.toBeNull();
-    expect(buttonByTitle("New workspace server")).not.toBeNull();
+    expect(buttonByTitle("New project server")).not.toBeNull();
     expect(document.querySelectorAll(".library__new")).toHaveLength(2);
   });
 
@@ -326,7 +326,7 @@ describe("McpDialog", () => {
 
   it("creates a remote server once the transport is switched", async () => {
     render();
-    act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
+    act(() => present(buttonByTitle("New project server"), "buttonByTitle \"New project server\"").click());
     type(input("mcp-name"), "gh-remote");
     act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
@@ -357,7 +357,7 @@ describe("McpDialog", () => {
 
   it("includes HTTP header edits when saving with the keyboard", async () => {
     render();
-    act(() => present(buttonByTitle("New workspace server"), "buttonByTitle \"New workspace server\"").click());
+    act(() => present(buttonByTitle("New project server"), "buttonByTitle \"New project server\"").click());
     type(input("mcp-name"), "gh-remote");
     act(() => present(button("Remote endpoint"), "button \"Remote endpoint\"").click());
     expect(present(button("Create"), "button \"Create\"").disabled).toBe(true); // no url yet
@@ -483,7 +483,7 @@ describe("McpDialog", () => {
       .mockResolvedValueOnce(account);
     mcp.login.status.mockResolvedValue(account);
     render();
-    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    act(() => present(buttonByTitle("New project server"), "workspace").click());
     await click("Remote endpoint");
     type(input("mcp-url"), "https://example.test/mcp");
     act(() => input("mcp-url").blur());
@@ -793,7 +793,7 @@ describe("McpDialog", () => {
     let resolve = (_: Awaited<ReturnType<typeof mcpLogin.run>>) => {};
     mcp.login.run.mockImplementationOnce(() => new Promise((land) => { resolve = land; }));
     render();
-    act(() => present(buttonByTitle("New workspace server"), "workspace").click());
+    act(() => present(buttonByTitle("New project server"), "workspace").click());
     act(() => present(button("Remote endpoint"), "remote").click());
     type(input("mcp-name"), "server");
     type(input("mcp-url"), "https://example.test");

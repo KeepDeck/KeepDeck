@@ -13,7 +13,7 @@ describe("a press on a task's number in a terminal", () => {
   });
 
   it("says that the board has no such task, and opens nothing", () => {
-    expect(referencePress("task-99", held)).toEqual({ kind: "say", words: "task-99 is not on this workspace's board" });
+    expect(referencePress("task-99", held)).toEqual({ kind: "say", words: "task-99 is not on this project's board" });
   });
 
   it("opens on a board that is not held: whether it has the task is not known, and Tasks says how it stands", () => {

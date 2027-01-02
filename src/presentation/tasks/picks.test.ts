@@ -81,7 +81,7 @@ describe("the artifacts a task takes", () => {
 
   it("stand as attached, in the task's order, and the workspace's others in the registry's", () => {
     const view = artifactPick("task-1", ["old", "gone"], registry);
-    expect(shape(view)).toEqual([["Attached", ["old", "gone"]], ["The workspace's artifacts", ["new", "plain"]]]);
+    expect(shape(view)).toEqual([["Attached", ["old", "gone"]], ["The project's artifacts", ["new", "plain"]]]);
     // Its slug beside its title, and found by it; once where they are one.
     expect(view.sections[1].items.map((row) => [row.name, row.aside, row.also])).toEqual([["New one", "new", "new"], ["plain", undefined, "plain"]]);
     expect(view.sections[0].items[1].name).toBe("gone");

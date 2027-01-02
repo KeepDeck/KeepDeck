@@ -252,7 +252,7 @@ describe("UsageStats", () => {
     const idle = () => [host.querySelector(".stats__lens")?.getAttribute("aria-disabled"), periodButton().disabled];
     expect([range(), idle()]).toEqual(["16 – 22 Dec · 1 session", ["false", false]]);
     act(() => present([...host.querySelectorAll("button")].find(({ textContent }) => textContent === "Review"), "Review").click());
-    expect([range(), idle()]).toEqual(["All time · all workspaces", ["true", true]]);
+    expect([range(), idle()]).toEqual(["All time · all projects", ["true", true]]);
   });
 
   it("renders as its own global dialog, not a settings section", () => {
@@ -609,7 +609,7 @@ describe("UsageStats", () => {
     figures.snapshot = { reply: menuReply(DOCS), current: true, failedAt: null };
     act(() => root.render(createElement(Host)));
     const menu = () => present(pickerNamed("Scope", host), "the workspace menu");
-    expect(menu().textContent).toBe("All workspaces");
+    expect(menu().textContent).toBe("All projects");
     expect(figures.asked[0]).toMatchObject({ scope: null });
 
     act(() => menu().click());
@@ -633,11 +633,11 @@ describe("UsageStats", () => {
     expect(menu().disabled).toBe(true);
     expect(menu().textContent).toBe("Manual · closed");
     expect(figures.asked).toEqual([]);
-    expect(host.querySelector('button[aria-label="Show every workspace"]')).toBeNull();
+    expect(host.querySelector('button[aria-label="Show every project"]')).toBeNull();
 
     clickTab("Overview");
-    act(() => present(host.querySelector<HTMLButtonElement>('button[aria-label="Show every workspace"]'), "the way back").click());
+    act(() => present(host.querySelector<HTMLButtonElement>('button[aria-label="Show every project"]'), "the way back").click());
     expect(figures.asked[0]).toMatchObject({ scope: null });
-    expect(menu().textContent).toBe("All workspaces");
+    expect(menu().textContent).toBe("All projects");
   });
 });

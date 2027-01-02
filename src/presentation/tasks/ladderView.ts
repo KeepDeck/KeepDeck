@@ -54,7 +54,7 @@ export function tasksLadderOf(input: LadderTop & { view: BoardView | null; refus
 
 /** The words each rung shows — title and the line under it. */
 export const LADDER_WORDS: Record<Exclude<TasksLadder["kind"], "board" | "refusal">, { title: string; hint: string }> = {
-  noWorkspace: { title: "No workspace open", hint: "Tasks belong to a workspace — open one first" },
+  noWorkspace: { title: "No project open", hint: "Tasks belong to a project — open one first" },
   opening: { title: "Opening the board…", hint: "" },
   loading: { title: LOADING, hint: "" },
   empty: {

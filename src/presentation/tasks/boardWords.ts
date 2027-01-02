@@ -183,7 +183,7 @@ export function boardRefusalWords(refusal: BoardRefusal): string {
     case "unknown-task":
       return `no such task: ${refusal.id}`;
     case "unknown-team":
-      return `no team "${refusal.team}" in this workspace to hand it to`;
+      return `no team "${refusal.team}" in this project to hand it to`;
     case "read-only":
       return `the board is read-only: ${conditionWords(refusal.condition)}`;
     case "unreadable":
@@ -193,7 +193,7 @@ export function boardRefusalWords(refusal: BoardRefusal): string {
     case "closing":
       return BEING_CLOSED_WORDS;
     case "forgotten":
-      return "this board's workspace is closing — nothing more is written to it";
+      return "this board's project is closing — nothing more is written to it";
   }
 }
 

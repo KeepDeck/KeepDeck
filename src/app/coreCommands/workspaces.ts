@@ -60,12 +60,12 @@ export function registerWorkspaceCommands(
       // to correct a stuck teammate had this answer in front of it and was
       // never told the field was there.
       title:
-        "List workspaces, their teams and agents. `folders` are the project's own, all equal and possibly none. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
-        "Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the workspace is put away — nothing in it runs, and only the user can restore it",
+        "List projects, their teams and agents. `folders` are the project's own, all equal and possibly none. `teams[].cwd` is the team's target for new launches and is null until its directory is ready. `panes[].cwd` gives the pane's known launch directory when it differs from the team's target or the target is null. An absent pane `cwd` can mean either a match or an unknown launch directory. " +
+        "Each agent's `activity` is what it is doing now: `working` (a turn is running, `since` when), `waiting` (on its user — a permission or a question), `done` (its last turn ended; `interrupted` if cut short), `failed` (its last turn died on an API error), `started` or `ready` (up, no turn yet), `starting`, `restarting`, or why its agent is not running (`suspended`, `exited`, `workspace-archived`, …) — mail to it is then refused. A null activity means the deck has no current report. Each agent's `lastReported` is the model and effort its main conversation last reported in this run, and `observedAt` when KeepDeck received that; they may have changed since. A null `lastReported` means no report, a null `effort` that it is unknown. A model may be reported by its full name where `agent.models` lists a short id with that name as `resolvedId`. `team.role` is its address on its team. `archived`: the project is put away — nothing in it runs, and only the user can restore it",
       args: [{
         name: "worktrees",
         type: "string",
-        description: "Workspace id or name. Include absolute paths of existing linked worktrees with one matching source in that workspace’s worktrees array. Omit to skip Git.",
+        description: "Project id or name. Include absolute paths of existing linked worktrees with one matching source in that project’s worktrees array. Omit to skip Git.",
       }],
       run: async (args) => {
         const ref = rawStr(args, "worktrees") === undefined ? undefined : requiredStr(args, "worktrees");
@@ -115,13 +115,13 @@ export function registerWorkspaceCommands(
     }),
     registry.register({
       id: "workspace.switch",
-      title: "Switch to a workspace",
+      title: "Switch to a project",
       args: [
         {
           name: "workspace",
           type: "string",
           required: true,
-          description: "Workspace name or id",
+          description: "Project name or id",
         },
       ],
       run: (args) => {
@@ -139,12 +139,12 @@ export function registerWorkspaceCommands(
     registry.register({
       id: "workspace.update",
       // Only the person can change the project's folders.
-      title: "Change a workspace's name, its mark's letters, or the folder its new teams' worktrees go under",
+      title: "Change a project's name, its mark's letters, or the folder its new teams' worktrees go under",
       args: [
         {
           name: "workspace",
           type: "string",
-          description: "Workspace name or id; omit it for the active workspace",
+          description: "Project name or id; omit it for the active project",
         },
         { name: "name", type: "string", description: "New project name, required to be nonblank" },
         {
@@ -180,7 +180,7 @@ export function registerWorkspaceCommands(
         const why = intentOutcomeText(await deps.updateWorkspace(ws, patch));
         if (why !== null) throw new CommandRefusal(why);
         const updated = deps.deck().workspaces.find((candidate) => candidate.instance === ws.instance);
-        if (!updated) throw new CommandRefusal("the workspace is gone");
+        if (!updated) throw new CommandRefusal("the project is gone");
         return {
           workspaceId: updated.id,
           name: updated.name,

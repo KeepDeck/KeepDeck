@@ -36,7 +36,7 @@ export function registerTeamLifecycleCommands(
   const WORKSPACE = {
     name: "workspace",
     type: "string",
-    description: "Workspace name or id; the active one when omitted",
+    description: "Project name or id; the active one when omitted",
   } as const;
 
   /** The workspace and team a call names — where every tool here starts. */
@@ -56,7 +56,7 @@ export function registerTeamLifecycleCommands(
   return [
     registry.register({
       id: "team.enter",
-      title: "Open a team on the stage — its workspace on screen, its agents laid out",
+      title: "Open a team on the stage — its project on screen, its agents laid out",
       args: [TEAM, WORKSPACE],
       run: (args) => {
         const { ws, team } = named(args);
@@ -74,7 +74,7 @@ export function registerTeamLifecycleCommands(
           type: "string",
           required: true,
           description:
-            "The new name; refused when another team in the workspace already answers to it",
+            "The new name; refused when another team in the project already answers to it",
         },
         WORKSPACE,
       ],

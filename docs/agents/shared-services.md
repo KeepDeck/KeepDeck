@@ -1,6 +1,6 @@
 # Shared agent servers
 
-For local panes KeepDeck runs at most one server per built-in plugin ID. Two workspaces with Codex, OpenCode and OpenCode Native open in each use three servers and six terminal clients. The two OpenCode plugins use the same adapter code and separate processes. Codex account reads borrow the Codex process. Explicit remote targets keep their supplied endpoint.
+For local panes KeepDeck runs at most one server per built-in plugin ID. Two projects with Codex, OpenCode and OpenCode Native open in each use three servers and six terminal clients. The two OpenCode plugins use the same adapter code and separate processes. Codex account reads borrow the Codex process. Explicit remote targets keep their supplied endpoint.
 
 ```mermaid
 flowchart TB
@@ -119,7 +119,7 @@ For both OpenCode plugins, a stored `sharedServer=false`, missing KeepDeck conne
 
 ## Library MCP connections
 
-The [library](../../src/app/mcpLibrary.ts) resolves Global and Workspace definitions by name when a pane starts. A workspace replacement has its own identity, including when its settings match the global entry. **Share connection** is on for a new server, whether a person or an agent (`mcp.create`) creates it; a file without the key stays private, as 0.38.0 wrote it. Change it on the library entry and relaunch the affected panes to apply it.
+The [library](../../src/app/mcpLibrary.ts) resolves Global and Project definitions by name when a pane starts. A project replacement has its own identity, including when its settings match the global entry. **Share connection** is on for a new server, whether a person or an agent (`mcp.create`) creates it; a file without the key stays private, as 0.38.0 wrote it. Change it on the library entry and relaunch the affected panes to apply it.
 
 Agents can use `mcp.list` and `mcp.read` to see the name, transport, sharing setting and sign-in state. The commands omit launch arguments, URLs, headers, environment variables and credential references. A malformed entry has a name and a diagnostic.
 
@@ -140,7 +140,7 @@ The managed path supports MCP tool discovery and calls over stdio and Streamable
 
 ### Browser sign-in for a library server
 
-In **MCP servers**, choose **New** under Global or a workspace. Select **Remote endpoint**, enter the URL and name, then choose **Browser sign-in**. Only the editor starts sign-in. **Advanced** shows HTTP headers and permissions. A resource challenge supplies required scopes. The protected resource's metadata supplies available scopes. When no minimum is given, the editor asks before requesting multiple scopes. When neither source lists scopes the provider chooses its defaults. The provider may require the [public client document](../dev/oauth/README.md).
+In **MCP servers**, choose **New** under Global or a project. Select **Remote endpoint**, enter the URL and name, then choose **Browser sign-in**. Only the editor starts sign-in. **Advanced** shows HTTP headers and permissions. A resource challenge supplies required scopes. The protected resource's metadata supplies available scopes. When no minimum is given, the editor asks before requesting multiple scopes. When neither source lists scopes the provider chooses its defaults. The provider may require the [public client document](../dev/oauth/README.md).
 
 After returning from the browser, choose **Create** or **Save** and relaunch existing agents. The account belongs to the entry, so every local pane with access to that entry uses it. Turning off **Share connection** gives each pane its own connection to the same account. A remote agent or a pane without a working local bridge receives no such entry. The CLI configuration and environment never receive the OAuth tokens. The host writes credentials in owner-only files under the scope's hidden `.oauth` directory. Processes running as the same operating system user with file access can still read them.
 
@@ -207,4 +207,4 @@ KEEPDECK_TEST_CODEX="$(command -v codex)" \
 
 ## Verification
 
-[Host lifecycle tests](../../src/app/agentOrchestrator/sharedService.host.test.ts) exercise launch failure and process loss. The [six-terminal fixture](../../integration/sharedFleet.host.test.ts) exercises the pool with synthetic adapters and real CLIs across two workspaces. The launchers substitute isolated profiles. The Codex clients use the built-in native adapter. The [Codex pane test](../../integration/codexPanes.host.test.ts) checks direct launches, tool catalogs, CLI approvals and role enforcement. [OpenCode](../../integration/sharedOpenCode.host.test.ts), [Native](../../integration/sharedOpenCodeNative.host.test.ts), [fork](../../integration/sharedOpenCodeFork.host.test.ts) and [skills](../../integration/sharedSkills.host.test.ts) cover protocol behavior on synthetic data. On macOS, point `KEEPDECK_HOST_BINARY` at a host-harness build of `kd-host` and set `KEEPDECK_TEST_CODEX`, `KEEPDECK_TEST_OPENCODE` and `KEEPDECK_TEST_OPENCODE_NATIVE` to the corresponding executables. Run the integration fixtures with `vitest.host.config.ts`.
+[Host lifecycle tests](../../src/app/agentOrchestrator/sharedService.host.test.ts) exercise launch failure and process loss. The [six-terminal fixture](../../integration/sharedFleet.host.test.ts) exercises the pool with synthetic adapters and real CLIs across two projects. The launchers substitute isolated profiles. The Codex clients use the built-in native adapter. The [Codex pane test](../../integration/codexPanes.host.test.ts) checks direct launches, tool catalogs, CLI approvals and role enforcement. [OpenCode](../../integration/sharedOpenCode.host.test.ts), [Native](../../integration/sharedOpenCodeNative.host.test.ts), [fork](../../integration/sharedOpenCodeFork.host.test.ts) and [skills](../../integration/sharedSkills.host.test.ts) cover protocol behavior on synthetic data. On macOS, point `KEEPDECK_HOST_BINARY` at a host-harness build of `kd-host` and set `KEEPDECK_TEST_CODEX`, `KEEPDECK_TEST_OPENCODE` and `KEEPDECK_TEST_OPENCODE_NATIVE` to the corresponding executables. Run the integration fixtures with `vitest.host.config.ts`.

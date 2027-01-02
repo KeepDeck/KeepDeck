@@ -158,7 +158,7 @@ export function registerSpawnCommands(
           name: "workspace",
           type: "string",
           required: true,
-          description: "Workspace name or id",
+          description: "Project name or id",
         },
         {
           name: "name",
@@ -170,7 +170,7 @@ export function registerSpawnCommands(
           type: "string",
           required: true,
           description:
-            'Absolute path of a workspace folder or an existing linked worktree. Required even for one folder. Use a folders[].path from workspace.list or a worktrees[] path from workspace.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
+            'Absolute path of a project folder or an existing linked worktree. Required even for one folder. Use a folders[].path from workspace.list or a worktrees[] path from workspace.list({worktrees: "ws-1"}). For example, pass directory: "/projects/k0-debug". This command never adds a folder or creates a worktree.',
         },
         {
           name: "shared",
@@ -226,7 +226,7 @@ export function registerSpawnCommands(
               throw new CommandRefusal(sharedDirectoryChanged);
             case "required":
               throw new CommandRefusal(sharedDirectoryRefusal(
-                selection.checked, directoryUsers(deps.deck().workspaces, selection.users, "workspace"), selection.confirmation,
+                selection.checked, directoryUsers(deps.deck().workspaces, selection.users), selection.confirmation,
               ));
             case "allowed":
               return { landed: await deps.createTeam({ workspace, name: name ?? "", site: selection.site, member: { pane, role, asker: asker.kind } }) };
@@ -246,7 +246,7 @@ export function registerSpawnCommands(
           name: "workspace",
           type: "string",
           required: true,
-          description: "Workspace name or id",
+          description: "Project name or id",
         },
         {
           name: "team",

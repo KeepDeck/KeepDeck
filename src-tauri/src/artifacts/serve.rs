@@ -169,7 +169,7 @@ pub(super) fn serve_index(stream: &mut TcpStream, root: &Path, ws: &str) {
         ));
     }
     if !any {
-        entries.push_str("<li><small>nothing published in this workspace yet</small></li>");
+        entries.push_str("<li><small>nothing published in this project yet</small></li>");
     }
     let template = INDEX_PAGE.trim_end_matches('\n');
     let (before, after) = template

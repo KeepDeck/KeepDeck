@@ -213,7 +213,7 @@ export function registerMailCommands(
           // teammate can be sure of, while the briefing taught roles — so
           // the two surfaces an agent reads disagreed about how to answer.
           description:
-            "Recipient's address: a teammate's, as your briefing lists it (lead, impl-1, reviewer-2) — a role's name is not one; a member of another team as <address>@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another workspace as well; workspace.list shows every team's id. A team's name or a pane's title is no address",
+            "Recipient's address: a teammate's, as your briefing lists it (lead, impl-1, reviewer-2) — a role's name is not one; a member of another team as <address>@<team id> (impl-1@team-3f9a1c20) — the form a message from that team shows as `from.address`, so a reply copies it. A team id reaches another project as well; workspace.list shows every team's id. A team's name or a pane's title is no address",
         },
         {
           name: "kind",

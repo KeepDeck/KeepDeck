@@ -293,6 +293,6 @@ describe("ArtifactsDialog", () => {
     render(null);
     await settle();
     expect(listed).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("No workspace open");
+    expect(document.body.textContent).toContain("No project open");
   });
 });

@@ -37,7 +37,7 @@ export const DEFAULT_BREAKDOWN_ORDER: BreakdownOrder = "amount";
 
 /** Exhaustive: a new grouping names itself or fails to compile. */
 const DIMENSION_LABELS: Record<UsageGrouping, string> = {
-  workspace: "Workspace",
+  workspace: "Project",
   team: "Team",
   agent: "Agent",
   model: "Model",

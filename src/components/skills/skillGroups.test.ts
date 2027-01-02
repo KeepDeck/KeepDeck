@@ -87,7 +87,7 @@ describe("labelForScope", () => {
     // chip is the only thing on screen saying which library a save lands
     // in — answering "KeepDeck" for ws-2 would name the wrong library.
     expect(labelForScope(groups, { kind: "workspace", wsId: "ws-2" })).toBe(
-      "Workspace",
+      "Project",
     );
   });
 });

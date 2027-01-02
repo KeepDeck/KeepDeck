@@ -260,7 +260,7 @@ describe("the library owns every precondition, not the door", () => {
     const { library } = libraryOver();
     await expect(
       library.update({ kind: "workspace", wsId: "ws-9" }, draft(), PERSON),
-    ).rejects.toThrow(/No skill "review" in this workspace's library/);
+    ).rejects.toThrow(/No skill "review" in this project's library/);
   });
 
   // The workspace wording of that refusal is pinned once, by the scope case
@@ -495,7 +495,7 @@ describe("reading one skill", () => {
     );
     await expect(
       library.read({ kind: "workspace", wsId: "ws-9" }, "review"),
-    ).rejects.toThrow("No skill \"review\" in this workspace's library");
+    ).rejects.toThrow("No skill \"review\" in this project's library");
   });
 
   // "The directory name wins over the frontmatter's" is NOT re-tested here: it

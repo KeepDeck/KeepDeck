@@ -122,6 +122,8 @@ export interface PlaceholderView {
   detail: string | null;
 }
 
+export const SEARCH_PLACEHOLDER = "Search this project — titles and ids";
+
 const TITLE_CLASS = "artifacts__placeholder-title";
 
 const headline = (text: string): PlaceholderTitle => ({
@@ -137,8 +139,8 @@ export function placeholderView(
   switch (view.kind) {
     case "noWorkspace":
       return {
-        title: headline("No workspace open"),
-        detail: "Artifacts belong to a workspace — open one first",
+        title: headline("No project open"),
+        detail: "Artifacts belong to a project — open one first",
       };
     case "loading":
       return { title: null, detail: "Loading…" };
@@ -155,7 +157,7 @@ export function placeholderView(
     case "noMatch":
       return {
         title: headline(`Nothing matches “${view.query}”`),
-        detail: "This workspace has artifacts; none of them by that name",
+        detail: "This project has artifacts; none of them by that name",
       };
     case "empty":
       return {

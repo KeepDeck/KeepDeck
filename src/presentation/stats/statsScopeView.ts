@@ -66,7 +66,7 @@ export function statsScopeView(
     const name = names.get(key) ?? { name: workspace.name, source: null };
     return { value: key, ...name, whole: wholeName(name), workspace };
   };
-  const every = { value: EVERY, name: "All workspaces", source: null, whole: "All workspaces", workspace: null };
+  const every = { value: EVERY, name: "All projects", source: null, whole: "All projects", workspace: null };
   const options: ScopeOptionView[] = [{ kind: "every", ...every, amount: menu === null ? "" : sumAmount(menu.found.sum, menu.question.measure) }];
   if (menu !== null) {
     for (const { workspace, sum, share } of used) {
@@ -88,7 +88,7 @@ export function statsScopeView(
     value,
     options,
     idle,
-    clear: picked === null || idle ? null : "Show every workspace",
+    clear: picked === null || idle ? null : "Show every project",
     note: SCOPE_NOTE,
   };
 }
@@ -118,4 +118,4 @@ const tabList = (tabs: readonly StatsTab[]) =>
  * moves sides here by itself. */
 const SCOPE_NOTE = `Narrows ${tabList(STATS_TAB_IDS.filter((tab) => TAB_SPECS[tab].scoped === true))}. ${tabList(
   STATS_TAB_IDS.filter((tab) => TAB_SPECS[tab].scoped !== true),
-)} always count every workspace.`;
+)} always count every project.`;

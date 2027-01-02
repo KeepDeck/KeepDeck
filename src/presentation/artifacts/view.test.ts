@@ -109,8 +109,8 @@ describe("placeholderView", () => {
 
   it("names the missing workspace and what to do about it", () => {
     expect(placeholderView({ kind: "noWorkspace" })).toEqual({
-      title: headline("No workspace open"),
-      detail: "Artifacts belong to a workspace — open one first",
+      title: headline("No project open"),
+      detail: "Artifacts belong to a project — open one first",
     });
   });
 
@@ -141,7 +141,7 @@ describe("placeholderView", () => {
       placeholderView({ kind: "noMatch", query: "auth", banner: null }),
     ).toEqual({
       title: headline("Nothing matches “auth”"),
-      detail: "This workspace has artifacts; none of them by that name",
+      detail: "This project has artifacts; none of them by that name",
     });
   });
 

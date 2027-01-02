@@ -22,7 +22,7 @@ const last = (view: StatsScopeView) => shown(present(view.options[view.options.l
 describe("the workspace scope", () => {
   it("offers every workspace with the period's total, then each one with usage in it", () => {
     expect(scope(null).options.map(shown)).toEqual([
-      ["All workspaces", "≈$10.00"],
+      ["All projects", "≈$10.00"],
       ["A", "≈$6.00", "60%"],
       ["B", "≈$3.00", "30%"],
       ["C", "≈$1.00", "10%"],
@@ -33,12 +33,12 @@ describe("the workspace scope", () => {
   it("marks an amount that leaves something out, and gives no share where there is none", () => {
     const partly = sumOf({ input: 1_000 }, { costs: { input: 4 }, unpriced: { input: 10 } });
     const view = scope(null, { menu: menuAnswer([[A, partly], [B, sumOf({ input: 5 })]], "spend") });
-    expect(view.options.map(shown)).toEqual([["All workspaces", "≈$4.00+"], ["A", "≈$4.00+", "100%"], ["B", "—", ""]]);
+    expect(view.options.map(shown)).toEqual([["All projects", "≈$4.00+"], ["A", "≈$4.00+", "100%"], ["B", "—", ""]]);
   });
 
   it("counts in the measure the answer was asked in", () => {
     const menu = menuAnswer([[A, sumOf({ input: 900 })], [B, sumOf({ input: 100, cacheReads: 50_000 }, { costs: { input: 6 } })]]);
-    expect(scope(null, { menu }).options.map(shown)).toEqual([["All workspaces", "1k"], ["A", "900", "90%"], ["B", "100", "10%"]]);
+    expect(scope(null, { menu }).options.map(shown)).toEqual([["All projects", "1k"], ["A", "900", "90%"], ["B", "100", "10%"]]);
   });
 
   it("keeps a picked workspace listed, and says so, when the period holds none of its usage", () => {
@@ -56,7 +56,7 @@ describe("the workspace scope", () => {
   });
 
   it("idles on a tab that never narrows, keeping the pick, with no way back offered there", () => {
-    expect(scope(B)).toMatchObject({ idle: false, clear: "Show every workspace" });
+    expect(scope(B)).toMatchObject({ idle: false, clear: "Show every project" });
     expect(scope(B, { tab: "breakdown" }).idle).toBe(false);
     for (const tab of ["limits", "weekly", "achievements"] as const) {
       expect(scope(B, { tab, menu: null })).toMatchObject({ idle: true, clear: null, value: scope(B).value });
@@ -68,7 +68,7 @@ describe("the workspace scope", () => {
   });
 
   it("says what a pick narrows and what always counts every workspace", () => {
-    expect(scope(null).note).toBe("Narrows Overview and Breakdown. Limits, Weekly and Achievements always count every workspace.");
+    expect(scope(null).note).toBe("Narrows Overview and Breakdown. Limits, Weekly and Achievements always count every project.");
   });
 });
 

@@ -102,7 +102,7 @@ export function overviewView(
     lists: [
       workspaces === null
         ? topList("Agents", "agent", agents, (group) => ({ name: agentOf(group), source: null }), list)
-        : topList("Workspaces", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
+        : topList("Projects", "workspace", workspaces, (group) => names.get(groupId(group.of)) ?? { name: groupId(group.of), source: null }, list),
       topList("Models", "model", models, groupModelNames(shortList(models.found)), list),
     ],
     chartError: "The chart could not be loaded.",

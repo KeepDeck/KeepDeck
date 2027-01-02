@@ -10,6 +10,7 @@
  */
 import { sameSkillScope, type SkillLibraryScope, type SkillScope } from "../../domain/skills";
 import type { LibrarySkill } from "../../app/skillsLibrary";
+import { SKILLS_PROJECT_LABEL } from "../../presentation/skillWords";
 import type { SkillsNavGroup } from "./SkillsNav";
 
 /** The workspace a "This workspace" group would belong to; `null` (no
@@ -82,6 +83,6 @@ export function labelForScope(
 ): string {
   return (
     groups.find((group) => sameSkillScope(group.scope, scope))?.label ??
-    "Workspace"
+    SKILLS_PROJECT_LABEL
   );
 }

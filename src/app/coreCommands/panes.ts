@@ -47,7 +47,7 @@ export function registerPaneCommands(
   const WORKSPACE: ArgSpec = {
     name: "workspace",
     type: "string",
-    description: "Workspace name or id; the active one when omitted",
+    description: "Project name or id; the active one when omitted",
   };
   const paneArgs: ArgSpec[] = [AGENT, WORKSPACE];
   return [
@@ -81,7 +81,7 @@ export function registerPaneCommands(
         {
           name: "workspace",
           type: "string",
-          description: "Workspace name or id; the active one when omitted",
+          description: "Project name or id; the active one when omitted",
         },
       ],
       run: (args, source) => {

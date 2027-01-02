@@ -13,6 +13,6 @@ export type ReferencePress = { kind: "open" } | { kind: "say"; words: string };
  * has the task nobody knows yet. */
 export function referencePress(key: string, view: BoardView | null): ReferencePress {
   const board = heldBoard(view);
-  if (board !== null && taskByKey(board, key) === undefined) return { kind: "say", words: `${key} is not on this workspace's board` };
+  if (board !== null && taskByKey(board, key) === undefined) return { kind: "say", words: `${key} is not on this project's board` };
   return { kind: "open" };
 }

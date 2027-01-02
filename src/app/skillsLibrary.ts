@@ -156,7 +156,7 @@ export interface SkillsLibrary {
  * no surface in the app shows one, so naming it would identify the library to
  * nobody, and the caller already knows which workspace it asked about. */
 const describeScope = (scope: SkillScope): string =>
-  scope.kind === "global" ? "the global library" : "this workspace's library";
+  scope.kind === "global" ? "the global library" : "this project's library";
 
 /** One wording for a collision, so the courtesy check and anything that re-words
  * the storage's own refusal say the same thing. */

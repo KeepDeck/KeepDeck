@@ -144,7 +144,7 @@ describe("SkillsDialog", () => {
 
   it("without a workspace there is no workspace group at all", async () => {
     await host.mount(null);
-    expect(buttonByTitle("New workspace skill")).toBeNull();
+    expect(buttonByTitle("New project skill")).toBeNull();
     expect(buttonByTitle("New global skill")).not.toBeNull();
   });
 
@@ -187,7 +187,7 @@ describe("SkillsDialog", () => {
 
   it("creates a skill in the scope whose + New was clicked", async () => {
     await host.mount();
-    act(() => present(buttonByTitle("New workspace skill"), "buttonByTitle \"New workspace skill\"").click());
+    act(() => present(buttonByTitle("New project skill"), "buttonByTitle \"New project skill\"").click());
     type(input("skill-name"), "deploy");
     type(input("skill-description"), "Ships it");
     type(textarea("skill-body"), "Steps");

@@ -64,7 +64,7 @@ export const NEW_TASK_WORDS = {
   notOnTeam: (role: string) => `${role} is not on this team`,
   closed: (task: string) => `${task} is closed`,
   elsewhere: (task: string) => `${task} is no longer on the board`,
-  noArtifact: (slug: string) => `${slug} is gone from the workspace`,
+  noArtifact: (slug: string) => `${slug} is gone from the project`,
 } as const;
 
 /** What the form shows for its draft now. */

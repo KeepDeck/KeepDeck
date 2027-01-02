@@ -9,14 +9,12 @@ export function unavailableTarget(result: Exclude<TeamTargetPreview, { kind: "re
   return result.kind === "refused" ? refusalText(result.refusal) : "KeepDeck could not verify who uses this directory. Check the project and try again.";
 }
 
-/** `noun`: what the reader calls a workspace. It is a project on screen, and
- * keeps the name of the tools' own argument in an answer to an agent. */
-export function directoryUsers(workspaces: readonly Workspace[], users: readonly LocationUser[], noun: "project" | "workspace"): string[] {
+export function directoryUsers(workspaces: readonly Workspace[], users: readonly LocationUser[]): string[] {
   return users.map(({ workspace, team, user }) => {
     const ws = workspaces.find((row) => row.id === workspace);
     const owner = ws?.teams?.find((row) => row.id === team);
     const label = owner ? `team “${owner.name}” (${owner.id})` : team;
-    const project = ws ? `${noun} “${ws.name}”` : workspace;
+    const project = ws ? `project “${ws.name}”` : workspace;
     const conversation = user.kind === "team" ? null : user.conversation;
     const session = conversation ? `${conversation.agent} session ${conversation.session}` : null;
     const pane = user.kind === "pane" ? user.pane : null;

@@ -109,7 +109,7 @@ export interface McpLibrary extends McpServerSource {
 /** How a scope reads inside a refusal. Without the workspace id: no surface
  * shows one, and the caller already knows which workspace it asked about. */
 const describeScope = (scope: McpScope): string =>
-  scope.kind === "global" ? "the global library" : "this workspace's library";
+  scope.kind === "global" ? "the global library" : "this project's library";
 
 export function createMcpLibrary(ports: McpLibraryPorts): McpLibrary {
   const notifier = createLibraryNotifier<[change?: IdentityChange]>();

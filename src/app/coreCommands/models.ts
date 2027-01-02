@@ -88,7 +88,7 @@ export function registerModelCommands(
       title: words.list,
       args: [
         { name: "agentType", type: "string", required: true, description: words.agentType },
-        { name: "workspace", type: "string", required: true, description: "Workspace name or id" },
+        { name: "workspace", type: "string", required: true, description: "Project name or id" },
         { name: "team", type: "string", description: words.team },
       ],
       run: async (args) => {

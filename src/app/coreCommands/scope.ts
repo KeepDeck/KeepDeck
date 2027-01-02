@@ -24,7 +24,7 @@ export const SCOPE: ArgSpec = {
   type: "string",
   required: true,
   description:
-    'Which library to touch: "global" for every workspace, or "workspace" for the caller\'s own workspace',
+    'Which library to touch: "global" for every project, or "workspace" for the caller\'s own project',
 };
 
 /** Read `scope` as a library.
@@ -55,7 +55,7 @@ export function libraryScopeOf(
   const current = deck();
   const active = findWorkspace(current.workspaces, current.activeId);
   if (!active) {
-    throw new CommandRefusal('no workspace is open, so there is no workspace library — use scope "global"');
+    throw new CommandRefusal('no project is open, so there is no project library — use scope "global"');
   }
   return { kind: "workspace", wsId: active.id };
 }

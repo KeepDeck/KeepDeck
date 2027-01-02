@@ -19,7 +19,7 @@ import type { CommandDeck } from ".";
 
 /** What a command that acts on an archived workspace is told. */
 export function workspaceArchivedMessage(ws: Pick<Workspace, "name">): string {
-  return `workspace "${ws.name}" is archived — nothing in it can be changed or started until your user restores it`;
+  return `project "${ws.name}" is archived — nothing in it can be changed or started until your user restores it`;
 }
 
 /** Refuse a workspace that is archived — asked at the door, and again after
@@ -42,7 +42,7 @@ export function targetWorkspace(deck: CommandDeck, ref: string | undefined): Wor
   // Through the domain's by-id selector, whose own doc says it exists so callers
   // stop re-implementing this `find` — two of them had.
   const active = findWorkspace(deck.workspaces, deck.activeId);
-  if (!active) throw new CommandRefusal("no active workspace");
+  if (!active) throw new CommandRefusal("no active project");
   return active;
 }
 
@@ -65,7 +65,7 @@ export function targetAgentType(agents: readonly AgentInfo[], agentType: string)
  * so a title could lead a stop or a close to another one. */
 export function targetPane(ws: Workspace, id: string): Pane {
   const pane = ws.panes.find((candidate) => candidate.id === id);
-  if (!pane) throw new CommandRefusal(`no agent has the pane id "${id}" in workspace "${ws.name}" — workspace.list gives the ids`);
+  if (!pane) throw new CommandRefusal(`no agent has the pane id "${id}" in project "${ws.name}" — workspace.list gives the ids`);
   return pane;
 }
 
@@ -88,9 +88,9 @@ export function selectedPane(deck: CommandDeck, ws: Workspace): Pane {
   // is what a caller addressing a fresh workspace actually hits.
   if (ws.panes.length === 0)
     throw new CommandRefusal(
-      `workspace "${ws.name}" has no agents — spawn one first`,
+      `project "${ws.name}" has no agents — spawn one first`,
     );
-  throw new CommandRefusal(`no agent selected in workspace "${ws.name}"`);
+  throw new CommandRefusal(`no agent selected in project "${ws.name}"`);
 }
 
 /** The worktree a freshly recruited pane is heading for, as the recruit

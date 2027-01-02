@@ -80,7 +80,7 @@ describe("the server nav's groups", () => {
     const groups = buildMcpGroups([], { id: "ws-1", name: "KeepDeck" }, bundledMcpRows(tier(false)));
     expect(labelForMcpScope(groups, { kind: "workspace", wsId: "ws-1" })).toBe("KeepDeck");
     expect(labelForMcpScope(groups, { kind: "bundled" })).toBe("Bundled");
-    expect(labelForMcpScope(groups, { kind: "workspace", wsId: "ws-9" })).toBe("Workspace");
+    expect(labelForMcpScope(groups, { kind: "workspace", wsId: "ws-9" })).toBe("Project");
     expect(MCP_NAV_COPY.scopeKey({ kind: "bundled" })).toBe("bundled");
   });
 });

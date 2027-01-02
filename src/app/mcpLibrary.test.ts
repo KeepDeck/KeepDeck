@@ -80,7 +80,7 @@ describe("listing and reading", () => {
 
   it("refuses to read what is not there, or what it cannot parse", async () => {
     const { library } = libraryOver();
-    await expect(library.read(WS, "fs")).rejects.toThrow('No server "fs" in this workspace');
+    await expect(library.read(WS, "fs")).rejects.toThrow('No server "fs" in this project');
     await expect(library.read(GLOBAL, "broken")).rejects.toThrow(
       /cannot be edited here — "transport" must be/,
     );

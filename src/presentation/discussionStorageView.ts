@@ -13,11 +13,11 @@ export const storageWords = {
   failed: "Could not confirm the change. Reload to check the saved limits.",
   conflict: "Limits changed elsewhere. Reload the current values before saving.",
   invalid: "Enter a positive whole number of MiB for each limit.",
-  workspace: "Per workspace (MiB)",
+  workspace: "Per project (MiB)",
   profile: "Entire profile (MiB)",
-  usage: "Discussion storage by workspace",
-  unknown: "Other workspace",
-  retention: "Discussions, drafts and original quotes do not expire. Lowering a limit keeps existing history. Removing a workspace deletes its discussions and breaks their links.",
+  usage: "Discussion storage by project",
+  unknown: "Other project",
+  retention: "Discussions, drafts and original quotes do not expire. Lowering a limit keeps existing history. Removing a project deletes its discussions and breaks their links.",
   cleanup: "Clearing terminal history leaves reviews intact. There is no disposable review cache.",
 };
 

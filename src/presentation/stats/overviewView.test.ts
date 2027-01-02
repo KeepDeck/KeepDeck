@@ -75,7 +75,7 @@ describe("a period without usage", () => {
       const shown = view({ ...idle, measure });
       expect(shown.headline.change).toBeNull();
       expect(shown.chartNote).toBe("No usage in 7 days");
-      expect(shown.lists.map((list) => [list.title, list.empty, list.rows])).toEqual([["Workspaces", "No usage in 7 days", []], ["Models", "No usage in 7 days", []]]);
+      expect(shown.lists.map((list) => [list.title, list.empty, list.rows])).toEqual([["Projects", "No usage in 7 days", []], ["Models", "No usage in 7 days", []]]);
     }
     expect(view({ ...idle, period: 1 })).toMatchObject({ chartNote: "No usage today", headline: { caption: "no usage today" } });
   });
@@ -91,7 +91,7 @@ describe("Overview's lists and legend", () => {
 
   it("names a workspace as the deck does now, and says that another is closed", () => {
     const list = listed({ groups: { workspace: [workspaceGroup(workspaceOf("A", { name: "Before" }), tokens(5)), workspaceGroup(workspaceOf("B"), tokens(3))] } }, 0);
-    expect(list).toMatchObject({ title: "Workspaces", dimension: "workspace", link: "Breakdown →", empty: null });
+    expect(list).toMatchObject({ title: "Projects", dimension: "workspace", link: "Breakdown →", empty: null });
     expect(list.rows.map((row) => [row.name, row.source, row.title, row.amount])).toEqual([["Now A", null, "Now A", "5"], ["B", "closed", "B · closed", "3"]]);
   });
 

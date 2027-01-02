@@ -115,7 +115,7 @@ export function createAgentDoors(deps: AgentDoorsDeps): AgentDoors {
   async function land(door: DoorName, site: TeamSite, send: (site: TeamSite) => Promise<IntentOutcome>): Promise<DoorOutcome> {
     const go = async (share: boolean) => answered(door, await send(site.kind === "checked" ? { ...site, share } : site));
     if (site.kind === "checked" && site.users.length) {
-      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), site.users, "project"), path: site.checked.cwd, head: site.checked.git?.head ?? null, anyway: () => go(true) };
+      return { kind: "ask-shared", users: directoryUsers(deck.workspaces(), site.users), path: site.checked.cwd, head: site.checked.git?.head ?? null, anyway: () => go(true) };
     }
     return go(false);
   }

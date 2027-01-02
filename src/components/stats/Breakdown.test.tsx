@@ -91,7 +91,7 @@ describe("Breakdown", () => {
     render(shut());
     expect(bodyRows().map(nameIn)).toEqual(["KeepDeck"]);
     const heads = [...host.querySelectorAll('[role="columnheader"]')].map((head) => head.textContent);
-    expect(heads).toEqual(["Workspace ▸ Session", "Share", "Cost", "Cache reads", "vs before", "Output", "Last", ""]);
+    expect(heads).toEqual(["Project ▸ Session", "Share", "Cost", "Cache reads", "vs before", "Output", "Last", ""]);
     expect([...present(bodyRows()[0], "the row").querySelectorAll('[role="cell"]')].map((cell) => cell.textContent)).toEqual([
       "KeepDeck", "—", "≈$3.00", "≈$0.00", "—", "0", "now", "",
     ]);

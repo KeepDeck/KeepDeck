@@ -739,7 +739,7 @@ describe("the Tasks dialog, on the host", () => {
     // The board as a surface that shows it holds it.
     restores.push(d.runtime.tasks.feed.watch(wsId));
     await host().until("the board held", () => d.runtime.tasks.feed.view(wsId)?.stage.kind === "ready");
-    expect(d.runtime.openReference("task-99")).toBe("task-99 is not on this workspace's board");
+    expect(d.runtime.openReference("task-99")).toBe("task-99 is not on this project's board");
     expect(opened).toEqual([]);
     expect(d.runtime.openReference(task.id)).toBeNull();
     expect(opened).toEqual([{ workspaceId: wsId, taskId: task.id }]);

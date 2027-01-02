@@ -99,7 +99,7 @@ describe("the new-task form over what the board publishes", () => {
         parent: "task-4 takes no new work any more",
         assignee: "impl-9 is not on this team",
         "blocked-by": "task-9 is no longer on the board",
-        artifact: "gone is gone from the workspace",
+        artifact: "gone is gone from the project",
       },
     });
     // A blocker closed since it was picked: life 3 at 4 with task-1 done.
@@ -158,7 +158,7 @@ describe("the new-task form over what the board publishes", () => {
       const labels = view.palette("label", { ...UNDER_ONE, labels: ["docs"] }, { typed });
       expect(shape(labels.sections)[0]).toEqual(["On the task · 1 of 5", "docs*"]);
       expect(labels.made?.row).toMatchObject({ value: "copy-edit", name: "Create label “copy-edit”" });
-      expect(shape(view.palette("artifact", { ...UNDER_ONE, artifacts: ["plan"] }).sections)).toEqual([["Attached", "plan*"], ["The workspace's artifacts", "kd-tasks"]]);
+      expect(shape(view.palette("artifact", { ...UNDER_ONE, artifacts: ["plan"] }).sections)).toEqual([["Attached", "plan*"], ["The project's artifacts", "kd-tasks"]]);
     });
 
     it("wait on what the board offers for the parent picked, its other subtasks first, and on nothing until it said", () => {

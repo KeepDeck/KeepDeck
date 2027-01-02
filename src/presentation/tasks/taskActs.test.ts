@@ -45,7 +45,7 @@ describe("what can be changed of the open task", () => {
     const done = card(3, 10, "task-1");
     expect(["subtask", "blocker", "parent"].map((id) => act(done, id).refusal)).toEqual(["This task is closed", "This task is closed", null]);
     expect(act(card(3, 3, "task-1"), "parent").now).toBe("none");
-    expect(act(card(3, 4, "task-1"), "artifact").refusal).toBe("Nothing published in this workspace yet");
+    expect(act(card(3, 4, "task-1"), "artifact").refusal).toBe("Nothing published in this project yet");
     expect(act(card(3, 4, "task-1"), "blocks").refusal).toBe("No task could wait on it");
     expect(act(card(3, 4, "task-1", { canAddDependant: true }), "blocks").refusal).toBeNull();
   });

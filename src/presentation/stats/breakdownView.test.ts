@@ -103,7 +103,7 @@ describe("the Breakdown table", () => {
     expect(shown.columns).toMatchObject({ name: "Model ▸ Session", amount: "Cost", cacheReads: "Cache reads" });
     expect(view({ dimension: "session" }).columns).toMatchObject({ name: "Session", amount: "Tokens", cacheReads: "Cache reads" });
     expect(shown.dimensions.items.map((item) => [item.label, item.active])).toEqual([
-      ["Workspace", false], ["Team", false], ["Agent", false], ["Model", true], ["Session", false],
+      ["Project", false], ["Team", false], ["Agent", false], ["Model", true], ["Session", false],
     ]);
     expect(shown.orders.items.map((item) => item.label)).toEqual(["By cost", "By change"]);
     expect(view().orders.items.map((item) => item.label)).toEqual(["By tokens", "By change"]);

@@ -53,7 +53,7 @@ const WORDS = {
   attach: "Attach artifact",
   attachPrompt: (id: string) => `Attach to ${id}…`,
   attached: "Attached",
-  workspaceArtifacts: "The workspace's artifacts",
+  workspaceArtifacts: "The project's artifacts",
   parentPrompt: (who: string) => `Find a parent for ${who}…`,
   now: "Now",
   statusPrompt: (id: string) => `Move ${id} to…`,

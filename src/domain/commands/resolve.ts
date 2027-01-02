@@ -26,8 +26,8 @@ export function resolveWorkspaceRef(
     ok: false,
     message:
       named.length === 0
-        ? `no workspace "${ref}"`
-        : `workspace name "${ref}" is ambiguous`,
+        ? `no project "${ref}"`
+        : `project name "${ref}" is ambiguous`,
   };
 }
 
@@ -41,7 +41,7 @@ export function resolveTeamRef(ws: Workspace, ref: string): Resolved<Team> {
   const team = findTeam(ws, ref) ?? findTeamByName(ws, ref);
   return team
     ? { ok: true, value: team }
-    : { ok: false, message: `no team "${ref}" in workspace "${ws.name}"` };
+    : { ok: false, message: `no team "${ref}" in project "${ws.name}"` };
 }
 
 /**
@@ -74,7 +74,7 @@ export function resolvePaneRef(
     ok: false,
     message:
       matched.length === 0
-        ? `no agent "${ref}" in workspace "${ws.name}"`
-        : `agent "${ref}" is ambiguous in workspace "${ws.name}"`,
+        ? `no agent "${ref}" in project "${ws.name}"`
+        : `agent "${ref}" is ambiguous in project "${ws.name}"`,
   };
 }

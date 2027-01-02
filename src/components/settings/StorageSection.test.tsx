@@ -167,14 +167,14 @@ describe("clearing the history in Storage", () => {
     reviews.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     await act(async () => deck.show([]));
     expect(reviews.read).toHaveBeenCalledTimes(2);
-    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("Other project");
     expect(host.textContent).not.toContain("120 of");
     reviews.read.mockResolvedValue({ ...report, profile: { used: 0, level: "normal" }, workspaces: [] });
     const [cleaned] = present(reviews.cleaned.mock.calls[0], "the cleanup listener");
     await act(async () => cleaned());
     expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
     await act(async () => finish(report));
-    expect(host.textContent).not.toContain("Other workspace");
+    expect(host.textContent).not.toContain("Other project");
     expect(host.textContent).toContain("Profile usage · 0 of 512 MiB");
     expect(reviews.cleaned).toHaveBeenCalledTimes(1);
   });

@@ -4431,7 +4431,7 @@ describe("TasksDialog", () => {
 
   it("walks the ladder: no workspace, the boards not open, an empty board", async () => {
     await shown(shownAt(1, 1), boardRig(), null);
-    expect(text()).toContain("No workspace open");
+    expect(text()).toContain("No project open");
     act(() => root.unmount());
     root = createRoot(host);
     // On the way; then refused, with the reason and no wait.

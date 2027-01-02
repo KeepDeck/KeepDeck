@@ -936,7 +936,7 @@ refused: missing required argument "query"
 refused: changing a task's team is for lead — ask them
 
 ## lead: task.transfer {"id":"task-2","to":"two"}
-refused: no team "two" in this workspace to hand it to. Use the exact team ID from workspace.list in this project
+refused: no team "two" in this project to hand it to. Use the exact team ID from workspace.list in this project
 
 ## lead: task.transfer {"id":"task-4","to":"<team-2>"}
 {

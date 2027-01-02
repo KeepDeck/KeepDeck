@@ -9,7 +9,12 @@
 import type { McpLibraryRow } from "../../app/mcpLibrary";
 import { mcpScopeKey, sameMcpScope, type McpScope } from "../../domain/mcp";
 import type { LibraryNavCopy, LibraryNavGroup } from "../library/LibraryNav";
-import { bundledMcpStateText } from "../../presentation/mcpWords";
+import {
+  MCP_PROJECT_LABEL,
+  bundledMcpStateText,
+  mcpCreateTitle,
+  mcpEmptyCopy,
+} from "../../presentation/mcpWords";
 import { sameMcpEditorScope, type McpEditorScope, type McpRow } from "./mcpRows";
 
 export interface GroupWorkspace {
@@ -44,7 +49,7 @@ export function buildMcpGroups(
 /** The heading a scope is shown under, from the GROUPS — the one place that
  * knows which workspace a scope belongs to. */
 export function labelForMcpScope(groups: McpNavGroup[], scope: McpEditorScope): string {
-  return groups.find((group) => sameMcpEditorScope(group.scope, scope))?.label ?? "Workspace";
+  return groups.find((group) => sameMcpEditorScope(group.scope, scope))?.label ?? MCP_PROJECT_LABEL;
 }
 
 /** One line under a row's name: what the server runs or reaches, why the
@@ -69,11 +74,6 @@ export const MCP_NAV_COPY: LibraryNavCopy<McpEditorScope, McpScope, McpRow> = {
   ariaLabel: "MCP servers library",
   scopeKey: (scope) => (scope.kind === "bundled" ? "bundled" : mcpScopeKey(scope)),
   describe: describeMcpRow,
-  createTitle: (scope) => `New ${scope.kind === "global" ? "global" : "workspace"} server`,
-  emptyCopy: (scope) =>
-    scope.kind === "bundled"
-      ? "Servers KeepDeck ships with"
-      : scope.kind === "global"
-        ? "Nothing here yet — a global server reaches every workspace"
-        : "Nothing here yet — these stay with this workspace",
+  createTitle: (scope) => mcpCreateTitle(scope.kind),
+  emptyCopy: (scope) => mcpEmptyCopy(scope.kind),
 };

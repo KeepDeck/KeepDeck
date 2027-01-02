@@ -17,6 +17,7 @@ import {
   ARTIFACT_ROW_ESTIMATE_PX,
   artifactRowKey,
   placeholderView,
+  SEARCH_PLACEHOLDER,
   type PlaceholderView,
 } from "../../presentation/artifacts/view";
 import { VirtualList } from "@keepdeck/ui-kit/VirtualList";
@@ -103,7 +104,7 @@ export function ArtifactsDialog({
           <input
             className="artifacts__search"
             value={query}
-            placeholder="Search this workspace — titles and ids"
+            placeholder={SEARCH_PLACEHOLDER}
             aria-label="Search artifacts"
             onChange={(e) => registry.search(e.target.value)}
           />
