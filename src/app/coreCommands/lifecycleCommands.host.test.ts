@@ -423,9 +423,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     expect(confirmation(switched)).not.toBe(confirmation(removed));
     expect(effects()).toEqual(withOneUser);
 
-    const unavailable = join(host().home, "unavailable");
+    // A folder gone from a parent that is still there is independent of this
+    // checkout. With the parent gone too, where it leads cannot be verified.
+    const volume = join(host().home, "volume");
+    const unavailable = join(volume, "unavailable");
     const moved = join(host().home, "moved");
-    mkdirSync(unavailable);
+    mkdirSync(unavailable, { recursive: true });
     expect((await d.runtime.orchestrator.addFolder(project, unavailable)).kind).toBe("accepted");
     await until("it is a folder of the project", () => d.project().folders.some(({ path }) => path === unavailable) && d.settled());
     const offline = await d.runtime.orchestrator.createTeam({
@@ -436,12 +439,12 @@ describe("the agents' lifecycle commands, on the host", () => {
     await until("the third team is attached", () => attachedAt(d, offlineTeam) === unavailable);
     await savedBindings(d);
     const beforeUnknown = effects();
-    renameSync(unavailable, moved);
+    renameSync(volume, moved);
     try {
       expect(refused(await create(confirmation(switched)))).toBe("KeepDeck could not verify who uses this directory. Check the project and try again.");
       expect(effects()).toEqual(beforeUnknown);
     } finally {
-      renameSync(moved, unavailable);
+      renameSync(moved, volume);
     }
 
     const shared = answered(await create(confirmation(switched)));
