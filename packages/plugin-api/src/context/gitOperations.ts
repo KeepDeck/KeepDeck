@@ -484,7 +484,11 @@ export type GitSearch =
   /** Walk base..head. A non-null filter applies the text query within that range. */
   | { kind: "branchRange"; target: GitBranchTarget; filter: string | null }
   /** Follow the first-parent history of a direct branch ref from the current snapshot. */
-  | { kind: "branchSolo"; name: GitName; oid: string }
+  | {
+      kind: "branchSolo"; name: GitName; oid: string;
+      /** On a new request, confirm an issued page end and return a fresh continuation without rows. */
+      after?: string;
+    }
   | { kind: "path"; path: GitName }
   | { kind: "clear" };
 

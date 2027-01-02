@@ -568,6 +568,13 @@ pub(crate) enum Effect {
         generation: u64,
     },
     AcceptGraph(String),
+    RememberSoloPage {
+        key: String,
+        name: wire::GitName,
+        tip: String,
+        end: String,
+        parent: Option<String>,
+    },
     DropPreload,
     AcceptLocal(String),
     StopComparison,

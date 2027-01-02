@@ -11,6 +11,7 @@ use keepdeck_git::checkout::Checkout;
 use keepdeck_git::graph::{Cancel, Cursor, Error, Filter, Row};
 use keepdeck_git::snapshot::{Shallow, Snapshot};
 use keepdeck_git::GitError;
+use std::collections::VecDeque;
 
 fn starts(snapshot: &Snapshot) -> impl Iterator<Item = &str> {
     snapshot
@@ -54,6 +55,75 @@ impl Tips {
             head: self.head.clone(),
             shallow: self.boundary,
         }
+    }
+}
+
+/// A pin keeps only recently delivered page ends, independently of live
+/// continuations. Neither a worker's unaccepted result nor a caller's OID
+/// can establish a boundary.
+#[derive(Default)]
+pub(super) struct SoloReceipts {
+    identity: Option<SoloIdentity>,
+    pages: VecDeque<SoloEnd>,
+}
+
+#[derive(PartialEq, Eq)]
+struct SoloIdentity {
+    name: GitName,
+    tip: String,
+    shallow: Shallow,
+}
+
+struct SoloEnd {
+    oid: String,
+    parent: Option<String>,
+}
+
+impl SoloReceipts {
+    pub(super) fn remember(
+        &mut self,
+        tips: &Tips,
+        name: GitName,
+        tip: String,
+        end: String,
+        parent: Option<String>,
+    ) {
+        const LIMIT: usize = 16;
+        let identity = SoloIdentity {
+            name,
+            tip,
+            shallow: tips.boundary,
+        };
+        if self.identity.as_ref() != Some(&identity) {
+            self.identity = Some(identity);
+            self.pages.clear();
+        }
+        self.pages.retain(|page| page.oid != end);
+        if self.pages.len() == LIMIT {
+            self.pages.pop_front();
+        }
+        self.pages.push_back(SoloEnd { oid: end, parent });
+    }
+
+    fn parent(
+        &self,
+        tips: &Tips,
+        name: &[u8],
+        tip: &str,
+        after: &str,
+    ) -> Result<Option<String>, GitFailure> {
+        if !self.identity.as_ref().is_some_and(|identity| {
+            identity.name.bytes() == name
+                && identity.tip == tip
+                && identity.shallow == tips.boundary
+        }) {
+            return Err(GitFailure::Stale);
+        }
+        self.pages
+            .iter()
+            .find(|page| page.oid == after)
+            .map(|page| page.parent.clone())
+            .ok_or(GitFailure::Stale)
     }
 }
 
@@ -404,11 +474,28 @@ pub(super) fn read(
                 consume(checkout, tips, shared, query)
             });
         }
-        if let Some(GitSearch::BranchSolo { name, oid }) = &query {
+        if let Some(GitSearch::BranchSolo { name, oid, after }) = &query {
             let name = tips.branches.solo(name, oid)?;
+            verify_solo(checkout, shared, name, oid)?;
+            let resumed = {
+                let mut slot = shared.slot.lock().unwrap();
+                if let (Slot::Opening, Some(after)) = (&*slot, after) {
+                    let parent = pin.solo.lock().unwrap().parent(tips, name, oid, after)?;
+                    let has_more = parent.is_some();
+                    *slot = parent.map(Slot::BetweenBatches).unwrap_or(Slot::Closed);
+                    Some(keepdeck_git::graph::Page {
+                        rows: vec![],
+                        has_more,
+                    })
+                } else {
+                    None
+                }
+            };
             let oid = oid.clone();
-            verify_solo(checkout, shared, name, &oid)?;
-            let page = consume(checkout, tips, shared, query);
+            let page = match resumed {
+                Some(page) => Ok(page),
+                None => consume(checkout, tips, shared, query),
+            };
             verify_solo(checkout, shared, name, &oid)?;
             return page;
         }
@@ -498,18 +585,21 @@ mod tests {
             pin.prepared.lock().unwrap().clone().unwrap()
         };
         let tips = observe();
-        let page = |walk: &Walk, tips: &Tips| {
+        let name = GitName::Text("refs/heads/solo".into());
+        let request = |walk: &Walk, tips: &Tips, after: Option<&str>| {
             read(
                 &pin,
                 tips,
                 &walk.shared,
                 "scope".into(),
                 Some(GitSearch::BranchSolo {
-                    name: GitName::Text("refs/heads/solo".into()),
+                    name: name.clone(),
                     oid: tip.clone(),
+                    after: after.map(str::to_owned),
                 }),
             )
         };
+        let page = |walk: &Walk, tips: &Tips| request(walk, tips, None);
         let batch = |walk: &Walk, tips: &Tips| {
             let mut rows = Vec::new();
             loop {
@@ -535,6 +625,42 @@ mod tests {
         assert!(end.next.is_none());
         assert_eq!(run(&["rev-parse", "HEAD"]), side);
 
+        let remember = |tips: &Tips, end: &str, parent| {
+            pin.solo
+                .lock()
+                .unwrap()
+                .remember(tips, name.clone(), tip.clone(), end.into(), parent);
+        };
+        assert_eq!(
+            request(&Walk::default(), &tips, Some(&merge)),
+            Err(GitFailure::Stale)
+        );
+        remember(&tips, &merge, Some(first.clone()));
+        let mut current = tips.clone();
+        for tag in ["unrelated-1", "unrelated-2", "unrelated-3"] {
+            run(&["tag", tag, &side]);
+            let refreshed = observe();
+            assert_ne!(refreshed.version, current.version);
+            current = refreshed;
+            let resumed = Walk::default();
+            let confirmation = request(&resumed, &current, Some(&merge)).unwrap();
+            assert_eq!(confirmation.version, current.version);
+            assert!(confirmation.rows.is_empty() && confirmation.next.is_some());
+            assert!(
+                matches!(&*resumed.shared.slot.lock().unwrap(), Slot::BetweenBatches(parent) if parent == &first)
+            );
+            assert_eq!(pin.solo.lock().unwrap().pages.len(), 1);
+            let continued = request(&resumed, &current, Some(&merge)).unwrap();
+            assert_eq!(continued.rows, end.rows);
+            assert!(continued.next.is_none());
+        }
+        remember(&current, &root, None);
+        run(&["update-ref", "HEAD", &root]);
+        let refreshed = observe();
+        assert_ne!(refreshed.version, current.version);
+        let eof = request(&Walk::default(), &refreshed, Some(&root)).unwrap();
+        assert!(eof.rows.is_empty() && eof.next.is_none());
+
         let moved = Walk::default();
         assert!(page(&moved, &tips).unwrap().next.is_some());
         run(&["update-ref", "refs/heads/solo", &merge]);
@@ -550,7 +676,12 @@ mod tests {
 
         std::fs::write(dir.join(".git/shallow"), format!("{merge}\n")).unwrap();
         let shallow = Walk::default();
-        let (rows, more) = batch(&shallow, &observe());
+        let boundary = observe();
+        assert_eq!(
+            request(&Walk::default(), &boundary, Some(&merge)),
+            Err(GitFailure::Stale)
+        );
+        let (rows, more) = batch(&shallow, &boundary);
         let last = rows.last().unwrap();
         assert_eq!(last.oid, merge);
         assert!(last.parents.is_empty() && !more);
