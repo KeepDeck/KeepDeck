@@ -32,7 +32,7 @@ const Replies = memo(function Replies({ rows, first, total, seen, seats, panes, 
 /** A published thread under its line: the first comment, and once opened
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
-export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, height, keepHeight, model, toggle, load, go, reply, posted,
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, height, keepHeight, canReadEnd, model, toggle, load, go, reply, posted,
   children, ...people }: People & {
   item: DiscussedThread;
   replies?: ThreadReplies;
@@ -46,6 +46,8 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   /** How high the replies stood before they were let go. */
   height?: number;
   keepHeight(height: number): void;
+  /** The end can be read without what stands before it. */
+  canReadEnd: boolean;
   model: BranchReviewModel;
   toggle(): void;
   load(where: "open" | "earlier" | "later"): void;
@@ -101,7 +103,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
       {open && loaded && <span className="kdg-thread-travel">
         <Button size="sm" variant="ghost" label="Back to code" onClick={() => go("code")}>Code</Button>
         <Button size="sm" variant="ghost" label="First message" onClick={() => go("first")}>First</Button>
-        {!replies.more && <Button size="sm" variant="ghost" label="Latest reply" onClick={() => go("latest")}>Latest</Button>}
+        {(!replies.more || canReadEnd) && <Button size="sm" variant="ghost" label="Latest reply" onClick={() => go("latest")}>Latest</Button>}
       </span>}
       {answer}
       {children}
