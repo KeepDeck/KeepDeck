@@ -308,6 +308,11 @@ pub enum Request {
         message: Message,
         expected_version: u32,
     },
+    /// Remove the text of the caller's own published comment for good. The
+    /// thread, its replies and its decisions stay.
+    DeleteComment {
+        message: Message,
+    },
     /// An unordered set of exact revisions from one presentation and round.
     Publish {
         review_uid: String,
@@ -471,6 +476,8 @@ pub struct Delivery {
 pub struct PublishedMessage {
     pub publication_id: String,
     pub author: Author,
+    /// Its author deleted it. The body is empty, the place and number remain.
+    pub deleted: bool,
     pub revision: Draft,
 }
 
@@ -524,6 +531,7 @@ pub enum Reply {
         before: Option<u32>,
     },
     DraftDiscarded,
+    CommentDeleted,
     Publication {
         receipt: Publication,
         notices: PublicationNotices,

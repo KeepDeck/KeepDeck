@@ -7,6 +7,7 @@ use keepdeck_discussions_api::{
 };
 use rusqlite::{params, OptionalExtension, Row, Transaction};
 
+mod deletion;
 mod discussions;
 mod history;
 pub(super) use history::index_drafts;
@@ -360,6 +361,9 @@ pub(super) fn inspect(
                 }),
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
+        Request::DeleteComment { message } => deletion::inspect(
+            tx, &deletion::Scope { workspace: &resource.workspace, source: &source, author }, message,
+        ).map_err(unavailable),
         Request::Publish {
             review_uid,
             round,
@@ -469,6 +473,22 @@ pub(super) fn apply(
             )
             .map_err(unavailable)?;
             Ok(Reply::DraftDiscarded)
+        }
+        (
+            Operation::Draft {
+                target,
+                request: Request::DeleteComment { message },
+            },
+            Some(Effect::DeleteComment),
+        ) => {
+            let source = serialized(serde_json::to_string(&target.resource.source))?;
+            let scope = deletion::Scope {
+                workspace: &target.resource.workspace,
+                source: &source,
+                author,
+            };
+            deletion::erase(tx, &scope, message).map_err(unavailable)?;
+            Ok(Reply::CommentDeleted)
         }
         (
             Operation::Draft {

@@ -108,8 +108,11 @@ pub struct Discussion {
     /// review's pages of threads count. A page after the number before it
     /// begins with this thread.
     pub at: i64,
-    /// Published replies.
+    /// Published replies that are not deleted.
     pub replies: u32,
+    /// The number of the last one, deleted or not. Pages of replies go on up
+    /// to it.
+    pub last_reply: u32,
     /// What its author had open. The selection is from there, whatever the
     /// review shows now.
     pub presentation: Presentation,

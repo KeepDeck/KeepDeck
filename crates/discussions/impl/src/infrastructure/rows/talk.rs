@@ -1,5 +1,6 @@
 //! One bounded read of published messages and decisions. It never touches a
 //! draft or an editor: every message comes through its published version.
+use super::deletion::LEVELS;
 use super::publication::{published, Scope};
 use super::thread::{decision, last_decision};
 use super::{Assignment, Facts};
@@ -48,39 +49,57 @@ struct Visible {
 }
 
 pub(super) struct ThreadFacts {
-    /// Published replies, up to the message asked for.
+    /// Published replies that are not deleted, up to the message asked for.
     pub replies: u32,
+    /// The number of the last one up to there, deleted or not.
+    pub last_reply: u32,
     pub last: Option<Decision>,
 }
 
 /// The threads of one bounded page, each by its review and its own ID. Find
-/// the last visible reply and the latest decision once per distinct thread,
-/// in a single statement.
+/// the last visible reply, how many up to it are deleted and the latest
+/// decision once per distinct thread, in a single statement.
 pub(super) fn thread_facts(
     tx: &Transaction<'_>,
     until: i64,
     threads: &[(&str, &str)],
 ) -> Result<HashMap<(String, String), ThreadFacts>> {
     let threads = serde_json::to_string(threads).map_err(|_| rusqlite::Error::InvalidQuery)?;
-    let mut query = tx.prepare(
-        "SELECT t.review AS requested_review, t.thread AS requested_thread, coalesce((
-                    SELECT r.reply_number FROM messages r
-                     WHERE r.review=t.review AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?1
-                     ORDER BY r.visible_at DESC LIMIT 1
-                ),0) AS replies, d.*
-           FROM (SELECT DISTINCT json_extract(value,'$[0]') AS review,json_extract(value,'$[1]') AS thread
-                   FROM json_each(?2)) t
+    let mut query = tx.prepare(&format!(
+        "WITH {LEVELS}, asked AS MATERIALIZED (
+             SELECT t.review,t.thread,coalesce((
+                        SELECT r.reply_number FROM messages r
+                         WHERE r.review=t.review AND r.thread=t.thread AND r.is_reply=1 AND r.visible_at<=?1
+                         ORDER BY r.visible_at DESC LIMIT 1
+                    ),0) AS last_reply
+               FROM (SELECT DISTINCT json_extract(value,'$[0]') AS review,json_extract(value,'$[1]') AS thread
+                       FROM json_each(?2)) t
+         )
+         SELECT t.review AS requested_review, t.thread AS requested_thread, t.last_reply,
+                CASE WHEN EXISTS(SELECT 1 FROM deleted_replies WHERE review=t.review AND thread=t.thread)
+                     THEN (SELECT coalesce(sum(g.count),0)
+                             FROM levels l CROSS JOIN deleted_replies g
+                            WHERE g.review=t.review AND g.thread=t.thread AND g.level=l.level
+                              AND g.block>=(t.last_reply>>(4*l.level+4))<<4
+                              AND g.block<t.last_reply>>(4*l.level))
+                     ELSE 0 END AS deleted, d.*
+           FROM asked t
            LEFT JOIN decisions d ON d.rowid=(
                SELECT last.rowid FROM decisions last WHERE last.review=t.review AND last.thread=t.thread
                 ORDER BY last.version DESC LIMIT 1
            )",
-    )?;
+    ))?;
     let facts = query
         .query_map(params![until, threads], |row| {
+            let last_reply: u32 = row.get("last_reply")?;
+            let replies = last_reply
+                .checked_sub(row.get("deleted")?)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
             Ok((
                 (row.get("requested_review")?, row.get("requested_thread")?),
                 ThreadFacts {
-                    replies: row.get("replies")?,
+                    replies,
+                    last_reply,
                     last: last_decision(row)?,
                 },
             ))
@@ -246,7 +265,7 @@ pub(super) fn read(
     };
     let mut query = tx.prepare(&format!(
         "SELECT d.review,d.message,d.thread,d.round,d.version,d.body,d.opened_review,
-                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,
+                d.git_source,d.payload,v.publication,d.author,m.visible_at,d.original_presentation,d.is_reply,d.discarded,
                 length(CAST(d.body AS BLOB)) AS size,
                 (SELECT a.original_round FROM anchors a WHERE a.review=d.review AND a.thread=d.thread) AS placed,
                 CASE WHEN ?5 THEN NOT EXISTS(
