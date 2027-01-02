@@ -44,11 +44,7 @@ export function NewTeamPlaceField({ place, onRemoveFolder, chooseRef }: {
     <div className="team-place">
       <span className="form__label">{PLACE_WORDS.directory}</span>
       {view.groups.length > 0 && (
-        <div
-          className={`team-place__list${onRemoveFolder ? " team-place__list--removable" : ""}`}
-          role="group"
-          aria-label={PLACE_WORDS.directory}
-        >
+        <div className="team-place__list" role="group" aria-label={PLACE_WORDS.directory}>
           {view.groups.map(({ folder, trees, note }) => (
             <div className="team-place__group" key={folder.key}>
               {/* The cross stands beside the row, not in it: a press on it

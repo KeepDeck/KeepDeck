@@ -101,8 +101,9 @@
   right: 8px;
 }
 
-/* Every row keeps the cross's room, so one that gains a cross lays out alike. */
-.team-place__list--removable .team-place__row {
+/* Every row keeps the cross's room, whether or not it may have one now: the
+ * first folder added and the last one detached lay out alike. */
+.team-place__list .team-place__row {
   padding-right: 36px;
 }
 
