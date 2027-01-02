@@ -54,11 +54,20 @@ fn row(session: &Session, slot: &Slot, bucket: &Bucket, snapshot: &Snapshot) -> 
     }
 }
 
+/// The keys of a place, as we name them and as 0.38.9 does.
+const RENAMED: [(&str, &str); 3] = [("projectId", "workspaceId"), ("projectName", "workspaceName"), ("projectCwd", "workspaceCwd")];
+
+/// A place as 0.38.9 stored it, under our keys: nothing else of the text
+/// changes.
+pub fn as_now_text(row: &str) -> String {
+    RENAMED.iter().fold(row.to_string(), |row, (now, then)| row.replace(&format!("\"{then}\":"), &format!("\"{now}\":")))
+}
+
 /// A place as 0.38.9 names it: by workspace what is now a project.
-fn as_then_place(place: &PlaceNow) -> Place {
+pub fn as_then_place(place: &PlaceNow) -> Place {
     let mut held = serde_json::to_value(place).expect("it is JSON in the store");
     let keys = held.as_object_mut().expect("a place is an object");
-    for (now, then) in [("projectId", "workspaceId"), ("projectName", "workspaceName"), ("projectCwd", "workspaceCwd")] {
+    for (now, then) in RENAMED {
         let value = keys.remove(now).expect("every place has it");
         keys.insert(then.into(), value);
     }

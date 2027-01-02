@@ -9,6 +9,7 @@ use rusqlite::Connection;
 use serde_json::json;
 use std::path::Path;
 use crate::support::claude_file::output as tokens;
+use crate::support::rows::as_then_place;
 use crate::support::{call, place, session, total, App, Asked};
 
 /// Ahead of the day a store is made: it counts no total from before that.
@@ -67,7 +68,7 @@ async fn a_store_of_an_older_build_owes_the_end_of_every_session_with_usage_and_
     let path = dir.path().join("usage.sqlite");
     let mut older = UsageStore::open(&path, AT - 1.0).unwrap();
     for (id, at) in [("b", AT + 1.0), ("a", AT + 2.0), ("c", AT)] {
-        let batch = json!({ "agent": "claude", "sessionId": id, "firstSeen": AT - 1.0, "place": place("pane-1"), "calls": [call(id, at, tokens(1.0))] });
+        let batch = json!({ "agent": "claude", "sessionId": id, "firstSeen": AT - 1.0, "place": as_then_place(&place("pane-1")), "calls": [call(id, at, tokens(1.0))] });
         older.book(&serde_json::from_value(batch).unwrap(), at).unwrap();
     }
     drop(older);
