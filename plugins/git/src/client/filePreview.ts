@@ -61,7 +61,7 @@ export function createFilePreview(git: GitOperations, session: Session, history:
   let editTarget: string | undefined;
   let editCheckout: string | undefined;
   let bookmark: { target: string; checkout: string; version: string; location: Location } | undefined;
-  let replacing: { location: CommitLocation; holdDiff: boolean } | undefined;
+  let replacing: { location: CommitLocation; holdDiff: boolean; soloRevision?: number } | undefined;
   let scroll = { top: 0, left: 0 };
 
   // Called before session.update releases the checkout and clears history.
@@ -94,11 +94,23 @@ export function createFilePreview(git: GitOperations, session: Session, history:
       && !history.getSnapshot().selected;
   }
 
-  // A range owns its diff across background pages, but a new search
-  // retires the selection even when the target commit stays the same.
   const offSearch = graph?.subscribe(() => {
+    const search = graph.getSnapshot();
+    if (replacing?.soloRevision !== undefined &&
+        (search?.mode !== "branchSolo" || search.revision !== replacing.soloRevision || search.failure)) {
+      replacing = undefined;
+      publish(null);
+    }
     const source = state?.source;
-    if (source?.kind === "commit" && source.rangeRevision !== undefined && !current(source)) publish(null);
+    if (source?.kind !== "commit" || current(source)) return;
+    // A range owns its diff only until that search is replaced. Solo can
+    // keep the file's location while its retained window is being checked.
+    if (source.rangeRevision !== undefined) publish(null);
+    else if (search?.mode === "branchSolo" && search.revalidating && !search.failure && search.revision !== undefined &&
+        source.location && history.getSnapshot().selected?.oid === source.oid) {
+      replacing = { location: source.location, holdDiff: true, soloRevision: search.revision };
+      publish(null);
+    }
   });
 
   // Only the same live walk can request a version handoff. Retire the

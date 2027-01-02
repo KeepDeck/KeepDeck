@@ -863,7 +863,8 @@ function Panel({ session, graph, git, preview, clipboard, firstDisplay, reviewMe
                     <span>{selected.author}{selected.authorTruncated && "…"} · {commitDate(selected.timestamp)}</span>
                     <code>{selected.oid}</code>
                   </header>}
-                  <CommitFiles key={JSON.stringify([graph.generation, selected.oid, choice && comparison?.attempt])} choice={choice}
+                  <CommitFiles key={JSON.stringify([solo ? "solo" : "history", solo ? search.revision : graph.generation,
+                    selected.oid, choice && comparison?.attempt])} choice={choice} generation={solo ? graph.generation : undefined}
                     git={git} scope={snapshot.scope} version={repo.graphVersion} row={selected} invalidate={session.invalidate}
                     session={session} resume={preview.commitLocation()} dismissResume={preview.close}
                     browser={browser && !browser.visiting ? browser : undefined}
