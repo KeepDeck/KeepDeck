@@ -73,7 +73,11 @@ describe("a fourth built-in shared agent", () => {
     const { paneUsesSharedService } = await import("../src/app/ptyManager");
     expect(paneUsesSharedService(direct)).toBe(false);
     async function connect(role: string, team?: string) {
-      const pane = await d.addAgent({ agentType, role, team, share: true, asker: "user" });
+      // A Share is refused if the panes or their history move while it is
+      // checked: the earlier agents' bindings are written and taken in first.
+      await host().until("the machine has taken in the earlier agents", () =>
+        d.runtime.deckStore.getSnapshot().journal.tail.length === 0 && d.decided(), 15_000);
+      const pane = awaitd.addAgent({ agentType, role, team, share: true, asker: "user" });
       await host().until("the authenticated terminal is ready", () => d.slot(pane) === "live" && d.output(pane).includes("stub: ready"));
       const pid = Number(/connected to pid (\d+)/.exec(d.output(pane))?.[1]);
       expect(alive(pid)).toBe(true);

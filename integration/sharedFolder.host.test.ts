@@ -101,6 +101,9 @@ describe("agents fed their servers by one file, on the host", () => {
       for (const [project, tag] of [[first, "one"], [second, "two"]] as const) {
         const pane = await d.addAgent({ role: "lead", agentType: "file-fed", project, share: true, asker: "user" });
         panes.push(pane);
+        // A Share is refused if the panes move while it is checked, so the
+        // next one waits until this agent's start is over.
+        await h.until("the agent is up and the machine has taken it in", () => d.slot(pane) === "live" && d.decided(), 15_000);
         const answers = join(h.work, `answers-${pane}.json`);
         await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
         const said: unknown = JSON.parse(readFileSync(answers, "utf8"));
