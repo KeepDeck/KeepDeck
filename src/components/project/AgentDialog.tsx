@@ -37,7 +37,7 @@ import { useFolderInquiry, type FolderInquiryDoors } from "../projects/useFolder
 import { Dropdown } from "../../ui/Dropdown";
 import { AgentGlyph } from "../../ui/AgentGlyph";
 import { YoloField } from "../../ui/YoloField";
-import { forkPickLine, resumePickView } from "../../presentation/sessionResumeView";
+import { forkPickLine, resumePickLine, resumePickView } from "../../presentation/sessionResumeView";
 import { memberStartView } from "../../presentation/sessionStartView";
 import { agentPickView, agentStartsBy, sourceAgentBlock } from "../../presentation/agentPickView";
 import {
@@ -354,7 +354,16 @@ export function AgentDialog({
   const validPick =
     picked && picked.handle.agent === agentType ? picked : null;
   const pickedBlock = validPick ? resumeBlockOf(validPick) : null;
-  const resume = startMode === "resume" && validPick ? resumePickView(pickedBlock, validPick.handle.cwd) : null;
+  const resumeAnswer = startMode === "resume" && validPick ? resumePickView(pickedBlock, validPick.handle.cwd) : null;
+  // A CLI that cannot start says so by itself, and then nothing claims a resume.
+  const resume = resumeAnswer?.kind === "ready" && agentBlock !== null ? null : resumeAnswer;
+  // The list may hold the same session recorded in another folder: the answer
+  // is not about that row.
+  const isPick = ({ handle }: SessionPickRow) =>
+    validPick !== null &&
+    handle.sessionId === validPick.handle.sessionId &&
+    handle.cwd === validPick.handle.cwd;
+  const pickListed = sessions.some(isPick);
   const yolo = flippedYolo ?? dialogStartingYolo(defaultYolo, startMode, validPick);
   // The sessions' ages read the app's one wall clock — a clock read in
   // render re-worded every row on every keystroke. Memoized: a keystroke
@@ -610,6 +619,8 @@ export function AgentDialog({
                 if (item.kind === "empty") {
                   return <div className="form__session-empty">{item.text}</div>;
                 }
+                const answer = resume && isPick(item.row) ? resume : null;
+                const meta = answer ? resumePickLine(answer, item.row.mtime, now) : item.meta;
                 return (
                   <button
                     type="button"
@@ -621,17 +632,24 @@ export function AgentDialog({
                     onClick={() => pickSession(item.row)}
                   >
                     <span className="form__session-name">{item.name}</span>
-                    <span className="form__session-meta">{item.meta}</span>
+                    <span
+                      className={`form__session-meta${answer ? ` agent-dialog__answer--${answer.kind}` : ""}`}
+                      title={answer ? meta : undefined}
+                    >
+                      {meta}
+                    </span>
                   </button>
                 );
               }}
             />
-            {/* One line from the check to its answer. A CLI that cannot start
-                says so by itself, and then nothing claims a resume. */}
-            {resume && (resume.kind !== "ready" || agentBlock === null) && (
+            {/* The picked row says the check and its answer. Here they are said
+                aloud, whether or not the row is in view. */}
+            {startMode === "resume" && <span className="kd-sr" role="status">{resume?.text}</span>}
+            {/* A pick the list does not hold has no row to say it. */}
+            {resume && !pickListed && (
               <span
                 className={`agent-dialog__resume agent-dialog__resume--${resume.kind} ${resume.kind === "refused" ? "form__error" : "form__git"}`}
-                role="status"
+                aria-hidden
                 title={resume.text}
               >
                 <ButtonLabel text={resume.text} alternatives={resume.alternatives} />

@@ -161,7 +161,6 @@ const NO_PLACES: PlaceReads = {
 
 const createBtn = () =>
   present(document.querySelector<HTMLButtonElement>(".form__create"), "element \".form__create\"");
-const errorText = () => document.querySelector(".form__error")?.textContent;
 
 /** Pick the member's role — nothing is picked for it, so a member dialog
  * that is to create anything has to. */
@@ -638,7 +637,7 @@ describe("AgentDialog start-from session picker", () => {
 
     act(() => gone.click());
     expect(createBtn().disabled).toBe(true);
-    expect(errorText()).toContain("directory is gone");
+    expect(rows()[1].textContent).toContain("Can't resume: directory is gone — fork instead");
   });
 
   it("an OUTSIDE-held row blocks resume with its own wording — and stays forkable", async () => {
@@ -660,7 +659,7 @@ describe("AgentDialog start-from session picker", () => {
     expect(busy.textContent).toContain("fork a copy");
     act(() => busy.click());
     expect(createBtn().disabled).toBe(true);
-    expect(errorText()).toContain("running in the background");
+    expect(rows()[0].textContent).toContain("Can't resume: running in the background");
 
     // The same row is NOT blocked in fork mode — a busy session is exactly
     // what forking is the escape hatch for.

@@ -1,4 +1,5 @@
 import type { ResumeIssue } from "../ipc/generated/lifecycle/ResumeIssue";
+import { formatAge } from "./format";
 
 /** The lifecycle answer, or a request still pending on the page. */
 export type ResumeBlock = ResumeIssue | "checking" | null;
@@ -22,13 +23,13 @@ export function resumeBlockReason(block: ResumeBlock): string | null {
 const PICK_CHECKING = "Checking whether this session can resume…";
 const pickRefused = (reason: string) => `Can't resume: ${reason}`;
 
-/** Under the member dialog's list, about the picked session: the check, then
- * what it answered. */
+/** In the member dialog, about the picked session: the check, then what it
+ * answered. */
 export interface ResumePickView {
   kind: "checking" | "ready" | "refused";
   text: string;
-  /** What else may stand there: the line is as tall as the tallest of them.
-   * A ready line stays one line, whatever its path. */
+  /** What else may stand on a line of its own: it is as tall as the tallest of
+   * them. A ready line stays one line, whatever its path. */
   alternatives: readonly string[];
 }
 
@@ -37,6 +38,12 @@ export function resumePickView(block: ResumeBlock, cwd: string): ResumePickView 
   if (block === null) return { kind: "ready", text: `✓ Resumes in ${cwd}`, alternatives };
   if (block === "checking") return { kind: "checking", text: PICK_CHECKING, alternatives };
   return { kind: "refused", text: pickRefused(ISSUE_WORDS[block]), alternatives };
+}
+
+/** The picked session's second line in the list. The answer comes first: it is
+ * the age that a narrow row cuts. */
+export function resumePickLine(view: ResumePickView, mtime: number, now: number): string {
+  return `${view.text} · ${formatAge(mtime, now)}`;
 }
 
 export interface ResumeActionView {
