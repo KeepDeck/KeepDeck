@@ -7,19 +7,37 @@ project itself.
 Only the names changed. Existing projects keep their IDs (`ws-1` and so on),
 new ones get IDs that start with `project-`. Treat an ID as opaque.
 
+## Find your profile
+
+The profile is the folder that holds what KeepDeck saves. KeepDeck takes the
+first of these:
+
+1. `$KEEPDECK_HOME`, if it is an absolute path. The folder is the profile
+   itself, for both kinds of build.
+2. `$XDG_CONFIG_HOME/keepdeck`, if `XDG_CONFIG_HOME` is an absolute path.
+3. `~/.config/keepdeck`.
+
+A development build uses `keepdeck-dev` in place of `keepdeck` in the last two.
+The variables that count are the ones KeepDeck is started with, and a relative
+path in them is ignored.
+
+Put your profile in a variable. The commands below use it:
+
+```sh
+profile="$HOME/.config/keepdeck"   # change it if yours is another
+```
+
 ## Before you update
 
 The update is one way. Back up first.
 
 1. Quit KeepDeck.
-2. Copy the whole profile before you install the new build:
+2. Copy the whole profile before you install the new build. The target folder
+   must not exist yet.
 
    ```sh
-   cp -a ~/.config/keepdeck ~/keepdeck-profile-before-projects
+   cp -a "$profile" ~/keepdeck-profile-before-projects
    ```
-
-   The profile is `$XDG_CONFIG_HOME/keepdeck` if you set that variable. The
-   target folder must not exist yet.
 
 **Never start an older build on a profile that the new build has opened.** An
 older build cannot read the new record of an unfinished operation, such as a
@@ -28,9 +46,15 @@ team or a worktree being removed, and deletes it when it starts.
 To go back:
 
 1. Quit KeepDeck and do not start the older build yet.
-2. Move the updated profile aside and keep it.
-3. Copy your backup to `~/.config/keepdeck`.
-4. Install the older build and start it.
+2. Set `profile` to the same folder as for the backup. Move the updated profile
+   aside, keep it, and copy the backup back:
+
+   ```sh
+   mv "$profile" ~/keepdeck-profile-updated
+   cp -a ~/keepdeck-profile-before-projects "$profile"
+   ```
+
+3. Install the older build and start it.
 
 The restored profile is the one you copied. What you did after the update is
 not in it, though worktrees and files made since then stay on disk. An MCP
@@ -48,13 +72,19 @@ renames these directories in the profile:
 | `artifacts/ws` | `artifacts/project` |
 | `plugin-workspaces` | `plugin-projects` |
 
-If both names of a pair exist, or a rename or the history rewrite fails,
-KeepDeck does not start. It merges and replaces nothing, and a failed step
-leaves its original in place. The log in `~/.config/keepdeck/logs` gives the
-cause and the paths.
+The directories move one at a time, and the history is rewritten after them.
+If one step fails, KeepDeck does not start, and the steps before it may already
+be done. A later start goes on from there.
 
-Delete neither directory. Copy the whole profile first. Then, if both exist,
-work out which one holds your data and move the other one out of the profile.
+If both names of a pair exist, KeepDeck keeps both and merges and replaces
+nothing. A history rewrite that fails leaves the original file in place.
+
+Look for the cause in `"$profile/logs"`. For a directory that cannot be moved,
+the message names both paths.
+
+Delete neither directory of a pair. Quit KeepDeck and copy the whole profile to
+a new folder first. Then, if both exist, work out which one holds your data and
+move the other one out of the profile.
 
 Scripts and settings of your own that name a path on the left need the new
 path. KeepDeck does not rewrite files in your folders.
