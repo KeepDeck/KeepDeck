@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { CloseFailure } from "../../ipc/generated/lifecycle/CloseFailure";
-import type { Intent } from "../../ipc/generated/lifecycle/Intent";
 import type { Reply } from "../../ipc/generated/lifecycle/Reply";
 import { createCloseResolution } from "./closeResolution";
 
