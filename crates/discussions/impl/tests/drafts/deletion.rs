@@ -6,8 +6,8 @@ use super::rounds::{assign, assigned, history, reply, transition};
 use super::*;
 use keepdeck_discussions_api::{
     DiscussionPage, DiscussionScope, Discussions, Given, InputEdit, InputSide, PublishedMessage,
-    Review, ReviewItems, ReviewLink, ReviewPage, ReviewRound, Slice, Talk, Thread, ThreadAction,
-    ThreadStatus,
+    Review, ReviewInput, ReviewItems, ReviewLink, ReviewPage, ReviewRound, Slice, Talk, Thread,
+    ThreadAction, ThreadStatus,
 };
 
 fn delete(comment: &Draft) -> Request {
@@ -188,21 +188,35 @@ fn only_the_author_deletes_a_comment_and_its_thread_goes_on_without_the_text() {
         version: 1,
     });
     let (revision, _) = list(&owner, &mut store, &git());
-    write(&owner, &mut store, remember(&git(), &revision, &editor));
+    let before = write(&owner, &mut store, remember(&git(), &revision, &editor));
     assert_eq!(
         owner.run(&mut store, Subject::User, on(&stored(), delete(&mine))),
         Ok(Reply::CommentDeleted)
     );
     let (revision, editors) = list(&owner, &mut store, &git());
     assert!(editors.is_empty());
+    // That window was moving it to another place, where it edits nothing.
+    let moved = ReviewInput {
+        edit: None,
+        ..editor.clone()
+    };
+    for late in [
+        remember(&git(), &before, &moved),
+        remember(&git(), &revision, &editor),
+    ] {
+        assert_eq!(
+            owner.run(&mut store, Subject::User, late),
+            Err(Failure::Conflict)
+        );
+    }
+    // Asked again, the deletion leaves what has been written since alone.
+    let other = input(FIRST, "a new comment", "old.rs", InputSide::After, &round);
+    let written = write(&owner, &mut store, remember(&git(), &revision, &other));
     assert_eq!(
-        owner.run(
-            &mut store,
-            Subject::User,
-            remember(&git(), &revision, &editor)
-        ),
-        Err(Failure::Conflict)
+        owner.run(&mut store, Subject::User, on(&stored(), delete(&mine))),
+        Ok(Reply::CommentDeleted)
     );
+    assert_eq!(list(&owner, &mut store, &git()), (written, vec![other]));
 
     drop(store);
     let db = Connection::open(&path).unwrap();

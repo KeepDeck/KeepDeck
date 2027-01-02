@@ -362,7 +362,7 @@ pub(super) fn inspect(
             ).optional().map(|facts| facts.unwrap_or(Facts::Missing)).map_err(unavailable)
         }
         Request::DeleteComment { message } => deletion::inspect(
-            tx, &deletion::Scope { workspace: &resource.workspace, source: &source, author }, message,
+            tx, &super::input::Scope { workspace: &resource.workspace, source: &source, author }, message,
         ).map_err(unavailable),
         Request::Publish {
             review_uid,
@@ -482,12 +482,12 @@ pub(super) fn apply(
             Some(Effect::DeleteComment),
         ) => {
             let source = serialized(serde_json::to_string(&target.resource.source))?;
-            let scope = deletion::Scope {
+            let scope = super::input::Scope {
                 workspace: &target.resource.workspace,
                 source: &source,
                 author,
             };
-            deletion::erase(tx, &scope, message).map_err(unavailable)?;
+            deletion::erase(tx, &scope, message)?;
             Ok(Reply::CommentDeleted)
         }
         (
