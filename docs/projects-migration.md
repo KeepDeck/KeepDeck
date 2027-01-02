@@ -38,7 +38,8 @@ server you signed in to may ask you to sign in again.
 
 ## If KeepDeck does not start
 
-The first start renames these directories in the profile:
+The first start rewrites the saved session history (`journal.jsonl`) once and
+renames these directories in the profile:
 
 | Before | After |
 |---|---|
@@ -47,8 +48,9 @@ The first start renames these directories in the profile:
 | `artifacts/ws` | `artifacts/project` |
 | `plugin-workspaces` | `plugin-projects` |
 
-If both names of a pair exist, or a rename fails, KeepDeck does not start. It
-merges and replaces nothing. The log in `~/.config/keepdeck/logs` gives the
+If both names of a pair exist, or a rename or the history rewrite fails,
+KeepDeck does not start. It merges and replaces nothing, and a failed step
+leaves its original in place. The log in `~/.config/keepdeck/logs` gives the
 cause and the paths.
 
 Delete neither directory. Copy the whole profile first. Then, if both exist,
