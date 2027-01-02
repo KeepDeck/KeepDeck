@@ -1,5 +1,4 @@
 use super::anchors::{anchored, git, selection};
-use std::collections::BTreeMap;
 use super::publication::{publish, receipt};
 use super::rounds::{assign, assigned, history, present, reply, revised, transition};
 use super::*;
@@ -9,6 +8,7 @@ use keepdeck_discussions_api::{
     GitComparisonKind, GitReviewBase, ListedDiscussion, ReplySpan, Review, ReviewItems, ReviewPage,
     ReviewRound, ThreadAction, ThreadStatus,
 };
+use std::collections::BTreeMap;
 
 fn branch(after: &str, base: &[u8]) -> GitProvenance {
     GitProvenance {
@@ -628,10 +628,10 @@ fn places_held_by_a_reader_follow_every_change_of_a_pair_and_back() {
             }
         }
     };
-    let mut read = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
-                    of: &DiscussionScope,
-                    held: &mut Places,
-                    since: Option<i64>| {
+    let read = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
+                of: &DiscussionScope,
+                held: &mut Places,
+                since: Option<i64>| {
         let (mut revision, mut after, mut count) = (None, None, 0);
         loop {
             let request = Request::DiscussionPlaces {
@@ -677,10 +677,10 @@ fn places_held_by_a_reader_follow_every_change_of_a_pair_and_back() {
     receipt(run(&git(), publish(&uid, "answer", &[&answer])));
     assert_eq!(follow(&mut run, 0), 130);
 
-    let mut present = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
-                       t: &Target,
-                       round,
-                       base: &[u8]| {
+    let present = |run: &mut dyn FnMut(&Target, Request) -> Result<Reply, Failure>,
+                   t: &Target,
+                   round,
+                   base: &[u8]| {
         to(&owner, base);
         let request = Request::Present {
             current: ReviewRound {

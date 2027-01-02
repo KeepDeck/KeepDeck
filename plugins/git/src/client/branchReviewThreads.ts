@@ -4,10 +4,6 @@ import type { ReviewLocation } from "./branchReviewModel";
 /** Names a thread across reviews: two of them can stand on one line. */
 export type ThreadKey = string;
 export const threadKey = (reviewUid: string, threadId: string): ThreadKey => JSON.stringify([reviewUid, threadId]);
-export function threadIdOf(key: ThreadKey): string {
-  const [, threadId]: string[] = JSON.parse(key);
-  return threadId;
-}
 
 export type ThreadPlace = {
   key: ThreadKey;

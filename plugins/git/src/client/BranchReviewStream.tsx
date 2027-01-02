@@ -495,6 +495,11 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     if (loading) loading.focus = !!node.ownerDocument.activeElement?.closest(`[data-thread-load="${loading.where}"]`);
     openKeys.current = [...keys];
     tellShown();
+    // A row that took the focus before its text came passes it on.
+    const focused = node.ownerDocument.activeElement;
+    if (focused?.matches("[data-thread]:not([data-note-focus])") && node.contains(focused)) {
+      focused.querySelector<HTMLElement>("[data-note-focus]")?.focus({ preventScroll: true });
+    }
     published.drawThreads?.(drawn.sort((a, b) => a.away - b.away).map(({ key }) => key));
   });
 
@@ -1029,8 +1034,8 @@ export function BranchReviewStream({ comparison, files, model, inputs, discussio
     const { note: { key, location } } = row;
     const placedThread = placed.threads.get(key);
     const item = placedThread && talk.thread(placedThread.key);
-    // The place outlives the text. It keeps its height, and the focus that came
-    // to it, until the text is here.
+    // The place outlives the text. It keeps its height until the text is here,
+    // and the focus that came to it.
     if (placedThread && !item) return <div data-thread={placedThread.key} tabIndex={-1} data-note-focus>
       <div className="kdg-stream-placeholder" style={{ height }}>{talk.unread(placedThread.key)
         ? <>Couldn’t read this discussion. <Button size="sm" onClick={() => published.retryThreads?.()}>Retry</Button></>
