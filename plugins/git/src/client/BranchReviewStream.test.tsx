@@ -254,7 +254,9 @@ it("keeps the open comparison and reply while the Git graph changes", async () =
     expect(git.range).toHaveBeenLastCalledWith("scope", "fourth", { kind: "branch", left: "base", right: "third-tip",
       base: { kind: "ref", name: "refs/heads/main", oid: "base" } }, undefined);
     expect(regions("Published discussions").textContent).toContain("A question about the branch");
-    expect(regions("Published discussions").textContent).not.toContain("another version");
+    // Its quotation is still from where it was started. The round is here now.
+    expect(regions("Published discussions").textContent).toContain("Started on another version of the code.");
+    expect(regions("Published discussions").textContent).not.toContain("is on another version of the code");
     await render("revoked");
     expect(regions("Branch changes").textContent).not.toContain("changed line");
     expect(button("Files · 0")).toBeTruthy();
