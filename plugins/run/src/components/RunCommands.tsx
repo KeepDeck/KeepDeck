@@ -127,7 +127,7 @@ export function RunCommands({ workspace, target, attached, presets, savePresets,
                 ) : <RemoveRun session={session} label={name} />}
               </RunCommandRow>
               {elsewhere.map((other) => {
-                const label = other.worktree === workspace.cwd ? "workspace folder" : other.branch ?? shortPath(other.worktree);
+                const label = other.worktree === workspace.cwd ? "project folder" : other.branch ?? shortPath(other.worktree);
                 return (
                   <RunCommandRow
                     key={other.id}

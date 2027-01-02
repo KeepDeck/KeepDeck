@@ -221,7 +221,7 @@ export function actionsFor(item: GitItem, workspace: WorkspaceSnapshot, inspect:
           : tree.path === worktrees.cwd ? "Switch to a different working directory first."
           : tree.bare || tree.prunable ? worktreeRefusals.worktreeUnsupported
           : tree.locked && kind !== "unlock" ? worktreeRefusals.worktreeLocked
-          : kind === "remove" && !item.standalone ? "This directory belongs to a workspace or team." : undefined;
+          : kind === "remove" && !item.standalone ? "This directory belongs to a project or team." : undefined;
         return { id: kind, label: worktreeLabels[kind] + "…", disabled: !!refusal, refusal,
           onSelect: () => worktrees.open({ kind, tree }) };
       };

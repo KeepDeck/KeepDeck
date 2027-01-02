@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "minApiVersion": 113,
   "category": "deck",
-  "description": "Open interactive shells in the workspace folder or an agent worktree. Switch between sessions and keep their output after exit.",
+  "description": "Open interactive shells in the project folder or an agent worktree. Switch between sessions and keep their output after exit.",
   "capabilities": [
     {
       "kind": "exec",

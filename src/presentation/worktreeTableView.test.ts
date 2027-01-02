@@ -60,7 +60,7 @@ describe("worktreeTableView", () => {
       [row("/repo", { branch: "main" }), row("/wt/api"), row("/wt/docs/"), row("/wt/legacy"), row("/wt/orphan", { changed: 3 })],
     );
     expect(rows.map((r) => [r.holder, r.holderKind, r.removable])).toEqual([
-      ["workspace folder", "root", false],
+      ["project folder", "root", false],
       ["api", "team", false],
       ["docs · Site", "team", false],
       ["legacy · Old (archived)", "team", false],

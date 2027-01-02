@@ -13,7 +13,7 @@ function feedback(status: SessionState["setupStatus"]) {
     case "cancelling": return "Cancellation requested. Waiting for Git to finish…";
     case "remoteCancelled": return "Cancelled before installation. The folder was left unchanged.";
     case "busy": return "The folder is busy. No files were installed. Reopen it when the other operation finishes.";
-    case "branchReserved": return "A workspace or team has reserved this location. No files were installed.";
+    case "branchReserved": return "A project or team has reserved this location. No files were installed.";
     case "worktreeDestination": return "Existing files were kept. Clone requires an empty folder. Check for an existing .git entry.";
     case "remoteUrl": return "Use a public HTTPS URL without credentials, query parameters or fragments.";
     case "cloneEntryLimit": case "clonePathLimit": case "cloneListingLimit": return remoteRefusals[status];
@@ -64,7 +64,7 @@ export function RepositorySetup({ workspace, folders = [], selectedPath, teamId,
       <Button size="sm" disabled={busy || !path} onClick={() => folder ? session.openFolder(folder.id) : session.select(picked || undefined)}>Open</Button>
     </div>
     <bdi className="kd-selectable">{path ? gitName(path) : "This folder is no longer available."}</bdi>
-    <p>Opening a nested folder only shows changes inside it. Add other folders through Workspaces.</p>
+    <p>Opening a nested folder only shows changes inside it. Add other folders through Projects.</p>
     {status && <p role="status">
       <bdi dir="ltr" className="kd-selectable">{gitName(cwd)}</bdi> · {feedback(status)}
     </p>}

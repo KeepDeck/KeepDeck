@@ -471,13 +471,13 @@ describe("RunTab — target follows the highlighted pane", () => {
       present(Array.from(
         document.querySelectorAll<HTMLButtonElement>('[role="option"]'),
       )
-        .find((o) => o.textContent === "Workspace folder"), "the matching item")
+        .find((o) => o.textContent === "Project folder"), "the matching item")
         .click(),
     );
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
     act(() => present(view, "the Run view").update({ place: "hidden" }));
     await renderTab("pane-1"); // same highlight → the manual pick holds
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
   });
 
   it("shows the target list above the open log and picks from its portal", async () => {
@@ -493,7 +493,7 @@ describe("RunTab — target follows the highlighted pane", () => {
     expect(config.contains(listbox)).toBe(false);
     const workspaceOption = present([...listbox.querySelectorAll<HTMLButtonElement>(
       '[role="option"]',
-    )].find((option) => option.textContent === "Workspace folder"), "the matching item");
+    )].find((option) => option.textContent === "Project folder"), "the matching item");
 
     act(() => {
       workspaceOption.dispatchEvent(
@@ -503,7 +503,7 @@ describe("RunTab — target follows the highlighted pane", () => {
     expect(document.querySelector('[role="listbox"]')).toBe(listbox);
     act(() => workspaceOption.click());
 
-    expect(target().textContent).toBe("Workspace folder");
+    expect(target().textContent).toBe("Project folder");
     expect(document.querySelector('[role="listbox"]')).toBeNull();
     expect(document.querySelector(".run__logbox")).not.toBeNull();
   });

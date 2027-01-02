@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "minApiVersion": 113,
   "category": "deck",
-  "description": "Browse the workspace file tree and preview file contents, scoped to the workspace folder and its worktrees.",
+  "description": "Browse the project file tree and preview file contents, scoped to the project folder and its worktrees.",
   "capabilities": [
     {
       "kind": "fs",

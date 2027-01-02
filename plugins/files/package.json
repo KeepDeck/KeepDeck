@@ -2,7 +2,7 @@
   "name": "@keepdeck-plugins/files",
   "private": true,
   "version": "0.1.0",
-  "description": "The Files built-in plugin: browse the workspace file tree and preview file contents on the plugin API's fs service.",
+  "description": "The Files built-in plugin: browse the project file tree and preview file contents on the plugin API's fs service.",
   "type": "module",
   "peerDependencies": {
     "react": "^19.1.0"

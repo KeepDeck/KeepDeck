@@ -23,8 +23,8 @@ export const worktreeRefusals = {
   worktreeDestination: "Choose an available parent and enter one new directory name.",
   worktreeExists: "A file or worktree already occupies this path.",
   worktreeUnsupported: "This worktree is unavailable or in use. Check its files and running agents.",
-  worktreePathUnresolved: "A protected folder could not be resolved. Check for broken links in workspace and team paths, including archived workspaces.",
-  worktreeArchived: "Restore the archived workspace for this folder before opening it.",
+  worktreePathUnresolved: "A protected folder could not be resolved. Check for broken links in project and team paths, including archived projects.",
+  worktreeArchived: "Restore the archived project for this folder before opening it.",
 };
 
 export const worktreeLabels = {
@@ -87,7 +87,7 @@ const branchRefusals = {
   branchActive: "This branch is checked out here. Switch to another branch first.",
   branchUnmerged: "This branch has unmerged commits. Merge them before deleting it.",
   branchOccupied: "This branch is checked out in another working directory.",
-  branchReserved: "This branch is reserved by a workspace or team.",
+  branchReserved: "This branch is reserved by a project or team.",
 };
 
 export const branchLabels = {

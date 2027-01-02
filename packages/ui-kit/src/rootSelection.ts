@@ -88,7 +88,7 @@ export function projectRoots({ places = [], workspace, selectedPaneId }: {
   const at = (cwd: string | undefined) => places.find((place) => place.cwd === cwd)?.id;
   return {
     targets: places.map(({ id, cwd, branch }) => ({
-      value: id, cwd, branch, label: cwd === workspace.cwd ? "Workspace folder" : branch ?? shortPath(cwd),
+      value: id, cwd, branch, label: cwd === workspace.cwd ? "Project folder" : branch ?? shortPath(cwd),
     })),
     input: {
       selectedPaneId,

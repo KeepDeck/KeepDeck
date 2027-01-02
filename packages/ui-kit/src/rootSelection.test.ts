@@ -27,7 +27,7 @@ describe("rootSelection", () => {
       workspace: { cwd: "/repo", panes: [{ id: "shared", cwd: "/wt/one" }] },
       selectedPaneId: "shared",
     });
-    expect(targets.map(({ value, label }) => [value, label])).toEqual([["one#1", "topic"], ["two#1", "wt/two"], ["repo#1", "Workspace folder"]]);
+    expect(targets.map(({ value, label }) => [value, label])).toEqual([["one#1", "topic"], ["two#1", "wt/two"], ["repo#1", "Project folder"]]);
     expect(initialRootSelection(input).target).toBe("one#1");
   });
 

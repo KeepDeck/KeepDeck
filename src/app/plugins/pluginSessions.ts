@@ -93,7 +93,7 @@ export function createPluginSessions(
   /** The workspace on screen, which a plugin's process is started in. */
   function workspaceOnScreen(): WorkspaceRef {
     const workspace = deps.workspace();
-    if (workspace === null) throw new Error("no workspace is open to run a plugin's process in");
+    if (workspace === null) throw new Error("no project is open to run a plugin's process in");
     return workspace;
   }
 
@@ -141,7 +141,7 @@ export function createPluginSessions(
       let session: Session;
       try {
         await deps.claimed();
-        if (pending.forgotten) throw new Error("workspace closed before terminal launch");
+        if (pending.forgotten) throw new Error("project closed before terminal launch");
         session = await launch(pluginId, workspace, opts, "pane", (event) => {
           if (event.type === "exit") onExit(event.code);
         });

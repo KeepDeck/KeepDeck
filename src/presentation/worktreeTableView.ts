@@ -39,7 +39,7 @@ export const WORKTREE_WORDS = {
   gone: "folder gone",
   locked: "locked",
   free: "no team",
-  root: "workspace folder",
+  root: "project folder",
   creating: "being created",
   removing: "being removed",
   /** A session runs there, or a team this deck does not show holds it. */
