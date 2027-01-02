@@ -207,6 +207,11 @@ pub(crate) enum Facts {
     Recorded(Option<keepdeck_discussions_api::Decision>),
     Presentation(Box<round::Candidate>),
     RoundSource(Option<GitProvenance>),
+    CurrentRoundSource {
+        latest: u32,
+        presentation: Presentation,
+        provenance: Option<GitProvenance>,
+    },
     Presented(Option<u32>),
     Root {
         round: u32,
@@ -453,6 +458,7 @@ pub fn supports_stored_review(request: &Request) -> bool {
             | Request::OpenDiscussions { .. }
             | Request::DiscussedReviews { .. }
             | Request::RoundSource { .. }
+            | Request::CurrentRoundSource { .. }
             | Request::Review { .. }
             | Request::Talk { .. }
             | Request::ReplyDraft { .. }
@@ -531,6 +537,9 @@ fn valid(operation: &Operation) -> bool {
             Request::Present { current, key, .. } => valid_round(current) && !key.is_empty(),
             Request::PreviewRound { current, .. } | Request::RoundSource { current } => {
                 valid_round(current)
+            }
+            Request::CurrentRoundSource { current } => {
+                target.presentation == Presentation::Unavailable && valid_round(current)
             }
             Request::ReplyDraft {
                 current,
@@ -804,6 +813,17 @@ fn decide(request: &Request, facts: Facts) -> Effect {
         }
         (Request::RoundSource { .. }, Facts::RoundSource(provenance)) => {
             Answer(Ok(Reply::RoundSource(provenance)))
+        }
+        (
+            Request::CurrentRoundSource { current },
+            Facts::CurrentRoundSource { latest, presentation, provenance },
+        ) => {
+            if latest != current.number {
+                return Answer(Err(Failure::Conflict));
+            }
+            Answer(provenance.map(|provenance| Reply::CurrentRoundSource {
+                presentation, provenance,
+            }).ok_or(Failure::Missing))
         }
         (Request::PreviewRound { current, .. }, Facts::Presentation(candidate)) => {
             if candidate.latest != current.number {

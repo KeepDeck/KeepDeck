@@ -112,7 +112,7 @@ export function ThreadRun({ total, replies, seen, layout, room, keepLayout, load
 /** A published thread under its line: the first comment, and once opened
  * its replies and the answer being written. All of it is one row of the
  * diff, so reading more of it lays out no file again. */
-export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, layout, keepLayout, canReadEnd, model, toggle, load, go, reply, posted,
+export function BranchReviewThread({ item, replies, open, seen, input, focusInput, focused, layout, room, keepLayout, canReadEnd, model, toggle, load, go, reply, posted,
   steps, children, ...people }: People & {
   item: DiscussedThread;
   replies?: ThreadReplies;
@@ -122,6 +122,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
   focusInput: boolean;
   focused(): void;
   layout?: ThreadLayout;
+  room?: boolean;
   keepLayout(layout: ThreadLayout): void;
   /** The end can be read without what stands before it. */
   canReadEnd: boolean;
@@ -163,7 +164,7 @@ export function BranchReviewThread({ item, replies, open, seen, input, focusInpu
     <BranchPost post={thread.root} seats={people.seats} panes={people.panes} copy={people.copy} />
     {steps}
     {open && <>
-      {total > 0 && <ThreadRun total={total} replies={replies} seen={seen} layout={layout} keepLayout={keepLayout} load={load} {...people} />}
+      {total > 0 && <ThreadRun total={total} replies={replies} seen={seen} layout={layout} room={room} keepLayout={keepLayout} load={load} {...people} />}
       {input ? <ThreadAnswer input={input} review={review} model={model} copy={people.copy}
         focusInput={focusInput} focused={focused} posted={posted} /> : loaded && answer}
     </>}

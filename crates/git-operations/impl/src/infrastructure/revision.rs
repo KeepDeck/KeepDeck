@@ -228,37 +228,9 @@ impl Table {
                 },
             };
             let entries = data.prepared.entries();
-            let mut changes = Vec::new();
-            // The raw byte name can expand to six JSON characters per byte.
-            let mut remaining = 512 * 1024 - 1024;
-            for (index, change) in entries
-                .iter()
-                .enumerate()
-                .skip(*offset)
-                .take(GRAPH_PAGE_SIZE)
-            {
-                let cost = 512
-                    + change
-                        .before
-                        .iter()
-                        .chain(&change.after)
-                        .map(|s| s.path.len() * 6)
-                        .sum::<usize>();
-                if cost > remaining {
-                    if changes.is_empty() {
-                        return Err(GitFailure::Unavailable);
-                    }
-                    break;
-                }
-                remaining -= cost;
-                changes.push(GitCommitChange {
-                    index: index as u32,
-                    kind: change.kind.into(),
-                    score: change.score,
-                    before: change.before.as_ref().map(side),
-                    after: change.after.as_ref().map(side),
-                });
-            }
+            let changes = change_page(entries.iter().enumerate().skip(*offset).map(|(index, change)| {
+                Ok(commit_change(index as u32, change))
+            }))?;
             *offset += changes.len();
             Ok(GitCommitPage {
                 scope,
@@ -377,4 +349,36 @@ pub(super) fn side(entry: &compare::Side) -> GitCommitSide {
         mode: entry.mode,
         oid: entry.oid.clone(),
     }
+}
+
+pub(super) fn commit_change(index: u32, change: &compare::Change) -> GitCommitChange {
+    GitCommitChange {
+        index,
+        kind: change.kind.into(),
+        score: change.score,
+        before: change.before.as_ref().map(side),
+        after: change.after.as_ref().map(side),
+    }
+}
+
+pub(super) fn change_page(
+    rows: impl Iterator<Item = Result<GitCommitChange, GitFailure>>,
+) -> Result<Vec<GitCommitChange>, GitFailure> {
+    let mut changes = Vec::new();
+    // The raw byte name can expand to six JSON characters per byte.
+    let mut remaining = 512 * 1024 - 1024;
+    for row in rows.take(GRAPH_PAGE_SIZE) {
+        let change = row?;
+        let cost = 512 + change.before.iter().chain(&change.after)
+            .map(|side| side.path.bytes().len() * 6).sum::<usize>();
+        if cost > remaining {
+            if changes.is_empty() {
+                return Err(GitFailure::Unavailable);
+            }
+            break;
+        }
+        remaining -= cost;
+        changes.push(change);
+    }
+    Ok(changes)
 }
