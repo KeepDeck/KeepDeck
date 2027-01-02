@@ -7,6 +7,7 @@ import { present } from "@keepdeck/plugin-api/testing";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
+import { flushed } from "../src/testing/host/stage";
 import { memoryFixture } from "./memoryFixture";
 
 /** Where the agent below reads its servers: one file for everyone in the
@@ -101,9 +102,12 @@ describe("agents fed their servers by one file, on the host", () => {
       for (const [project, tag] of [[first, "one"], [second, "two"]] as const) {
         const pane = await d.addAgent({ role: "lead", agentType: "file-fed", project, share: true, asker: "user" });
         panes.push(pane);
-        // A Share is refused if the panes move while it is checked, so the
-        // next one waits until this agent's start is over.
-        await h.until("the agent is up and the machine has taken it in", () => d.slot(pane) === "live" && d.decided(), 15_000);
+        // A Share is refused if anything moves while it is checked: the next
+        // one waits until this start is written, saved and decided on.
+        await h.until("the agent is up", () => d.slot(pane) === "live", 15_000);
+        await flushed(h, d);
+        await d.saveHandled();
+        await h.until("the machine has decided on the saved deck", () => d.decided(), 15_000);
         const answers = join(h.work, `answers-${pane}.json`);
         await h.until("the agent's servers answered", () => existsSync(answers), 15_000);
         const said: unknown = JSON.parse(readFileSync(answers, "utf8"));

@@ -9,6 +9,7 @@ import { kimiMcpEnv } from "../plugins/kimi/src/mcp";
 import type { PluginInstall } from "../src/plugins/host/host";
 import { startDeck } from "../src/testing/host/deck";
 import { useHost } from "../src/testing/host/host";
+import { flushed } from "../src/testing/host/stage";
 import { memoryFixture } from "./memoryFixture";
 
 const COMPANION = resolve("plugins/kimi/resources/keepdeck");
@@ -132,9 +133,12 @@ describe("an agent handed its library as one server, on the host", () => {
 
       const said = async (project: typeof first) => {
         const pane = await d.addAgent({ role: "lead", agentType: "plugin-fed", project, share: true, asker: "user" });
-        // A Share is refused if the panes move while it is checked, so the
-        // next one waits until this agent's start is over.
-        await h.until("the agent is up and the machine has taken it in", () => d.slot(pane) === "live" && d.decided(), 15_000);
+        // A Share is refused if anything moves while it is checked: the next
+        // one waits until this start is written, saved and decided on.
+        await h.until("the agent is up", () => d.slot(pane) === "live", 15_000);
+        await flushed(h, d);
+        await d.saveHandled();
+        await h.until("the machine has decided on the saved deck", () => d.decided(), 15_000);
         return async (count: number) => {
           const file = join(h.work, `answers-${pane}-${count}.json`);
           await h.until(`the agent has ${count} of its answers`, () => existsSync(file), 15_000);
