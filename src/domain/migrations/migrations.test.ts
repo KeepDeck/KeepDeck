@@ -12,7 +12,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("the deck + settings revisions are the expected values", () => {
     // Pin the bumps so a forgotten version bump (the r3 SETTINGS miss) fails
     // loudly rather than silently shrinking the ladder-loop's coverage.
-    expect(DECK_STATE_VERSION).toBe(20);
+    expect(DECK_STATE_VERSION).toBe(21);
     expect(DECK_OLDEST_READ).toBe(11);
     expect(SETTINGS_VERSION).toBe(32);
   });
@@ -61,7 +61,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
       doc: {
         version: DECK_STATE_VERSION,
         minVersion: 11,
-        workspaces: [
+        projects: [
           { id: "ws-1", view: { focus: ["pane-1"], select: "pane-2" }, panes: [] },
           { id: "ws-2", view: { teamOpen: "team-2" }, panes: [] },
           { id: "ws-3", panes: [] },
@@ -88,7 +88,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
       doc: {
         version: DECK_STATE_VERSION,
         minVersion: 11,
-        workspaces: [
+        projects: [
           { id: "ws-1", view: { focus: ["pane-1"], select: "pane-2" } },
           { id: "ws-2", view: { select: "pane-3" } },
           { id: "ws-3", view: { focus: 7 } },
@@ -125,7 +125,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
       doc: {
         version: DECK_STATE_VERSION,
         minVersion: 11,
-        workspaces: [
+        projects: [
           {
             id: "ws-1",
             panes: [
@@ -145,35 +145,35 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
   it("v13 → v14 leaves an already-named deck exactly as it was", () => {
     const workspaces = [{ id: "ws-1", panes: [{ id: "p1", agentType: "kimi" }] }];
     const out = migrateDeck({ version: 13, minVersion: 11, workspaces });
-    expect(out).toEqual({ kind: "ok", doc: { version: DECK_STATE_VERSION, minVersion: 11, workspaces } });
+    expect(out).toEqual({ kind: "ok", doc: { version: DECK_STATE_VERSION, minVersion: 11, projects: workspaces } });
   });
 
   it("reads a v16 deck while excluding readers that would start its saved agents", () => {
     const workspaces = [{ id: "ws-1", panes: [{ id: "p1", idle: { reason: "suspended", at: "before" } }] }];
     expect(migrateDeck({ version: 16, minVersion: 15, workspaces })).toEqual({
       kind: "ok",
-      doc: { version: DECK_STATE_VERSION, minVersion: 15, workspaces },
+      doc: { version: DECK_STATE_VERSION, minVersion: 15, projects: workspaces },
     });
     expect(DECK_MIN_READER).toBeGreaterThan(16);
   });
 
   it("v15 → v16 adds nothing to an older document", () => {
     const workspaces = [{ id: "ws-1", panes: [{ id: "p1", agentType: "claude", team: { teamId: "t", role: "lead" } }] }];
-    expect(migrateDeck({ version: 15, minVersion: 15, workspaces })).toEqual({ kind: "ok", doc: { version: DECK_STATE_VERSION, minVersion: 15, workspaces } });
+    expect(migrateDeck({ version: 15, minVersion: 15, workspaces })).toEqual({ kind: "ok", doc: { version: DECK_STATE_VERSION, minVersion: 15, projects: workspaces } });
   });
 
   it("v14 → v15 adds nothing to an older document", () => {
     const workspaces = [{ id: "ws-1", name: "web", worktreeBaseDir: null, panes: [] }];
     expect(migrateDeck({ version: 14, minVersion: 11, workspaces })).toEqual({
       kind: "ok",
-      doc: { version: DECK_STATE_VERSION, minVersion: 11, workspaces },
+      doc: { version: DECK_STATE_VERSION, minVersion: 11, projects: workspaces },
     });
   });
 
   it("v18 → v19 makes the one directory a project had its one folder", () => {
     const ws = { id: "ws-1", name: "web", worktreeBaseDir: null, panes: [] };
     const out = migrateDeck({ version: 18, minVersion: 17, workspaces: [{ ...ws, cwd: "/repo" }, { ...ws, cwd: " " }] });
-    expect(out.kind === "ok" && out.doc.workspaces).toEqual([
+    expect(out.kind === "ok" && out.doc.projects).toEqual([
       { ...ws, folders: [{ id: "root", path: "/repo" }] },
       { ...ws, folders: [] },
     ]);
@@ -195,7 +195,7 @@ describe("migrateDeck — revision ladder + compatibility floor", () => {
         ],
       }],
     });
-    expect(out.kind === "ok" && out.doc.workspaces).toEqual([{
+    expect(out.kind === "ok" && out.doc.projects).toEqual([{
       id: "ws-1", folders,
       teams: [
         { ...team, cwd: "/b", source: { folderId: "b" } },

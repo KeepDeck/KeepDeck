@@ -320,15 +320,18 @@ export function createDeckPersistence(
       docExtras = result.deck.docExtras;
       newer = result.deck.newer;
       legacy = result.deck.version < 19;
-      if (result.deck.version < DECK_STATE_VERSION) {
+      // Revision 20 was the first to say which folder a team was verified
+      // through: from there on, none is a verdict and not a gap.
+      if (result.deck.version < 20) {
         unverified = result.deck.state.projects.flatMap((project) =>
           (project.teams ?? []).flatMap((team) => team.location.kind === "attached" && !team.source ? [team.id] : []));
       }
       actions.hydrate(result.deck.state);
       emit({ ...snapshot, savedProjects: savedProjectIds(result.deck.state.projects) });
-      if (!legacy) {
+      if (result.deck.version >= DECK_STATE_VERSION) {
         // Use the canonical form as the baseline. Cold launch drops transient
-        // fields and parks panes even if nobody edited the file.
+        // fields and parks panes even if nobody edited the file. An older
+        // revision has none: it is written at once, edited or not.
         lastSaved = serialized.json;
         lastImmediate = immediate;
       }

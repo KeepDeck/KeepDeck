@@ -124,10 +124,12 @@ export type MigrationOutcome =
  *       `Team.target` became `source`: the folder a team's directory was
  *       verified through, null for a directory outside every folder. An
  *       older reader takes the first folder for the project's own.
+ *  21 — the top-level `workspaces` is `projects`. Nothing inside a record
+ *       changes: ids, folders, teams, panes and plugin slots stay as stored.
  */
-export const DECK_STATE_VERSION = 20;
-/** An older writer would give the project a main folder again. */
-export const DECK_MIN_READER = 20;
+export const DECK_STATE_VERSION = 21;
+/** An older reader looks for `workspaces` and finds no deck. */
+export const DECK_MIN_READER = 21;
 
 /**
  * The oldest deck revision this build reads. Every deck written since 0.22.0
@@ -297,6 +299,11 @@ function teamFromV19({ target, ...team }: RawDoc): RawDoc {
   }
 }
 
+/** v20 → v21: the list of projects takes its own name. */
+function migrateDeckFromV20toV21({ workspaces, ...doc }: RawDoc): RawDoc {
+  return { ...doc, projects: workspaces };
+}
+
 function eachWorkspace(doc: RawDoc, step: (ws: RawDoc) => RawDoc): RawDoc {
   const { workspaces } = doc;
   return Array.isArray(workspaces)
@@ -316,6 +323,7 @@ const DECK_MIGRATIONS: Record<number, Migration> = {
   17: migrateDeckFromV17toV18,
   18: migrateDeckFromV18toV19,
   19: migrateDeckFromV19toV20,
+  20: migrateDeckFromV20toV21,
 };
 
 /**

@@ -49,6 +49,25 @@ const STORED = JSON.stringify({
     },
   ],
 });
+/** A deck from before `projects`, its team standing outside every project
+ * folder: 18, the released one, has no folders yet; 20 says so as no source. */
+function beforeProjects(version: 18 | 20): string {
+  return JSON.stringify({
+    version,
+    minVersion: version,
+    activeId: "ws-1",
+    workspaces: [
+      {
+        id: "ws-1",
+        name: "web",
+        ...(version === 18 ? { cwd: "/repo" } : { folders: [{ id: "root", path: "/repo" }] }),
+        worktreeBaseDir: null,
+        teams: [{ id: "team-1", name: "web", cwd: "/elsewhere", ...(version === 20 && { source: null }) }],
+        panes: [{ id: "pane-1", agentType: "claude", team: { teamId: "team-1", role: "lead" }, ...(version === 20 && { start: { kind: "fixed", cwd: "/elsewhere" } }) }],
+      },
+    ],
+  });
+}
 const NEWER = JSON.stringify({ version: 9_999, minVersion: 9_999, projects: [] });
 
 /** The deck's handshake facts are read off what it loaded, and how. */
@@ -93,6 +112,44 @@ describe("the deck's boot snapshot and saved revisions", () => {
     expect(await loadedAs(() => Promise.resolve(NEWER))).toBe("newer");
     persistence?.dispose();
     expect(await loadedAs(() => Promise.reject(new Error("EACCES")))).toBe("readFailed");
+  });
+
+  it.each([18, 20] as const)("writes a revision %i deck in the current shape once, with no edit", async (version) => {
+    vi.useFakeTimers();
+    ipc.loadDeckState.mockResolvedValue(beforeProjects(version));
+    const store = createDeckStore();
+    persistence = createDeckPersistence(store, 1);
+    await vi.runAllTimersAsync();
+    // Since 20 a team with no source has been looked at already.
+    expect(persistence.unverified()).toEqual(version === 18 ? ["team-1"] : []);
+    // A deck with no pane starts is written from the host's plan.
+    if (persistence.legacy()) {
+      persistence.migrate({ revision: store.revision() + 1, sources: {}, starts: { "pane-1": { kind: "team" } } });
+      await vi.runAllTimersAsync();
+    }
+    persistence.connected();
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
+    const request = ipc.saveDeckState.mock.lastCall?.[0];
+    if (!isJsonRecord(request) || typeof request.json !== "string") throw new Error("Missing the saved deck");
+    expect(JSON.parse(request.json)).toMatchObject({
+      version: 21,
+      projects: [{
+        id: "ws-1",
+        folders: [{ id: "root", path: "/repo" }],
+        teams: [{ id: "team-1", source: null }],
+        panes: [{ id: "pane-1", start: { kind: "fixed", cwd: "/elsewhere" } }],
+      }],
+    });
+
+    // What was written is its own baseline.
+    persistence.dispose();
+    ipc.loadDeckState.mockResolvedValue(request.json);
+    persistence = createDeckPersistence(createDeckStore(), 2);
+    await vi.runAllTimersAsync();
+    persistence.connected();
+    await vi.runAllTimersAsync();
+    expect(ipc.saveDeckState).toHaveBeenCalledTimes(1);
   });
 
   it("waits for the new page to connect before writing its hydrated revision", async () => {
