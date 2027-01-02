@@ -1,7 +1,7 @@
 //! A team's next start in an existing directory. The checked choice is a
 //! value the caller can compare with a fresh preview before applying it.
 use super::{
-    folder_usage::{collect_users, same_folder, same_folder_identity, LocationUser, UserScope, UserSource},
+    folder_usage::{collect_users, same_folder, same_folder_identity, LocationUser, UserScope},
     FolderUsageDisk, FolderUsageFacts, FolderUsageRead, FolderUser,
 };
 use crate::domain::{
@@ -15,6 +15,8 @@ use crate::domain::{
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+
+mod absences;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -246,7 +248,9 @@ impl CheckedTeamTarget {
         // A linked checkout can be requested through an alias but start at its registered path.
         path.overlaps(self.checkout_root())
             || path.overlaps(&self.cwd)
-            || matches!(&self.request.target, ExistingTeamTarget::ProjectPath { path: alias } if path.overlaps(alias))
+            || matches!(&self.request.target,
+                ExistingTeamTarget::ProjectPath { path: alias } | ExistingTeamTarget::Linked { path: alias, .. }
+                if path.overlaps(alias))
     }
 
     pub fn destination(&self) -> crate::domain::command::TeamDestination {
@@ -448,27 +452,10 @@ impl FolderUsageRead {
             journal_confirmed: disk.journal_confirmed,
             own_team: checked.request.team.as_ref().map(|team| (&checked.request.workspace, team)),
         };
-        let used = collect_users(state, scope, &facts, |path, source| {
-            if let Some(real) = disk.resolved.get(path) {
-                return Some(uses_target(&checked, inspection, real));
-            }
-            // The receipt proves creation. Only a fresh disk observation can
-            // prove that exact checkout's name is absent after disband.
-            let UserSource::HistoryOnly { workspace, record } = source else {
-                return None;
-            };
-            let missing = disk.missing.get(path)?;
-            let team = record.team_id.as_ref()?;
-            let receipt = super::owner(
-                state, std::slice::from_ref(team), path, record.branch.as_deref(),
-            )?;
-            (&receipt.workspace == workspace
-                && !state.world.teams.contains_key(team)
-                && receipt.ticket.plan.as_ref()?.destination == missing.path
-                && receipt.ticket.birth.as_ref()?.checkout.device == missing.device
-                && !checked.overlaps_path(path)
-                && !checked.overlaps_path(&missing.path))
-                .then_some(false)
+        let absent = absences::IndependentAbsences::new(state, &checked, disk, inspection);
+        let used = collect_users(state, scope, &facts, |path, _| {
+            disk.resolved.get(path).map(|real| uses_target(&checked, inspection, real))
+                .or_else(|| absent.contains(path).then_some(false))
         });
         let incomplete = used.incomplete;
         let users: Vec<_> = used

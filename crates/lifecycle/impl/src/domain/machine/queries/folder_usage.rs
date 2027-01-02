@@ -2,7 +2,7 @@
 //! deletion, detaching a folder only concerns users in this project.
 use super::{Dir, PaneId, State, TeamAt, TeamId, WorkspaceId};
 use crate::domain::doors::{Observations, Selected};
-use crate::domain::machine::migration::{RecordedStart, SessionHistory};
+use crate::domain::machine::migration::SessionHistory;
 use crate::domain::model::SessionKey;
 use crate::domain::world::{ProjectFolder, SessionOrigin};
 use std::collections::{BTreeMap, BTreeSet};
@@ -365,11 +365,6 @@ impl UserScope<'_> {
 pub(super) enum UserSource<'a> {
     Team(&'a TeamAt),
     Start,
-    /// Only a journal binding, with no pane or conflicting evidence.
-    HistoryOnly {
-        workspace: &'a WorkspaceId,
-        record: &'a RecordedStart,
-    },
 }
 
 pub(super) fn collect_users(
@@ -525,15 +520,7 @@ pub(super) fn collect_users(
         };
         let disputed = disputes.is_some();
         let previous = starts.get(&key);
-        let source = if disputed || previous.is_some() {
-            UserSource::Start
-        } else {
-            UserSource::HistoryOnly {
-                workspace: workspace_id,
-                record,
-            }
-        };
-        let included = includes(&path, source);
+        let included = includes(&path, UserSource::Start);
         // Closing the pane leaves its evidence for this binding intact.
         used.incomplete |= disputed && included != Some(false);
         for start in disputes

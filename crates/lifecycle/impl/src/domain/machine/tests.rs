@@ -2600,6 +2600,7 @@ fn a_missing_worktree_start_only_releases_independent_team_targets() {
     let mut sim = Sim::starting(root_facts());
     let mut gone = owned(2);
     let destination = queries::MissingDirectory { path: gone.ticket.path.clone(), device: 1 };
+    let canonical = destination.path.clone();
     gone.ticket.path = Dir::new("/alias/kd-app-2");
     let start = gone.ticket.path.clone();
     let (mut read, mut disk) = sim.team_facts(&elsewhere(), "root", &ExistingTeamTarget::Main);
@@ -2608,12 +2609,34 @@ fn a_missing_worktree_start_only_releases_independent_team_targets() {
         branch: Some(gone.ticket.branch.clone()), team_id: Some(gone.team.clone()), bound_at: None,
     }]);
     disk.missing.insert(start.clone(), destination);
-    assert!(matches!(read.target_preview(&sim.state, None, ExistingTeamTarget::Main, &disk), TeamTargetPreview::UsageUnknown { .. }));
+    assert!(matches!(read.target_preview(&sim.state, None, ExistingTeamTarget::Main, &disk),
+        TeamTargetPreview::Ready { requires_share: false, .. }));
     sim.state.receipts.push(gone);
     let preview = |disk: &queries::FolderUsageDisk| {
         read.target_preview(&sim.state, None, ExistingTeamTarget::Main, disk)
     };
     assert!(matches!(preview(&disk), TeamTargetPreview::Ready { requires_share: false, .. }));
+    let mut moved = disk.clone();
+    moved.inspection.as_mut().unwrap().selected[0].key = (1, 3);
+    assert!(matches!(preview(&moved), TeamTargetPreview::UsageUnknown { .. }),
+        "the old checkout is now the selected directory");
+
+    let mut different_parent = disk.clone();
+    different_parent.missing.get_mut(&start).unwrap().path = Dir::new("/other/kd-app-2");
+    assert!(matches!(preview(&different_parent), TeamTargetPreview::UsageUnknown { .. }));
+
+    let mut canonical_read = read.clone();
+    canonical_read.history.records.get_mut(&ws()).unwrap()[0].cwd = canonical.as_str().into();
+    let mut canonical_disk = disk.clone();
+    canonical_disk.missing.insert(canonical.clone(), queries::MissingDirectory { path: canonical.clone(), device: 1 });
+    let canonical_preview = |disk: &queries::FolderUsageDisk| {
+        canonical_read.target_preview(&sim.state, None, ExistingTeamTarget::Main, disk)
+    };
+    assert!(matches!(canonical_preview(&canonical_disk), TeamTargetPreview::Ready { requires_share: false, .. }));
+    canonical_disk.missing.get_mut(&canonical).unwrap().device = 2;
+    assert!(matches!(canonical_preview(&canonical_disk), TeamTargetPreview::UsageUnknown { .. }),
+        "the canonical checkout name is on a different volume");
+
     // Neither name is independent, even when only a case-sensitive disk distinguishes the target.
     for path in ["/wt", "/ALIAS/kd-app-2/src"] {
         let mut state = sim.state.clone();
@@ -2629,6 +2652,10 @@ fn a_missing_worktree_start_only_releases_independent_team_targets() {
     }
     disk.missing.get_mut(&start).unwrap().device = 2;
     assert!(matches!(preview(&disk), TeamTargetPreview::UsageUnknown { .. }));
+    disk.missing.get_mut(&start).unwrap().device = 1;
+    disk.journal_confirmed = false;
+    assert!(matches!(preview(&disk), TeamTargetPreview::UsageUnknown { .. }));
+    disk.journal_confirmed = true;
     disk.missing.clear();
     assert!(matches!(preview(&disk), TeamTargetPreview::UsageUnknown { .. }));
     disk.resolved.insert(start, Dir::new("/b"));
@@ -2637,6 +2664,7 @@ fn a_missing_worktree_start_only_releases_independent_team_targets() {
 
 #[test]
 fn the_first_folder_is_only_attached_with_the_saved_team_even_if_its_reply_is_late() {
+    use crate::domain::{doors::CheckoutHead, world::GitIdentity};
     use queries::{ExistingTeamTarget, TeamTargetPreview};
 
     let mut sim = Sim::starting(root_facts());
@@ -2648,9 +2676,18 @@ fn the_first_folder_is_only_attached_with_the_saved_team_even_if_its_reply_is_la
     assert!(matches!(read.mcp_team_request(&sim.state, &[], Some("/b")), Err(Refusal::FolderUnavailable { .. })));
     let target = ExistingTeamTarget::Attach { path: "/b".into() };
     let check = read.target_request(None, target.clone()).inspection(&sim.state).unwrap();
-    disk.inspection.as_mut().unwrap().bases = check.bases;
+    let inspection = disk.inspection.as_mut().unwrap();
+    inspection.bases = check.bases;
+    let root = Dir::new("/b");
+    inspection.selected[0].git = Some(GitIdentity {
+        root: root.clone(), common: Dir::new("/b/.git"), identity: None,
+    });
+    inspection.checkout_heads.insert(root, CheckoutHead { branch: Some("main".into()), head: None });
+    let missing = Dir::new("/wt/kd-app-1");
+    disk.resolved.remove(&missing).unwrap();
+    disk.missing.insert(missing.clone(), queries::MissingDirectory { path: missing, device: 1 });
     let preview = read.target_preview(&sim.state, None, target, &disk);
-    let TeamTargetPreview::Ready { checked, users, .. } = preview else { panic!("{preview:?}") };
+    let TeamTargetPreview::Ready { checked, users, requires_share: false } = preview else { panic!("{preview:?}") };
     let folder = checked.attach.clone().unwrap();
     assert_eq!(checked.source.folder_id, folder.id);
     // Cancelling here sends no intent. No other write is pending.
@@ -2668,7 +2705,8 @@ fn the_first_folder_is_only_attached_with_the_saved_team_even_if_its_reply_is_la
         let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::AddTeam { .. })).pop().unwrap();
         let begin = sim.next_ask();
         sim.send(Event::BeginTeam { ask: begin, id: due.id, read: Box::new(read.clone()), disk: Box::new(disk.clone()) });
-        assert!(matches!(sim.answer(begin), Some(Answer::TeamTarget { .. })));
+        let Some(Answer::TeamTarget { destination, .. }) = sim.answer(begin) else { panic!("missing grant") };
+        assert_eq!(destination.source.unwrap().folder_id, folder.id);
         if rejected {
             sim.send(Event::Answered { id: due.id, outcome: Outcome::Rejected { why: why("failed") } });
             assert!(sim.refusal(ask).is_some() && empty(&sim));
@@ -2680,9 +2718,80 @@ fn the_first_folder_is_only_attached_with_the_saved_team_even_if_its_reply_is_la
         sim.send(Event::Answered { id: due.id, outcome: outcome.clone() });
         sim.send(Event::Answered { id: due.id, outcome });
         sim.accepted_op(ask);
-        assert_eq!(sim.state.world.workspaces[&elsewhere()].folders, vec![*folder.clone()]);
+        let mut attached = *folder.clone();
+        attached.common = attached.git_identity.as_ref().map(|git| git.common.clone());
+        assert_eq!(sim.state.world.workspaces[&elsewhere()].folders, vec![attached]);
         assert_eq!(sim.state.world.team_cwd(&team("first")), Some(Dir::new("/b")));
     }
+}
+
+#[test]
+fn moving_to_a_sibling_folder_rechecks_a_missing_start_shared_by_a_team_pane_and_session() {
+    use queries::{ExistingTeamTarget, FolderUser, TeamTargetPreview};
+
+    let mut facts = root_facts();
+    facts.workspaces.get_mut(&ws()).unwrap().teams.insert(team("r"), start::StartDirectory {
+        cwd: "/repo".into(), assigned_at: Revision(0), source: None,
+    });
+    let missing = Dir::new("/wt/kd-app-1");
+    let mut deck = start_deck();
+    for pane in &mut deck.workspaces[0].panes {
+        if pane.team == team("1") {
+            pane.start = Some(missing.clone());
+        }
+    }
+    let mut sim = Sim::starting_with(deck, facts);
+    sim.attach(ws(), "sibling", "/sibling");
+    let target = ExistingTeamTarget::Main;
+    let (mut read, mut disk) = sim.team_facts(&ws(), "sibling", &target);
+    // A migrated team without a receipt, with a pane and a retained start.
+    sim.state.receipts.clear();
+    disk.resolved.remove(&missing).unwrap();
+    disk.missing.insert(missing.clone(), queries::MissingDirectory { path: missing.clone(), device: 1 });
+    read.history.records.insert(ws(), vec![migration::RecordedStart {
+        agent: "cli-a".into(), session_id: "old".into(), cwd: missing.as_str().into(),
+        branch: Some("kd/app/1".into()), team_id: Some(team("1")), bound_at: None,
+    }]);
+    let preview = |sim: &Sim, read: &queries::FolderUsageRead, disk: &queries::FolderUsageDisk| {
+        read.target_preview(&sim.state, Some(team("r")), target.clone(), disk)
+    };
+    let offered = preview(&sim, &read, &disk);
+    let TeamTargetPreview::Ready { checked, users, requires_share: false } = offered else { panic!("{offered:?}") };
+    assert_eq!(checked.source.folder_id, "sibling");
+    let change = |checked, users, share| Intent::ChangeTeamTarget {
+        workspace: ws(), team: team("r"), site: Site::Checked { checked, users, share }, previous: None,
+    };
+    let begin = |sim: &mut Sim, site, disk: &queries::FolderUsageDisk| {
+        let ask = sim.intent(site);
+        let due = sim.pending_matching(|cmd| matches!(cmd, Cmd::ChangeTeamTarget { .. })).pop()
+            .unwrap_or_else(|| panic!("change refused before recheck: {:?}", sim.answer(ask)));
+        let begin = sim.next_ask();
+        sim.send(Event::BeginTeam { ask: begin, id: due.id, read: Box::new(read.clone()), disk: Box::new(disk.clone()) });
+        (ask, begin, due)
+    };
+
+    // The old name can reappear as an alias into the chosen directory.
+    let mut restored = disk.clone();
+    restored.missing.clear();
+    restored.resolved.insert(missing.clone(), Dir::new("/sibling"));
+    let (ask, refused, _) = begin(&mut sim, change(checked, users, false), &restored);
+    assert_eq!(sim.refusal(refused), Some(Refusal::LocationHeld));
+    assert_eq!(sim.refusal(ask), Some(Refusal::LocationHeld));
+    let offered = preview(&sim, &read, &restored);
+    let TeamTargetPreview::Ready { checked, users, requires_share: true } = offered else { panic!("{offered:?}") };
+    assert!(users.iter().any(|entry| matches!(entry.user, FolderUser::Team { .. })));
+    assert!(users.iter().any(|entry| matches!(entry.user, FolderUser::Pane { .. })));
+    assert!(users.iter().any(|entry| matches!(entry.user, FolderUser::Session { .. })));
+    let unshared = sim.intent(change(checked.clone(), users.clone(), false));
+    assert_eq!(sim.refusal(unshared), Some(Refusal::LocationHeld));
+    let (ask, granted, due) = begin(&mut sim, change(checked, users, true), &restored);
+    assert!(matches!(sim.answer(granted), Some(Answer::TeamTarget { .. })));
+    let outcome = sim.outcome_for(due.id, &due.cmd);
+    sim.send(Event::Answered { id: due.id, outcome });
+    sim.save();
+    sim.accepted_op(ask);
+    assert_eq!(sim.state.world.team_cwd(&team("r")), Some(Dir::new("/sibling")));
+    assert_eq!(sim.state.world.team_cwd(&team("1")), Some(missing));
 }
 
 #[test]
