@@ -28,7 +28,7 @@ function host(threads: number, replies: number) {
       const all = of.kind === "threads" ? of.threads.map(({ at }) => at) : Array.from({ length: state.threads }, (_, index) => index + 1);
       const left = all.filter(at => after ? at > after.message : !before || at < before.message);
       const numbers = before ? left.slice(-16) : left.slice(0, 16);
-      const edge = before ? numbers[0] : numbers.at(-1);
+      const edge = before ? numbers[0] : numbers[numbers.length - 1];
       return { ...ok, result: { kind: "discussions", ...totals,
         reviews: [{ ...review, author: { kind: "user" }, assignment: null, open: state.threads, provenance: null }],
         items: numbers.map(number => ({ snapshot: "tip", at: number, replies: state.replies, thread: { root: post(`thread-${number}`, `root-${number}`), status: "open",
@@ -53,8 +53,8 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   await store.refresh();
   const walk = async (from: number | undefined, where: "newer" | "more") => {
     const met: string[] = [];
-    for (let at = from && key(from); ;) {
-      const next = await store.step(at && store.getSnapshot().thread(at), where);
+    for (let at = from === undefined ? from : key(from); ;) {
+      const next = await store.step(at === undefined ? at : store.getSnapshot().thread(at), where);
       if (!next) return met;
       met.push(next);
       at = next;
@@ -105,8 +105,8 @@ it("reaches every thread both ways in a bounded window, and forgets everything w
   expect(await other.step(item, "newer")).toBe(key(29));
   expect(await other.step(item, "more")).toBe(key(31));
   // So it does when the list went far away from it meanwhile.
-  while (other.getSnapshot().more) await other.turn("more");
   other.retainReplies([]);
+  while (other.getSnapshot().more) await other.turn("more");
   expect(other.getSnapshot().thread(key(30))).toBeUndefined();
   expect(await other.step(item, "more")).toBe(key(31));
   stopOther();
