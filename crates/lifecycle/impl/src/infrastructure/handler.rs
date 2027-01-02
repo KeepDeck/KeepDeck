@@ -21,7 +21,7 @@ fn words(warning: &Warning) -> String {
         Warning::BranchesUnread { op, path, error } => format!("{op}: the branches of {} could not be read ({error})", path.as_str()),
         Warning::RegistrationOverdue { op } => format!("{op}: still waiting for a started session to register"),
         Warning::DeckWriteRefused { command } => format!("{}: the deck refused command {}", command.op, command.index),
-        Warning::StepsFailed { op, failed } => format!("{op}: {failed} cleanup step(s) failed; the next launch retries them"),
+        Warning::StepsFailed { op, failed } => format!("{op}: {failed} cleanup step(s) failed; left in the journal"),
         Warning::StepFailed { op, step, reason } => format!("{op}: {step:?} failed: {reason}"),
         Warning::StoresKept { op, reason } => format!("{op}: the stores kept data of gone workspaces: {reason}; the next launch tries again"),
         Warning::CreationUncertain { op, path, reason } => format!("{op}: worktree creation at {} is unresolved: {reason}", path.as_str()),
@@ -151,12 +151,13 @@ impl Effects<Effect, Event> for Handler {
                     Some(Event::BranchesRead { op, path: read, result })
                 });
             }
-            Effect::Clean { op, step, how } => {
+            Effect::Clean { op, attempt, step, how } => {
                 let doors = self.doors.clone();
                 events.spawn(async move {
                     let limit = clean_limit(&how);
-                    let result = bounded(limit, supervised(move || doors.clean(&how))).await;
-                    Some(Event::StepDone { op, step, result })
+                    let result = bounded(limit, supervised(move || Ok(doors.clean(&how)))).await
+                        .unwrap_or_else(|error| Err(error.into()));
+                    Some(Event::StepDone { op, attempt, step, result })
                 });
             }
             Effect::Stop { session } => self.doors.stop(session),
@@ -193,7 +194,7 @@ mod tests {
             (Warning::JournalNotRemoved { op, error: "read-only".into() }, "op-7: the journal entry was not removed (read-only); the next launch finishes it"),
             (Warning::NotSettled { rounds: 64 }, "the lifecycle machine did not settle in 64 rounds"),
             (Warning::BranchesUnread { op, path: path.clone(), error: "no reflog".into() }, "op-7: the branches of /wt/kd-app-1 could not be read (no reflog)"),
-            (Warning::StepsFailed { op, failed: 2 }, "op-7: 2 cleanup step(s) failed; the next launch retries them"),
+            (Warning::StepsFailed { op, failed: 2 }, "op-7: 2 cleanup step(s) failed; left in the journal"),
             (Warning::StepFailed { op, step: Step::Stores, reason: "locked".into() }, "op-7: Stores failed: locked"),
             (Warning::StoresKept { op, reason: "locked".into() }, "op-7: the stores kept data of gone workspaces: locked; the next launch tries again"),
             (Warning::WorktreeNotCreated { op, path, reason: "exists".into() }, "op-7: the worktree of /wt/kd-app-1 was not created: exists"),

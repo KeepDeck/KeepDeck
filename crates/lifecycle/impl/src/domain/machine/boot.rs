@@ -291,34 +291,46 @@ fn restore(state: &mut State, entry: &Entry, journal: &[Entry], deck: &DeckFacts
     let book = Some(Book { written: Some(entry.clone()), ..Book::default() });
     let mut owed = false;
     let kind = match &entry.work {
-        Work::Close { target, teams, panes, consent, removals, space } => {
+        Work::Close { target, teams, panes, consent, removals, space, progress } => {
             let kind = match target {
                 Target::Agent { .. } => model::Teardown::CloseAgent,
                 Target::Team { .. } => model::Teardown::Disband,
                 Target::Workspace => model::Teardown::CloseWorkspace,
             };
             let mut teardown = Teardown::new(kind, target.clone(), teams.clone(), panes.clone(), consent.clone());
-            // Old removal plans name places and may contain a branch tip.
-            // Neither proves ownership. Keep unfinished plans on disk, but
-            // allow the non-Git tail of a completed plan to finish.
-            // A folder with no plan yet has had no step: the Close goes on
-            // and plans it, deleting nothing without the folder's receipt.
-            owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id))
-                || removals.iter().any(|r| {
-                    let checkout = entry.done.contains(&Step::Checkout { path: r.path.clone() });
-                    let branches = r.branches.iter().all(|name| entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }));
-                    if checkout && branches { return false }
-                    let Some(receipt) = &r.owner else { return true };
+            if kind == model::Teardown::CloseWorkspace {
+                teardown.progress = progress.clone();
+            }
+            // A missing receipt cannot authorize deletion. For a project
+            // close the same refusal as a live check leaves a choice after
+            // the non-Git tail. Other operations keep their original hold.
+            owed = consent.tickets.iter().any(|id| journal.iter().any(|e| e.op == *id));
+            for r in removals {
+                let checkout = entry.done.contains(&Step::Checkout { path: r.path.clone() });
+                let branches = r.branches.iter().all(|name| entry.done.contains(&Step::Branch { repo: r.repo.clone(), name: name.clone() }));
+                if teardown.progress.keep || (checkout && branches) { continue }
+                if !state.boot.cleans() || state.usage.unknown() {
+                    owed = true;
+                    break;
+                }
+                let verified = r.owner.as_ref().is_some_and(|receipt| {
                     let ticket = &receipt.ticket;
-                    !state.boot.cleans() || state.usage.unknown()
-                        || !teams.contains(&receipt.team) || receipt.workspace != entry.workspace || ticket.repo != r.repo || ticket.path != r.path
-                        || r.branches.as_slice() != std::slice::from_ref(&ticket.branch)
-                        || !consent.folders.iter().any(|f| !f.stays && f.repo == ticket.repo && f.path == ticket.path && f.branch.as_ref() == Some(&ticket.branch))
-                        || super::queries::owner(state, teams, &ticket.path, Some(&ticket.branch)) != Some(receipt.as_ref())
-                        || state.world.teams.get(&receipt.team).is_some_and(|row| row.workspace != entry.workspace
-                            || !matches!(&row.at, TeamAt::Attached { cwd, branch } if cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch)))
-                        || (!checkout && branches)
+                    teams.contains(&receipt.team) && receipt.workspace == entry.workspace && ticket.repo == r.repo && ticket.path == r.path
+                        && r.branches.as_slice() == std::slice::from_ref(&ticket.branch)
+                        && consent.folders.iter().any(|f| !f.stays && f.repo == ticket.repo && f.path == ticket.path && f.branch.as_ref() == Some(&ticket.branch))
+                        && super::queries::owner(state, teams, &ticket.path, Some(&ticket.branch)) == Some(receipt.as_ref())
+                        && state.world.teams.get(&receipt.team).is_none_or(|row| row.workspace == entry.workspace
+                            && matches!(&row.at, TeamAt::Attached { cwd, branch } if cwd == &ticket.path && branch.as_ref() == Some(&ticket.branch)))
+                        && (checkout || !branches)
                 });
+                if !verified {
+                    if kind == model::Teardown::CloseWorkspace {
+                        teardown.unverified.insert(r.path.clone());
+                    } else {
+                        owed = true;
+                    }
+                }
+            }
             teardown.removals = removals.clone();
             // Older closes substituted the checkout path for an unknown
             // common directory. That path cannot rule out sibling writers.
@@ -474,5 +486,5 @@ pub fn work(id: OpId, reconcile: &Reconcile, owed: Owed<Effect, Event>) -> Owed<
     if reconcile.done {
         return owed;
     }
-    owed.run(Effect::Clean { op: id, step: Step::Stores, how: Clean::Retain { workspaces: reconcile.workspaces.clone() } })
+    owed.run(Effect::Clean { op: id, attempt: 0, step: Step::Stores, how: Clean::Retain { workspaces: reconcile.workspaces.clone() } })
 }

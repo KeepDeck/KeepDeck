@@ -4,10 +4,10 @@
 
 use super::snapshot::{snapshot, Due, Operations, PanePhase, Snapshot, TeamGates, TeamPhase, WorkspacePhase};
 use super::*;
-use crate::domain::doors::CreateError;
+use crate::domain::doors::{CleanError, CreateError};
 use crate::domain::command::{Cmd, Outcome, Revision, Why};
-use crate::domain::journal::{Discard, Entry, Step, Target, Work};
-use crate::domain::model::{self, Answer, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
+use crate::domain::journal::{CloseGitFailure, CloseGitReason, Discard, Entry, Step, Target, Work};
+use crate::domain::model::{self, Answer, CloseAction, Consent, Continuation, Draft, Folder, Intent, Landing, Place, Refusal, RestartMode, SessionKey, Site};
 use crate::domain::world::{DeckFacts, PaneFacts, TeamAt, TeamAtFacts, TeamFacts, WorkspaceFacts};
 use keepdeck_fsm::Work as Owe;
 use serde_json::json;
@@ -455,7 +455,7 @@ impl Sim {
 
     /// One round of a world that does what it is asked, each cleanup step
     /// with the result `step` gives it.
-    fn round_with(&mut self, step: &dyn Fn(&Clean) -> StepResult) -> bool {
+    fn round_with(&mut self, step: &dyn Fn(&Clean) -> Result<(), CleanError>) -> bool {
         self.round_answering(step, &|_| true)
     }
 
@@ -478,7 +478,7 @@ impl Sim {
         Event::BranchesRead { op, path, result: Ok(names) }
     }
 
-    fn round_answering(&mut self, step: &dyn Fn(&Clean) -> StepResult, answered: &dyn Fn(&Cmd) -> bool) -> bool {
+    fn round_answering(&mut self, step: &dyn Fn(&Clean) -> Result<(), CleanError>, answered: &dyn Fn(&Cmd) -> bool) -> bool {
         let before = self.state.clone();
         self.write_journals();
         for effect in self.owed() {
@@ -486,12 +486,12 @@ impl Sim {
                 Effect::Probe { op, path, .. } => planned(op, path, false),
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => self.observed_branches(op, path),
-                Effect::Clean { op, step: done, how, .. } => {
+                Effect::Clean { op, attempt, step: done, how } => {
                     let result = step(&how);
                     if result.is_ok() && !self.cleaned.contains(&how) {
                         self.cleaned.push(how);
                     }
-                    Event::StepDone { op, step: done, result }
+                    Event::StepDone { attempt, op, step: done, result }
                 }
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 Effect::Cancel { op, .. } => Event::Cancelled { op, started: Vec::new() },
@@ -514,7 +514,7 @@ impl Sim {
     }
 
     /// Drive a world whose cleanup steps answer as `step` says.
-    fn drive_with(&mut self, step: &dyn Fn(&Clean) -> StepResult) {
+    fn drive_with(&mut self, step: &dyn Fn(&Clean) -> Result<(), CleanError>) {
         for _ in 0..100 {
             if !self.round_with(step) {
                 return;
@@ -841,6 +841,7 @@ fn a_teardown_restored_at_boot_releases_nothing() {
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Agent { pane: PaneId(1) },
             teams: vec![],
             panes: vec![PaneId(1)],
@@ -935,6 +936,7 @@ fn a_workspace_s_close_restored_at_boot_asks_again_only_the_release_it_had_sent(
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Workspace,
             teams: vec![team("1"), team("r")],
             panes: vec![PaneId(1), PaneId(2), PaneId(3)],
@@ -1032,7 +1034,7 @@ fn a_close_plans_each_folder_before_its_first_step_and_removes_the_checkout_befo
     assert!(!owed.iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. } | Clean::BranchAt { .. }, .. })));
     for effect in owed {
         if let Effect::Clean { op, step, how: Clean::Disarm { .. }, .. } = effect {
-            sim.send(Event::StepDone { op, step, result: Ok(()) });
+            sim.send(Event::StepDone { attempt: 0, op, step, result: Ok(()) });
         }
     }
     let owed = sim.owed();
@@ -1090,8 +1092,8 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
                 Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The first checkout of the repository goes; the second stays.
-                Effect::Clean { op, step, how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-1") => Event::StepDone { op, step, result: Ok(()) },
-                Effect::Clean { op, step, how: Clean::Disarm { .. } | Clean::Stores { .. } } => Event::StepDone { op, step, result: Ok(()) },
+                Effect::Clean { op, step, how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-1") => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
+                Effect::Clean { op, step, how: Clean::Disarm { .. } | Clean::Stores { .. }, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
                 Effect::Clean { step, .. } if step == second => panic!("the second branch went before its checkout"),
                 _ => continue,
             };
@@ -1100,7 +1102,114 @@ fn a_branch_waits_for_its_own_checkout_not_the_first_of_its_repository() {
         sim.apply(|_| true);
         sim.save();
     }
-    assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { ticket, .. }, .. } if ticket.path == Dir::new("/wt/kd-app-2"))), "its checkout is owed: {:?}", sim.owed());
+    let checkout = Step::Checkout { path: owned(2).ticket.path };
+    let branch = Step::Branch { repo: Dir::new("/repo"), name: "kd/app/1".into() };
+    let owed = sim.owed();
+    assert!(owed.iter().any(|e| matches!(e, Effect::Clean { step, .. } if *step == checkout)));
+    let worker = owed.iter().find(|e| matches!(e, Effect::Clean { step, .. } if *step == branch)).unwrap();
+    let Effect::Clean { op, attempt, .. } = *worker else { unreachable!() };
+    sim.send(Event::StepDone { op, attempt, step: checkout, result: Err("busy".into()) });
+    assert!(sim.owed().contains(worker), "journaling a sibling must not restart branch deletion");
+
+    // Retry both failures, then only the branch that failed again.
+    sim.drive_with(&failing(|how| matches!(how, Clean::BranchAt { .. })));
+    let first = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    assert!(first.can_resolve);
+    assert_eq!(first.failures.len(), 2);
+    assert!(first.failures.iter().any(|failure| failure.matches(&branch)));
+    let retry = sim.intent(resolve_close(&first, CloseAction::Retry));
+    assert!(sim.answer(retry).is_none());
+    assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { .. })));
+    sim.write_journals();
+    assert_eq!(sim.accepted_op(retry), op);
+    sim.send(Event::StepDone { op, attempt: first.attempt, step: branch.clone(), result: Ok(()) });
+    sim.drive_with(&|how| match how {
+        Clean::BranchAt { ticket, .. } if ticket.branch == "kd/app/1" => Err("still in use".into()),
+        Clean::Checkout { ticket, .. } if ticket.path == owned(2).ticket.path => Ok(()),
+        Clean::BranchAt { ticket, .. } if ticket.branch == "kd/app/2" => Ok(()),
+        _ => panic!("repeated completed work: {how:?}"),
+    });
+    let again = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    assert!(again.can_resolve && again.attempt != first.attempt);
+    assert_eq!(again.failures.len(), 1);
+    assert!(again.failures[0].matches(&branch));
+    let stale = sim.intent(resolve_close(&first, CloseAction::Keep));
+    assert_eq!(sim.refusal(stale), Some(Refusal::Changed));
+    let retry = sim.intent(resolve_close(&again, CloseAction::Retry));
+    sim.drive_with(&|how| {
+        assert!(matches!(how, Clean::BranchAt { ticket, .. } if **ticket == owned(1).ticket));
+        Ok(())
+    });
+    assert_eq!(sim.accepted_op(retry), op);
+    assert!(sim.disk.is_empty());
+}
+
+fn resolve_close(failure: &snapshot::CloseFailure, action: CloseAction) -> Intent {
+    Intent::ResolveClose { workspace: failure.workspace.clone(), op: failure.op, attempt: failure.attempt, action }
+}
+
+#[test]
+fn project_close_keeps_the_checkout_across_a_crash_only_after_the_choice_is_durable() {
+    let mut sim = Sim::booted();
+    let ask = sim.close(Intent::CloseWorkspace { workspace: ws(), consent: consent_for_team_1() });
+    let reason = CloseGitReason::Refused { code: keepdeck_lifecycle_api::worktree::Failure::ExternalFilter };
+    sim.drive_with(&|how| match how {
+        Clean::Checkout { .. } => Err(CleanError { reason, detail: "diagnostic".into() }),
+        _ => Ok(()),
+    });
+    let op = sim.accepted_op(ask);
+    let failure = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    assert_eq!(failure.failures, [CloseGitFailure::Checkout { path: owned(1).ticket.path, reason }]);
+    assert_eq!(failure.name.as_deref(), Some("app"));
+    assert!(failure.can_resolve && sim.state.world.workspaces.is_empty());
+    let boot = |entry: &Entry| {
+        let saved = serde_json::from_slice(&serde_json::to_vec(entry).unwrap()).unwrap();
+        let mut next = Sim::booted_with(DeckFacts { workspaces: Vec::new() }, vec![saved]);
+        next.drive_with(&|how| {
+            assert!(matches!(how, Clean::Retain { .. }), "already settled or waiting for the person: {how:?}");
+            Ok(())
+        });
+        next
+    };
+    let mut next = boot(&sim.disk[&op]);
+    assert_eq!(snapshot(&next.state).close_failures, Some(vec![failure.clone()]));
+    let keep = || resolve_close(&failure, CloseAction::Keep);
+    let ask = next.intent(keep());
+    let pending = snapshot::CloseFailure { can_resolve: false, ..failure.clone() };
+    assert_eq!(snapshot(&next.state).close_failures, Some(vec![pending]));
+    let duplicate = next.intent(resolve_close(&failure, CloseAction::Retry));
+    assert_eq!(next.refusal(duplicate), Some(Refusal::Changed));
+    let [Effect::WriteJournal { attempt, .. }] = next.owed()[..] else { panic!("only the decision is due") };
+    next.send(Event::JournalWritten { op, attempt, result: Err("read only".into()) });
+    assert_eq!(next.refusal(ask), Some(Refusal::JournalUnavailable));
+    assert_eq!(snapshot(&next.state).close_failures, Some(vec![failure.clone()]));
+    let ask = next.intent(keep());
+    assert!(next.answer(ask).is_none());
+    next.write_journals();
+    assert_eq!(next.accepted_op(ask), op);
+    assert!(matches!(next.owed()[..], [Effect::RemoveJournal { .. }]));
+    assert_eq!(next.disk[&op].done, sim.disk[&op].done, "kept does not mean deleted");
+    assert!(boot(&next.disk[&op]).disk.is_empty());
+}
+
+#[test]
+fn project_close_cannot_waive_other_cleanup_alongside_a_git_refusal() {
+    let mut sim = Sim::booted();
+    sim.close(Intent::CloseWorkspace { workspace: ws(), consent: consent_for_team_1() });
+    let root = Clean::Disarm { dir: Dir::new("/repo") };
+    sim.drive_with(&failing(|how| *how == root || matches!(how, Clean::Stores { .. } | Clean::Checkout { .. })));
+    let failure = snapshot(&sim.state).close_failures.unwrap().remove(0);
+    assert!(!failure.can_resolve);
+    for action in [CloseAction::Retry, CloseAction::Keep] {
+        let ask = sim.intent(resolve_close(&failure, action));
+        assert_eq!(sim.refusal(ask), Some(Refusal::Changed));
+    }
+    let mut next = Sim::booted_with(DeckFacts { workspaces: vec![] }, sim.disk.into_values().collect());
+    next.drive();
+    assert!(next.cleaned.contains(&Clean::Stores { workspace: ws() }));
+    assert!(next.cleaned.contains(&root));
+    assert!(!next.cleaned.iter().any(|how| matches!(how, Clean::Checkout { .. } | Clean::BranchAt { .. })));
+    assert!(snapshot(&next.state).close_failures.unwrap()[0].can_resolve);
 }
 
 #[test]
@@ -1114,8 +1223,8 @@ fn a_failed_cleanup_step_keeps_the_entry_and_the_place_and_says_the_worktree_was
         for effect in sim.owed() {
             let event = match effect {
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Ok(Vec::new()) },
-                Effect::Clean { op, step, how: Clean::Checkout { .. }, .. } => Event::StepDone { op, step, result: Err("busy".into()) },
-                Effect::Clean { op, step, .. } => Event::StepDone { op, step, result: Ok(()) },
+                Effect::Clean { op, step, how: Clean::Checkout { .. }, .. } => Event::StepDone { attempt: 0, op, step, result: Err("busy".into()) },
+                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 _ => continue,
             };
@@ -1177,7 +1286,7 @@ fn a_checkouts_branches_git_cannot_read_are_said() {
         for effect in sim.owed() {
             let event = match effect {
                 Effect::ReadBranches { op, path, .. } => Event::BranchesRead { op, path, result: Err("no reflog".into()) },
-                Effect::Clean { op, step, .. } => Event::StepDone { op, step, result: Ok(()) },
+                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 _ => continue,
             };
@@ -1279,7 +1388,7 @@ fn a_restored_close_is_not_held_by_a_joined_operation_that_did_not_load() {
     let close = Entry {
         op: OpId(10),
         workspace: ws(),
-        work: Work::Close { target: Target::Workspace, teams: vec![], panes: vec![], consent: Consent::default(), removals: vec![], space: None },
+        work: Work::Close { progress: Default::default(), target: Target::Workspace, teams: vec![], panes: vec![], consent: Consent::default(), removals: vec![], space: None },
         joined: vec![OpId(5)],
         commands: vec![],
         done: vec![],
@@ -1429,6 +1538,7 @@ fn a_restored_close_cannot_claim_a_creation_by_path() {
             entry(
                 7,
                 Work::Close {
+                    progress: Default::default(),
                     target: Target::Team { team: team("n") },
                     teams: vec![team("n")],
                     panes: vec![],
@@ -1458,6 +1568,7 @@ fn a_close_restored_before_its_plan_ends_the_workspace_and_keeps_an_unproven_che
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Workspace,
             teams: vec![team("1"), team("r")],
             panes: vec![PaneId(1), PaneId(2), PaneId(3)],
@@ -1480,7 +1591,9 @@ fn a_close_restored_before_its_plan_ends_the_workspace_and_keeps_an_unproven_che
     };
     let first = boot(deck(), vec![close]);
     assert!(first.state.world.workspaces.is_empty());
-    assert!(first.carried.iter().any(|cmd| matches!(cmd, Cmd::WorktreeNotDeleted { path, .. } if *path == Dir::new("/wt/kd-app-1"))), "no notice: {:?}", first.carried);
+    let failure = snapshot(&first.state).close_failures.unwrap().remove(0);
+    assert!(failure.can_resolve);
+    assert!(matches!(failure.failures.as_slice(), [CloseGitFailure::Checkout { path, .. }] if *path == Dir::new("/wt/kd-app-1")));
 
     let disk: Vec<Entry> = first.disk.into_values().collect();
     let next = boot(DeckFacts { workspaces: vec![] }, disk.clone());
@@ -1727,11 +1840,11 @@ fn settle_with_a_hung_hook(sim: &mut Sim) {
                 Effect::Probe { op, path, .. } => planned(op, path, false),
                 Effect::CreateWorktree { op, .. } => Event::Created { op, result: Ok(birth()) },
                 Effect::ReadBranches { op, path, .. } => sim.observed_branches(op, path),
-                Effect::Clean { op, step, how } => {
+                Effect::Clean { op, step, how, .. } => {
                     if !sim.cleaned.contains(&how) {
                         sim.cleaned.push(how);
                     }
-                    Event::StepDone { op, step, result: Ok(()) }
+                    Event::StepDone { attempt: 0, op, step, result: Ok(()) }
                 }
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 Effect::Cancel { op, .. } => Event::Cancelled { op, started: Vec::new() },
@@ -3522,9 +3635,9 @@ fn an_unheld_tag_must_be_durable_before_the_selected_checkout_can_go() {
     let op = *sim.disk.keys().next().unwrap();
     let tag = Step::Tag { path: path.clone(), name: "keep".into() };
     let checkout = Step::Checkout { path: path.clone() };
-    sim.send(Event::StepDone { op, step: checkout.clone(), result: Ok(()) });
+    sim.send(Event::StepDone { attempt: 0, op, step: checkout.clone(), result: Ok(()) });
     assert!(sim.owed().iter().any(|e| matches!(e, Effect::Clean { how: Clean::TagHead { target }, .. } if target.selection == "shown")));
-    sim.send(Event::StepDone { op, step: tag.clone(), result: Ok(()) });
+    sim.send(Event::StepDone { attempt: 0, op, step: tag.clone(), result: Ok(()) });
     assert!(!sim.owed().iter().any(|e| matches!(e, Effect::Clean { .. })));
     sim.flush_journals();
     // A previous build recorded the exact checkout but no folder ID.
@@ -3534,7 +3647,7 @@ fn an_unheld_tag_must_be_durable_before_the_selected_checkout_can_go() {
     let entry: Entry = serde_json::from_slice(&serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert_eq!(entry.done, vec![tag.clone()]);
     let mut restored = Sim::booted_with(two_roots(), vec![entry]);
-    restored.send(Event::StepDone { op, step: tag, result: Err("late".into()) });
+    restored.send(Event::StepDone { attempt: 0, op, step: tag, result: Err("late".into()) });
     assert!(super::create::reserved(&restored.state, &Dir::new("/wt/orphan/src")));
     restored.drive();
     assert!(restored.cleaned.iter().any(|how| matches!(how, Clean::Unheld { target }
@@ -3770,7 +3883,7 @@ fn a_branch_a_closed_workspaces_cleanup_still_owes_stays_held_within_its_reposit
                 Effect::Stop { session, .. } => Event::SessionEnded { session },
                 // The branch's step is still owed.
                 Effect::Clean { step, .. } if step == branch => continue,
-                Effect::Clean { op, step, .. } => Event::StepDone { op, step, result: Ok(()) },
+                Effect::Clean { op, step, .. } => Event::StepDone { attempt: 0, op, step, result: Ok(()) },
                 _ => continue,
             };
             sim.send(event);
@@ -3797,6 +3910,7 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Workspace,
             teams: vec![team("1")],
             panes: vec![],
@@ -3811,12 +3925,18 @@ fn a_restored_close_holds_its_branches_by_the_repository_its_entry_keeps() {
         commands: vec![],
         done: vec![],
     };
-    let mut legacy = close.clone();
+    let mut old = serde_json::to_value(&close).unwrap();
+    old["work"].as_object_mut().unwrap().remove("progress");
+    let mut legacy: Entry = serde_json::from_value(old).unwrap();
     if let Work::Close { space, .. } = &mut legacy.work {
         *space = Some(Dir::new("/repo"));
     }
-    let old = Sim::booted_with(facts.clone(), vec![legacy]);
+    let mut old = Sim::booted_with(facts.clone(), vec![legacy]);
     assert!(held_in(&old.state, &twin).holds_branch("feature"), "fallback cwd does not identify a repository");
+    old.drive();
+    let failure = snapshot(&old.state).close_failures.unwrap().remove(0);
+    assert!(failure.can_resolve && failure.name.is_none());
+    assert_eq!(failure.failures, [CloseGitFailure::Checkout { path: Dir::new("/wt/kd-app-1"), reason: CloseGitReason::Unknown }]);
     let mut sim = Sim::booted_with(facts, vec![close]);
     assert!(sim.state.ops.contains_key(&OpId(7)), "restored, its cleanup owed");
     for branch in ["feature", "kd/app/1"] {
@@ -3850,7 +3970,7 @@ fn pane_numbers_start_above_the_deck_and_the_journal_and_never_come_back_in_a_la
     let entry = Entry {
         op: OpId(4),
         workspace: ws(),
-        work: Work::Close { target: Target::Agent { pane: PaneId(40) }, teams: vec![], panes: vec![PaneId(40)], consent: Consent::default(), removals: vec![], space: None },
+        work: Work::Close { progress: Default::default(), target: Target::Agent { pane: PaneId(40) }, teams: vec![], panes: vec![PaneId(40)], consent: Consent::default(), removals: vec![], space: None },
         joined: vec![],
         commands: vec![],
         done: vec![],
@@ -4257,6 +4377,7 @@ fn a_quarantined_deck_holds_a_restored_close_whole_its_forgetting_included() {
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Workspace,
             teams: vec![team("1"), team("r")],
             panes: vec![PaneId(1), PaneId(2), PaneId(3)],
@@ -5118,7 +5239,7 @@ fn a_fork_rolled_back_stops_what_runs_in_its_checkout_and_removes_one_step_after
     let Some((op_id, step, paths)) = discard else { panic!("then the scaffolding goes: {:?}", sim.owed()) };
     assert_eq!(paths, vec!["/c/scratch".to_string(), "/c/copy".to_string()]);
     assert!(!sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "one step after the other");
-    sim.send(Event::StepDone { op: op_id, step, result: Ok(()) });
+    sim.send(Event::StepDone { attempt: 0, op: op_id, step, result: Ok(()) });
     sim.flush_journals();
     assert!(sim.owed().iter().any(|effect| matches!(effect, Effect::Clean { how: Clean::Checkout { .. }, .. })), "then the checkout goes");
 }
@@ -5266,7 +5387,7 @@ fn the_journals_closes_are_forgotten_from_the_machines_start() {
     let close = |op: u64, workspace: &str, target: Target, teams: Vec<TeamId>, panes: Vec<PaneId>| Entry {
         op: OpId(op),
         workspace: WorkspaceId(workspace.into()),
-        work: Work::Close { target, teams, panes, consent: Consent::default(), removals: vec![], space: None },
+        work: Work::Close { progress: Default::default(), target, teams, panes, consent: Consent::default(), removals: vec![], space: None },
         joined: vec![],
         commands: vec![],
         done: vec![],
@@ -5461,6 +5582,7 @@ fn an_operation_restored_from_the_journal_is_open_until_it_ends() {
         op: OpId(7),
         workspace: ws(),
         work: Work::Close {
+            progress: Default::default(),
             target: Target::Agent { pane: PaneId(1) },
             teams: vec![],
             panes: vec![PaneId(1)],
@@ -6096,7 +6218,7 @@ fn a_dispatched_checkout_excludes_late_placements_until_its_own_answer() {
         sim.attach(elsewhere(), "other", "/other");
         sim.attach(elsewhere(), "free", "/free");
         let worker = pause_checkout(&mut sim);
-        let Effect::Clean { op, ref step, how: Clean::Checkout { ref ticket, .. } } = worker else { unreachable!() };
+        let Effect::Clean { op, ref step, how: Clean::Checkout { ref ticket, .. }, .. } = worker else { unreachable!() };
         let physical = &ticket.plan.as_ref().unwrap().destination;
         let place = |sim: &mut Sim, path: &str, resolved: Option<Dir>| {
             let ask = sim.next_ask();
@@ -6119,7 +6241,7 @@ fn a_dispatched_checkout_excludes_late_placements_until_its_own_answer() {
         assert!(matches!(sim.answer(ask), Some(Answer::Accepted { .. })));
         assert!(sim.owed().contains(&worker));
 
-        let answer = Event::StepDone { op, step: step.clone(), result };
+        let answer = Event::StepDone { attempt: 0, op, step: step.clone(), result };
         sim.send(answer.clone());
         sim.drive();
         sim.send(answer);
@@ -6227,7 +6349,7 @@ fn a_gone_workspace_offers_nothing() {
 
 /// The step results of a world where the cleanup steps `fails` names fail,
 /// as a refusing git or a planting that would not go.
-fn failing(fails: impl Fn(&Clean) -> bool) -> impl Fn(&Clean) -> StepResult {
+fn failing(fails: impl Fn(&Clean) -> bool) -> impl Fn(&Clean) -> Result<(), CleanError> {
     move |how| if fails(how) { Err("refused".into()) } else { Ok(()) }
 }
 

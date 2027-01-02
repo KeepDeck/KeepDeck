@@ -69,16 +69,16 @@ impl Doors for AppDoors {
         worktree::born_branches(&self.locks, path(repo), path(at))
     }
 
-    fn clean(&self, how: &Clean) -> Result<(), String> {
+    fn clean(&self, how: &Clean) -> Result<(), keepdeck_lifecycle::domain::doors::CleanError> {
         match how {
-            Clean::Unheld { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Remove),
+            Clean::Unheld { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Remove).map_err(Into::into),
             Clean::Checkout { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Checkout),
             Clean::BranchAt { ticket, protected } => worktree::creation::cleanup(&self.locks, ticket, protected, worktree::creation::Cleanup::Branch),
-            Clean::TagHead { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Tag),
-            Clean::Disarm { dir } => self.stores.disarm(dir),
-            Clean::Stores { workspace } => self.stores.forget(workspace),
-            Clean::Retain { workspaces } => self.stores.retain(workspaces),
-            Clean::Discard { plugin, paths } => self.stores.discard(plugin, paths),
+            Clean::TagHead { target } => worktree::unheld::apply(&self.locks, target, worktree::unheld::Action::Tag).map_err(Into::into),
+            Clean::Disarm { dir } => self.stores.disarm(dir).map_err(Into::into),
+            Clean::Stores { workspace } => self.stores.forget(workspace).map_err(Into::into),
+            Clean::Retain { workspaces } => self.stores.retain(workspaces).map_err(Into::into),
+            Clean::Discard { plugin, paths } => self.stores.discard(plugin, paths).map_err(Into::into),
         }
     }
 

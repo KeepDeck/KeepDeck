@@ -95,7 +95,7 @@ fn restore(t: &Ticket) -> Result<Plan, Failure> {
     })
 }
 
-fn failure(error: Error) -> Failure {
+pub(super) fn failure(error: Error) -> Failure {
     match error {
         Error::Busy => Failure::Busy,
         Error::Dirty => Failure::Dirty,

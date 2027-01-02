@@ -10,9 +10,10 @@ use keepdeck_git::{
 };
 use keepdeck_lifecycle::domain::{
     dir::Dir,
-    doors::{CreateError, Created, Probe, ProbeFailure, Protection},
-    journal::{Birth, CreationIssue, CreationPlan, Directory, Ticket},
+    doors::{CleanError, CreateError, Created, Probe, ProbeFailure, Protection},
+    journal::{Birth, CloseGitReason, CreationIssue, CreationPlan, Directory, Ticket},
 };
+use keepdeck_lifecycle_api::worktree::Failure;
 use std::{collections::BTreeSet, fs, os::unix::fs::MetadataExt, path::Path, time::UNIX_EPOCH};
 
 pub(super) fn dir(path: &Path) -> Option<Dir> {
@@ -268,6 +269,25 @@ pub(crate) fn verify(
     verified(ticket, plan, birth, protected).map(drop)
 }
 
+fn refused(code: Failure, detail: String) -> CleanError {
+    CleanError { reason: CloseGitReason::Refused { code }, detail }
+}
+
+fn branch_failure(error: &branch::Error) -> Failure {
+    use branch::Error;
+    match error {
+        Error::Changed | Error::Unmerged => Failure::Stale,
+        Error::Busy => Failure::Busy,
+        Error::Unsupported => Failure::Unsupported,
+        Error::ExternalFilter => Failure::ExternalFilter,
+        Error::Unavailable => Failure::Unavailable,
+        Error::Dirty => Failure::Dirty,
+        Error::InvalidName => Failure::InvalidName,
+        Error::Exists => Failure::Exists,
+        Error::Active | Error::Occupied(_) => Failure::Occupied,
+    }
+}
+
 /// A close or a rollback always uses the creation receipt. No discard,
 /// pruning or reconciliation by path is safe on this route.
 pub(crate) fn cleanup(
@@ -275,11 +295,12 @@ pub(crate) fn cleanup(
     ticket: &Ticket,
     protected: &Protection,
     step: Cleanup,
-) -> Result<(), String> {
-    let plan = ticket.plan.as_deref().ok_or_else(changed)?;
-    let birth = ticket.birth.as_deref().ok_or_else(changed)?;
+) -> Result<(), CleanError> {
+    let stale = || refused(Failure::Stale, changed());
+    let plan = ticket.plan.as_deref().ok_or_else(stale)?;
+    let birth = ticket.birth.as_deref().ok_or_else(stale)?;
     if !birth.made_directory || ticket.issue.is_some() || plan.attempt.is_empty() {
-        return Err(changed());
+        return Err(stale());
     }
     let lock = locks.common.for_key(DirectoryId {
         device: plan.common_id.0,
@@ -288,34 +309,39 @@ pub(crate) fn cleanup(
     let _guard = lock.write().expect("repository lock poisoned");
     match step {
         Cleanup::Checkout => {
-            let (checkout, row) = verified(ticket, plan, birth, protected)?;
+            let (checkout, row) = verified(ticket, plan, birth, protected).map_err(|detail| refused(Failure::Stale, detail))?;
             let action = worktree::Action::Remove { id: row.id };
-            let removal = worktree::preview(&checkout, &action).map_err(|e| format!("{e:?}"))?;
-            verified(ticket, plan, birth, protected)?;
-            match worktree::run(&checkout, &removal) {
-                Ok(worktree::ResultState::Completed) => Ok(()),
-                other => Err(format!("{other:?}")),
-            }
+            let removal = worktree::preview(&checkout, &action)
+                .map_err(|e| refused(super::managed::failure(e), format!("{e:?}")))?;
+            verified(ticket, plan, birth, protected).map_err(|detail| refused(Failure::Stale, detail))?;
+            let result = worktree::run(&checkout, &removal);
+            let reason = match result {
+                Ok(worktree::ResultState::Completed) => return Ok(()),
+                Ok(worktree::ResultState::Partial) => CloseGitReason::Partial,
+                Ok(worktree::ResultState::Unknown) => CloseGitReason::Unknown,
+                Err(e) => CloseGitReason::Refused { code: super::managed::failure(e) },
+            };
+            Err(CleanError { reason, detail: format!("{result:?}") })
         }
         Cleanup::Branch => {
-            let checkout = source(ticket, plan).ok_or_else(changed)?;
+            let checkout = source(ticket, plan).ok_or_else(stale)?;
             let observation = birth
                 .branch_observation
                 .as_deref()
                 .filter(|_| birth.branch_proven)
-                .ok_or_else(changed)?;
+                .ok_or_else(stale)?;
             let absent = matches!(fs::symlink_metadata(plan.destination.as_str()), Err(e) if e.kind() == std::io::ErrorKind::NotFound);
             if !absent
                 || !intersecting(&checkout, &plan.destination, protected)
-                    .ok_or_else(changed)?
+                    .ok_or_else(stale)?
                     .is_empty()
             {
-                return Err(changed());
+                return Err(stale());
             }
             match branch::delete_observed(&checkout, &ticket.branch, observation) {
                 Ok(true) => Ok(()),
-                Ok(false) => Err(changed()),
-                Err(e) => Err(format!("{e:?}")),
+                Ok(false) => Err(stale()),
+                Err(e) => Err(refused(branch_failure(&e), format!("{e:?}"))),
             }
         }
     }
@@ -506,7 +532,8 @@ mod tests {
             .push(Dir::new(alias.join("nested").to_str().unwrap()));
         assert!(cleanup(&locks, &ticket, &held, Cleanup::Checkout).is_err());
         fs::write(path.join("user"), "keep").unwrap();
-        assert!(cleanup(&locks, &ticket, &protected, Cleanup::Checkout).is_err());
+        let dirty = cleanup(&locks, &ticket, &protected, Cleanup::Checkout).unwrap_err();
+        assert_eq!(dirty.reason, CloseGitReason::Refused { code: Failure::Dirty });
         assert_eq!(fs::read(path.join("user")).unwrap(), b"keep");
         fs::remove_file(path.join("user")).unwrap();
         cleanup(&locks, &ticket, &protected, Cleanup::Checkout).unwrap();

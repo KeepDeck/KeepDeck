@@ -244,6 +244,11 @@ pub struct WorkspacePatch {
     pub worktree_base_dir: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum CloseAction { Retry, Keep }
+
 /// What a door asks the lifecycle to do — the closed set; an operation the
 /// set does not name is a new variant here, never a flag from TS.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -314,6 +319,7 @@ pub enum Intent {
     CloseAgent { workspace: WorkspaceId, pane: PaneId, consent: Consent },
     Disband { workspace: WorkspaceId, team: TeamId, consent: Consent },
     CloseWorkspace { workspace: WorkspaceId, consent: Consent },
+    ResolveClose { workspace: WorkspaceId, op: OpId, attempt: u32, action: CloseAction },
     Archive { workspace: WorkspaceId },
     Restore { workspace: WorkspaceId },
     Reassign { workspace: WorkspaceId, pane: PaneId, assignment: Assignment },
@@ -421,6 +427,7 @@ impl Intent {
             | Intent::CloseAgent { workspace, .. }
             | Intent::Disband { workspace, .. }
             | Intent::CloseWorkspace { workspace, .. }
+            | Intent::ResolveClose { workspace, .. }
             | Intent::Archive { workspace }
             | Intent::Restore { workspace }
             | Intent::Reassign { workspace, .. }
@@ -459,6 +466,7 @@ impl Intent {
             | Intent::CloseAgent { .. }
             | Intent::Disband { .. }
             | Intent::CloseWorkspace { .. }
+            | Intent::ResolveClose { .. }
             | Intent::Archive { .. }
             | Intent::Restore { .. }
             | Intent::Reassign { .. }
@@ -478,6 +486,7 @@ impl Intent {
             | Intent::CloseAgent { .. }
             | Intent::Disband { .. }
             | Intent::CloseWorkspace { .. }
+            | Intent::ResolveClose { .. }
             | Intent::Archive { .. }
             | Intent::RemoveUnheld { .. } => true,
             Intent::CreateWorkspace { .. }

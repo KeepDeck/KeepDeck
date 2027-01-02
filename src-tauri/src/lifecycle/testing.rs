@@ -46,7 +46,7 @@ impl Doors for FakeDoors {
     fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
         Ok(Vec::new())
     }
-    fn clean(&self, _how: &Clean) -> Result<(), String> {
+    fn clean(&self, _how: &Clean) -> Result<(), keepdeck_lifecycle::domain::doors::CleanError> {
         Ok(())
     }
     fn stop(&self, _session: SessionId) {}

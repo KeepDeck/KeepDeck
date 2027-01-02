@@ -169,6 +169,46 @@ pub enum MoveStop {
     TargetChanged,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum CloseGitReason {
+    Refused { code: keepdeck_lifecycle_api::worktree::Failure },
+    Partial,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub enum CloseGitFailure {
+    Checkout { path: Dir, reason: CloseGitReason },
+    Branch { repo: Dir, name: String, reason: CloseGitReason },
+}
+
+impl CloseGitFailure {
+    pub fn matches(&self, step: &Step) -> bool {
+        match (self, step) {
+            (Self::Checkout { path, .. }, Step::Checkout { path: at }) => path == at,
+            (Self::Branch { repo, name, .. }, Step::Branch { repo: at, name: branch }) => repo == at && name == branch,
+            _ => false,
+        }
+    }
+}
+
+/// Keep the original consent and completed steps intact. A decision to
+/// keep the remaining checkouts and branches survives a failed unlink.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloseProgress {
+    pub name: Option<String>,
+    pub attempt: u32,
+    pub failures: Vec<CloseGitFailure>,
+    /// Failed cleanups whose folders the removed deck row no longer names.
+    #[serde(default)]
+    pub disarm: std::collections::BTreeSet<Dir>,
+    pub keep: bool,
+}
+
 /// The operation an entry keeps, with its frozen inputs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -188,6 +228,8 @@ pub enum Work {
     },
     /// A Close, with its membership as final as the ops before it left it.
     Close {
+        #[serde(default)]
+        progress: CloseProgress,
         target: Target,
         teams: Vec<TeamId>,
         panes: Vec<PaneId>,

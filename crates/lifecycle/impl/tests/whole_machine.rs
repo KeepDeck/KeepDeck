@@ -246,7 +246,7 @@ impl World {
                 let result = if fail { Err("no".to_string()) } else { Ok(vec![("kd/x/1".to_string(), "a".repeat(40))]) };
                 self.mail.push_back(Event::BranchesRead { op, path, result });
             }
-            Effect::Clean { op, step, .. } => self.mail.push_back(Event::StepDone { op, step, result: result(fail) }),
+            Effect::Clean { op, attempt, step, .. } => self.mail.push_back(Event::StepDone { attempt, op, step, result: result(fail).map_err(Into::into) }),
             Effect::Stop { session } => {
                 if self.live.contains(&session) {
                     self.live.retain(|live| *live != session);
@@ -386,8 +386,8 @@ impl World {
             2 => planned(op, path, self.rng.chance(50)),
             3 => Event::Created { op, result: if self.rng.chance(50) { Ok(birth()) } else { Err(CreateError::Refused("x".into())) } },
             4 => Event::BranchesRead { op, path, result: Ok(vec![]) },
-            5 => Event::StepDone { op, step: Step::Stores, result: Ok(()) },
-            6 => Event::StepDone { op, step: Step::Checkout { path }, result: Err("x".into()) },
+            5 => Event::StepDone { attempt: 0, op, step: Step::Stores, result: Ok(()) },
+            6 => Event::StepDone { attempt: 0, op, step: Step::Checkout { path }, result: Err("x".into()) },
             7 => Event::Cancelled { op, started: vec![AttemptId(self.rng.below(5))] },
             8 => Event::HookEnded { op },
             9 => Event::Answered { id: CommandId { op, index: self.rng.below(4) as u32 }, outcome: Outcome::Applied { revision: None } },

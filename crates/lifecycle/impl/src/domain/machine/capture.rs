@@ -366,7 +366,7 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
     }
     let workspace = intent.workspace().clone();
     let known = state.world.workspaces.contains_key(&workspace);
-    if !known && !matches!(intent, Intent::CreateWorkspace { .. }) {
+    if !known && !matches!(intent, Intent::CreateWorkspace { .. } | Intent::ResolveClose { .. }) {
         return refuse(fx, ask, Refusal::NotFound);
     }
     if state.creating_workspace(&workspace) {
@@ -394,6 +394,11 @@ pub fn intent(state: &mut State, ask: AskId, intent: Intent, candidates: Vec<Str
         }
     }
     match intent {
+        Intent::ResolveClose { workspace, op, attempt, action } => {
+            if !teardown::resolve_close(state, ask, workspace, op, attempt, action) {
+                refuse(fx, ask, Refusal::Changed);
+            }
+        }
         Intent::CreateWorkspace { workspace, name, worktree_base, folders } => {
             if known || state.forgotten.workspaces.contains(&workspace) || state.workspace_claims(&workspace).next().is_some() {
                 return refuse(fx, ask, Refusal::Busy);

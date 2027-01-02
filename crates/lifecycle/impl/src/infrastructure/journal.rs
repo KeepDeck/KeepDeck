@@ -250,6 +250,7 @@ mod tests {
             op: OpId(op),
             workspace: ws(),
             work: Work::Close {
+                progress: Default::default(),
                 target: Target::Team { team: team.clone() },
                 teams: vec![team.clone()],
                 panes: vec![PaneId(3), PaneId(4)],

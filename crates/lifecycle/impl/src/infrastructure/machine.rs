@@ -105,7 +105,7 @@ mod tests {
         fn read_branches(&self, _repo: &Dir, _path: &Dir) -> Result<Vec<(String, String)>, String> {
             Ok(Vec::new())
         }
-        fn clean(&self, how: &Clean) -> Result<(), String> {
+        fn clean(&self, how: &Clean) -> Result<(), crate::domain::doors::CleanError> {
             if self.panic_on_clean {
                 panic!("a door that panics");
             }

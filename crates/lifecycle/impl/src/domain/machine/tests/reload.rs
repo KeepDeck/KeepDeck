@@ -644,6 +644,7 @@ fn a_restored_project_close_is_held_by_another_projects_history_but_not_by_its_o
         let close = Entry {
             op: OpId(7), workspace: ws(), joined: vec![], commands, done: vec![],
             work: Work::Close {
+                progress: Default::default(),
                 target: Target::Workspace, teams: vec![team("1"), team("r")], panes: vec![PaneId(1), PaneId(2), PaneId(3)],
                 consent: consent_for_team_1(), removals, space: Some(Dir::new("/repo/.git")),
             },

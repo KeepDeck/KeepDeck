@@ -10,14 +10,15 @@
 
 use super::boundary::Boundary;
 use super::launch::{LaunchOwner, Session};
-use super::snapshot::TeamPhase;
-use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, StepResult, Timer, Warning};
+use super::snapshot::{CloseFailure, TeamPhase};
+use super::{answer_op, capture, durable, finish, Clean, Effect, Event, Fx, Kind, Op, State, Timer, Warning};
 use super::{LEASE_WAIT, RETIRE_WAIT};
 use crate::domain::command::{Cmd, Outcome};
 use crate::domain::dir::Dir;
-use crate::domain::ids::{OpId, PaneId, TeamId, WorkspaceId};
-use crate::domain::journal::{Removal, Step, Target, Work};
-use crate::domain::model::{self, Answer, Consent, Forget, Minted, RestartMode, Rows};
+use crate::domain::doors::CleanError;
+use crate::domain::ids::{AskId, OpId, PaneId, TeamId, WorkspaceId};
+use crate::domain::journal::{CloseGitFailure, CloseGitReason, CloseProgress, Removal, Step, Target, Work};
+use crate::domain::model::{self, Answer, CloseAction, Consent, Forget, Minted, RestartMode, Rows};
 use crate::domain::world::{ProjectFolder, Workspace, World};
 use keepdeck_fsm::Owed;
 use serde::{Deserialize, Serialize};
@@ -61,11 +62,19 @@ pub struct Teardown {
     pub phase: TearPhase,
     pub removals: Vec<Removal>,
     #[serde(default)]
+    pub(super) progress: CloseProgress,
+    #[serde(default)]
+    resolving: Option<CloseAction>,
+    /// A recovered plan whose ownership did not check out at boot.
+    #[serde(default)]
+    pub(super) unverified: BTreeSet<Dir>,
+    #[serde(default)]
     protected: Vec<(Step, crate::domain::doors::Protection)>,
     /// The folders whose plan is still being read.
     pub reading: BTreeSet<Dir>,
     pub plan: Vec<Step>,
     pub done: Vec<Step>,
+    /// Project Git failures live in progress so they survive a relaunch.
     pub failed: Vec<Step>,
     /// What the branch names it holds are unique within: its workspace's
     /// repository, taken while the workspace's row stands and journaled with
@@ -105,6 +114,9 @@ impl Teardown {
             joined: Vec::new(),
             phase: TearPhase::Queued,
             removals: Vec::new(),
+            progress: CloseProgress::default(),
+            resolving: None,
+            unverified: BTreeSet::new(),
             protected: Default::default(),
             reading: BTreeSet::new(),
             plan: Vec::new(),
@@ -126,6 +138,12 @@ impl Teardown {
     /// A restart or a suspend of one pane.
     pub fn of_pane(kind: model::Teardown, pane: PaneId) -> Teardown {
         Teardown::new(kind, Target::Agent { pane }, Vec::new(), vec![pane], Consent::default())
+    }
+
+    fn settled(&self, step: &Step) -> bool {
+        self.done.contains(step) || self.failed.contains(step)
+            || (self.progress.keep && matches!(step, Step::Checkout { .. } | Step::Branch { .. }))
+            || self.progress.failures.iter().any(|failure| failure.matches(step))
     }
 
     pub(super) fn only_git_failed(&self) -> bool {
@@ -157,6 +175,9 @@ impl Teardown {
     /// the membership is the one the additive operations before it left.
     pub fn capture(&mut self, world: &World, workspace: &WorkspaceId) {
         if let Some(row) = world.workspaces.get(workspace) {
+            if self.kind == model::Teardown::CloseWorkspace {
+                self.progress.name = Some(row.name.clone());
+            }
             // Only when it is the same for every folder: a checkout can
             // belong to any of them.
             let mut spaces = row.folders.iter().map(|folder| &folder.common);
@@ -235,6 +256,18 @@ impl Teardown {
         targeted.chain(all).filter_map(move |(&id, row)| self.stops(op, id, row).then_some(id))
     }
 
+    fn progress_to_write(&self) -> CloseProgress {
+        match self.resolving {
+            None => self.progress.clone(),
+            Some(action) => CloseProgress {
+                name: self.progress.name.clone(),
+                attempt: self.progress.attempt + 1,
+                keep: action == CloseAction::Keep,
+                ..CloseProgress::default()
+            },
+        }
+    }
+
     /// The entry it keeps on disk, once its membership is final.
     pub fn journaled(&self) -> Option<Work> {
         if matches!(self.phase, TearPhase::Queued | TearPhase::Abandoned) {
@@ -244,6 +277,7 @@ impl Teardown {
             model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend => None,
             model::Teardown::Archive => Some(Work::Archive { panes: self.panes.clone() }),
             model::Teardown::CloseAgent | model::Teardown::Disband | model::Teardown::CloseWorkspace => Some(Work::Close {
+                progress: self.progress_to_write(),
                 target: self.target.clone(),
                 teams: self.teams.clone(),
                 panes: self.panes.clone(),
@@ -257,6 +291,50 @@ impl Teardown {
     fn journals(&self) -> bool {
         !matches!(self.kind, model::Teardown::Restart | model::Teardown::Stop | model::Teardown::Suspend)
     }
+}
+
+/// The workspace row is already gone. Only offer a choice once all other
+/// cleanup and owner commands have settled and the failure itself is durable.
+pub(super) fn close_failure(state: &State, id: OpId, op: &Op) -> Option<CloseFailure> {
+    let t = op.teardown()?;
+    if (!op.owed && t.resolving.is_none()) || t.kind != model::Teardown::CloseWorkspace || t.progress.failures.is_empty() {
+        return None;
+    }
+    let can_resolve = t.resolving.is_none() && t.phase == TearPhase::Cleaning && !t.progress.keep && t.progress.attempt < u32::MAX
+        && state.boot.cleans() && !state.usage.unknown()
+        && t.failed.is_empty() && !op.sent.iter().any(|sent| sent.cmd.forgets() && sent.rejected().is_some())
+        && t.protected.is_empty() && runnable(t).is_empty() && op.all_settled(state.saved)
+        && super::rows::saved(op, state.saved) && durable(id, op, state.saved);
+    Some(CloseFailure {
+        workspace: op.workspace.clone(), name: t.progress.name.clone(), op: id, attempt: t.progress.attempt,
+        can_resolve, failures: t.progress.failures.clone(),
+    })
+}
+
+pub(super) fn resolve_close(state: &mut State, ask: AskId, workspace: WorkspaceId, id: OpId, attempt: u32, action: CloseAction) -> bool {
+    let Some(failure) = state.ops.get(&id).and_then(|op| close_failure(state, id, op)) else { return false };
+    if !failure.can_resolve || workspace != failure.workspace || attempt != failure.attempt {
+        return false;
+    }
+    let op = state.ops.get_mut(&id).expect("close");
+    op.teardown_mut().expect("close").resolving = Some(action);
+    op.ask = Some(ask);
+    op.owed = false;
+    true
+}
+
+/// Until this write succeeds, the previous choice is still on offer if
+/// storage fails. Neither a retry nor completion may race the write.
+pub(super) fn resolution_written(op: &mut Op, id: OpId, saved: bool, fx: &mut Fx) {
+    let Some(t) = op.teardown_mut().filter(|t| t.resolving.is_some()) else { return };
+    let answer = if saved {
+        t.progress = t.progress_to_write();
+        Answer::Accepted { op: id, minted: Minted::default() }
+    } else {
+        Answer::refused(model::Refusal::JournalUnavailable)
+    };
+    t.resolving = None;
+    answer_op(op, fx, answer);
 }
 
 /// A creation, an archive, or a fork taken back whose hook is still out — a
@@ -681,6 +759,7 @@ fn folders_of(state: &State, op: &Op, teardown: &Teardown) -> BTreeSet<Dir> {
             folders.extend(ws.folders.iter().map(|folder| folder.path.clone()));
         }
     }
+    folders.extend(teardown.progress.disarm.iter().cloned());
     folders.extend(teardown.deleting());
     folders.retain(|dir| !teardown.done.contains(&Step::Checkout { path: dir.clone() }));
     folders
@@ -688,10 +767,9 @@ fn folders_of(state: &State, op: &Op, teardown: &Teardown) -> BTreeSet<Dir> {
 
 fn after_stop(state: &mut State, id: OpId) {
     let cleans = state.boot.cleans();
-    let deletes = get(state, id).is_some_and(|teardown| teardown.strategy().delete_by_consent);
+    let Some(teardown) = get(state, id) else { return };
     let mut reading = BTreeSet::new();
-    if deletes && cleans {
-        let teardown = get(state, id).expect("a teardown");
+    if teardown.strategy().delete_by_consent && cleans && !teardown.progress.keep {
         for folder in &teardown.consent.folders {
             if teardown.removals.iter().any(|removal| removal.path == folder.path) {
                 continue;
@@ -819,8 +897,7 @@ fn plan_steps(state: &mut State, id: OpId) {
 /// The next steps of the plan that may run now: a checkout's branches only
 /// once the checkout is gone, checkouts only once the plantings are out.
 fn runnable(teardown: &Teardown) -> Vec<Step> {
-    let settled = |step: &Step| teardown.done.contains(step) || teardown.failed.contains(step);
-    let pending: Vec<&Step> = teardown.plan.iter().filter(|step| !settled(step)).collect();
+    let pending: Vec<&Step> = teardown.plan.iter().filter(|step| !teardown.settled(step)).collect();
     let disarming = pending.iter().any(|step| matches!(step, Step::Disarm { .. }));
     pending
         .into_iter()
@@ -847,9 +924,19 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
     let saved = state.saved;
     let op = &state.ops[&id];
     let teardown = op.teardown().expect("cleanup");
+    if teardown.resolving.is_some() {
+        return;
+    }
     let mut dispatch = Vec::new();
     for step in runnable(teardown) {
         if teardown.protected.iter().any(|(running, _)| running == &step) { continue }
+        let unverified = match &step {
+            Step::Checkout { path } => teardown.unverified.contains(path),
+            Step::Branch { repo, name } => teardown.removals.iter().any(|r| {
+                &r.repo == repo && r.branches.contains(name) && teardown.unverified.contains(&r.path)
+            }),
+            _ => false,
+        };
         let refused = match &step {
             Step::Checkout { path } => !teardown.removals.iter().any(|r| &r.path == path && r.owner.is_some())
                 || checkout_held(state, path, Some(id)),
@@ -861,8 +948,14 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
             }),
             _ => false,
         };
-        if refused {
-            return step_done(state, id, step, Err("git_worktree_changed".into()), fx);
+        if unverified || refused {
+            let reason = if unverified {
+                CloseGitReason::Unknown
+            } else {
+                CloseGitReason::Refused { code: keepdeck_lifecycle_api::worktree::Failure::Stale }
+            };
+            let error = CleanError { reason, detail: "git_worktree_changed".into() };
+            return step_done(state, id, teardown.progress.attempt, step, Err(error), fx);
         }
         if matches!(step, Step::Checkout { .. }) || (matches!(step, Step::Branch { .. }) && durable(id, op, saved)) {
             dispatch.push(step);
@@ -905,13 +998,13 @@ fn clean(state: &mut State, id: OpId, fx: &mut Fx) {
             return;
         }
     }
-    if !teardown.failed.is_empty() {
+    let failed = teardown.failed.len() + teardown.progress.failures.len();
+    if failed > 0 {
         // Owed once its entry holds what it did: an owed operation's entry is
         // not written again, and the next launch takes it up from there.
         if !durable(id, op, saved) {
             return;
         }
-        let failed = teardown.failed.len();
         state.ops.get_mut(&id).expect("the op").owed = true;
         fx.warn(Warning::StepsFailed { op: id, failed });
         return;
@@ -1018,24 +1111,40 @@ fn apply_world(state: &mut State, id: OpId) {
     }
 }
 
-pub fn step_done(state: &mut State, id: OpId, step: Step, result: StepResult, fx: &mut Fx) {
+pub fn step_done(state: &mut State, id: OpId, attempt: u32, step: Step, result: Result<(), CleanError>, fx: &mut Fx) {
     let Some(op) = state.ops.get_mut(&id) else { return };
+    if attempt != op.teardown().map_or(0, |t| t.progress.attempt) {
+        return;
+    }
     let workspace = op.workspace.clone();
     match &mut op.kind {
         Kind::Teardown(teardown) => {
-            if !teardown.plan.contains(&step) || teardown.done.contains(&step) || teardown.failed.contains(&step) {
+            if !teardown.plan.contains(&step) || teardown.settled(&step) {
                 return;
             }
             teardown.protected.retain(|(running, _)| running != &step);
             match result {
                 Ok(()) => teardown.done.push(step),
-                Err(reason) => {
-                    fx.warn(Warning::StepFailed { op: id, step: step.clone(), reason: reason.clone() });
-                    if let Step::Checkout { path } = &step {
-                        op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { workspace, path: path.clone(), reason }));
+                Err(CleanError { reason, detail }) => {
+                    fx.warn(Warning::StepFailed { op: id, step: step.clone(), reason: detail.clone() });
+                    match (teardown.kind, step) {
+                        (model::Teardown::CloseWorkspace, Step::Checkout { path }) => {
+                            teardown.progress.failures.push(CloseGitFailure::Checkout { path, reason });
+                        }
+                        (model::Teardown::CloseWorkspace, Step::Branch { repo, name }) => {
+                            teardown.progress.failures.push(CloseGitFailure::Branch { repo, name, reason });
+                        }
+                        (model::Teardown::CloseWorkspace, Step::Disarm { dir }) => {
+                            teardown.progress.disarm.insert(dir.clone());
+                            teardown.failed.push(Step::Disarm { dir });
+                        }
+                        (_, step) => {
+                            if let Step::Checkout { path } = &step {
+                                op.sent.push(super::Sent::new(Cmd::WorktreeNotDeleted { workspace, path: path.clone(), reason: detail }));
+                            }
+                            teardown.failed.push(step);
+                        }
                     }
-                    let Kind::Teardown(teardown) = &mut op.kind else { return };
-                    teardown.failed.push(step);
                 }
             }
         }
@@ -1046,7 +1155,7 @@ pub fn step_done(state: &mut State, id: OpId, step: Step, result: StepResult, fx
             unheld.running = None;
             match result {
                 Ok(()) => unheld.done.push(step),
-                Err(reason) => {
+                Err(CleanError { detail: reason, .. }) => {
                     fx.warn(Warning::StepFailed { op: id, step, reason: reason.clone() });
                     unheld.failed = true;
                     // Said, as a close says a checkout it could not take: the
@@ -1057,10 +1166,10 @@ pub fn step_done(state: &mut State, id: OpId, step: Step, result: StepResult, fx
                 }
             }
         }
-        Kind::Fork(fork) => super::create::fork_step_done(fork, step, result, fx, id),
+        Kind::Fork(fork) => super::create::fork_step_done(fork, step, result.map_err(|e| e.detail), fx, id),
         Kind::Reconcile(reconcile) => {
             if let Err(reason) = result {
-                fx.warn(Warning::StoresKept { op: id, reason });
+                fx.warn(Warning::StoresKept { op: id, reason: reason.detail });
             }
             super::boot::reconcile_done(reconcile);
         }
@@ -1108,7 +1217,8 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
                         Clean::Checkout { ticket: Box::new(owner.ticket.clone()), protected: protected.clone() }
                     }
                     Step::Branch { repo, name } => {
-                        if !durable(id, op, state.saved) { continue }
+                        // clean admits this worker only after the checkout is
+                        // durable. A sibling's write must not restart it.
                         let Some(r) = teardown.removals.iter().find(|r| &r.repo == repo && r.observations.contains_key(name)) else { continue };
                         let Some(owner) = &r.owner else { continue };
                         let Some((_, protected)) = teardown.protected.iter().find(|(s, _)| s == &step) else { continue };
@@ -1118,7 +1228,7 @@ pub fn work(state: &State, id: OpId, op: &Op, teardown: &Teardown, mut owed: Owe
                     Step::Stores => Clean::Stores { workspace: op.workspace.clone() },
                     Step::Discard | Step::Tag { .. } => continue,
                 };
-                owed = owed.run(Effect::Clean { op: id, step, how });
+                owed = owed.run(Effect::Clean { op: id, attempt: teardown.progress.attempt, step, how });
             }
         }
         _ => {}
@@ -1234,7 +1344,7 @@ pub fn advance_unheld(state: &mut State, id: OpId, fx: &mut Fx) {
     let Kind::RemoveUnheld(job) = &mut state.ops.get_mut(&id).expect("removal").kind else { return };
     job.running = Some((step.clone(), Box::new(target)));
     if stale {
-        step_done(state, id, step, Err("git_worktree_changed".into()), fx);
+        step_done(state, id, 0, step, Err("git_worktree_changed".into()), fx);
     }
 }
 
@@ -1245,5 +1355,5 @@ pub fn work_unheld(id: OpId, unheld: &Unheld, owed: Owed<Effect, Event>) -> Owed
         Step::Checkout { .. } => Clean::Unheld { target: target.clone() },
         _ => return owed,
     };
-    owed.run(Effect::Clean { op: id, step: step.clone(), how })
+    owed.run(Effect::Clean { op: id, attempt: 0, step: step.clone(), how })
 }

@@ -794,6 +794,7 @@ fn storage_hides_a_closed_workspace_while_its_cleanup_is_pending() {
             op: OpId(9),
             workspace: ws(),
             work: Work::Close {
+                progress: Default::default(),
                 target: Target::Workspace,
                 teams: vec![TeamId("team-r".into())],
                 panes: vec![PaneId(1)],

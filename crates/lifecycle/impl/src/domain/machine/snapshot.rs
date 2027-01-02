@@ -78,6 +78,18 @@ pub struct TeamGates {
     pub retry: Option<Refusal>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, export_to = "lifecycle/")]
+pub struct CloseFailure {
+    pub workspace: WorkspaceId,
+    pub name: Option<String>,
+    pub op: OpId,
+    pub attempt: u32,
+    pub can_resolve: bool,
+    pub failures: Vec<crate::domain::journal::CloseGitFailure>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, export_to = "lifecycle/")]
@@ -94,6 +106,10 @@ pub struct Snapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub missing_bindings: Option<Vec<super::migration::MissingBinding>>,
+    /// These operations outlive the workspace rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub close_failures: Option<Vec<CloseFailure>>,
     pub sessions_down: bool,
     pub forgotten: Forgotten,
     pub workspaces: BTreeMap<WorkspaceId, WorkspacePhase>,
@@ -369,8 +385,10 @@ pub fn snapshot(state: &State) -> Snapshot {
     let starts = super::start::projection(&read);
     let Reading { workspaces, teams, panes, .. } = read;
     let commands = due_commands(state).map(|(id, cmd)| Due { id, owner: cmd.owner(), cmd: cmd.clone() }).collect();
+    let failures: Vec<_> = state.ops.iter().filter_map(|(&id, op)| super::teardown::close_failure(state, id, op)).collect();
     Snapshot {
         page: state.page,
+        close_failures: (!failures.is_empty()).then_some(failures),
         open: state.open(),
         migration: state.migration.as_ref().map(|pending| pending.plan.clone()),
         missing_bindings: (state.open() && !state.usage.missing_bindings.is_empty()).then(|| state.usage.missing_bindings.clone()),

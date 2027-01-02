@@ -63,7 +63,8 @@ pub type StepResult = Result<Status, Failure>;
 
 /// Refusal before dispatch. Once Git may have changed anything, the door
 /// returns a status instead.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[ts(rename = "WorktreeFailure", export, export_to = "lifecycle/")]
 pub enum Failure {
     Busy,
     PathUnresolved,

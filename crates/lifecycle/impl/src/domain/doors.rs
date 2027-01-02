@@ -11,6 +11,24 @@ use super::machine::Clean;
 pub use keepdeck_lifecycle_api::LinkedKey;
 use keepdeck_lifecycle_api::SessionId;
 
+/// The native diagnostic stays with the log. Project close keeps only
+/// the typed reason with its retryable step.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CleanError {
+    pub reason: super::journal::CloseGitReason,
+    pub detail: String,
+}
+
+impl From<String> for CleanError {
+    fn from(detail: String) -> Self {
+        Self { reason: super::journal::CloseGitReason::Unknown, detail }
+    }
+}
+
+impl From<&str> for CleanError {
+    fn from(detail: &str) -> Self { detail.to_owned().into() }
+}
+
 /// A refusal precedes the add. Once Git may have changed the repository,
 /// even an error cannot authorize rollback or another attempt.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -145,7 +163,7 @@ pub trait Doors: Send + Sync + 'static {
     fn verify_created(&self, ticket: &Ticket, protected: &Protection) -> Result<(), String>;
     /// The branches born in a checkout, from its reflog.
     fn read_branches(&self, repo: &Dir, path: &Dir) -> Result<Vec<(String, String)>, String>;
-    fn clean(&self, how: &Clean) -> Result<(), String>;
+    fn clean(&self, how: &Clean) -> Result<(), CleanError>;
     /// Ask the sessions machine to stop this exact session.
     fn stop(&self, session: SessionId);
     /// Cancel admitted launches at the start boundary; answers those whose
