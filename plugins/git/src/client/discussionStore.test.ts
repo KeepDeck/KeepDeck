@@ -10,7 +10,7 @@ const key = (thread: number) => threadKey("review", `thread-${thread}`);
 
 /** A review with so many threads, the newest last, each with so many replies. */
 function host(threads: number, replies: number) {
-  const state = { threads, replies, revision: 1, denied: false, asked: [] as GitReviewAccessAction[] };
+  const state = { threads, replies, closedAfter: Infinity, revision: 1, denied: false, asked: [] as GitReviewAccessAction[] };
   const post = (thread: string, messageId: string): ReviewPost => ({ author: { kind: "user" }, revision: {
     message: { reviewUid: "review", messageId }, threadId: thread, anchor: null, version: 1, round: 1, body: messageId } });
   const review = { number: 1, snapshot: "tip", current: { reviewUid: "review", number: 1 } };
@@ -19,7 +19,7 @@ function host(threads: number, replies: number) {
     await Promise.resolve();
     if (state.denied) return { ok: false, error: "denied" };
     const ok = { ok: true as const, recipients: [] };
-    const totals = { open: state.threads, revision: state.revision };
+    const totals = { open: Math.min(state.threads, state.closedAfter), revision: state.revision };
     if (action.kind === "openDiscussions") return { ...ok, result: { kind: "openDiscussions", ...totals } };
     if (action.kind === "discussions") {
       const { of, from } = action;
@@ -28,7 +28,7 @@ function host(threads: number, replies: number) {
       const place = after ?? before;
       if (place && place.revision !== state.revision) return { ok: false, error: "conflict" };
       const all = of.kind === "threads" ? of.threads.map(({ at }) => at) : Array.from({ length: state.threads }, (_, index) => index + 1);
-      const left = all.filter(at => after ? at > after.message : !before || at < before.message);
+      const left = all.filter(at => !action.openOnly || at <= state.closedAfter).filter(at => after ? at > after.message : !before || at < before.message);
       const numbers = before ? left.slice(-16) : left.slice(0, 16);
       const edge = before ? numbers[0] : numbers[numbers.length - 1];
       return { ...ok, result: { kind: "discussions", ...totals,
@@ -178,5 +178,27 @@ it("keeps a bounded part of long threads and returns to the page a person was at
   expect(held).toHaveLength(8);
   expect(held).toContain(key(1));
   expect(held).toContain(key(10));
+  stop();
+});
+
+it("goes back to the open threads that are left when all those shown were closed", async () => {
+  const { state, access } = host(100, 0);
+  const store = createBranchDiscussions(access, branch);
+  const stop = store.start();
+  await store.refresh();
+  store.setFilter({ openOnly: true });
+  await settle();
+  for (let page = 0; page < 6; page++) await store.turn("more");
+  expect(store.getSnapshot()).toMatchObject({ newer: true, more: false });
+
+  state.closedAfter = 20;
+  state.revision++;
+  await store.refresh();
+  const { items, newer, more, position } = store.getSnapshot();
+  expect(items.map(item => item.at)).toEqual(Array.from({ length: 16 }, (_, index) => index + 5));
+  expect({ newer, more, last: position(key(20))?.last }).toEqual({ newer: true, more: false, last: true });
+  await store.turn("newer");
+  expect(store.getSnapshot()).toMatchObject({ newer: false, more: false });
+  expect(store.getSnapshot().items).toHaveLength(20);
   stop();
 });

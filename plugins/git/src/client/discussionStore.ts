@@ -324,18 +324,27 @@ export function createBranchDiscussions(
       }
       const fresh: List = { ...list(from.of, from.openOnly), id: from.id, newer: !!first, offset: first ? undefined : 0 };
       do {
-        const answer = await read(fresh, after && { after });
+        let answer = await read(fresh, after && { after });
+        let back = false;
+        if (first && answer && !answer.failure && !answer.page.length) {
+          // All that stood from here on is gone. Show what stands before it.
+          back = true;
+          answer = await read(fresh, { before: placeOf(first, answer.revision) });
+        }
         if (!answer) return;
         if (answer.failure) {
           failure = answer.failure;
           break;
         }
         fresh.pages.push(answer.page);
-        fresh.more = !!answer.next;
+        if (back) {
+          fresh.newer = !!answer.next;
+          fresh.offset = answer.next ? undefined : 0;
+        } else fresh.more = !!answer.next;
         fresh.open = answer.open;
         if (from.openOnly) fresh.total = answer.open;
         fresh.revision = answer.revision;
-        after = answer.next ?? undefined;
+        after = back ? undefined : answer.next ?? undefined;
       } while (after && fresh.pages.length < wanted);
       // What was read before a change is of one state still.
       if (fresh.pages.length) return trim(fresh, "more");
