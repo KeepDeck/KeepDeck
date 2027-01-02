@@ -103,6 +103,7 @@ fn only_the_author_gets_a_delivery_handle_from_thread_or_reply_history() {
         let post = PublishedMessage {
             publication_id: "sent".into(),
             author: author.clone(),
+            deleted: false,
             revision: Draft {
                 message: Message {
                     review_uid: "r".into(),
