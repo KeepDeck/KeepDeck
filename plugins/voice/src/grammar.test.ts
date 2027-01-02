@@ -74,6 +74,32 @@ describe("parseCommand — english", () => {
     });
   });
 
+  it("takes “project” for the noun, and keeps the words as said beside the name", () => {
+    for (const text of ["switch to project keepdeck", "go to the project keepdeck", "open project keepdeck"]) {
+      expect(parseCommand(text)?.intent, text).toMatchObject({ kind: "switch", workspace: "keepdeck" });
+    }
+    expect(parseCommand("open project keepdeck")?.intent).toEqual({
+      kind: "switch",
+      workspace: "keepdeck",
+      withNoun: "project keepdeck",
+    });
+    expect(parseCommand("create a lead using codex in the project keep deck from folder app")?.intent).toMatchObject({
+      workspace: "keep deck",
+      withNoun: "the project keep deck",
+      folder: "app",
+    });
+    expect(parseCommand("перейди в проект mnemo")?.intent).toMatchObject({ workspace: "mnemo" });
+    expect(parseCommand("создай лида в проекте кипдек")?.intent).toMatchObject({ workspace: "кипдек" });
+    // A project may be called just that, and "open" alone is still no command.
+    expect(parseCommand("create a peer in project from folder app")?.intent).toEqual({
+      kind: "spawn",
+      role: "peer",
+      workspace: "project",
+      folder: "app",
+    });
+    expect(parseCommand("open mnemo")).toBeNull();
+  });
+
   it("focus and close", () => {
     expect(parseCommand("focus on agent claude 2")).toEqual({
       locale: "en",

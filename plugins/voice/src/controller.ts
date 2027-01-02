@@ -302,27 +302,31 @@ export function createVoiceController(
       return rows.find((w) => w.name === name) ?? null;
     };
     const activeWs = () => rows.find((w) => w.active) ?? null;
+    // A project called "Project X" takes the noun as part of its name, ahead
+    // of a project called "X".
+    const nameSaid = (name: string, withNoun?: string): string =>
+      withNoun && wsNames.some((known) => saysNameAlone(known, withNoun)) ? withNoun : name;
 
     switch (intent.kind) {
       case "switch": {
-        const ws = resolveWs(intent.workspace);
-        if (!ws) return push("error", `no workspace sounds like "${intent.workspace}"`);
+        const said = nameSaid(intent.workspace, intent.withNoun);
+        const ws = resolveWs(said);
+        if (!ws) return push("error", `no project sounds like "${said}"`);
         return execute("workspace.switch", { workspace: ws.id });
       }
       case "spawn": {
         if (!intent.role || !intent.agentType || !intent.folder) return push("error", SPAWN_HINT);
-        const named = intent.workspace ? resolveWs(intent.workspace) : activeWs();
+        const said = intent.workspace && nameSaid(intent.workspace, intent.withNoun);
+        const named = said ? resolveWs(said) : activeWs();
         // The grammar reads task words it does not know as part of the
         // project's name, and any folder named among them as the folder: a
         // name with words trailing it starts nothing. Checked after the match,
         // so a name two projects answer to stays refused.
-        const ws = named && intent.workspace && !saysNameAlone(named.name, intent.workspace) ? null : named;
+        const ws = named && said && !saysNameAlone(named.name, said) ? null : named;
         if (!ws)
           return push(
             "error",
-            intent.workspace
-              ? `no workspace sounds like "${intent.workspace}"`
-              : "no active workspace",
+            said ? `no project sounds like "${said}"` : "no active project",
           );
         const [folder, ...namesakes] = foldersCalled(ws, intent.folder);
         if (!folder) {
@@ -347,7 +351,7 @@ export function createVoiceController(
       }
       case "focus": {
         const active = activeWs();
-        if (!active) return push("error", "no active workspace");
+        if (!active) return push("error", "no active project");
         const pane = resolvePane(active, intent.agent);
         if (!pane) return push("error", `no agent sounds like "${intent.agent}"`);
         return execute("agent.focus", { agent: pane.id });
@@ -360,7 +364,7 @@ export function createVoiceController(
           return execute("agent.close", { workspace: target.workspaceId, agent: target.paneId });
         }
         const active = activeWs();
-        if (!active) return push("error", "no active workspace");
+        if (!active) return push("error", "no active project");
         const pane = resolvePane(active, intent.agent);
         if (!pane) return push("error", `no agent sounds like "${intent.agent}"`);
         return execute("agent.close", { agent: pane.id });
@@ -560,7 +564,7 @@ export function createVoiceController(
 function describeDone(id: string, args: CommandArgs): string {
   switch (id) {
     case "workspace.switch":
-      return "switched workspace";
+      return "switched project";
     case "team.create":
       return args.task ? `agent spawned, task queued` : "agent spawned";
     case "agent.focus":

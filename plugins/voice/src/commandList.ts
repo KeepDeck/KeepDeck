@@ -1,7 +1,7 @@
 /**
  * The command reference — what a user can say, as DATA so the dock tab's
  * idle state and the help card render the same list. Templates use
- * `<placeholder>` for the parts the user fills (a workspace or agent name),
+ * `<placeholder>` for the parts the user fills (a project or agent name),
  * so nothing shows a fake concrete name like "Website".
  */
 export interface CommandDoc {
@@ -11,8 +11,8 @@ export interface CommandDoc {
   effect: string;
 }
 
-const LEAD = "create a lead using <agent id> in <workspace> from folder <folder>";
-const PEER = "create a peer using <agent id> in <workspace> from folder <folder>";
+const LEAD = "create a lead using <agent id> in <project> from folder <folder>";
+const PEER = "create a peer using <agent id> in <project> from folder <folder>";
 
 export const SPAWN_HINT = `Name the role, agent and folder, e.g. “${LEAD}” or “${PEER}”.`;
 
@@ -23,7 +23,7 @@ export const COMMAND_DOCS: CommandDoc[] = [
     template: `${LEAD} with task <what to do>`,
     effect: "spawn one and give it a task",
   },
-  { template: "switch to <workspace>", effect: "change workspace" },
+  { template: "switch to <project>", effect: "change project" },
   { template: "focus <agent>", effect: "select an agent pane" },
   { template: "close <agent>", effect: "close a pane (asks to confirm)" },
   { template: "close the latest agent", effect: "close the newest pane" },

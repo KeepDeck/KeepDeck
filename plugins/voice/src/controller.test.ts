@@ -325,8 +325,23 @@ describe("createVoiceController", () => {
     );
     expect(texts(controller)).toContainEqual([
       "error",
-      'no workspace sounds like "backend"',
+      'no project sounds like "backend"',
     ]);
+  });
+
+  it.each([
+    ["switch to project alpha", ["alpha", "Project Alpha"], "Project Alpha"],
+    ["switch to project keepdeck", ["Deck", "KeepDeck"], "KeepDeck"],
+  ])("“%s” among %j switches to %s", async (text, names, chosen) => {
+    const { host, controller } = setup(speechTranscript({ text }));
+    host.commandResults.set("workspace.list", {
+      ok: true,
+      value: names.map((name) => ({ id: name, name, active: false, folders: [], panes: [] })),
+    });
+    await controller.start("command");
+    await controller.stop();
+
+    expect(host.executedCommands).toContainEqual({ id: "workspace.switch", args: { workspace: chosen } });
   });
 
   it("reports a non-command transcript without acting", async () => {
